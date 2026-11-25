@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use octarium_api::{BackendId, ServiceId, WorkspaceKey, terminal_agents::TerminalAgentKind};
 use octarium_domain::workspace::ProjectId;
 
-use super::summary::{Activity, GitFacts, Summary};
+use super::summary::{GitFacts, Summary};
 use crate::nsh::{
     ui::shell::sidebar::model::{NavigationModel, ProjectRow},
     window::model::Model,
@@ -40,10 +40,10 @@ pub(super) struct Row {
 }
 
 impl Row {
-    fn activity(&self) -> Activity {
+    fn status(&self) -> octarium_ui_theme::style::StatusLight {
         self.summary
             .as_ref()
-            .map_or(Activity::Unobserved, |summary| summary.activity)
+            .map_or(Default::default(), |summary| summary.status)
     }
 }
 
@@ -443,12 +443,12 @@ impl Binding {
             *occurrence += 1;
         }
         if mode == Mode::Activity {
-            rows.sort_by_key(Row::activity);
+            rows.sort_by_key(|row| super::summary::rank(row.status()));
             let mut previous = None;
             for row in &mut rows {
-                let activity = row.activity();
-                row.section_start = previous != Some(activity);
-                previous = Some(activity);
+                let status = row.status();
+                row.section_start = previous != Some(status);
+                previous = Some(status);
             }
         }
         rows

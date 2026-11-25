@@ -6,43 +6,42 @@ use octarium_api::{
 };
 use octarium_i18n::message::MessageId;
 use octarium_ui_files::git::reader::GitPresence;
+use octarium_ui_theme::style::StatusLight;
 
 use super::binding::Mode;
 use crate::nsh::window::model::{Model, WorkspaceRow};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Activity {
-    Attention,
-    Active,
-    Quiet,
-    Unobserved,
-}
-
-impl Activity {
-    pub(super) fn message(self) -> MessageId {
-        match self {
-            Self::Attention => MessageId::NavigatorActivityAttention,
-            Self::Active => MessageId::NavigatorActivityActive,
-            Self::Quiet => MessageId::NavigatorActivityQuiet,
-            Self::Unobserved => MessageId::NavigatorActivityUnobserved,
+/// The three states a workspace row shows, in the same grammar as a session
+/// tab. Daemon liveness, connection state and finished work are not statuses:
+/// an unobserved workspace is normal until it reports otherwise, and a
+/// workspace whose sessions completed is normal again.
+pub(super) fn status(model: &Model, key: &WorkspaceKey) -> StatusLight {
+    match model.member_activity.get(key).map(|row| row.activity) {
+        Some(MemberActivity::Error) => StatusLight::Error,
+        // A turn blocked on the user is still open, so attention keeps the
+        // running light rather than a fourth, warning-tone state.
+        Some(MemberActivity::NeedsAttention | MemberActivity::Active) => StatusLight::Running,
+        Some(MemberActivity::Completed | MemberActivity::Idle | MemberActivity::Unknown) | None => {
+            StatusLight::Normal
         }
     }
+}
 
-    fn observed(model: &Model, key: &WorkspaceKey) -> Self {
-        if !model.connected
-            || !model
-                .registry_service
-                .as_ref()
-                .is_some_and(|s| s.backend == key.backend)
-        {
-            return Self::Unobserved;
-        }
-        match model.member_activity.get(key).map(|row| row.activity) {
-            Some(MemberActivity::Error | MemberActivity::NeedsAttention) => Self::Attention,
-            Some(MemberActivity::Active) => Self::Active,
-            Some(MemberActivity::Completed | MemberActivity::Idle) => Self::Quiet,
-            _ => Self::Unobserved,
-        }
+/// Errors first, then running, then normal: the group headings read failure,
+/// work in progress, quiet. Display order only.
+pub(super) fn rank(status: StatusLight) -> u8 {
+    match status {
+        StatusLight::Error => 0,
+        StatusLight::Running => 1,
+        StatusLight::Normal => 2,
+    }
+}
+
+pub(super) const fn message(status: StatusLight) -> MessageId {
+    match status {
+        StatusLight::Error => MessageId::NavigatorStatusError,
+        StatusLight::Running => MessageId::NavigatorStatusRunning,
+        StatusLight::Normal => MessageId::NavigatorStatusNormal,
     }
 }
 
@@ -90,7 +89,7 @@ pub(super) struct Summary {
     pub(super) project_title: String,
     pub(super) git: Option<GitFacts>,
     pub(super) agents: Vec<TerminalAgentKind>,
-    pub(super) activity: Activity,
+    pub(super) status: StatusLight,
 }
 
 impl Summary {
@@ -136,10 +135,12 @@ impl Summary {
             } else {
                 Vec::new()
             },
-            activity: if valid {
-                Activity::observed(model, &row.key)
+            // Identity validity decides whether this row's facts are admitted,
+            // never whether its daemon happens to be reachable.
+            status: if valid {
+                status(model, &row.key)
             } else {
-                Activity::Unobserved
+                StatusLight::Normal
             },
         }
     }

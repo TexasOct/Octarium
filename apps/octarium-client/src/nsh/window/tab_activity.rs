@@ -5,9 +5,9 @@ use super::{pane::item::PaneItem, *};
 use crate::runtime::snapshot::NativeTab;
 
 mod ledger;
+pub(in crate::nsh) use ledger::Indicator;
 pub(super) use ledger::Ledger;
 use ledger::Observation;
-pub(in crate::nsh) use ledger::{Indicator, Outcome};
 
 impl ViewState {
     pub(in crate::nsh) fn observe_tab_foreground(&self) {
@@ -146,7 +146,6 @@ impl ViewState {
                 }
             });
             let mut next = state.tab_activity.get_untracked();
-            let before = next.sequence;
             for (key, observed) in observations {
                 // A closed logical tab still advances its read watermark, so
                 // reopening it cannot replay an old backend unread flag.
@@ -164,16 +163,7 @@ impl ViewState {
                 }
             }
             if next != state.tab_activity.get_untracked() {
-                let through = next.sequence;
                 state.tab_activity.set(next);
-                if through != before {
-                    let ledger = state.tab_activity;
-                    // A bounded completion acknowledgement; the persistent
-                    // green result remains independently until it is read.
-                    set_timeout(Duration::from_millis(1800), move || {
-                        ledger.update(|ledger| ledger.expire(through))
-                    });
-                }
             }
         });
     }

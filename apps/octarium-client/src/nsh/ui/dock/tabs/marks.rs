@@ -1,24 +1,12 @@
 //! Tab decorations never own the activity lifecycle or recolor authored brands.
-use octarium_ui_surface::dock::marks::{ActivityMark, activity_dot, activity_glyph};
+use octarium_ui_surface::dock::marks::activity_dot;
+use octarium_ui_theme::style::{self, ColorRole};
 use resource::Mark;
 
 use super::*;
 
-fn outcome_role(outcome: Outcome) -> ColorRole {
-    match outcome {
-        Outcome::Success => ColorRole::Success,
-        Outcome::Error => ColorRole::Danger,
-    }
-}
 pub(super) fn leading(row: ReadSignal<TabRow>) -> impl IntoElement {
-    let mark = computed(move || {
-        row.with(|row| ActivityMark {
-            active: row.indicator.active,
-            waiting: row.indicator.waiting,
-            flash: row.indicator.flash,
-            result: row.indicator.unread.map(outcome_role),
-        })
-    });
+    let status = computed(move || row.with(|row| row.indicator.status));
     view()
         .flex_row()
         .items_center()
@@ -39,14 +27,17 @@ pub(super) fn leading(row: ReadSignal<TabRow>) -> impl IntoElement {
                     .flex_row()
                     .items_center()
                     .gap(px(dimension::TAB_MARK_GAP))
-                    .child(activity_dot(mark))
+                    .child(activity_dot(status))
                     .child(brand(row))
                     .into_element(),
                 Mark::Terminal(_) => view()
                     .flex_row()
                     .items_center()
                     .gap(px(dimension::TAB_MARK_GAP))
-                    .child(activity_glyph("terminal", mark))
+                    .child(activity_dot(status))
+                    // A type mark, not a status: the light alone carries the
+                    // three states, so this glyph never pulses or turns red.
+                    .child(style::icon("terminal").text_color(style::color(ColorRole::Text)))
                     .child(when(move || row.with(agent).is_some(), move || brand(row)))
                     .into_element(),
             }

@@ -10,6 +10,7 @@ use octarium_api::{
     },
 };
 use octarium_domain::RuntimeState;
+use octarium_ui_theme::style::StatusLight;
 
 pub(crate) use crate::runtime::snapshot::Outcome;
 use crate::{nsh::window::pane::item::PaneItem, runtime::snapshot::NativeTab};
@@ -80,25 +81,38 @@ impl Observation {
     }
 }
 
+/// What a tab shows: the one status light plus the unread turn receipt that
+/// the tab's accessible name reports. Reading, not the light, acknowledges
+/// a result.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Indicator {
-    pub(crate) active: bool,
-    pub(crate) waiting: bool,
+    pub(crate) status: StatusLight,
     pub(crate) unread: Option<Outcome>,
-    pub(crate) flash: bool,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Entry {
     observed: Observation,
     completed_receipt: Option<String>,
     unread: Option<Outcome>,
-    flash: Option<u64>,
 }
 pub(crate) type TabKey = (WorkspaceKey, PaneItem);
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Ledger {
     entries: HashMap<TabKey, Entry>,
-    pub(crate) sequence: u64,
+}
+impl Entry {
+    /// A failed turn outranks ongoing work, so an error is never hidden behind
+    /// a running light. A turn blocked on the user is still open, so waiting
+    /// keeps the running light instead of a fourth state.
+    fn status(&self) -> StatusLight {
+        if self.unread == Some(Outcome::Error) || self.observed.outcome == Some(Outcome::Error) {
+            StatusLight::Error
+        } else if self.observed.active || self.observed.waiting {
+            StatusLight::Running
+        } else {
+            StatusLight::Normal
+        }
+    }
 }
 impl Ledger {
     pub(crate) fn observe(&mut self, key: TabKey, observed: Observation, reading: bool) {
@@ -125,34 +139,18 @@ impl Ledger {
         } else {
             previous.and_then(|entry| entry.unread)
         };
-        let flash = if completed && observed.outcome == Some(Outcome::Success) {
-            self.sequence += 1;
-            Some(self.sequence)
-        } else if completed {
-            None
-        } else {
-            previous.and_then(|entry| entry.flash)
-        };
         self.entries.insert(
             key,
             Entry {
                 observed,
                 completed_receipt,
                 unread,
-                flash,
             },
         );
     }
     pub(crate) fn read(&mut self, key: &TabKey) {
         if let Some(entry) = self.entries.get_mut(key) {
             entry.unread = None;
-        }
-    }
-    pub(crate) fn expire(&mut self, through: u64) {
-        for entry in self.entries.values_mut() {
-            if entry.flash.is_some_and(|sequence| sequence <= through) {
-                entry.flash = None;
-            }
         }
     }
     pub(crate) fn close(&mut self, key: &TabKey) {
@@ -162,10 +160,8 @@ impl Ledger {
         self.entries
             .get(key)
             .map_or(Indicator::default(), |entry| Indicator {
-                active: entry.observed.active,
-                waiting: entry.observed.waiting,
+                status: entry.status(),
                 unread: entry.unread,
-                flash: entry.flash.is_some(),
             })
     }
 }

@@ -242,9 +242,15 @@ fn production_tab_keeps_equal_status_brand_and_title_gaps() {
 #[test]
 fn inactive_split_is_not_read_and_closing_reopening_cannot_replay_result() {
     let mut app = activity_harness();
-    assert!(indicator("a").active && indicator("b").active);
+    assert_eq!(indicator("a").status, StatusLight::Running);
+    assert_eq!(indicator("b").status, StatusLight::Running);
     app.press("finish");
     assert_eq!(indicator("a").unread, None);
+    assert_eq!(
+        indicator("a").status,
+        StatusLight::Normal,
+        "a finished turn is normal again, not a standing light"
+    );
     assert_eq!(
         indicator("b").unread,
         Some(Outcome::Success),
@@ -321,68 +327,36 @@ fn MarksFixture() -> impl IntoElement {
         });
         marks::leading(row.read_only())
     };
+    let running = Indicator {
+        status: StatusLight::Running,
+        unread: None,
+    };
+    let error = Indicator {
+        status: StatusLight::Error,
+        unread: Some(Outcome::Error),
+    };
     view()
         .flex_col()
         .items_start()
         .child(
             view()
-                .label("native idle")
+                .label("native normal")
                 .child(make(false, Indicator::default())),
         )
-        .child(view().label("native active").child(make(
-            false,
-            Indicator {
-                active: true,
-                ..Default::default()
-            },
-        )))
-        .child(view().label("native unread").child(make(
-            false,
-            Indicator {
-                unread: Some(Outcome::Success),
-                ..Default::default()
-            },
-        )))
+        .child(view().label("native running").child(make(false, running)))
+        .child(view().label("native error").child(make(false, error)))
         .child(
             view()
-                .label("terminal idle")
+                .label("terminal normal")
                 .child(make(true, Indicator::default())),
         )
-        .child(view().label("terminal waiting").child(make(
-            true,
-            Indicator {
-                waiting: true,
-                ..Default::default()
-            },
-        )))
-        .child(view().label("terminal unread").child(make(
-            true,
-            Indicator {
-                unread: Some(Outcome::Error),
-                ..Default::default()
-            },
-        )))
-        .child(view().label("terminal active").child(make(
-            true,
-            Indicator {
-                active: true,
-                ..Default::default()
-            },
-        )))
-        .child(view().label("native completed").child(make(
+        .child(view().label("terminal running").child(make(true, running)))
+        .child(view().label("terminal error").child(make(true, error)))
+        .child(view().label("native finished unread").child(make(
             false,
             Indicator {
-                flash: true,
+                status: StatusLight::Normal,
                 unread: Some(Outcome::Success),
-                ..Default::default()
-            },
-        )))
-        .child(view().label("terminal completed").child(make(
-            true,
-            Indicator {
-                flash: true,
-                unread: Some(Outcome::Success),
-                ..Default::default()
             },
         )))
 }
@@ -404,97 +378,101 @@ fn animation_count(app: &MenuHarness, label: &str) -> usize {
         })
         .count()
 }
+fn decoration_width(app: &MenuHarness, label: &str) -> f32 {
+    // Wrapper views stretch, so measure the decoration's only direct child.
+    let decoration = *app
+        .parents
+        .iter()
+        .find(|(_, parent)| **parent == app.labels[label])
+        .unwrap()
+        .0;
+    app.core.measure(decoration).unwrap().frame.size.width.0
+}
+
 #[test]
-fn reduce_motion_disables_activity_and_completion_animation_on_both_surfaces() {
+fn reduce_motion_disables_the_running_pulse_on_both_surfaces() {
     let mut app = MenuHarness::new(&Root::new::<MarksFixture>(|| ()), 400.0, 240.0);
-    let labels = [
-        "native active",
-        "terminal active",
-        "native completed",
-        "terminal completed",
-    ];
-    for label in labels {
+    for label in ["native running", "terminal running"] {
         assert!(animation_count(&app, label) > 0, "{label}");
     }
     app.core.set_environment(environment(true, true));
     app.settle();
-    for label in labels {
+    for label in ["native running", "terminal running"] {
         assert_eq!(animation_count(&app, label), 0, "{label}");
     }
 }
+
 #[test]
-fn native_idle_has_no_dot_and_both_surfaces_preserve_authored_brand_fills() {
-    let app = MenuHarness::new(&Root::new::<MarksFixture>(|| ()), 400.0, 200.0);
-    let mut pi = vec![Color(0xf09082ff), Color(0x4d9abfff), Color(0xf1be58ff)];
-    pi.sort_by_key(|color| color.0);
-    for label in [
-        "native idle",
-        "native active",
-        "native unread",
-        "terminal unread",
-    ] {
-        assert_eq!(app.icon_fills(app.labels[label]), pi, "{label}");
+fn only_a_live_or_failed_status_reserves_a_light() {
+    let app = MenuHarness::new(&Root::new::<MarksFixture>(|| ()), 400.0, 320.0);
+    let lit = dimension::TAB_STATUS_SLOT + dimension::TAB_MARK_GAP;
+    for label in ["native normal", "native finished unread"] {
+        assert!(
+            (decoration_width(&app, label) - dimension::ICON).abs() <= 0.5,
+            "{label}: a normal tab draws no light and no slot"
+        );
     }
-    let width = |label: &str| {
-        app.core
-            .measure(app.labels[label])
-            .unwrap()
-            .frame
-            .size
-            .width
-            .0
-    };
-    // Wrapper views stretch, so measure the decoration's only direct child.
-    let decoration = |label: &str| {
-        *app.parents
-            .iter()
-            .find(|(_, parent)| **parent == app.labels[label])
-            .unwrap()
-            .0
-    };
-    let idle = app
-        .core
-        .measure(decoration("native idle"))
-        .unwrap()
-        .frame
-        .size
-        .width
-        .0;
-    let active = app
-        .core
-        .measure(decoration("native active"))
-        .unwrap()
-        .frame
-        .size
-        .width
-        .0;
-    assert!(
-        (active - idle - dimension::TAB_STATUS_SLOT - dimension::TAB_MARK_GAP).abs() <= 1.0,
-        "idle must not reserve the removed dot's slot: idle={idle}, active={active}, wrapper={}",
-        width("native idle")
-    );
-    assert_eq!(
-        app.image_count(app.labels["terminal unread"]),
-        app.image_count(app.labels["native idle"]) + 1,
-        "terminal glyph is additional to, not a replacement for, the agent mark"
-    );
-    let animated = |label: &str| animation_count(&app, label);
-    assert_eq!(animated("native idle"), 0);
-    assert!(animated("native active") > 0);
-    assert_eq!(animated("native unread"), 0, "unread success stays solid");
-    assert_eq!(animated("terminal unread"), 0, "unread error stays solid");
+    for label in ["native running", "native error"] {
+        assert!(
+            (decoration_width(&app, label) - lit - dimension::ICON).abs() <= 1.0,
+            "{label}: one status slot before the brand"
+        );
+    }
+    for label in ["terminal normal"] {
+        assert!(
+            (decoration_width(&app, label) - dimension::ICON * 2.0 - dimension::TAB_MARK_GAP).abs()
+                <= 1.0,
+            "{label}: type glyph and brand only"
+        );
+    }
+    for label in ["terminal running", "terminal error"] {
+        assert!(
+            (decoration_width(&app, label) - lit - dimension::ICON * 2.0 - dimension::TAB_MARK_GAP)
+                .abs()
+                <= 1.0,
+            "{label}: the light leads the type glyph and brand"
+        );
+    }
 }
 
 #[test]
-fn terminal_hints_stay_on_the_terminal_glyph() {
-    let app = MenuHarness::new(&Root::new::<MarksFixture>(|| ()), 400.0, 400.0);
+fn error_is_steady_and_only_running_pulses() {
+    let app = MenuHarness::new(&Root::new::<MarksFixture>(|| ()), 400.0, 320.0);
+    for label in ["native running", "terminal running"] {
+        assert!(animation_count(&app, label) > 0, "{label}");
+    }
     for label in [
-        "terminal idle",
-        "terminal waiting",
-        "terminal active",
-        "terminal unread",
-        "terminal completed",
+        "native normal",
+        "native error",
+        "native finished unread",
+        "terminal normal",
+        "terminal error",
     ] {
+        assert_eq!(animation_count(&app, label), 0, "{label}: steady or unlit");
+    }
+}
+
+#[test]
+fn both_surfaces_preserve_authored_brand_fills_in_every_status() {
+    let app = MenuHarness::new(&Root::new::<MarksFixture>(|| ()), 400.0, 320.0);
+    let mut pi = vec![Color(0xf09082ff), Color(0x4d9abfff), Color(0xf1be58ff)];
+    pi.sort_by_key(|color| color.0);
+    for label in [
+        "native normal",
+        "native running",
+        "native error",
+        "terminal normal",
+        "terminal running",
+        "terminal error",
+    ] {
+        assert_eq!(app.icon_fills(app.labels[label]), pi, "{label}");
+    }
+}
+
+#[test]
+fn terminal_tabs_keep_their_type_glyph_and_brand_under_one_leading_light() {
+    let app = MenuHarness::new(&Root::new::<MarksFixture>(|| ()), 400.0, 480.0);
+    for label in ["terminal normal", "terminal running", "terminal error"] {
         let root = app.labels[label];
         let within = |id: nsh_core::NodeId| {
             let mut node = id;
@@ -513,154 +491,71 @@ fn terminal_hints_stay_on_the_terminal_glyph() {
             .map(|id| (*id, app.core.measure(*id).unwrap()))
             .collect();
         icons.sort_by(|a, b| a.1.page.x.0.total_cmp(&b.1.page.x.0));
-        assert_eq!(icons.len(), 2, "{label}: terminal glyph followed by brand");
-        let terminal = icons[0].0;
-        let brand = icons[1].0;
-        let active = matches!(label, "terminal active" | "terminal completed");
-        assert_eq!(
+        assert_eq!(icons.len(), 2, "{label}: type glyph followed by brand");
+        assert!(
             app.styles
-                .get(&terminal)
-                .is_some_and(|s| s.animation.is_some()),
-            active,
-            "{label}: activity pulses the terminal glyph itself"
+                .get(&icons[0].0)
+                .is_none_or(|s| s.animation.is_none()),
+            "{label}: the type glyph is not a status"
         );
         assert!(
-            app.styles.get(&brand).is_none_or(|s| s.animation.is_none()),
-            "brand stays static"
+            app.styles
+                .get(&icons[1].0)
+                .is_none_or(|s| s.animation.is_none()),
+            "{label}: the brand stays static"
         );
-        let dots: Vec<_> = app
+        let lit = app
+            .styles
+            .iter()
+            .filter(|(id, style)| within(**id) && style.animation.is_some())
+            .count();
+        assert_eq!(
+            lit,
+            usize::from(label == "terminal running"),
+            "{label}: only a running tab pulses, and it pulses the light"
+        );
+    }
+}
+
+#[test]
+fn light_sits_in_its_own_slot_left_of_the_brand() {
+    let app = MenuHarness::new(&Root::new::<MarksFixture>(|| ()), 400.0, 320.0);
+    for label in ["native running", "native error"] {
+        let root = app.labels[label];
+        let within = |id: nsh_core::NodeId| {
+            let mut node = id;
+            while let Some(parent) = app.parents.get(&node) {
+                if *parent == root {
+                    return true;
+                }
+                node = *parent;
+            }
+            false
+        };
+        let dot = app
             .styles
             .iter()
             .filter(|(id, _)| within(**id))
             .filter(|(id, _)| {
                 app.core.measure(**id).is_some_and(|bounds| {
-                    bounds.frame.size.width.0 == dimension::TAB_STATUS_DOT
-                        && bounds.frame.size.height.0 == dimension::TAB_STATUS_DOT
+                    bounds.frame.size.width.0 == dimension::STATUS_DOT
+                        && bounds.frame.size.height.0 == dimension::STATUS_DOT
                 })
             })
-            .collect();
-        if matches!(label, "terminal unread" | "terminal completed") {
-            assert_eq!(dots.len(), 1, "{label}: one unread corner marker");
-            let (dot, style) = dots[0];
-            assert!(style.animation.is_none(), "unread result remains steady");
-            let dot = app.core.measure(*dot).unwrap();
-            let glyph = icons[0].1;
-            assert!(
-                (dot.page.x.0 + dot.frame.size.width.0 - glyph.page.x.0 - glyph.frame.size.width.0)
-                    .abs()
-                    <= 0.5
-            );
-            assert!(
-                (dot.page.y.0 + dot.frame.size.height.0
-                    - glyph.page.y.0
-                    - glyph.frame.size.height.0)
-                    .abs()
-                    <= 0.5
-            );
-        } else {
-            assert!(dots.is_empty(), "{label}: no idle/activity status dot");
-        }
-    }
-}
-
-#[test]
-fn decoration_groups_keep_compact_gaps_and_contain_the_activity_halo() {
-    let app = MenuHarness::new(&Root::new::<MarksFixture>(|| ()), 400.0, 240.0);
-    for (label, expected_width) in [
-        ("native idle", dimension::ICON),
-        (
-            "native active",
-            dimension::TAB_STATUS_SLOT + dimension::TAB_MARK_GAP + dimension::ICON,
-        ),
-        (
-            "native unread",
-            dimension::TAB_STATUS_SLOT + dimension::TAB_MARK_GAP + dimension::ICON,
-        ),
-        (
-            "native completed",
-            dimension::TAB_STATUS_SLOT + dimension::TAB_MARK_GAP + dimension::ICON,
-        ),
-        (
-            "terminal active",
-            dimension::ICON * 2.0 + dimension::TAB_MARK_GAP,
-        ),
-        (
-            "terminal completed",
-            dimension::ICON * 2.0 + dimension::TAB_MARK_GAP,
-        ),
-    ] {
-        let root = app.labels[label];
-        let within = |id: nsh_core::NodeId| {
-            let mut current = id;
-            while let Some(parent) = app.parents.get(&current) {
-                if *parent == root {
-                    return true;
-                }
-                current = *parent;
-            }
-            false
-        };
-        let bounds = app.core.measure(root).unwrap();
-        assert!(
-            (bounds.frame.size.width.0 - expected_width).abs() <= 1.0,
-            "{label}: expected {expected_width}, got {bounds:?}"
-        );
-        let center_y = bounds.page.y.0 + bounds.frame.size.height.0 / 2.0;
-        let mut icons = app
+            .count();
+        assert_eq!(dot, 1, "{label}: exactly one status dot");
+        let brand = app
             .images
             .iter()
             .filter(|id| within(**id))
             .map(|id| app.core.measure(*id).unwrap())
-            .collect::<Vec<_>>();
-        icons.sort_by(|a, b| a.page.x.0.total_cmp(&b.page.x.0));
-        for icon in &icons {
-            assert!(
-                (icon.page.y.0 + icon.frame.size.height.0 / 2.0 - center_y).abs() <= 0.5,
-                "{label}: icon is vertically off center: {icon:?}"
-            );
-        }
-        let brand = icons.last().unwrap();
+            .max_by(|a, b| a.page.x.0.total_cmp(&b.page.x.0))
+            .unwrap();
+        let bounds = app.core.measure(root).unwrap();
         assert!(
-            (bounds.page.x.0 + bounds.frame.size.width.0
-                - brand.page.x.0
-                - brand.frame.size.width.0)
-                .abs()
-                <= 0.5,
-            "{label}: no trailing mark gap"
+            (bounds.page.x.0 + dimension::TAB_STATUS_SLOT - brand.page.x.0).abs()
+                <= dimension::TAB_MARK_GAP + 0.5,
+            "{label}: light, then the brand gap"
         );
-        if icons.len() == 2 {
-            assert!(
-                (brand.page.x.0
-                    - icons[0].page.x.0
-                    - icons[0].frame.size.width.0
-                    - dimension::TAB_MARK_GAP)
-                    .abs()
-                    <= 0.5,
-                "{label}: terminal-brand gap"
-            );
-        }
-        if label == "native completed" {
-            let halo = app
-                .styles
-                .iter()
-                .filter(|(id, style)| within(**id) && style.animation.is_some())
-                .map(|(id, _)| app.core.measure(*id).unwrap())
-                .next()
-                .unwrap();
-            assert_eq!(halo.frame.size.width.0, dimension::TAB_STATUS_SLOT);
-            assert!(
-                halo.page.x.0 >= bounds.page.x.0,
-                "halo must not invade the left inset"
-            );
-            assert!(
-                (brand.page.x.0
-                    - halo.page.x.0
-                    - halo.frame.size.width.0
-                    - dimension::TAB_MARK_GAP)
-                    .abs()
-                    <= 0.5,
-                "halo must not invade the brand gap"
-            );
-        }
     }
 }

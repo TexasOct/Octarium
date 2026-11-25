@@ -54,7 +54,11 @@ fn activity_view_includes_collapsed_workspaces_without_changing_disclosure() {
     assert!(rows[0].section_start);
     assert!(!rows[1].section_start);
     let summary = rows[0].summary.as_ref().unwrap();
-    assert_eq!(summary.activity, Activity::Unobserved);
+    assert_eq!(
+        summary.status,
+        octarium_ui_theme::style::StatusLight::Normal,
+        "an unreported workspace is normal, not a daemon light"
+    );
     assert_eq!(summary.project.as_deref(), Some(primary.project.as_str()));
     assert_eq!(summary.daemon, "remote-host");
     assert_eq!(binding.rows(&model, Mode::Projects).len(), 1);
@@ -75,7 +79,13 @@ fn activity_view_includes_collapsed_workspaces_without_changing_disclosure() {
         Target::Workspace(observed.project_id, observed.key)
     );
     assert!(!rows[0].selected);
-    assert_eq!(rows[0].activity(), Activity::Attention);
-    assert_eq!(rows[1].activity(), Activity::Unobserved);
+    assert_eq!(
+        rows[0].status(),
+        octarium_ui_theme::style::StatusLight::Running
+    );
+    assert_eq!(
+        rows[1].status(),
+        octarium_ui_theme::style::StatusLight::Normal
+    );
     assert!(rows.iter().all(|row| row.section_start));
 }

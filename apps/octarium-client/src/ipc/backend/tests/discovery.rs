@@ -233,7 +233,7 @@ fn background_activity(streaming: bool) {
             .as_ref()
             .is_none_or(|scope| scope.workspace == foreground)
     );
-    crate::nsh::assert_background_activity_row(after, &key, streaming);
+    crate::nsh::assert_background_activity_row(after, &key);
     window.stop();
     drop(members);
     let mut reopened =

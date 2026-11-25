@@ -13,7 +13,6 @@ mod tests;
 pub(crate) fn assert_background_activity_row(
     snapshot: crate::runtime::snapshot::Snapshot,
     key: &octarium_api::WorkspaceKey,
-    active: bool,
 ) {
     let model = snapshot.into();
     let mut binding = binding::Binding::default();
@@ -24,12 +23,12 @@ pub(crate) fn assert_background_activity_row(
             .find(|row| matches!(&row.target, binding::Target::Workspace(_, k) if k == key))
             .expect("background workspace in sidebar");
         assert!(!row.selected);
-        assert!(row.summary.as_ref().is_some_and(|s| s.activity
-            == if active {
-                summary::Activity::Active
-            } else {
-                summary::Activity::Attention
-            }));
+        assert!(
+            row.summary
+                .as_ref()
+                .is_some_and(|s| s.status == octarium_ui_theme::style::StatusLight::Running),
+            "a live turn keeps the running light whether it streams or waits"
+        );
     }
 }
 
@@ -111,9 +110,24 @@ pub(crate) fn navigation(
         .relative()
         .flex_col()
         .flex_none()
-        .w(move || px(width.get()))
+        .w(move || {
+            px(if visible.get() || compact.get() {
+                width.get()
+            } else {
+                0.0
+            })
+        })
         .h_full()
         .min_h(px(0.0))
+        .overflow_hidden()
+        .opacity(move || if visible.get() { 1.0_f32 } else { 0.0_f32 })
+        .pointer_events(move || {
+            if visible.get() {
+                PointerEvents::Auto
+            } else {
+                PointerEvents::None
+            }
+        })
         .bg(nsh_core::element::AdaptiveColor::TRANSPARENT)
         .style_when(
             move || compact.get(),
@@ -128,19 +142,23 @@ pub(crate) fn navigation(
                     .border_color(style::color(ColorRole::InputBorder))
                     .rounded_r(px(shape::PANE))
                     .shadow_md()
+                    .translate_x(move || px(if visible.get() { 0.0 } else { -width.get() }))
             },
         )
-        .style_when(move || !visible.get(), |s| s.hidden())
+        .style_when(
+            move || compact.get() && !reduce_motion(),
+            |s| s.transition().duration(180.0).ease_out(),
+        )
         .child(
             view()
                 .flex_row()
                 .items_center()
-                .gap(px(4.0))
+                .gap(px(6.0))
                 .flex_shrink_0()
                 .pt(px(4.0))
-                .pb(px(4.0))
-                .pl(px(11.0))
-                .pr(px(8.0))
+                .pb(px(6.0))
+                .pl(px(dimension::SIDEBAR_HEADING_INSET_LEFT))
+                .pr(px(dimension::PROJECT_LIST_INSET_X))
                 .child(
                     text(move || tr(MessageId::NavigatorWorkspaces))
                         .flex_none()
@@ -162,8 +180,8 @@ pub(crate) fn navigation(
                 .flex_row()
                 .items_center()
                 .gap(px(4.0))
-                .px(px(9.0))
-                .pb(px(4.0))
+                .px(px(dimension::PROJECT_LIST_INSET_X))
+                .pb(px(6.0))
                 .child(presentation::view_switcher(mode, copy))
                 .child(view().flex_1().min_w(px(0.0)))
                 .child(
@@ -173,8 +191,9 @@ pub(crate) fn navigation(
                         }))
                         .child(
                             style::icon_action("folder-plus")
-                                .w(px(28.0))
-                                .h(px(28.0))
+                                .w(px(26.0))
+                                .h(px(26.0))
+                                .rounded(px(7.0))
                                 .disabled_style(|s| {
                                     s.opacity(move || {
                                         style::availability_opacity(
@@ -199,12 +218,21 @@ pub(crate) fn navigation(
         )
         .child(
             view()
-                .px(px(dimension::SIDEBAR_HEADING_INSET_RIGHT))
-                .pb(px(5.0))
+                .px(px(dimension::PROJECT_LIST_INSET_X))
+                .pb(px(8.0))
+                .mb(px(4.0))
+                .border_b(px(dimension::BORDER))
+                .border_color(style::color(ColorRole::SoftBorder))
                 .child(
                     style::label_action("plus")
                         .modern_type(typography::WORKSPACE)
+                        .h(px(30.0))
                         .min_h(px(30.0))
+                        .px(px(8.0))
+                        .gap(px(6.0))
+                        .rounded(px(shape::CONTROL))
+                        .border(px(dimension::BORDER))
+                        .border_color(AdaptiveColor::TRANSPARENT)
                         .disabled_style(|s| s.opacity(1.0))
                         .w_full()
                         .accessibility_label(move || Some(tr(MessageId::WorkspaceDraftOpen).into()))
@@ -212,6 +240,7 @@ pub(crate) fn navigation(
                         .selected(in_draft)
                         .selected_style(|s| {
                             s.bg(style::selection_surface())
+                                .border_color(style::selection_border())
                                 .text_color(style::color(ColorRole::Accent))
                         })
                         .on_press(move || {
@@ -396,6 +425,7 @@ pub(crate) fn navigation(
                                 }
                                 match &captured.target {
                                     Target::Project(id) => {
+                                        style::animate_disclosure();
                                         binding.borrow_mut().toggle(id);
                                         disclosure_revision.update(|revision| *revision += 1);
                                     }
@@ -898,13 +928,15 @@ fn host_menu_pill(
         view()
             .flex_row()
             .items_center()
-            .flex_1()
+            .flex_shrink(1.0)
             .min_w(px(0.0))
             .h(px(26.0))
-            .gap(px(4.0))
-            .pl(px(5.0))
-            .pr(px(2.0))
-            .rounded(px(7.0))
+            .px(px(8.0))
+            .gap(px(5.0))
+            .rounded(px(8.0))
+            .bg(style::surface_tint())
+            .border(px(dimension::BORDER))
+            .border_color(style::color(ColorRole::SoftBorder))
             .hover(|s| s.bg(style::hover_surface()))
             .tooltip(presentation::hint(hostname))
             .child(
@@ -953,11 +985,12 @@ fn host_menu_pill(
                     .modern_type(typography::PROJECT)
                     .text_color(style::color(ColorRole::Body))
                     .truncate()
-                    .flex_1()
+                    .flex_shrink(1.0)
                     .min_w(px(0.0)),
             )
             .child(
                 style::icon("chevron-down")
+                    .flex_none()
                     .w(px(11.0))
                     .h(px(11.0))
                     .text_color(style::color(ColorRole::Quiet)),
@@ -1069,25 +1102,24 @@ fn host_menu_pill(
         .items_center()
         .flex_shrink(1.0)
         .min_w(px(0.0))
-        .max_w(px(156.0))
-        .h(px(28.0))
-        .gap(px(2.0))
-        .p(px(1.0))
-        .pr(px(3.0))
-        .rounded(px(9.0))
-        .bg(style::surface_tint())
-        .border(px(dimension::BORDER))
-        .border_color(style::surface_border())
+        .gap(px(4.0))
         .text_color(style::color(ColorRole::Muted))
-        .child(view().flex_1().min_w(px(0.0)).child(host_menu))
         .child(
             view()
+                .flex_shrink(1.0)
+                .min_w(px(0.0))
+                .max_w(px(164.0))
+                .child(host_menu),
+        )
+        .child(
+            view()
+                .flex_none()
                 .tooltip(presentation::hint(move || tr(MessageId::ShellReconnect)))
                 .child(
                     style::icon_action("refresh-cw")
-                        .w(px(20.0))
-                        .h(px(20.0))
-                        .rounded(px(6.0))
+                        .w(px(26.0))
+                        .h(px(26.0))
+                        .rounded(px(7.0))
                         .disabled_style(|s| {
                             s.opacity(style::availability_opacity(reconnect_unavailable, 1.0))
                         })

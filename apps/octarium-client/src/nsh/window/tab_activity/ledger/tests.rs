@@ -115,19 +115,25 @@ fn tab_from_producer(snapshot: &SessionSnapshot) -> NativeTab {
 }
 
 #[test]
-fn success_persists_until_read_and_duplicate_publications_do_not_relight() {
+fn only_running_and_error_draw_a_light_and_a_finished_turn_is_normal() {
     let key = key("a");
     let mut ledger = Ledger::default();
+    assert_eq!(ledger.indicator(&key), Indicator::default());
     ledger.observe(key.clone(), observation(true, None, None), false);
-    assert!(ledger.indicator(&key).active);
+    assert_eq!(
+        ledger.indicator(&key).status,
+        octarium_ui_theme::style::StatusLight::Running
+    );
     let done = observation(false, Some(Outcome::Success), Some("turn-1"));
     ledger.observe(key.clone(), done.clone(), false);
-    assert_eq!(ledger.indicator(&key).unread, Some(Outcome::Success));
-    assert!(ledger.indicator(&key).flash);
-    ledger.expire(ledger.sequence);
-    assert!(!ledger.indicator(&key).flash);
+    assert_eq!(
+        ledger.indicator(&key).status,
+        octarium_ui_theme::style::StatusLight::Normal,
+        "a successful turn is normal again, not a standing light"
+    );
     assert_eq!(ledger.indicator(&key).unread, Some(Outcome::Success));
     ledger.read(&key);
+    assert_eq!(ledger.indicator(&key).unread, None);
     ledger.observe(key.clone(), done, false);
     assert_eq!(ledger.indicator(&key), Indicator::default());
 }
@@ -144,8 +150,6 @@ fn only_reading_the_exact_tab_clears_its_result() {
     }
     ledger.read(&key("a"));
     assert_eq!(ledger.indicator(&key("a")).unread, None);
-    assert_eq!(ledger.indicator(&key("b")).unread, Some(Outcome::Error));
-    ledger.expire(ledger.sequence);
     assert_eq!(ledger.indicator(&key("b")).unread, Some(Outcome::Error));
 }
 #[test]
@@ -172,7 +176,7 @@ fn read_completion_does_not_reappear_after_wait_or_history_gap() {
     assert_eq!(ledger.indicator(&key).unread, Some(Outcome::Success));
 }
 #[test]
-fn later_work_preserves_unread_and_old_timer_cannot_end_new_completion_flash() {
+fn later_work_preserves_an_unread_result_until_it_is_read() {
     let key = key("a");
     let mut ledger = Ledger::default();
     ledger.observe(key.clone(), observation(true, None, None), false);
@@ -181,19 +185,42 @@ fn later_work_preserves_unread_and_old_timer_cannot_end_new_completion_flash() {
         observation(false, Some(Outcome::Success), Some("turn-1")),
         false,
     );
-    let old = ledger.sequence;
     ledger.observe(key.clone(), observation(true, None, None), false);
     assert_eq!(ledger.indicator(&key).unread, Some(Outcome::Success));
+    assert_eq!(
+        ledger.indicator(&key).status,
+        octarium_ui_theme::style::StatusLight::Running
+    );
     ledger.observe(
         key.clone(),
         observation(false, Some(Outcome::Success), Some("turn-2")),
         false,
     );
-    ledger.expire(old);
-    assert!(ledger.indicator(&key).flash);
+    assert_eq!(ledger.indicator(&key).unread, Some(Outcome::Success));
     ledger.close(&key);
     assert_eq!(ledger.indicator(&key), Indicator::default());
 }
+#[test]
+fn a_waiting_turn_keeps_the_running_light() {
+    let mut ledger = Ledger::default();
+    let key = key("a");
+    let mut agent = terminal();
+    agent.lifecycle = L::Alive;
+    agent.work = W::WaitingForPermission;
+    ledger.observe(key.clone(), Observation::terminal(&agent), false);
+    assert_eq!(
+        ledger.indicator(&key).status,
+        octarium_ui_theme::style::StatusLight::Running,
+        "a turn blocked on the user is still open"
+    );
+    agent.work = W::Ready;
+    ledger.observe(key.clone(), Observation::terminal(&agent), false);
+    assert_eq!(
+        ledger.indicator(&key).status,
+        octarium_ui_theme::style::StatusLight::Normal
+    );
+}
+
 #[test]
 fn incarnation_replacement_does_not_inherit_unread() {
     let key = key("a");

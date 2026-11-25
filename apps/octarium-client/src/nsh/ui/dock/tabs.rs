@@ -6,17 +6,20 @@ use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
 use octarium_i18n::message::{MessageId, UiValue};
 use octarium_ui_surface::{dock::tiling::Edge, menu};
 use octarium_ui_theme::style::{
-    self, ColorRole, ModernStyled, dimension, shape, space, typography,
+    self, ColorRole, ModernStyled, StatusLight, dimension, shape, space, typography,
 };
 
-use crate::nsh::{
-    ui::shell::layout::Layout,
-    window::{
-        ViewState,
-        model::Model,
-        pane::{item::PaneItem, projection::Pane},
-        tab_activity::{Indicator, Outcome},
+use crate::{
+    nsh::{
+        ui::shell::layout::Layout,
+        window::{
+            ViewState,
+            model::Model,
+            pane::{item::PaneItem, projection::Pane},
+            tab_activity::Indicator,
+        },
     },
+    runtime::snapshot::Outcome,
 };
 
 #[derive(Clone, PartialEq)]
@@ -540,20 +543,24 @@ fn tr(copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>, id: MessageId) -> Stri
     copy.with(|i18n| i18n.borrow_mut().tr(id, &[]))
 }
 fn tab_label(copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>, row: &TabRow) -> String {
-    let label = &row.presentation.accessibility;
+    let mut label = row.presentation.accessibility.clone();
+    // Failure is announced; running is conveyed by the live light and the
+    // conversation itself, so it does not stack onto every tab name.
+    if row.indicator.status == StatusLight::Error {
+        label.push_str(" · ");
+        label.push_str(&tr(copy, MessageId::NavigatorStatusError));
+    }
     if let Some(outcome) = row.indicator.unread {
         let result = match outcome {
             Outcome::Success => MessageId::TerminalAgentTurnEnded,
             Outcome::Error => MessageId::TerminalAgentTurnFailed,
         };
-        format!(
-            "{label} · {} · {}",
-            tr(copy, result),
-            tr(copy, MessageId::SessionUnreadActivity)
-        )
-    } else {
-        label.clone()
+        label.push_str(" · ");
+        label.push_str(&tr(copy, result));
+        label.push_str(" · ");
+        label.push_str(&tr(copy, MessageId::SessionUnreadActivity));
     }
+    label
 }
 pub(super) fn session_title(
     copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,

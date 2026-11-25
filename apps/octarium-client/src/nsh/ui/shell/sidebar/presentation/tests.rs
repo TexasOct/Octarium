@@ -61,7 +61,7 @@ fn Fixture(props: FixtureProps) -> impl IntoElement {
                 linked_worktree: true,
             }),
             agents: Vec::new(),
-            activity: Activity::Active,
+            status: octarium_ui_theme::style::StatusLight::Running,
         }),
         section_start: false,
     });
@@ -172,7 +172,7 @@ fn unobserved_git_metadata_omits_dash_placeholders() {
                 project_title: "minipi-ui".into(),
                 git: None,
                 agents: Vec::new(),
-                activity: Activity::Active,
+                status: octarium_ui_theme::style::StatusLight::Running,
             }),
             section_start: false,
         });
@@ -235,7 +235,7 @@ fn main_checkout_uses_localized_project_dir_and_renders_agent_icons() {
                     octarium_api::terminal_agents::TerminalAgentKind::Pi,
                     octarium_api::terminal_agents::TerminalAgentKind::Codex,
                 ],
-                activity: Activity::Active,
+                status: octarium_ui_theme::style::StatusLight::Running,
             }),
             section_start: false,
         });

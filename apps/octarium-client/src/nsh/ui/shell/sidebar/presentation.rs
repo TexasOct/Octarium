@@ -5,12 +5,12 @@ use nsh_core::prelude::*;
 use octarium_i18n::{I18n, message::MessageId};
 use octarium_ui_theme::{
     occlusion::TooltipContent,
-    style::{self, ColorRole, ModernStyled, dimension, space, typography, weight},
+    style::{self, ColorRole, ModernStyled, StatusLight, dimension, space, typography, weight},
 };
 
 use super::{
     binding::{Mode, Row},
-    summary::Activity,
+    summary,
 };
 
 #[cfg(test)]
@@ -35,9 +35,9 @@ pub(super) fn view_switcher(mode: Signal<Mode>, copy: Copy) -> impl IntoElement 
     let option = move |value, icon, label| {
         view().tooltip(hint(move || tr(copy, label))).child(
             style::icon_action(icon)
-                .w(px(25.0))
-                .h(px(24.0))
-                .rounded(px(style::shape::TAB))
+                .w(px(26.0))
+                .h(px(20.0))
+                .rounded(px(5.5))
                 .selected(move || mode.get() == value)
                 .accessibility_label(move || Some(tr(copy, label).into()))
                 .on_press(move || mode.set(value)),
@@ -47,12 +47,13 @@ pub(super) fn view_switcher(mode: Signal<Mode>, copy: Copy) -> impl IntoElement 
         .flex_row()
         .flex_none()
         .items_center()
+        .h(px(26.0))
         .gap(px(space::XXS))
         .p(px(space::XXS))
         .rounded(px(8.0))
         .bg(style::surface_tint())
         .border(px(dimension::BORDER))
-        .border_color(style::surface_border())
+        .border_color(style::color(ColorRole::SoftBorder))
         .child(option(
             Mode::Projects,
             "folder",
@@ -75,11 +76,10 @@ pub(super) fn section_heading(row: ReadSignal<Row>, copy: Copy) -> impl IntoElem
         .pl(px(dimension::SIDEBAR_ROW_INSET_X + dimension::SELECTED_MARK))
         .text_color(style::color(ColorRole::Quiet))
         .child(dynamic(move || {
-            let (icon, tone) = match activity(row) {
-                Activity::Attention => ("triangle-alert", ColorRole::Warning),
-                Activity::Active => ("circle-gauge", ColorRole::Success),
-                Activity::Quiet => ("circle-check", ColorRole::Quiet),
-                Activity::Unobserved => ("circle-minus", ColorRole::Quiet),
+            let (icon, tone) = match status(row) {
+                StatusLight::Error => ("triangle-alert", ColorRole::Danger),
+                StatusLight::Running => ("circle-gauge", ColorRole::Accent),
+                StatusLight::Normal => ("circle-check", ColorRole::Quiet),
             };
             view()
                 .w(px(dimension::ICON))
@@ -92,14 +92,14 @@ pub(super) fn section_heading(row: ReadSignal<Row>, copy: Copy) -> impl IntoElem
                         .text_color(style::color(tone)),
                 )
         }))
-        .child(text(move || tr(copy, activity(row).message())).modern_secondary())
+        .child(text(move || tr(copy, summary::message(status(row)))).modern_secondary())
 }
 
-fn activity(row: ReadSignal<Row>) -> Activity {
+fn status(row: ReadSignal<Row>) -> StatusLight {
     row.with(|row| {
         row.summary
             .as_ref()
-            .map_or(Activity::Unobserved, |summary| summary.activity)
+            .map_or(StatusLight::Normal, |summary| summary.status)
     })
 }
 
@@ -156,7 +156,7 @@ pub(super) fn row_content(row: ReadSignal<Row>, project: bool, copy: Copy) -> im
                     })
                     .into_element()
                 } else {
-                    status(row, copy).into_element()
+                    status_light(row, copy).into_element()
                 })
                 .child(
                     view()
@@ -205,23 +205,32 @@ pub(super) fn row_content(row: ReadSignal<Row>, project: bool, copy: Copy) -> im
                 .child(when(
                     move || project,
                     move || {
-                        dynamic(move || {
-                            style::icon(if row.with(|row| row.expanded) {
-                                "chevron-down"
-                            } else {
-                                "chevron-right"
-                            })
+                        style::icon("chevron-right")
                             .w(px(12.0))
                             .h(px(12.0))
                             .text_color(style::color(ColorRole::Quiet))
-                        })
+                            .rotate(move || {
+                                nsh_core::geometry::Radians(if row.with(|row| row.expanded) {
+                                    std::f32::consts::FRAC_PI_2
+                                } else {
+                                    0.0
+                                })
+                            })
+                            .style_when(
+                                || !reduce_motion(),
+                                |s| s.transition_transform().duration(160.0).ease_out(),
+                            )
                     },
                 )),
         )
         .child(when(move || !project, move || metadata(row, copy)))
 }
 
-fn status(row: ReadSignal<Row>, copy: Copy) -> impl IntoElement {
+/// The row's status light in the fixed alignment slot every row keeps, so a
+/// light coming on never shifts the title. The same three states as a session
+/// tab; the accessible name carries the meaning the light alone cannot.
+fn status_light(row: ReadSignal<Row>, copy: Copy) -> impl IntoElement {
+    let light = computed(move || status(row));
     view()
         .flex_none()
         .w(px(10.0))
@@ -229,28 +238,8 @@ fn status(row: ReadSignal<Row>, copy: Copy) -> impl IntoElement {
         .items_center()
         .justify_center()
         .accessible(true)
-        .label(move || -> SharedString { tr(copy, activity(row).message()).into() })
-        .child(dynamic(move || match activity(row) {
-            Activity::Attention => dot(7.0, ColorRole::Warning, true),
-            Activity::Active => dot(7.0, ColorRole::Success, true),
-            Activity::Quiet => dot(7.0, ColorRole::Quiet, true),
-            Activity::Unobserved => dot(7.0, ColorRole::Quiet, false),
-        }))
-}
-
-fn dot(size: f32, color: ColorRole, filled: bool) -> AnyElement {
-    view()
-        .flex_none()
-        .w(px(size))
-        .h(px(size))
-        .rounded(px(size / 2.0))
-        .border(px(1.0))
-        .border_color(style::color(color))
-        .style_when(
-            move || filled,
-            move |style| style.bg(octarium_ui_theme::style::color(color)),
-        )
-        .into_element()
+        .label(move || -> SharedString { tr(copy, summary::message(light.get())).into() })
+        .child(style::status_light(light))
 }
 
 fn metadata(row: ReadSignal<Row>, copy: Copy) -> impl IntoElement {
@@ -304,7 +293,7 @@ fn metadata(row: ReadSignal<Row>, copy: Copy) -> impl IntoElement {
         .flex_row()
         .min_w(px(0.0))
         .w_full()
-        .pl(px(13.0))
+        .pl(px(17.0))
         .gap(px(5.0))
         .font_weight(weight::REGULAR)
         .child(when(has_git, move || {
