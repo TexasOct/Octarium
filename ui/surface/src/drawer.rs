@@ -1,11 +1,9 @@
-//! Retained drawer chrome, segment selection, and overflow interaction.
+//! Retained drawer chrome and segment selection.
 use std::{cell::RefCell, rc::Rc};
 
 use nsh_core::prelude::*;
 use octarium_i18n::{I18n, message::MessageId};
 use octarium_ui_theme::style::{self, ColorRole, dimension, shape};
-
-use crate::menu;
 
 pub mod resize;
 
@@ -133,33 +131,17 @@ impl Drawer {
                             .flex_row()
                             .items_center()
                             .gap(px(dimension::SEGMENTED_GROUP_GAP))
+                            // Every page is a segment: the header has room, and a
+                            // hidden page behind an overflow is how a drawer
+                            // action gets lost.
                             .children(
                                 segments
                                     .into_iter()
+                                    .chain(std::iter::once(overflow.clone()))
                                     .map(|option| segment(option, blocked, copy)),
                             ),
                     )
-                    .child(view().flex_1().min_w(px(0.0)))
-                    .child(menu::panel_menu(
-                        "ellipsis",
-                        move || {
-                            copy.with(|i18n| {
-                                i18n.borrow_mut().tr(MessageId::WorkspacePanelOptions, &[])
-                            })
-                        },
-                        move || blocked.get(),
-                        || false,
-                        move || overflow.shown.get(),
-                        move || {
-                            let option = overflow.clone();
-                            let label = copy.with(|i18n| i18n.borrow_mut().tr(option.title, &[]));
-                            vec![
-                                menu::choice(option.icon, label, option.shown.get_untracked())
-                                    .on_select(move || (option.select)())
-                                    .into_element(),
-                            ]
-                        },
-                    )),
+                    .child(view().flex_1().min_w(px(0.0))),
             )
             .child(handle)
     }

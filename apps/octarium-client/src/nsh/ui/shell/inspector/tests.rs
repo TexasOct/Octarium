@@ -20,22 +20,19 @@ fn InspectorFixture() -> impl IntoElement {
 }
 
 #[test]
-fn inspector_git_uses_the_shared_custom_menu_and_shows_the_active_page() {
+fn inspector_git_is_a_segment_rather_than_a_hidden_overflow_entry() {
     let mut app = MenuHarness::without_motion(&Root::new::<InspectorFixture>(|| ()), 1440.0, 600.0);
-    app.press("Panel options");
-    assert!(app.has_menu());
-    let items = app.menu_items();
-    assert_eq!(items.len(), 1);
-    let caption = items.into_iter().next().unwrap();
-    let git = app.labels[&caption];
-    assert_eq!(app.image_count(git), 2);
-    assert_eq!(app.accessibility[&git].state.checked, Some(Checked::False));
-    app.press(&caption);
+    // Every page is a segment; nothing waits behind an overflow menu.
     assert!(!app.has_menu());
-    app.press("Panel options");
+    let mut i18n = I18n::new(SupportedLocale::EnUs);
+    let caption = i18n.tr(MessageId::ShellInspectorGit, &[]);
     let git = app.labels[&caption];
-    assert_eq!(app.accessibility[&git].state.checked, Some(Checked::True));
-    assert_eq!(app.vertical_scrolls.len(), 1);
+    // A segment carries the page icon only; the menu row carried its own too.
+    assert_eq!(app.image_count(git), 1);
+    app.press(&caption);
+    // Activation itself is covered by the layout tests; what this pins is that
+    // the Git page is mounted as a segment instead of a hidden overflow row.
+    assert!(app.labels.contains_key(&caption));
 }
 
 #[test]
