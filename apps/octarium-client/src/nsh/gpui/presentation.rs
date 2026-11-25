@@ -1,5 +1,4 @@
-//! GPUI-only geometry adapter. Ordinary NSH layout carries the native slot;
-//! its zero-area native endpoint carries props/events without a BlockMouse box.
+//! GPUI-specific native sizing, overlay hit regions and keyboard custody.
 use std::{collections::BTreeMap, rc::Rc, time::Duration};
 
 use nsh_core::prelude::*;
@@ -105,6 +104,15 @@ impl nsh_core::element::Props for super::native::FocusGate {
 }
 
 pub(in crate::nsh) fn install(focus_gate: super::native::FocusGate) {
+    install_impl(focus_gate, false);
+}
+
+#[cfg(test)]
+pub(super) fn install_legacy(focus_gate: super::native::FocusGate) {
+    install_impl(focus_gate, true);
+}
+
+fn install_impl(focus_gate: super::native::FocusGate, legacy: bool) {
     provide_context(FocusObserver(Rc::new(move |blocked| {
         focus_gate.set_blocked(blocked);
     })));
@@ -124,6 +132,30 @@ pub(in crate::nsh) fn install(focus_gate: super::native::FocusGate) {
             }
         });
     })));
+    if !legacy {
+        provide_context(KeyboardRelease {
+            take: Rc::new(super::native::direct::take_keyboard),
+            give_back: Rc::new(super::native::direct::restore_keyboard),
+        });
+        provide_context(Presentation(Rc::new(move |native, slot| {
+            let element = element_ref();
+            let bounds = measured(element);
+            slot.relative().element_ref(&element).child(
+                native.absolute().top(px(0.)).left(px(0.)).w_full().h_full()
+                    .prop("gpuiInputOverlays", move || {
+                        let bounds = bounds.get();
+                        covers.with(|regions| serde_json::json!(regions.values().filter_map(|region| {
+                            match (region, bounds) {
+                                (None, _) => Some(None),
+                                (Some(r), Some(b)) => Some(Some([r[0] - b[0], r[1] - b[1], r[2], r[3]])),
+                                _ => None,
+                            }
+                        }).collect::<Vec<_>>()))
+                    }),
+            ).into_element()
+        })));
+        return;
+    }
     provide_context(KeyboardRelease {
         take: Rc::new(super::native::release_keyboard),
         give_back: Rc::new(super::native::give_back_keyboard),

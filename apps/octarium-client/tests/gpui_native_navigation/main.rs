@@ -14,6 +14,9 @@ mod coverage;
 mod native_coverage;
 #[cfg(target_os = "macos")]
 mod terminal;
+#[cfg(target_os = "macos")]
+#[path = "../support/terminal.rs"]
+mod terminal_fixture;
 
 #[cfg(target_os = "macos")]
 fn main() {

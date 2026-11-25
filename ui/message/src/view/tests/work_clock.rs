@@ -123,7 +123,7 @@ impl Mounted {
 }
 
 #[test]
-fn live_work_clock_advances_in_tenths_without_recreating_its_spinner() {
+fn live_work_clock_advances_in_whole_seconds_without_recreating_its_spinner() {
     let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
     let _guard = clock.enter();
     let initial = clock.now();
@@ -147,7 +147,7 @@ fn live_work_clock_advances_in_tenths_without_recreating_its_spinner() {
     let elapsed_node = *mounted
         .texts
         .iter()
-        .find(|(_, text)| text.as_str() == "14.0s")
+        .find(|(_, text)| text.as_str() == "14s")
         .expect("initial elapsed")
         .0;
     for step in 1..=15 {
@@ -155,7 +155,7 @@ fn live_work_clock_advances_in_tenths_without_recreating_its_spinner() {
         mounted.collect(&mut core);
         assert_eq!(
             mounted.texts[&elapsed_node],
-            format!("{}.{}s", 14 + step / 10, step % 10),
+            format!("{}s", 14 + step / 10),
             "tick {step}"
         );
         core.component_event(
@@ -193,7 +193,10 @@ fn live_work_clock_advances_in_tenths_without_recreating_its_spinner() {
     // Delayed event loops catch up to real time, not a count of timer callbacks.
     clock.advance_to(initial + std::time::Duration::from_millis(4750));
     mounted.collect(&mut core);
-    assert_eq!(mounted.texts[&elapsed_node], "18.7s");
+    assert_eq!(mounted.texts[&elapsed_node], "18s");
+    clock.advance_to(initial + std::time::Duration::from_millis(46_050));
+    mounted.collect(&mut core);
+    assert_eq!(mounted.texts[&elapsed_node], "1m 0s");
     core.component_event(
         mounted.labels["finish work"],
         nsh_core::EventKind::Press,
@@ -237,7 +240,7 @@ fn reduced_motion_keeps_a_primary_colored_readable_clock_without_spin() {
         m.colors.contains(&primary),
         "processing text uses the theme primary"
     );
-    clock.advance_to(clock.now() + std::time::Duration::from_millis(100));
+    clock.advance_to(clock.now() + std::time::Duration::from_secs(1));
     m.collect(&mut core);
-    assert!(m.texts.values().any(|s| s == "14.1s"));
+    assert!(m.texts.values().any(|s| s == "15s"));
 }

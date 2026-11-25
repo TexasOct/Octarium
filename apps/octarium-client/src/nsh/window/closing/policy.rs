@@ -83,6 +83,9 @@ impl Default for ClosePrompt {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum CloseRequirement {
     Direct,
+    /// Start without consent, but supply resource-specific copy if the actor
+    /// later requests a decision or cannot confirm closure.
+    DirectWithPrompt(ClosePrompt),
     Confirm(ClosePrompt),
 }
 
@@ -157,9 +160,13 @@ pub(crate) fn file_needs_saving(state: &ViewState, file: &WorkspaceFileId) -> bo
     let Some(workspace) = state.model.with_untracked(|model| model.selected.clone()) else {
         return false;
     };
-    state
-        .file_editor(&workspace)
-        .is_some_and(|editor| editor.view().documents.iter().any(|doc| &doc.file == file && doc.dirty))
+    state.file_editor(&workspace).is_some_and(|editor| {
+        editor
+            .view()
+            .documents
+            .iter()
+            .any(|doc| &doc.file == file && doc.dirty)
+    })
 }
 
 fn session_title(state: &ViewState, key: &SessionKey) -> String {
@@ -194,7 +201,10 @@ fn terminal_title(state: &ViewState, request: u64) -> Option<String> {
                     .clone()
                     .filter(|name| !name.trim().is_empty())
                     .or_else(|| {
-                        Some(octarium_ui_terminal::view::agent_product_name(snapshot.kind).to_owned())
+                        Some(
+                            octarium_ui_terminal::view::agent_product_name(snapshot.kind)
+                                .to_owned(),
+                        )
                     })
             })
             .or_else(|| {
@@ -213,58 +223,91 @@ fn file_name(file: &WorkspaceFileId) -> String {
         .into_owned()
 }
 
-/// Evaluates a single pane tab's own state to decide whether closing needs confirmation.
-pub(crate) fn assess_item_close(state: &ViewState, item: &PaneItem) -> CloseRequirement {
-    match item {
-        PaneItem::Session(key) => {
-            if !session_is_running(state, key) {
-                return CloseRequirement::Direct;
-            }
-            let title = session_title(state, key);
-            CloseRequirement::Confirm(
-                ClosePrompt::new(
-                    UiText::message(MessageId::SessionConfirmCloseTitle)
-                        .with_arg("title", UiValue::Text(title)),
-                    UiText::message(MessageId::SessionConfirmCloseDetail),
-                )
-                .with_confirm_label(UiText::message(MessageId::NoticeStopAndClose))
-                .with_danger(true)
-                .with_icon("message-square"),
-            )
+/// A close target owns the consent policy and copy, not admission or settlement.
+pub(crate) trait ClosePolicy {
+    fn close_requirement(&self, state: &ViewState) -> CloseRequirement;
+}
+
+impl ClosePolicy for SessionKey {
+    fn close_requirement(&self, state: &ViewState) -> CloseRequirement {
+        let key = self;
+        if !session_is_running(state, key) {
+            return CloseRequirement::Direct;
         }
-        PaneItem::Terminal(request) => {
-            if !terminal_is_running(state, *request) {
-                return CloseRequirement::Direct;
-            }
-            let title = match terminal_title(state, *request) {
-                Some(title) if !title.trim().is_empty() => {
-                    UiText::message(MessageId::TerminalConfirmCloseNamedTitle)
-                        .with_arg("title", UiValue::Text(title))
-                }
-                _ => UiText::message(MessageId::TerminalConfirmCloseTitle),
-            };
-            CloseRequirement::Confirm(
-                ClosePrompt::new(title, UiText::message(MessageId::TerminalConfirmCloseDetail))
-                    .with_confirm_label(UiText::message(MessageId::TerminalCloseAction))
-                    .with_danger(true)
-                    .with_icon("terminal"),
+        let title = session_title(state, key);
+        CloseRequirement::Confirm(
+            ClosePrompt::new(
+                UiText::message(MessageId::SessionConfirmCloseTitle)
+                    .with_arg("title", UiValue::Text(title)),
+                UiText::message(MessageId::SessionConfirmCloseDetail),
             )
+            .with_confirm_label(UiText::message(MessageId::NoticeStopAndClose))
+            .with_danger(true)
+            .with_icon("message-square"),
+        )
+    }
+}
+
+struct TerminalTab(u64);
+
+impl ClosePolicy for TerminalTab {
+    fn close_requirement(&self, state: &ViewState) -> CloseRequirement {
+        if !terminal_is_running(state, self.0) {
+            return CloseRequirement::Direct;
         }
-        PaneItem::File(file) => {
-            if !file_needs_saving(state, file) {
-                return CloseRequirement::Direct;
+        let title = match terminal_title(state, self.0) {
+            Some(title) if !title.trim().is_empty() => {
+                UiText::message(MessageId::TerminalConfirmCloseNamedTitle)
+                    .with_arg("title", UiValue::Text(title))
             }
-            let name = file_name(file);
-            CloseRequirement::Confirm(
-                ClosePrompt::new(
-                    UiText::message(MessageId::FileConfirmCloseTitle)
-                        .with_arg("title", UiValue::Text(name)),
-                    UiText::message(MessageId::FileConfirmCloseDetail),
-                )
-                .with_confirm_label(UiText::message(MessageId::FileClose))
-                .with_danger(false)
-                .with_icon("file-text"),
+            _ => UiText::message(MessageId::TerminalConfirmCloseTitle),
+        };
+        CloseRequirement::Confirm(
+            ClosePrompt::new(
+                title,
+                UiText::message(MessageId::TerminalConfirmCloseDetail),
             )
+            .with_confirm_label(UiText::message(MessageId::TerminalCloseAction))
+            .with_danger(true)
+            .with_icon("terminal"),
+        )
+    }
+}
+
+impl ClosePolicy for WorkspaceFileId {
+    fn close_requirement(&self, state: &ViewState) -> CloseRequirement {
+        let actor_owns_decision = state.connection.is_some();
+        if !actor_owns_decision && !file_needs_saving(state, self) {
+            return CloseRequirement::Direct;
+        }
+        // A connected editor decides whether to offer Save / Discard / Keep
+        // open. Its title must work for failed clean closes too.
+        let title = if actor_owns_decision {
+            MessageId::WorkspaceCloseTabNamed
+        } else {
+            MessageId::FileConfirmCloseTitle
+        };
+        let prompt = ClosePrompt::new(
+            UiText::message(title).with_arg("title", UiValue::Text(file_name(self))),
+            UiText::message(MessageId::FileConfirmCloseDetail),
+        )
+        .with_confirm_label(UiText::message(MessageId::FileClose))
+        .with_danger(false)
+        .with_icon("file-text");
+        if actor_owns_decision {
+            CloseRequirement::DirectWithPrompt(prompt)
+        } else {
+            CloseRequirement::Confirm(prompt)
+        }
+    }
+}
+
+impl ClosePolicy for PaneItem {
+    fn close_requirement(&self, state: &ViewState) -> CloseRequirement {
+        match self {
+            Self::Session(key) => key.close_requirement(state),
+            Self::Terminal(request) => TerminalTab(*request).close_requirement(state),
+            Self::File(file) => file.close_requirement(state),
         }
     }
 }
@@ -308,7 +351,7 @@ pub(crate) fn assess_leaf_close(state: &ViewState, items: &[PaneItem]) -> CloseR
         return CloseRequirement::Direct;
     }
     if items.len() == 1 {
-        return assess_item_close(state, &items[0]);
+        return items[0].close_requirement(state);
     }
     let mut running_sessions = 0usize;
     let mut running_terminals = 0usize;

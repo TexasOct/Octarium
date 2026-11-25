@@ -346,12 +346,20 @@ pub(super) fn header(
 }
 
 fn working(started: std::time::Instant, copy: ViewCopy) -> impl IntoElement {
-    let elapsed = signal(nsh_core::time::now().saturating_duration_since(started));
-    // Match the visible tenths, not whole-second jumps. This owner is keyed by
-    // the enclosing active-work lifetime, independent of decoded clock jitter.
+    let whole_seconds = move || {
+        nsh_core::time::now()
+            .saturating_duration_since(started)
+            .as_secs()
+    };
+    let elapsed = signal(whole_seconds());
+    // Sample on the existing cadence so a reconstructed fractional start
+    // doesn't delay a visible second boundary. Publish only changed seconds.
     // Late wakes catch up from monotonic time; they never count missed ticks.
     let _clock = set_interval(std::time::Duration::from_millis(100), move || {
-        elapsed.set(nsh_core::time::now().saturating_duration_since(started));
+        let seconds = whole_seconds();
+        if elapsed.get_untracked() != seconds {
+            elapsed.set(seconds);
+        }
     });
     view()
         .flex_row()
@@ -366,14 +374,9 @@ fn working(started: std::time::Instant, copy: ViewCopy) -> impl IntoElement {
         .border_color(move || style::color(ColorRole::Accent).opacity(0.20))
         .modern_type(typography::TOOL_META)
         .text_color(style::color(ColorRole::Accent))
-        .child(
-            style::wave_dots(4.0, 14.0, || true).accessibility_elements_hidden(true),
-        )
+        .child(style::wave_dots(4.0, 14.0, || true).accessibility_elements_hidden(true))
         .child(text(move || {
             copy.with(|i18n| i18n.borrow_mut().tr(MessageId::SessionWorking, &[]))
         }))
-        .child(
-            text(move || crate::work_time::duration_text(elapsed.get()))
-                .tabular_nums(),
-        )
+        .child(text(move || crate::work_time::whole_duration_text(elapsed.get())).tabular_nums())
 }

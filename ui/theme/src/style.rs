@@ -642,7 +642,7 @@ pub fn copy_action_button(
     on_copy: impl Fn() -> bool + 'static,
 ) -> nsh_base::ButtonElement {
     let icon_size = if compact {
-        dimension::COMPOSER_PICKER_ICON
+        dimension::COMPACT_ICON
     } else {
         dimension::ICON
     };
@@ -813,15 +813,33 @@ pub fn selectable_card() -> nsh_base::ButtonElement {
 
 /// A quiet labelled command with a leading icon and state-complete feedback.
 pub fn label_action(name: &str) -> nsh_base::ButtonElement {
+    label_action_style(typography::UI, dimension::CONTROL_HEIGHT, space::SM).child(icon(name))
+}
+
+/// A labelled command sized to sit beside a secondary section title.
+pub fn compact_label_action(name: &str) -> nsh_base::ButtonElement {
+    label_action_style(
+        typography::SECONDARY,
+        dimension::COMPACT_CONTROL_HEIGHT,
+        space::XS,
+    )
+    .child(
+        icon(name)
+            .w(px(dimension::COMPACT_ICON))
+            .h(px(dimension::COMPACT_ICON)),
+    )
+}
+
+fn label_action_style(role: TypeRole, height: f32, gap: f32) -> nsh_base::ButtonElement {
     nsh_base::button()
         .flex_row()
         .items_center()
         .flex_none()
-        .min_h(px(dimension::CONTROL_HEIGHT))
+        .min_h(px(height))
         .px(px(space::SM))
-        .gap(px(space::SM))
+        .gap(px(gap))
         .rounded(px(shape::CONTROL))
-        .modern_type(typography::UI)
+        .modern_type(role)
         .text_color(color(ColorRole::Muted))
         .hover(|style| style.bg(hover_surface()).text_color(color(ColorRole::Text)))
         .active(|style| style.bg(raised_surface()))
@@ -831,7 +849,6 @@ pub fn label_action(name: &str) -> nsh_base::ButtonElement {
                 .text_color(color(ColorRole::Text))
         })
         .disabled_style(|style| style.opacity(disabled_opacity()))
-        .child(icon(name))
 }
 
 /// A centered empty state (Modern C11): icon, title and a short explanation

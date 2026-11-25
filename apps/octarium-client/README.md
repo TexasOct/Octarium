@@ -355,6 +355,21 @@ OCTARIUM_TEST_REAL_GPUI_WINDOWS=1 cargo test -p octarium-client \
   --test gpui_composition_input --locked --offline
 ```
 
+The `terminal` mode is the `NativeView` migration preflight. It opens a
+single pane with the real AppKit grid attached directly to GPUI, without the
+legacy bridge. It checks rounded-corner hit testing, popup click routing and
+recovery, and the first responder's marked-text lifecycle. Visual clipping,
+physical IME input and candidate windows still require manual acceptance.
+To run only this mode, add `-- terminal` to the opt-in command above.
+
+`-- nsh-native-view` is a separate, currently failing migration diagnostic,
+not part of the default suite. It runs the same kind of attachment through
+NSH's `AppView`, with an NSH button overlapping the attachment and a control
+button outside it. With the locked NSH backend, the uncovered attachment does
+not receive the pointer and the overlapping button does not activate; the
+control button does. Native hit testing and NSH overlay routing must both pass
+before switching the production Terminal and composer registrations.
+
 For renderer comparisons, keep history, window size, fonts, appearance and
 interaction identical. NSH's layout, scrolling and transcript projection are
 shared; GPUI Fast's per-view retention/scroll caches are not automatically

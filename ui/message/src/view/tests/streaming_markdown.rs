@@ -16,7 +16,7 @@ thread_local! {
 fn StreamingMarkdownSection() -> impl IntoElement {
     let first = SOURCES.with_borrow(|sources| sources[0].clone());
     let section = signal(row(812, 1, &first).sections[0].clone());
-    let document = section_document(section.read_only());
+    let document = section_document(section.read_only(), computed(|| true));
     effect(move || {
         let document = document.get();
         document.prepared_markdown();

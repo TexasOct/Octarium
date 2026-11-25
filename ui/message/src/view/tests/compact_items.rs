@@ -137,6 +137,7 @@ struct Mounted {
     scrolls: HashSet<NodeId>,
     vertical_scrolls: HashSet<NodeId>,
     copy_nodes: HashSet<NodeId>,
+    drawn_canvases: HashSet<NodeId>,
     stroke_colors: HashMap<NodeId, nsh_core::Color>,
 }
 impl Mounted {
@@ -185,6 +186,9 @@ impl Mounted {
                         self.vertical_scrolls.insert(id);
                     }
                     MountItem::Canvas { id, drawing } => {
+                        if !drawing.ops.is_empty() {
+                            self.drawn_canvases.insert(id);
+                        }
                         for op in &drawing.ops {
                             if let nsh_core::canvas::CanvasOp::StrokeStyle(
                                 nsh_core::canvas::Paint::Color(color),

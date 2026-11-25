@@ -14,7 +14,7 @@ fn Documents() -> impl IntoElement {
     let mut initial = row(711, 1, "[label][target]").sections[0].clone();
     initial.markdown_context = Some("[target]: https://example.com/old".into());
     let section = signal(initial);
-    let document = section_document(section.read_only());
+    let document = section_document(section.read_only(), computed(|| true));
     effect(move || {
         let document = document.get();
         // Populate both lazy caches before testing retention.

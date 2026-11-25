@@ -128,11 +128,21 @@ fn decision(action: EditorAction) {
         let pane = Pane::new(&state.for_leaf(0));
         pane.open_file(PaneItem::File(file.clone()));
         pane.close(&PaneItem::File(file.clone()));
-        let id = state.closes.get().requests[0].id;
+        let queue = state.closes.get();
+        let id = queue.requests[0].id;
+        assert_eq!(queue.requests[0].phase, ClosePhase::Pending);
+        assert!(
+            queue.foreground(&[]).is_none(),
+            "wait for the editor, not a generic prompt"
+        );
         wait(|| {
             state.poll_close_jobs();
             state.close_needs_decision(id)
         });
+        assert_eq!(
+            state.closes.with(|q| q.foreground(&[id]).map(|r| r.id)),
+            Some(id),
+        );
         assert!(editor.view().documents.iter().any(|d| d.file == file));
         assert!(pane.items().get().contains(&PaneItem::File(file.clone())));
         state.decide_file_close(id, action);

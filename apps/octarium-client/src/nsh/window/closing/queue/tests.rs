@@ -43,6 +43,36 @@ fn cancel_and_failure_never_resolve_or_replay_pending() {
     );
 }
 #[test]
+fn silent_close_only_takes_the_foreground_for_a_decision_or_exception() {
+    use octarium_i18n::message::{MessageId, UiText};
+
+    let mut q = CloseQueue::default();
+    let visible = q.request(capture(), ClosePrompt::default()).unwrap();
+    let mut target = capture();
+    target.leaf = LeafId(1);
+    let prompt = ClosePrompt::new(
+        UiText::message(MessageId::FileClose),
+        UiText::message(MessageId::FileConfirmCloseDetail),
+    );
+    let silent = q.enqueue(target.clone(), prompt.clone(), false).unwrap();
+    assert_eq!(q.foreground(&[]).map(|r| r.id), Some(visible));
+    assert_eq!(q.confirm(silent), Some(target.clone()));
+    assert_eq!(q.foreground(&[]).map(|r| r.id), Some(visible));
+
+    let decision = q.foreground(&[silent]).expect("editor needs a decision");
+    assert_eq!(decision.id, silent);
+    assert_eq!(decision.prompt, prompt);
+    assert_eq!(q.foreground(&[]).map(|r| r.id), Some(visible));
+
+    assert!(q.fail(silent, &target, "lost reply".into(), true));
+    assert_eq!(q.foreground(&[]).map(|r| r.id), Some(silent));
+    assert!(q.fail(silent, &target, "confirmed failure".into(), false));
+    assert_eq!(q.foreground(&[]).map(|r| r.id), Some(silent));
+    q.cancel(silent);
+    assert_eq!(q.foreground(&[]).map(|r| r.id), Some(visible));
+}
+
+#[test]
 fn only_exact_pending_capture_can_resolve() {
     let mut q = CloseQueue::default();
     let target = capture();

@@ -45,7 +45,7 @@ pub(super) fn sections(
                                 current,
                                 style_kind,
                                 copy,
-                                true,
+                                computed(|| false),
                                 computed(|| false),
                                 false,
                             )

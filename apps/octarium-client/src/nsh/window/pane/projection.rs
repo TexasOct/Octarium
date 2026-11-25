@@ -9,7 +9,7 @@ pub(crate) use crate::nsh::window::pane::item::PaneItem;
 use crate::nsh::window::{
     ViewState,
     closing::{
-        policy::{self, ClosePrompt, CloseRequirement},
+        policy::{self, ClosePolicy, ClosePrompt, CloseRequirement},
         queue::{CloseCapture, ClosePhase},
     },
 };
@@ -488,10 +488,7 @@ impl Pane {
         if self.close_unopened_file(item) {
             return;
         }
-        let requirement = policy::assess_item_close(&self.state, item);
-        let auto_file_decision =
-            matches!(item, PaneItem::File(_)) && self.state.connection.is_some();
-        self.dispatch_close(Some(item), requirement, auto_file_decision);
+        self.dispatch_close(Some(item), item.close_requirement(&self.state));
     }
 
     /// Closes a tab with caller-supplied confirmation policy and injected copy.
@@ -499,21 +496,18 @@ impl Pane {
         if self.close_unopened_file(item) {
             return;
         }
-        self.dispatch_close(Some(item), requirement, false);
+        self.dispatch_close(Some(item), requirement);
     }
 
     pub(crate) fn close_leaf(&self) {
         let items = self.items.get_untracked();
         let requirement = policy::assess_leaf_close(&self.state, &items);
-        let auto_file_decision = items.len() == 1
-            && matches!(items.first(), Some(PaneItem::File(_)))
-            && self.state.connection.is_some();
-        self.dispatch_close(None, requirement, auto_file_decision);
+        self.dispatch_close(None, requirement);
     }
 
     /// Closes the entire pane with caller-supplied confirmation policy and copy.
     pub(crate) fn close_leaf_with(&self, requirement: CloseRequirement) {
-        self.dispatch_close(None, requirement, false);
+        self.dispatch_close(None, requirement);
     }
 
     /// Close a tab whose process already ended with success.
@@ -524,42 +518,33 @@ impl Pane {
         self.close_with(item, CloseRequirement::Direct);
     }
 
-    fn dispatch_close(
-        &self,
-        item: Option<&PaneItem>,
-        requirement: CloseRequirement,
-        auto_file_decision: bool,
-    ) {
-        match requirement {
-            CloseRequirement::Direct => {
-                let prompt = ClosePrompt::new(
-                    octarium_i18n::message::UiText::message(
-                        octarium_i18n::message::MessageId::WorkspaceCloseTab,
-                    ),
-                    octarium_i18n::message::UiText::message(
-                        octarium_i18n::message::MessageId::WorkspaceClosePending,
-                    ),
-                );
-                if let Some(id) = self.request_close(item, prompt) {
-                    let _ = self.confirm_close(id);
-                }
+    fn dispatch_close(&self, item: Option<&PaneItem>, requirement: CloseRequirement) {
+        let (prompt, needs_consent) = match requirement {
+            CloseRequirement::Direct => (ClosePrompt::default(), false),
+            CloseRequirement::DirectWithPrompt(prompt) => (prompt, false),
+            CloseRequirement::Confirm(prompt) => (prompt, true),
+        };
+        batch(|| {
+            if let Some(id) = self.request_close(item, prompt, needs_consent)
+                && !needs_consent
+            {
+                let _ = self.confirm_close(id);
             }
-            CloseRequirement::Confirm(prompt) => {
-                if let Some(id) = self.request_close(item, prompt)
-                    && auto_file_decision
-                {
-                    let _ = self.confirm_close(id);
-                }
-            }
-        }
+        });
     }
 
-    fn request_close(&self, item: Option<&PaneItem>, prompt: ClosePrompt) -> Option<u64> {
+    fn request_close(
+        &self,
+        item: Option<&PaneItem>,
+        prompt: ClosePrompt,
+        show_progress: bool,
+    ) -> Option<u64> {
         if self.state.navigation_blocked() {
             return None;
         }
         let id = self.state.leaf_id();
-        if !self.state.topology.with_untracked(|t| t.contains(id)) {
+        if self.state.leaf_close_locked() || !self.state.topology.with_untracked(|t| t.contains(id))
+        {
             return None;
         }
         let items = match item {
@@ -621,10 +606,7 @@ impl Pane {
             // if it is cancelled before the next frame observes the receipt.
             self.state.cancel_file_preparation();
             let mut queue = self.state.closes.get_untracked();
-            let id = queue.request(capture, prompt);
-            if id.is_none() {
-                queue.unavailable = true;
-            }
+            let id = queue.enqueue(capture, prompt, show_progress);
             self.state.closes.set(queue);
             id
         } else {

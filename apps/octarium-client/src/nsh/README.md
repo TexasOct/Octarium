@@ -218,13 +218,13 @@ independent native/browser/multimodal gate.
 
 ## Window-global UI services
 
-`ui/dock/confirmation.rs` is the root native close-confirmation `nsh_base::dialog()` presenter. It
-selects one topmost exact retained close capture (queue bound eight), or the
-retained terminal's external confirmation; it never mounts a fullscreen View
-per queued request. Native Dialog owns focus trapping/return and cancellation.
-Confirming/Failed requests may cancel; Pending/Unknown stay visible and cannot
-be dismissed as success. `Pane::confirm_close` still only admits Pending and
-returns the exact capture: the resource backend integration below remains open.
+`ui/dock/confirmation.rs` mounts one close dialog inside the desktop window.
+Each tab type implements `ClosePolicy`: it can close silently or supply localized
+confirmation copy. The queue still retains the exact capture and waits for the
+original receipt, even when no dialog is shown. An editor can raise Save /
+Discard / Keep open after a silent start. Failed or unknown outcomes also surface;
+an unknown operation stays retained and is not replayed. The same presenter
+handles window close and explicit terminal process-close decisions.
 `TerminalLeaf::with_external_confirmation` suppresses its local sheet and routes
 its existing generation/IME/retirement-guarded actions through this same host.
 

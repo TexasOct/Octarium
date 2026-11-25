@@ -108,9 +108,11 @@ pub(crate) struct Naming {
 }
 
 impl ViewState {
-    pub(super) fn close_confirmation_open(&self) -> bool {
-        self.closes
-            .with(|q| !q.requests.is_empty() || q.unavailable)
+    pub(crate) fn close_confirmation_open(&self) -> bool {
+        self.window_close.with(|request| request.is_some())
+            || self.close_decisions.with(|ids| {
+                self.closes.with(|q| q.unavailable || q.foreground(ids).is_some())
+            })
             || self
                 .terminal_projection
                 .with(|p| p.values().any(|p| p.actions.confirmation_open.get()))

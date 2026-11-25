@@ -394,21 +394,16 @@ impl Layout {
         if state.window_close.with(|w| w.is_some()) {
             return !state.navigation_blocked();
         }
-        if state
-            .closes
-            .with(|q| q.unavailable || !q.requests.is_empty())
-        {
-            return !state.navigation_blocked()
-                && state.closes.with(|q| {
-                    q.unavailable
-                        || q.requests.last().is_some_and(|r| {
-                            matches!(
-                                r.phase,
-                                crate::nsh::window::closing::queue::ClosePhase::Confirming
-                                    | crate::nsh::window::closing::queue::ClosePhase::Failed(_)
-                            )
-                        })
-                });
+        let queued_escape = state.close_decisions.with(|ids| {
+            state.closes.with(|q| {
+                q.foreground(ids)
+                    .map(|r| matches!(r.phase, crate::nsh::window::closing::queue::ClosePhase::Confirming
+                        | crate::nsh::window::closing::queue::ClosePhase::Failed(_)))
+                    .or_else(|| q.unavailable.then_some(true))
+            })
+        });
+        if let Some(enabled) = queued_escape {
+            return enabled && !state.navigation_blocked();
         }
         escape_admitted(
             state.navigation_blocked(),
@@ -433,12 +428,14 @@ impl Layout {
             state.cancel_window_close();
             return;
         }
-        if state.closes.with_untracked(|q| q.unavailable) {
-            state.closes.update(|q| q.unavailable = false);
+        if let Some((leaf, id)) = state.close_decisions.with_untracked(|ids| {
+            state.closes.with_untracked(|q| q.foreground(ids).map(|r| (r.capture.leaf, r.id)))
+        }) {
+            Pane::new(&state.for_leaf(leaf.0)).cancel_close(id);
             return;
         }
-        if let Some(request) = state.closes.with_untracked(|q| q.requests.last().cloned()) {
-            Pane::new(&state.for_leaf(request.capture.leaf.0)).cancel_close(request.id);
+        if state.closes.with_untracked(|q| q.unavailable) {
+            state.closes.update(|q| q.unavailable = false);
             return;
         }
         if self.compact.get_untracked() && self.navigation_overlay_open.get_untracked() {

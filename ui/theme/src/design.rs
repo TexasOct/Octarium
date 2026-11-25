@@ -437,8 +437,12 @@ pub mod dimension {
     pub const FOCUS_RING: f32 = 2.0;
     /// Height of a standard control (button, field, row action).
     pub const CONTROL_HEIGHT: f32 = 32.0;
+    /// Height of an action in a dense metadata toolbar.
+    pub const COMPACT_CONTROL_HEIGHT: f32 = 24.0;
     /// A product icon drawn inside controls and rows.
     pub const ICON: f32 = 16.0;
+    /// A product icon paired with secondary typography in a dense toolbar.
+    pub const COMPACT_ICON: f32 = 12.0;
     pub const EMPTY_STATE_ICON: f32 = 24.0;
     pub const WINDOW_HEADER: f32 = 41.0;
     pub const WINDOW_HEADER_COMPACT: f32 = 48.0;
@@ -520,7 +524,7 @@ pub mod dimension {
     pub const COMPOSER_TOOLBAR_INSET_BOTTOM: f32 = 8.0;
     pub const USER_MESSAGE_INSET_X: f32 = 12.0;
     pub const USER_MESSAGE_INSET_Y: f32 = 8.0;
-    pub const USER_MESSAGE_METADATA_HEIGHT: f32 = 24.0;
+    pub const USER_MESSAGE_METADATA_HEIGHT: f32 = COMPACT_CONTROL_HEIGHT;
     pub const USER_MESSAGE_METADATA_GAP: f32 = 4.5;
     pub const WORKSPACE_ROW_MIN: f32 = 34.5;
     /// Trailing actions stay clear of a row's title and metadata.
@@ -611,7 +615,7 @@ pub mod dimension {
     pub const COMPOSER_PICKER_INSET_X: f32 = 6.75;
     pub const COMPOSER_PICKER_INSET_Y: f32 = 5.25;
     pub const COMPOSER_PICKER_GAP: f32 = 5.25;
-    pub const COMPOSER_PICKER_ICON: f32 = 12.0;
+    pub const COMPOSER_PICKER_ICON: f32 = COMPACT_ICON;
     pub const COMPOSER_HINT_INSET_TOP: f32 = 5.25;
     pub const COMPOSER_HINT_INSET_X: f32 = 8.25;
     pub const COMPOSER_THINKING_ICON: f32 = 14.25;

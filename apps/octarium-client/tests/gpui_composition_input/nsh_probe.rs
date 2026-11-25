@@ -74,45 +74,12 @@ fn native_ready() -> bool {
 }
 /// The native attachment is above the editor, so a real hit lands on the
 /// editor or one of its own subviews, never on an unrelated view.
-fn under(hit: &NSView, input: &NSView) -> bool {
-    let input: *const NSView = input;
-    if std::ptr::eq(hit as *const NSView, input) {
-        return true;
-    }
-    let mut view = unsafe { hit.superview() };
-    while let Some(current) = view {
-        if std::ptr::eq(&*current as *const NSView, input) {
-            return true;
-        }
-        view = unsafe { current.superview() };
-    }
-    false
-}
 fn assert_native_hit(local: [f32; 2], covered: bool) {
+    let slot = positions().lock().unwrap()["slot"];
     INPUTS.with_borrow(|inputs| {
         let input = inputs.first().expect("native input mounted");
-        let parent = unsafe { input.superview() }.unwrap();
-        let y = if parent.isFlipped() {
-            f64::from(local[1])
-        } else {
-            parent.bounds().size.height - f64::from(local[1])
-        };
-        let point = parent.convertPoint_toView(
-            NSPoint::new(f64::from(local[0]), y),
-            unsafe { parent.superview() }.as_deref(),
-        );
-        let hit = parent.hitTest(point);
-        if covered {
-            assert!(
-                hit.is_none(),
-                "actual overlay/clip must exclude native AppKit input at {local:?}"
-            );
-        } else {
-            assert!(
-                hit.as_deref().is_some_and(|v| under(v, input)),
-                "uncovered native input must recover at {local:?}"
-            );
-        }
+        let win = input.window().unwrap();
+        assert_eq!(super::terminal_probe::hits_grid(&win, input, f64::from(slot[0] + local[0]), f64::from(slot[1] + local[1])), !covered, "native hit at {local:?}");
     });
 }
 fn assert_covered_point(name: &str) {
@@ -156,21 +123,11 @@ fn fixture(focus_gate: FocusGate) -> impl IntoElement {
     let owner = Owner::current();
     let viewport = element_ref();
     measured("slot", viewport);
-    let clips = super::presentation::capture_clips().unwrap();
-    let slot = {
-        let _clips = clips.enter();
-        octarium_ui_theme::native::clip_scope(
-            viewport,
-            || 12.,
-            || {
-                octarium_ui_theme::native::present(
-                    native("probe"),
-                    view().relative().w(px(400.)).h(px(200.)),
-                    |native| native.w(px(400.)).h(px(200.)),
-                )
-            },
-        )
-    };
+    let slot = octarium_ui_theme::native::present(
+        native("probe"),
+        view().relative().w(px(400.)).h(px(200.)),
+        |native| native.w(px(400.)).h(px(200.)),
+    );
     assert_eq!(
         Owner::current(),
         owner,
@@ -260,6 +217,8 @@ fn fixture(focus_gate: FocusGate) -> impl IntoElement {
             view()
                 .element_ref(&viewport)
                 .relative()
+                .rounded(px(12.))
+                .overflow_hidden()
                 .w(px(400.))
                 .h(px(200.))
                 .child(slot),
@@ -386,7 +345,7 @@ fn editor_has_keyboard() -> bool {
 }
 /// A real AppKit mouse press and release through `NSApplication.sendEvent`,
 /// so AppKit's first-responder handling runs exactly as for a user click.
-fn appkit_click(win: &NSWindow, p: [f32; 2]) {
+pub(super) fn appkit_click(win: &NSWindow, p: [f32; 2]) {
     let mtm = MainThreadMarker::new().unwrap();
     let height = win.contentView().unwrap().frame().size.height;
     let location = NSPoint::new(f64::from(p[0]), height - f64::from(p[1]));
@@ -522,7 +481,7 @@ pub fn run() {
                     EDITOR.with_borrow_mut(|mounted| *mounted = Some(editor.clone()));
                     INPUTS.with_borrow_mut(|inputs| inputs.push(slot.clone()));
                 }
-                Box::new(super::native::Host::new(Box::new(Input(slot, editor))).with_context(context).with_focus_gate(gate.clone()))
+                Box::new(super::native::direct::Direct::new(Box::new(Input(slot, editor)), context, gate.clone()))
             }));
         }
         let h = cx.open_window(g::WindowOptions { show: true, focus: true, window_bounds: Some(g::WindowBounds::Windowed(g::Bounds::new(g::point(g::px(0.), g::px(0.)), g::size(g::px(500.), g::px(300.))))), ..Default::default() }, |w, cx| cx.new(|cx| {
@@ -545,8 +504,10 @@ pub fn run() {
             assert!(win.isKeyWindow(), "the probe window must have keyboard focus");
             // The composer editor holds the keyboard, as after typing in it.
             let mounted = Retained::into_super(Retained::into_super(editor()));
-            any.update(cx, |_, w, cx| { w.draw(cx).clear(cx); win.makeFirstResponder(Some(&mounted)); }).unwrap();
+            let slot = positions().lock().unwrap()["slot"];
+            appkit_click(&win, [slot[0] + 200., slot[1] + 100.]);
             settle(&any, cx, 100).await;
+            assert!(editor_has_keyboard(), "a click must focus the embedded composer");
             appkit_click(&win, center("trigger"));
             settle(&any, cx, 200).await;
             assert!(!editor_has_keyboard(), "opening a menu must move the keyboard off the native composer");
@@ -611,7 +572,9 @@ pub fn run() {
                     ];
                     assert!(win.makeFirstResponder(None));
                     let responder: &NSResponder = &win;
-                    assert!(win.firstResponder().is_some_and(|current| std::ptr::eq(&*current, responder)), "test must leave AppKit's window as responder");
+                    // NativeView can immediately reconcile back to the GPUI text
+                    // client, instead of leaving the AppKit window as responder.
+                    assert!(win.firstResponder().is_some_and(|current| std::ptr::eq(&*current, responder) || std::ptr::eq(&*current, &*text_client)));
                     appkit_click(&win, input_point);
                     settle(&any, cx, 100).await;
                     assert!(win.firstResponder().is_some_and(|current| !std::ptr::eq(&*current, responder)), "clicking rename must restore the GPUI text responder");
@@ -640,7 +603,10 @@ pub fn run() {
             let second = SECOND_EDITOR.with_borrow(|mounted| mounted.clone().unwrap());
             let second_responder: &NSResponder = &second;
             assert!(win.firstResponder().is_some_and(|current| std::ptr::eq(&*current, second_responder)), "the other tab must be able to take keyboard focus after rename closes");
-            win.makeFirstResponder(Some(&mounted));
+            let slot = positions().lock().unwrap()["slot"];
+            appkit_click(&win, [slot[0] + 200., slot[1] + 100.]);
+            settle(&any, cx, 100).await;
+            assert!(editor_has_keyboard(), "a click must return to the first composer");
             // A toast over the native composer: its region publishes a hole, so
             // a real drag reaches its own gesture and dismisses it.
             let slot = positions().lock().unwrap()["slot"];

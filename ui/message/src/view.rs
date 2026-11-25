@@ -252,6 +252,10 @@ fn standard_message(
                 })
             });
             let divider = computed(move || compact.get() && position.get() > 0);
+            let payload = computed(move || {
+                row.with(|row| matches!(row.activity_visual, ActivityVisual::Tool | ActivityVisual::Code))
+                    && section.with(|s| s.presentation == SectionPresentation::Code && !s.text.is_empty())
+            });
             view()
                 .flex_col()
                 .w_full()
@@ -259,13 +263,15 @@ fn standard_message(
                 .style_when(
                     move || compact.get(),
                     |s| {
-                        s.px(px(space::SM))
-                            .py(px(space::XS))
-                            .rounded(px(style::shape::CODE))
+                        s.rounded(px(style::shape::CODE))
                     },
                 )
                 .style_when(
-                    move || compact.get() && position.get() % 2 == 1,
+                    move || compact.get() && !payload.get(),
+                    |s| s.px(px(space::SM)).py(px(space::XS)),
+                )
+                .style_when(
+                    move || compact.get() && !payload.get() && position.get() % 2 == 1,
                     |s| s.bg(style::color(ColorRole::Chrome)),
                 )
                 .style_when(
@@ -281,7 +287,7 @@ fn standard_message(
                     current,
                     style_kind,
                     copy,
-                    false,
+                    payload,
                     compact,
                     allow_initial_fade,
                 ))
@@ -927,29 +933,39 @@ fn section_body(
     current: Memo<Vec<TranscriptRow>>,
     style_kind: RowStyle,
     copy: ViewCopy,
-    user: bool,
+    payload: Memo<bool>,
     compact: Memo<bool>,
     allow_initial_fade: bool,
 ) -> AnyElement {
     let key = section.get_untracked().key;
-    let document_key = format!("section-{key:?}");
-    let document = section_document(section);
+    let wrap = signal(true);
+    let formatted = signal(false);
+    let json_switch = computed(move || {
+        payload.get() && section.with(|s| {
+            matches!(&s.kind, ReadingKind::Code(Some(lang)) if lang == "json") && s.formatted.is_some()
+        })
+    });
+    let document = section_document(section, computed(move || !json_switch.get() || formatted.get()));
     let kind = computed(move || section.with(|section| section.kind.clone()));
     let file_host = use_context::<FileOpenHost>();
     let prose =
         computed(move || section.with(|section| section.presentation == SectionPresentation::Body));
-    let stream_fade = (!user && row.with_untracked(|row| row.presentation == RowPresentation::Assistant))
+    let stream_fade = (row.with_untracked(|row| row.presentation == RowPresentation::Assistant))
         .then(|| (stream_fade::StreamFade::new(), allow_initial_fade));
+    let inset_code = computed(move || compact.get() || payload.get());
     let reading = reading_without_copy_actions(
         format!("reading-{key:?}"),
         document,
         kind,
-        compact,
+        inset_code,
+        computed(move || payload.get()),
+        computed(move || payload.get() && wrap.get()),
         file_host,
         prose,
         stream_fade,
     );
     let images = media::image(section, false, copy);
+    let title = move || section.with(|s| s.label.clone());
     view()
         .flex_col()
         .w_full()
@@ -960,13 +976,11 @@ fn section_body(
             move || compact.get(),
             |s| s.modern_type(typography::TOOL_COMMAND).gap(px(space::XXS)),
         )
-        // Technical source actions own a natural bottom row, never a column
-        // taken from the body. Assistant prose uses the one work/reply footer.
-        // Rich code owns its own single inset. ANSI/terminal payloads use
-        // native plain text, so their section supplies that same frame once.
+        // Technical payloads own their title and body fills. Other sections
+        // retain their existing single inset and source actions.
         .style_when(
             move || {
-                !compact.get()
+                !inset_code.get()
                     && section.with(|section| {
                         native_payload_frame(
                             &section.kind,
@@ -989,20 +1003,111 @@ fn section_body(
             },
             |s| s.pl(px(space::SM)),
         )
-        .child(
-            text(move || section.with(|section| section.label.clone()))
+        .child(when(payload, move || {
+            view()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap(px(space::XS))
+                .px(px(space::SM))
+                .py(px(space::XXS))
+                .bg(style::color(ColorRole::Chrome))
+                .rounded_t(px(style::shape::CODE))
+                .child(
+                    text(move || {
+                        let title = title();
+                        if title.is_empty() {
+                            copy.with(|i| i.borrow_mut().tr(MessageId::SessionPayloadCode, &[]))
+                        } else {
+                            title
+                        }
+                    })
+                    .modern_secondary()
+                    .flex_grow(1.0)
+                    .min_w(px(0.0)),
+                )
+                .child(
+                    view()
+                        .flex_row()
+                        .flex_wrap()
+                        .justify_end()
+                        .items_center()
+                        .min_w(px(0.0))
+                        .max_w(nsh_core::geometry::relative(1.0))
+                        .ml(auto())
+                        .gap(px(space::XXS))
+                        .child(payload_toggle("list", MessageId::SessionPayloadWrap, wrap, copy))
+                        .child(when(json_switch, move || {
+                            payload_toggle("code", MessageId::SessionPayloadFormatted, formatted, copy)
+                        }))
+                        .child(section_copy(
+                            section,
+                            row,
+                            current,
+                            style_kind,
+                            copy,
+                            SectionCopySlot::Header,
+                            || true,
+                        )),
+                )
+        }).otherwise(move || {
+            text(title)
                 .modern_secondary()
                 .min_w(px(0.0))
-                .style_when(
-                    move || section.with(|section| section.label.is_empty()),
-                    |s| s.hidden(),
-                ),
-        )
-        .child(reading)
-        .child(images)
-        .child(each(
+                .style_when(move || section.with(|s| s.label.is_empty()), |s| s.hidden())
+        }))
+        .child(view().flex_col().min_w(px(0.0))
+            .style_when(move || payload.get(), |s| {
+                s.px(px(space::SM)).py(px(space::XS))
+                    .bg(style::color(ColorRole::Pane))
+                    .rounded_b(px(style::shape::CODE))
+            })
+            .child(reading)
+            .child(images))
+        .child(section_copy(
+            section,
+            row,
+            current,
+            style_kind,
+            copy,
+            SectionCopySlot::Body(inset_code),
+            move || !payload.get(),
+        ))
+        .into_element()
+}
+
+fn payload_toggle(
+    icon: &str,
+    label: MessageId,
+    value: Signal<bool>,
+    copy: ViewCopy,
+) -> impl IntoElement {
+    let label = move || copy.with(|i| i.borrow_mut().tr(label, &[]));
+    style::compact_label_action(icon)
+        .accessibility_label(move || Some(label().into()))
+        .selected(move || value.get())
+        .on_press(move || value.update(|on| *on = !*on))
+        .child(text(label))
+}
+
+#[derive(Clone, Copy)]
+enum SectionCopySlot {
+    Header,
+    Body(Memo<bool>),
+}
+
+fn section_copy(
+    section: ReadSignal<Section>,
+    row: ReadSignal<TranscriptRow>,
+    current: Memo<Vec<TranscriptRow>>,
+    style_kind: RowStyle,
+    copy: ViewCopy,
+    slot: SectionCopySlot,
+    visible: impl Fn() -> bool + 'static,
+) -> impl IntoElement {
+    each(
             move || {
-                if user
+                if !visible()
                     || (style_kind == RowStyle::Child
                         && !row.with(|row| {
                             matches!(
@@ -1010,7 +1115,7 @@ fn section_body(
                                 ActivityVisual::Notice | ActivityVisual::DiagnosticReport
                             )
                         }))
-                    || row.with(|row| row.presentation == RowPresentation::Assistant)
+                    || row.with(|row| matches!(row.presentation, RowPresentation::User | RowPresentation::Assistant))
                 {
                     return Vec::new();
                 }
@@ -1022,8 +1127,9 @@ fn section_body(
                 // Only the action owner changes on raw replacement. Its
                 // callback never reads the section's mutable item signal.
                 let (key, raw) = source.get_untracked();
-                let document_key = document_key.clone();
-                style::copy_action_button(false, move || {
+                let document_key = format!("section-{key:?}");
+                let in_header = matches!(slot, SectionCopySlot::Header);
+                style::copy_action_button(in_header, move || {
                     if current.with_untracked(|rows| copy_source_is_current(rows, key, &raw)) {
                         TextDocument::new(document_key.clone(), raw.clone().into()).copy_source();
                         true
@@ -1032,10 +1138,13 @@ fn section_body(
                     }
                 })
                 .style_when(
-                    move || compact.get(),
+                    move || match slot {
+                        SectionCopySlot::Header => true,
+                        SectionCopySlot::Body(compact) => compact.get(),
+                    },
                     |s| {
-                        s.w(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
-                            .h(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
+                        s.w(px(dimension::COMPACT_CONTROL_HEIGHT))
+                            .h(px(dimension::COMPACT_CONTROL_HEIGHT))
                     },
                 )
                 .accessibility_label(move || {
@@ -1064,19 +1173,24 @@ fn section_body(
                     )
                 })
             },
-        ))
-        .into_element()
+        )
 }
 
 /// Only source/context changes invalidate lazy ANSI/Markdown preparation.
 /// Labels, tool state, image occurrences and layout kinds remain reactive in
 /// their own branches without replacing the immutable text request. NSH 0.5.1
 /// computed equality is the boundary; this is owner-local, not a global cache.
-fn section_document(section: ReadSignal<Section>) -> Memo<TextDocument> {
+fn section_document(section: ReadSignal<Section>, formatted: Memo<bool>) -> Memo<TextDocument> {
     let key = section.get_untracked().key;
     let display_key = format!("section-{key:?}");
     let source = computed(move || {
-        section.with(|section| section.formatted.as_ref().unwrap_or(&section.text).clone())
+        section.with(|section| {
+            if formatted.get() {
+                section.formatted.as_ref().unwrap_or(&section.text).clone()
+            } else {
+                section.text.clone()
+            }
+        })
     });
     let context = computed(move || section.with(|section| section.markdown_context.clone()));
     let context_key = format!("{display_key}-context");
@@ -1127,6 +1241,8 @@ fn reading_without_copy_actions(
     document: Memo<TextDocument>,
     kind: Memo<ReadingKind>,
     compact: Memo<bool>,
+    payload: Memo<bool>,
+    wrap: Memo<bool>,
     file_host: Option<FileOpenHost>,
     prose: Memo<bool>,
     stream_fade: Option<(Rc<RefCell<stream_fade::StreamFade>>, bool)>,
@@ -1152,12 +1268,14 @@ fn reading_without_copy_actions(
     when(plain, move || {
         // This branch can only select the adapter's plain/ANSI path, which
         // contains no rich code actions, even for ANSI in Markdown/code input.
-        native::reading(
-            key.clone(),
-            move || document.get(),
-            || ReadingKind::Terminal,
-            None,
-        )
+        let native_text = {
+            let key = key.clone();
+            move || native::reading(key.clone(), move || document.get(), || ReadingKind::Terminal, None)
+        };
+        when(move || payload.get() && !wrap.get(), {
+            let native_text = native_text.clone();
+            move || scroll().horizontal().w_full().min_w(px(0.0)).whitespace_nowrap().child(native_text())
+        }).otherwise(native_text)
     })
     .otherwise(move || {
         use nsh_base::text_view::{Block, CodeBlock, Document};
@@ -1170,9 +1288,11 @@ fn reading_without_copy_actions(
             .render(&rich_key, file_host.clone())
             .document(move || {
                 Some(document.with(|document| match kind.get() {
-                    ReadingKind::Code(language) => Document::new(vec![Block::CodeBlock(
-                        CodeBlock::new(language, document.source().to_string()),
-                    )]),
+                    ReadingKind::Code(language) => {
+                        let mut code = CodeBlock::new(language, document.source().to_string());
+                        code.wrap = wrap.get();
+                        Document::new(vec![Block::CodeBlock(code)])
+                    },
                     ReadingKind::Plain => reading::plain_file_links(document.source()),
                     _ => {
                         let mut projected = document.prepared_markdown().document().clone();

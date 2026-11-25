@@ -201,7 +201,7 @@ impl Content {
     }
     pub(crate) fn arguments(value: &Value, buffer: &str) -> Self {
         if buffer.is_empty() {
-            Self::json(value)
+            Self::new(ContentKind::Json, SharedString::from(value.to_string()))
         } else if serde_json::from_str::<Value>(buffer).is_ok_and(|parsed| &parsed == value) {
             // The parsed value proves completeness, not identical source spelling.
             // Keep original whitespace/number/escape lexemes for selection/Copy.

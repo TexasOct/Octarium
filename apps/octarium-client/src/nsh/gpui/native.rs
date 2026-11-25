@@ -20,6 +20,7 @@ use nsh_platform_macos::{
 };
 
 mod coverage;
+pub(super) mod direct;
 mod edit;
 mod handoff;
 mod keyboard;

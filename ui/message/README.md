@@ -330,7 +330,8 @@ Only `work_started_at: Some(Instant)` mounts the work-footer elapsed clock
 and its spinner (separate from the typed tool Running indicators). The
 owner-bound 100ms interval recomputes from that original monotonic instant and
 retires with the run; late wakes catch up rather than accumulating ticks. The
-primary-tinted badge uses tabular digits with a reserved duration width. Its
+primary-tinted badge shows whole seconds with tabular digits. Settled duration
+labels retain their existing precision. Its
 spinner stays under the active-work owner across content updates and respects
 reduced motion. Wire snapshots reconstruct an Instant from elapsed milliseconds;
 that sample is not an identity and must not remount the badge. The first adopted

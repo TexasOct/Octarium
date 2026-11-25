@@ -167,12 +167,7 @@ impl ViewState {
                         {
                             return false;
                         }
-                        pane.fail_close(
-                            job.id,
-                            &job.capture,
-                            "File kept open".into(),
-                            false,
-                        );
+                        pane.fail_close(job.id, &job.capture, "File kept open".into(), false);
                         job.terminal = true;
                         return true;
                     }
@@ -325,7 +320,7 @@ impl ViewState {
         on_cancel: Rc<dyn Fn()>,
     ) {
         match requirement {
-            policy::CloseRequirement::Direct => {
+            policy::CloseRequirement::Direct | policy::CloseRequirement::DirectWithPrompt(_) => {
                 self.window_close.set(None);
                 on_confirm();
             }

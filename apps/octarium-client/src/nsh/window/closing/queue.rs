@@ -54,6 +54,9 @@ pub(crate) struct CloseRequest {
     pub(crate) capture: CloseCapture,
     pub(crate) phase: ClosePhase,
     pub(crate) prompt: ClosePrompt,
+    // Explicit prompts stay visible while settling. Direct requests only
+    // present actual decisions or exceptional outcomes.
+    show_progress: bool,
 }
 
 #[derive(Clone, Default, PartialEq)]
@@ -64,24 +67,44 @@ pub(crate) struct CloseQueue {
 }
 
 impl CloseQueue {
+    #[cfg(test)]
     pub(crate) fn request(&mut self, capture: CloseCapture, prompt: ClosePrompt) -> Option<u64> {
-        // Bound presentation work without dropping any retained pending capture.
-        // A rejected burst is honest unavailability, never a successful close.
-        if self.requests.len() >= 8 {
-            self.unavailable = true;
-            return None;
-        }
-        // A pending original is never replaced or replayed by a new click.
+        self.enqueue(capture, prompt, true)
+    }
+
+    pub(crate) fn foreground(&self, file_decisions: &[u64]) -> Option<&CloseRequest> {
+        self.requests.iter().rev().find(|request| {
+            request.show_progress
+                || matches!(
+                    request.phase,
+                    ClosePhase::Failed(_) | ClosePhase::Unknown(_)
+                )
+                || file_decisions.contains(&request.id)
+        })
+    }
+
+    pub(crate) fn enqueue(
+        &mut self,
+        capture: CloseCapture,
+        prompt: ClosePrompt,
+        show_progress: bool,
+    ) -> Option<u64> {
+        // A pending original is never replaced or replayed by a new click,
+        // even when the queue is at capacity.
         if self.requests.iter().any(|r| r.capture.leaf == capture.leaf) {
             return None;
         }
-        let id = self.next.checked_add(1)?;
+        let Some(id) = self.next.checked_add(1).filter(|_| self.requests.len() < 8) else {
+            self.unavailable = true;
+            return None;
+        };
         self.next = id;
         self.requests.push(CloseRequest {
             id,
             capture,
             phase: ClosePhase::Confirming,
             prompt,
+            show_progress,
         });
         Some(id)
     }

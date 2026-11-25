@@ -203,7 +203,7 @@ impl Request {
     }
 }
 
-fn on_main(work: fn()) {
+pub(super) fn on_main(work: fn()) {
     let request = Box::into_raw(Box::new(Request::new(&REQUESTS, work)));
     // SAFETY: the main queue runs this callback once and owns the boxed context
     // until then. The request carries no AppKit objects across threads.

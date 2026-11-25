@@ -157,6 +157,41 @@ fn effective_fill(m: &Mounted, mut id: NodeId) -> nsh_core::Color {
         id = m.parents[&id];
     }
 }
+fn assert_header_action(m: &Mounted, header: NodeId, title: NodeId, action: NodeId) {
+    let action_origin = m.origin(action);
+    let size = m.frames[&action].size;
+    let header_origin = m.origin(header);
+    let header_size = m.frames[&header].size;
+    let title_origin = m.origin(title);
+    let title_size = m.frames[&title].size;
+    assert!(size.height.0 >= dimension::COMPACT_CONTROL_HEIGHT);
+    assert!(action_origin.0 + size.width.0 <= header_origin.0 + header_size.width.0 + 0.2);
+    assert!(action_origin.1 + size.height.0 <= header_origin.1 + header_size.height.0 + 0.2);
+    assert!(
+        action_origin.0 + 0.2 >= title_origin.0 + title_size.width.0
+            || action_origin.1 + 0.2 >= title_origin.1 + title_size.height.0,
+        "action must not overlap the title when the toolbar wraps"
+    );
+    assert!(m.focusable[&action]);
+    let icons: Vec<_> = m
+        .drawn_canvases
+        .iter()
+        .copied()
+        .filter(|&id| m.within(id, action) && !m.retired.contains(&id))
+        .collect();
+    assert!(!icons.is_empty(), "compact action must still show an icon");
+    for id in icons {
+        assert_eq!(m.frames[&id].size.width.0, dimension::COMPACT_ICON);
+        assert_eq!(m.frames[&id].size.height.0, dimension::COMPACT_ICON);
+    }
+    for (_, text) in m.texts.iter().filter(|&(id, _)| m.within(*id, action)) {
+        for span in &text.spans {
+            assert_eq!(span.style.font_size.0, typography::SECONDARY.size);
+            assert_eq!(span.style.line_height.0, typography::SECONDARY.line_height);
+        }
+    }
+}
+
 #[test]
 fn mounted_tool_payloads_have_distinct_regions_and_exact_literal_text_copy_and_retention() {
     for child in [false, true] {
@@ -209,7 +244,7 @@ fn mounted_tool_payloads_have_distinct_regions_and_exact_literal_text_copy_and_r
                 "thin dividers alone are insufficient: header/payload need different computed fills"
             );
             assert_eq!(header_fill, color(ColorRole::Inset, dark));
-            assert_eq!(output_fill, color(ColorRole::Pane, dark));
+            assert_eq!(output_fill, color(ColorRole::Chrome, dark));
             assert_eq!(input_fill, color(ColorRole::Chrome, dark));
             let heading = m.text("raw heading");
             assert!(
@@ -236,10 +271,8 @@ fn mounted_tool_payloads_have_distinct_regions_and_exact_literal_text_copy_and_r
                     typography::TOOL_COMMAND.line_height
                 );
             }
-            assert!(
-                m.scrolls.iter().any(|&id| m.within(literal, id)),
-                "long literal logs scroll locally"
-            );
+            assert_eq!(effective_fill(&m, literal), color(ColorRole::Pane, dark));
+            assert!(!m.scrolls.iter().any(|&id| m.within(literal, id)), "wrap defaults on");
             assert!(
                 !m.labels
                     .iter()
@@ -253,8 +286,8 @@ fn mounted_tool_payloads_have_distinct_regions_and_exact_literal_text_copy_and_r
             );
             let output_section = m.parents[&output_label];
             let input_section = m.parents[&input_label];
-            let output_region = m.parents[&output_section];
-            let input_region = m.parents[&input_section];
+            let output_region = m.parents[&m.parents[&output_section]];
+            let input_region = m.parents[&m.parents[&input_section]];
             for (region, label) in [(output_region, output_label), (input_region, input_label)] {
                 assert_eq!(
                     m.styles[&region].border_radius.0,
@@ -265,17 +298,7 @@ fn mounted_tool_payloads_have_distinct_regions_and_exact_literal_text_copy_and_r
                     (m.origin(label).0 - m.origin(region).0 - space::SM).abs() < 0.2,
                     "8pt block inset"
                 );
-                assert!(
-                    (m.origin(label).1
-                        - m.origin(region).1
-                        - space::XS
-                        - m.styles
-                            .get(&region)
-                            .map_or(0.0, |s| s.borders.widths.top.0))
-                    .abs()
-                        < 0.2,
-                    "4pt block inset plus divider"
-                );
+                assert!(m.origin(label).1 >= m.origin(region).1);
                 assert!(m.origin(region).0 + m.frames[&region].size.width.0 <= width + 0.2);
                 assert!(
                     !m.styles.get(&region).is_some_and(|s| s.overflow_hidden),
@@ -289,14 +312,32 @@ fn mounted_tool_payloads_have_distinct_regions_and_exact_literal_text_copy_and_r
                     < 0.2,
                 "payload regions continuous without large gaps/overlap"
             );
-            let local_scroll = *m.scrolls.iter().find(|&&id| m.within(literal, id)).unwrap();
-            assert!(
-                m.origin(local_scroll).0 + m.frames[&local_scroll].size.width.0
-                    <= m.origin(output_region).0 + m.frames[&output_region].size.width.0
-                        - space::SM
-                        + 0.2,
-                "code viewport inside payload region"
-            );
+            let action = |m: &Mounted, title, label: &str| {
+                let (&text, _) = m.texts.iter()
+                    .find(|(id, t)| t.text == label && m.within(**id, title))
+                    .expect("action label in this part's header");
+                m.parents[&text]
+            };
+            let output_wrap = action(&m, output_section, "Wrap lines");
+            let input_wrap = action(&m, input_section, "Wrap lines");
+            let format = action(&m, input_section, "Formatted");
+            assert_ne!(input_wrap, output_wrap);
+            for (section, label, button) in [
+                (output_section, output_label, output_wrap),
+                (input_section, input_label, input_wrap),
+                (input_section, input_label, format),
+            ] {
+                assert_header_action(&m, section, label, button);
+                for span in &m.texts[&label].spans {
+                    assert_eq!(span.style.font_size.0, typography::SECONDARY.size);
+                    assert_eq!(span.style.line_height.0, typography::SECONDARY.line_height);
+                }
+            }
+            assert!(!m.texts.iter().any(|(&id, t)| m.within(id, output_section) && t.text == "Formatted"));
+            let raw_input = tool.sections.iter().find(|s| s.label == "Input").unwrap();
+            assert!(m.texts.iter().any(|(&id, t)| m.within(id, input_region) && t.text.as_str() == raw_input.text.as_ref()));
+            press(&mut core, &mut m, format);
+            assert!(m.texts.iter().any(|(&id, t)| !m.retired.contains(&id) && m.within(id, input_region) && Some(t.text.as_str()) == raw_input.formatted.as_deref()));
             assert!(
                 !m.styles[&surface].overflow_hidden,
                 "outer focus not clipped"
@@ -312,13 +353,11 @@ fn mounted_tool_payloads_have_distinct_regions_and_exact_literal_text_copy_and_r
             let copies = m.copies(surface);
             assert_eq!(copies.len(), if child { 0 } else { 2 });
             if !child {
-                for &copy in &copies {
+                for (title, label, source) in [(output_section, output_label, output()), (input_section, input_label, raw_input.text.to_string())] {
+                    let copy = *copies.iter().find(|&&id| m.within(id, title)).expect("copy in part header");
+                    assert_header_action(&m, title, label, copy);
                     press(&mut core, &mut m, copy);
-                    assert!(
-                        tool.sections
-                            .iter()
-                            .any(|s| Some(s.text.as_ref()) == clipboard.text().as_deref())
-                    );
+                    assert_eq!(clipboard.text().as_deref(), Some(source.as_str()));
                 }
             }
             let terminal_group = &projected[2];
@@ -351,6 +390,14 @@ fn mounted_tool_payloads_have_distinct_regions_and_exact_literal_text_copy_and_r
                 m.origin(surface).0 + m.frames[&surface].size.width.0
                     <= if width == 320.0 { 760.2 } else { 320.2 }
             );
+            let formatted_text = raw_input.formatted.as_deref().unwrap();
+            assert!(m.texts.iter().any(|(&id, t)| !m.retired.contains(&id) && m.within(id, input_region) && t.text.as_str() == formatted_text));
+            press(&mut core, &mut m, output_wrap);
+            let unwrapped = *m.texts.iter().find(|(id, t)| !m.retired.contains(id) && m.within(**id, output_region) && t.text == output()).unwrap().0;
+            let local_scroll = *m.scrolls.iter().find(|&&id| !m.retired.contains(&id) && m.within(unwrapped, id)).expect("wrap off restores the horizontal viewport");
+            assert!(m.origin(local_scroll).0 + m.frames[&local_scroll].size.width.0 <= m.origin(output_region).0 + m.frames[&output_region].size.width.0 - space::SM + 0.2);
+            press(&mut core, &mut m, output_wrap);
+            assert!(!m.scrolls.iter().any(|&id| !m.retired.contains(&id) && m.within(id, output_region)));
             if !child {
                 let invalidate = m.labels["invalidate literal source"];
                 press(&mut core, &mut m, invalidate);

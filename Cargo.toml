@@ -1,7 +1,11 @@
 [workspace]
 default-members = ["apps/octarium-client", "apps/octarium-daemon", "apps/octarium-supervisor"]
 members         = ["apps/*", "crates/*", "ui/*", "agents/*"]
+exclude         = ["third_party/nsh-platform-gpui"]
 resolver        = "3"
+
+[patch.crates-io]
+nsh-platform-gpui = { path = "third_party/nsh-platform-gpui" }
 
 [workspace.package]
 edition = "2024"

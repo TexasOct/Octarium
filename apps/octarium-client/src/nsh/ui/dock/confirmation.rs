@@ -177,12 +177,13 @@ fn terminal_prompt(
         .with_icon("terminal")
 }
 
-/// LIFO presentation, never a per-request fullscreen View. A pending/unknown
-/// top request remains visible and non-dismissible until an exact result.
+/// One foreground decision per window. Silent closes stay offscreen unless
+/// the resource needs a choice or reports a failed/unknown result.
 pub(crate) fn close(state: ViewState, copy: ReadSignal<Rc<RefCell<I18n>>>) -> impl IntoElement {
     let queue = state.closes;
     let window_close = state.window_close;
     let projection = state.terminal_projection;
+    let decisions = state.close_decisions;
     let naming = state.naming;
     let files = state.file_naming;
     let naming_visible = computed(move || {
@@ -199,9 +200,7 @@ pub(crate) fn close(state: ViewState, copy: ReadSignal<Rc<RefCell<I18n>>>) -> im
             .with(|w| w.as_ref().map(|req| Decision::Window(req.id)))
             .or_else(|| {
                 queue.with(|q| {
-                    q.requests
-                        .last()
-                        .map(|r| Decision::Close(r.id))
+                    decisions.with(|ids| q.foreground(ids).map(|r| Decision::Close(r.id)))
                         .or_else(|| q.unavailable.then_some(Decision::Unavailable))
                 })
             })

@@ -1,19 +1,28 @@
-//! Real GPUI composition-input regression in a hidden, unfocused window.
-//! No global events, activation, clipboard changes, or user-window interaction.
-//! Opt-in only: even a hidden real GPUI process can trigger macOS crash reports.
+//! Opt-in real-window GPUI composition and input regressions on macOS.
+//! Each mode owns its own probe window; some modes can take desktop focus.
+#[cfg(target_os = "macos")]
+#[path = "../support/terminal.rs"]
+mod terminal_fixture;
+
 #[cfg(target_os = "macos")]
 #[path = "../../src/nsh/gpui"]
 mod nsh {
     mod native;
+    #[path = "../../../tests/gpui_composition_input/nsh_native_view.rs"]
+    mod nsh_native_view;
     #[path = "../../../tests/gpui_composition_input/nsh_probe.rs"]
     mod nsh_probe;
     mod presentation;
     #[path = "../../../tests/gpui_composition_input/probe.rs"]
     mod probe;
+    #[path = "../../../tests/gpui_composition_input/terminal_probe.rs"]
+    mod terminal_probe;
     pub(super) fn run(mode: &str) {
         match mode {
             "basic" => probe::run(),
             "nsh" => nsh_probe::run(),
+            "terminal" => terminal_probe::run(),
+            "nsh-native-view" => nsh_native_view::run(),
             _ => unreachable!(),
         }
     }
@@ -29,7 +38,7 @@ fn main() {
     if let Some(mode) = std::env::args().nth(1) {
         nsh::run(&mode);
     } else {
-        for mode in ["basic", "nsh"] {
+        for mode in ["basic", "nsh", "terminal"] {
             let status = std::process::Command::new(std::env::current_exe().unwrap())
                 .arg(mode)
                 .status()

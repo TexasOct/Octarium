@@ -120,7 +120,9 @@ fn mounted_queue_presents_one_native_dialog_and_pending_unknown_cannot_cancel() 
                 kind: ViewKind::Modal,
                 ..
             } => {
-                panic!("close confirmation must mount inline in desktop::window(), not as ViewKind::Modal");
+                panic!(
+                    "close confirmation must mount inline in desktop::window(), not as ViewKind::Modal"
+                );
             }
             MountItem::ViewProps { id, props }
                 if props.test_id.as_deref() == Some("global-close-dialog") =>
@@ -159,7 +161,10 @@ fn mounted_queue_presents_one_native_dialog_and_pending_unknown_cannot_cancel() 
     let dialog = *dialogs.keys().next().unwrap();
     let backdrop = backdrop.expect("close dialog backdrop");
     let bounds = core.measure(dialog).expect("close dialog bounds");
-    assert_eq!(bounds.frame.size, nsh_core::Size::new(Points(800.0), Points(600.0)));
+    assert_eq!(
+        bounds.frame.size,
+        nsh_core::Size::new(Points(800.0), Points(600.0))
+    );
     assert!(core.component_event(pending.unwrap(), EventKind::Press, &EventPayload::None));
     core.commit().unwrap();
     assert!(core.component_event(backdrop, EventKind::Press, &EventPayload::None));
@@ -181,6 +186,120 @@ fn mounted_queue_presents_one_native_dialog_and_pending_unknown_cannot_cancel() 
     assert!(core.component_event(assert_one.unwrap(), EventKind::Press, &EventPayload::None));
     core.commit();
 }
+#[component]
+fn SilentCloseFixture() -> impl IntoElement {
+    use crate::nsh::window::{
+        pane::{item::PaneItem, projection::Pane},
+        session::hosts::tests::{add_fixture_row, fixture_key},
+    };
+
+    let state = ViewState::fixture_unavailable();
+    let key = fixture_key("idle-session");
+    add_fixture_row(&state, &key);
+    state
+        .model
+        .update(|m| m.sessions[0].state = octarium_domain::RuntimeState::Idle);
+    let leaf = state.for_leaf(0);
+    leaf.select_session(key.clone());
+    let pane = Pane::new(&leaf);
+    let tab = PaneItem::Session(key);
+    let copy = signal_with(
+        Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
+        SignalEquals::Never,
+    );
+    let close_pane = pane.clone();
+    let close_tab = tab.clone();
+    let stage = signal(0_u8);
+    view()
+        .relative()
+        .w_full()
+        .h_full()
+        .child(close(state.clone(), copy.read_only()))
+        .child(text(move || format!("stage {}", stage.get())))
+        .child(
+            nsh_base::button()
+                .accessibility_label("Close idle tab")
+                .on_press(move || {
+                    assert!(close_pane.items().get().contains(&close_tab));
+                    let prior = state.closes.with_untracked(|q| q.requests.first().cloned());
+                    close_pane.close(&close_tab);
+                    state.closes.with_untracked(|q| {
+                        let [request] = q.requests.as_slice() else {
+                            panic!("expected one retained close request");
+                        };
+                        assert_eq!(request.phase, ClosePhase::Pending);
+                        if let Some(prior) = prior {
+                            assert_eq!(request, &prior, "another click must not readmit the close");
+                        }
+                    });
+                    assert!(close_pane.items().get().contains(&close_tab));
+                    assert!(!state.close_confirmation_open());
+                    stage.update(|n| *n += 1);
+                }),
+        )
+        .child(
+            nsh_base::button()
+                .accessibility_label("Settle idle tab")
+                .on_press(move || {
+                    let request = leaf.closes.with_untracked(|q| q.requests[0].clone());
+                    let mut stale = request.capture.clone();
+                    stale.request += 1;
+                    assert!(!pane.resolve_close(request.id, &stale));
+                    assert!(pane.items().get().contains(&tab));
+                    assert!(pane.resolve_close(request.id, &request.capture));
+                    assert!(!pane.items().get().contains(&tab));
+                    assert!(leaf.closes.with_untracked(|q| q.requests.is_empty()));
+                    stage.update(|n| *n += 1);
+                }),
+        )
+}
+
+#[test]
+fn mounted_idle_tab_stays_silent_until_exact_receipt_settles() {
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(800.0), Points(600.0)),
+    );
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<SilentCloseFixture>(|| ()));
+    let assert_no_dialog = |item: &MountItem| {
+        if let MountItem::ViewProps { props, .. } = item {
+            assert!(!matches!(
+                props.test_id.as_deref(),
+                Some("global-close-dialog" | "global-close-dialog-backdrop")
+            ));
+        }
+    };
+    let mut buttons = HashMap::new();
+    for item in core.commit().unwrap().items {
+        assert_no_dialog(&item);
+        if let MountItem::ViewProps { id, props } = item
+            && let Some(label) = props.accessibility.label
+        {
+            buttons.insert(label.to_string(), id);
+        }
+    }
+    for (index, action) in ["Close idle tab", "Close idle tab", "Settle idle tab"]
+        .into_iter()
+        .enumerate()
+    {
+        assert!(core.component_event(buttons[action], EventKind::Press, &EventPayload::None));
+        let stage = format!("stage {}", index + 1);
+        let items = core
+            .commit()
+            .expect("probe should publish its completed stage")
+            .items;
+        assert!(
+            items
+                .iter()
+                .any(|item| matches!(item, MountItem::Text { text, .. } if text.text == stage))
+        );
+        for item in &items {
+            assert_no_dialog(item);
+        }
+    }
+}
+
 // This exercises the public terminal projection and the production global
 // presenter. The PTY is in-memory only; no native surface or daemon is opened.
 #[derive(Default)]
