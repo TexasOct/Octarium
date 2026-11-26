@@ -292,11 +292,15 @@ fn actual_external_copy_rejects_stale_source_and_nonuser_actions_stay_inside() {
                 mount.styles[&copy].opacity, 1.0,
                 "nonuser action remains visible"
             );
-            let (_, copy_y) = mount.origin(copy);
+            let (copy_x, copy_y) = mount.origin(copy);
             let (_, text_y) = mount.origin(mount.texts[expected]);
             assert!(
                 copy_y >= text_y + mount.frames[&mount.texts[expected]].size.height.0,
                 "nonuser action owns a bottom slot, never a body-width right column"
+            );
+            assert!(
+                copy_x > 640.0 / 2.0,
+                "nonuser copy aligns to the trailing side"
             );
         }
         assert!(core.component_event(
@@ -737,4 +741,60 @@ fn mounted_work_footer_owns_one_compact_accessible_copy_for_multiple_prose_rows(
             Some("commentary 中文\n\nfinal reply")
         );
     }
+}
+
+#[component]
+fn ThinkingAction() -> impl IntoElement {
+    let mut thinking = row(2100, 1, "thinking paragraph");
+    thinking.presentation = RowPresentation::Inset;
+    thinking.activity_visual = ActivityVisual::Thinking;
+    thinking.title = "Thinking".into();
+    thinking.disclosure = true;
+    thinking.expandable = true;
+    let id = thinking.id;
+    let source = signal(thinking);
+    let current = computed(move || vec![source.get()]);
+    let disclosures = signal(HashMap::from([(id, true)]));
+    let copy = signal_with(
+        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        SignalEquals::Never,
+    );
+    view().flex_col().w_full().child(message_row(
+        source.read_only(),
+        disclosures,
+        current,
+        RowStyle::Session,
+        copy.read_only(),
+    ))
+}
+
+#[test]
+fn thinking_copy_sits_in_the_trailing_action_slot() {
+    let width = 420.0;
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(width), Points(400.0)),
+    );
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<ThinkingAction>(|| ()));
+    let mut mount = Mount::default();
+    mount.collect(&mut core);
+    let label = I18n::new(Default::default()).tr(MessageId::SubagentsCopy, &[]);
+    let copy = mount.labels[&label];
+    let text = mount.texts["thinking paragraph"];
+    let (copy_x, copy_y) = mount.origin(copy);
+    let (text_x, text_y) = mount.origin(text);
+    assert!(copy_x > text_x, "copy trails the thinking body");
+    assert!(
+        copy_y >= text_y + mount.frames[&text].size.height.0,
+        "copy sits below the thinking body"
+    );
+    assert_eq!(
+        mount.frames[&copy].size.width.0,
+        dimension::COMPACT_CONTROL_HEIGHT
+    );
+    assert!(
+        copy_x + mount.frames[&copy].size.width.0 >= width - 40.0,
+        "copy aligns to the trailing right edge"
+    );
 }

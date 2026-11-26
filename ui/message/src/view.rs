@@ -60,12 +60,25 @@ pub struct SendFlightHost {
     pub expecting_fresh_user: Signal<bool>,
 }
 
+/// A group whose header starts past this fraction of the viewport reveals from
+/// its bottom, so its header moves up instead of pushing content off-screen.
+const LOWER_HALF: f32 = 0.5;
+
+/// Whether a disclosure header's tail sits in the viewport's lower half, where
+/// the reveal should grow upward instead of pushing content below the fold.
+fn reveal_is_upward(header_tail: f32, viewport_top: f32, viewport_height: f32) -> bool {
+    header_tail - viewport_top > viewport_height * LOWER_HALF
+}
+
 /// Optional transcript scroll context for bottom-boundary disclosure handling.
 #[derive(Clone)]
 pub struct TranscriptScrollAnchor {
     pub list_ref: ElementRef,
     pub at_bottom_with_surplus: Rc<dyn Fn() -> bool>,
     pub on_disclosure_opened: Rc<dyn Fn()>,
+    /// Shift the transcript by an upward reveal's height growth so a lower-half
+    /// group keeps its bottom edge instead of growing off-screen downward.
+    pub scroll_by: Rc<dyn Fn(f32)>,
 }
 
 /// Reading-local derived state shared by every keyed row. Create once outside
@@ -317,6 +330,9 @@ fn standard_message(
                 .with(|row| !row.sections.iter().any(has_section_content) && row.summary.is_empty())
     };
     let reveal_region = element_ref();
+    let header_region = element_ref();
+    let upward_open = Rc::new(std::cell::Cell::new(false));
+    let last_reveal_height = Rc::new(std::cell::Cell::new(0.0_f32));
     let shown = std::cell::Cell::new(open.get_untracked());
     let animating = signal(false);
     let open_height = signal(0.0_f32);
@@ -330,12 +346,17 @@ fn standard_message(
         }
     });
     let effect_anchor = scroll_anchor.clone();
+    let layout_anchor = effect_anchor.clone();
+    let effect_upward = upward_open.clone();
+    let effect_last = last_reveal_height.clone();
     effect(move || {
         let is_open = open.get();
         if !disclosable.get_untracked() {
             shown.set(is_open);
             animating.set(false);
             top_down_height.set(None);
+            effect_upward.set(false);
+            effect_last.set(0.0);
             return;
         }
         if shown.replace(is_open) == is_open {
@@ -347,24 +368,72 @@ fn standard_message(
         if reduce_motion() {
             animating.set(false);
             top_down_height.set(None);
+            effect_upward.set(false);
+            effect_last.set(0.0);
             return;
         }
         if is_open {
             top_down_height.set(None);
+            effect_upward.set(false);
+            effect_last.set(0.0);
             if let Some(anchor) = &effect_anchor {
                 (anchor.on_disclosure_opened)();
             }
             let motion = LayoutTransition::spring(Spring::new(180.0));
-            reveal_region.animate_layout(motion);
-            animating.set(true);
             let duration_ms = (motion.run_ms() as u64).max(1);
-            let task_slot = Rc::clone(&reveal_task);
-            *task_slot.borrow_mut() = Some(spawn(async move {
-                nsh_core::element::timer(std::time::Duration::from_millis(duration_ms)).await;
-                animating.set(false);
-            }));
+            if is_group && effect_anchor.is_some() {
+                // A group whose header sits in the lower half reveals from its
+                // bottom: hold it closed for the current-commit measurement,
+                // then grow while the transcript follows by the same height so
+                // the group does not expand off-screen downward.
+                top_down_height.set(Some(0.0));
+                animating.set(true);
+                let header = header_region;
+                let list = effect_anchor.as_ref().map(|anchor| anchor.list_ref);
+                let region = reveal_region;
+                let upward = effect_upward.clone();
+                let last_height = effect_last.clone();
+                let open_state = open;
+                let animating_state = animating;
+                let held_height = top_down_height;
+                let task_slot = Rc::clone(&reveal_task);
+                *task_slot.borrow_mut() = Some(spawn(async move {
+                    let below_middle = match (header.measure().await, list) {
+                        (Some(header), Some(list)) => list.measure().await.is_some_and(|list| {
+                            reveal_is_upward(
+                                header.page.y.0 + header.frame.size.height.0,
+                                list.page.y.0,
+                                list.frame.size.height.0,
+                            )
+                        }),
+                        _ => false,
+                    };
+                    if !open_state.get_untracked() || !animating_state.get_untracked() {
+                        return;
+                    }
+                    upward.set(below_middle);
+                    last_height.set(0.0);
+                    // Register the spring before lifting the zero-height hold,
+                    // so no frame can render the body fully open first.
+                    region.animate_layout(motion);
+                    held_height.set(None);
+                    nsh_core::element::timer(std::time::Duration::from_millis(duration_ms)).await;
+                    upward.set(false);
+                    animating_state.set(false);
+                }));
+            } else {
+                reveal_region.animate_layout(motion);
+                animating.set(true);
+                let task_slot = Rc::clone(&reveal_task);
+                *task_slot.borrow_mut() = Some(spawn(async move {
+                    nsh_core::element::timer(std::time::Duration::from_millis(duration_ms)).await;
+                    animating.set(false);
+                }));
+            }
             return;
         }
+        effect_upward.set(false);
+        effect_last.set(0.0);
         let bottom_surplus = effect_anchor
             .as_ref()
             .is_some_and(|anchor| (anchor.at_bottom_with_surplus)());
@@ -460,6 +529,7 @@ fn standard_message(
         )
         .child(
             view()
+                .element_ref(&header_region)
                 .flex_row()
                 .items_center()
                 .min_w(px(0.0))
@@ -473,6 +543,8 @@ fn standard_message(
                     grouped,
                     copy,
                 ))
+                // The footer's one reply action keeps the shared trailing edge.
+                .child(view().flex_1())
                 .child(reply::copy_action(
                     row,
                     current,
@@ -666,17 +738,31 @@ fn standard_message(
                     )
                     .into_element()
             };
+            let layout_upward = upward_open.clone();
+            let layout_height = last_reveal_height.clone();
             view()
                 .element_ref(&reveal_region)
                 .flex_col()
                 .w_full()
                 .min_w(px(0.0))
                 .on_layout(move |bounds: &Bounds<Points>| {
+                    let height = bounds.size.height.0;
+                    if open.get_untracked() && animating.get_untracked() && layout_upward.get() {
+                        let previous = layout_height.replace(height);
+                        let delta = height - previous;
+                        if delta > 0.0
+                            && let Some(anchor) = &layout_anchor
+                        {
+                            (anchor.scroll_by)(delta);
+                        }
+                    } else {
+                        layout_height.set(height);
+                    }
                     if open.get_untracked()
                         && top_down_height.get_untracked().is_none()
-                        && bounds.size.height.0 > 0.0
+                        && height > 0.0
                     {
-                        open_height.set(bounds.size.height.0);
+                        open_height.set(height);
                     }
                 })
                 .style_with(move |s| {
@@ -701,14 +787,21 @@ fn standard_message(
                 .child(payload)
                 .into_element()
         })
-        .child(reply::copy_action(
-            row,
-            current,
-            replies,
-            copy,
-            false,
-            style_kind == RowStyle::Session,
-        ))
+        .child(
+            view()
+                .flex_row()
+                .w_full()
+                .min_w(px(0.0))
+                .justify_end()
+                .child(reply::copy_action(
+                    row,
+                    current,
+                    replies,
+                    copy,
+                    false,
+                    style_kind == RowStyle::Session,
+                )),
+        )
         .into_element()
 }
 
@@ -999,6 +1092,23 @@ fn section_body(
             )
         });
     let inset_code = computed(move || compact.get() || payload.get());
+    let copy_eligible = computed(move || {
+        !payload.get()
+            && !section.with(|section| section.text.is_empty())
+            && !row.with(|row| {
+                matches!(
+                    row.presentation,
+                    RowPresentation::User | RowPresentation::Assistant
+                )
+            })
+            && (style_kind != RowStyle::Child
+                || row.with(|row| {
+                    matches!(
+                        row.activity_visual,
+                        ActivityVisual::Notice | ActivityVisual::DiagnosticReport
+                    )
+                }))
+    });
     let reading = reading_without_copy_actions(
         format!("reading-{key:?}"),
         document,
@@ -1103,7 +1213,6 @@ fn section_body(
                                 current,
                                 style_kind,
                                 copy,
-                                SectionCopySlot::Header,
                                 || true,
                             )),
                     )
@@ -1131,15 +1240,21 @@ fn section_body(
                 .child(reading)
                 .child(images),
         )
-        .child(section_copy(
-            section,
-            row,
-            current,
-            style_kind,
-            copy,
-            SectionCopySlot::Body(inset_code),
-            move || !payload.get(),
-        ))
+        .child(when(copy_eligible, move || {
+            view()
+                .flex_row()
+                .w_full()
+                .min_w(px(0.0))
+                .justify_end()
+                .child(section_copy(
+                    section,
+                    row,
+                    current,
+                    style_kind,
+                    copy,
+                    move || !payload.get(),
+                ))
+        }))
         .into_element()
 }
 
@@ -1157,19 +1272,12 @@ fn payload_toggle(
         .child(text(label))
 }
 
-#[derive(Clone, Copy)]
-enum SectionCopySlot {
-    Header,
-    Body(Memo<bool>),
-}
-
 fn section_copy(
     section: ReadSignal<Section>,
     row: ReadSignal<TranscriptRow>,
     current: Memo<Vec<TranscriptRow>>,
     style_kind: RowStyle,
     copy: ViewCopy,
-    slot: SectionCopySlot,
     visible: impl Fn() -> bool + 'static,
 ) -> impl IntoElement {
     each(
@@ -1200,8 +1308,7 @@ fn section_copy(
             // callback never reads the section's mutable item signal.
             let (key, raw) = source.get_untracked();
             let document_key = format!("section-{key:?}");
-            let in_header = matches!(slot, SectionCopySlot::Header);
-            style::copy_action_button(in_header, move || {
+            style::copy_action_button(true, move || {
                 if current.with_untracked(|rows| copy_source_is_current(rows, key, &raw)) {
                     TextDocument::new(document_key.clone(), raw.clone().into()).copy_source();
                     true
@@ -1209,16 +1316,8 @@ fn section_copy(
                     false
                 }
             })
-            .style_when(
-                move || match slot {
-                    SectionCopySlot::Header => true,
-                    SectionCopySlot::Body(compact) => compact.get(),
-                },
-                |s| {
-                    s.w(px(dimension::COMPACT_CONTROL_HEIGHT))
-                        .h(px(dimension::COMPACT_CONTROL_HEIGHT))
-                },
-            )
+            .w(px(dimension::COMPACT_CONTROL_HEIGHT))
+            .h(px(dimension::COMPACT_CONTROL_HEIGHT))
             .accessibility_label(move || {
                 Some(
                     copy.with(|i18n| {

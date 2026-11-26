@@ -420,3 +420,11 @@ fn sync_tail_detects_fresh_user_even_when_assistant_lands_in_same_batch() {
     assert_eq!(state.fresh_user, Some(user.id));
     assert_eq!(state.fresh_assistant, Some(assistant.id));
 }
+
+#[test]
+fn only_a_lower_half_disclosure_header_reveals_upward() {
+    assert!(!reveal_is_upward(150.0, 100.0, 100.0));
+    assert!(reveal_is_upward(151.0, 100.0, 100.0));
+    assert!(reveal_is_upward(820.0, 100.0, 900.0));
+    assert!(!reveal_is_upward(400.0, 100.0, 900.0));
+}
