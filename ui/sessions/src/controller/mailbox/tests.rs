@@ -1215,6 +1215,46 @@ fn dirty_projection_rebuilds_only_the_touched_rows_and_covers_local_ack() {
 }
 
 #[test]
+fn composer_settings_cache_reuses_equal_data_and_only_replaces_with_new_observations() {
+    let mut f = Fixture::new();
+    let key = f.rows[0].key.clone();
+    let snapshot = Arc::make_mut(f.snapshots.get_mut(&key).unwrap());
+    snapshot.settings.controls.model = Some(SettingControl::new("Model A", true, vec![]));
+    snapshot.settings.controls.thinking = Some(SettingControl::new("High", true, vec![]));
+    f.project(true);
+
+    let cached = f.rows[0].session_settings.clone();
+    assert_eq!(cached.model.as_ref().unwrap().value, "Model A");
+    assert_eq!(cached.thinking.as_ref().unwrap().value, "High");
+    assert!(cached.enabled);
+
+    let mut refreshed = (*f.snapshots.remove(&key).unwrap()).clone();
+    // No replacement snapshot is available (including after a failed pull).
+    f.project(true);
+    assert!(Arc::ptr_eq(&cached, &f.rows[0].session_settings));
+
+    // An identical successful refresh can arrive in a new snapshot allocation.
+    f.snapshots.insert(key.clone(), Arc::new(refreshed.clone()));
+    f.project(true);
+    assert!(Arc::ptr_eq(&cached, &f.rows[0].session_settings));
+
+    // Content can advance at the same session revision. An authoritative empty
+    // control is different from a failed read; don't recover an old label.
+    refreshed.settings.controls.model = Some(SettingControl::new("Model B", true, vec![]));
+    refreshed.settings.controls.thinking = None;
+    f.snapshots.insert(key, Arc::new(refreshed));
+    f.project(true);
+    let current = &f.rows[0].session_settings;
+    assert!(!Arc::ptr_eq(&cached, current));
+    assert_eq!(current.model.as_ref().unwrap().value, "Model B");
+    assert!(current.thinking.is_none());
+
+    f.project(false);
+    assert!(f.rows[0].session_settings.target.is_none());
+    assert!(!f.rows[0].session_settings.enabled);
+}
+
+#[test]
 fn context_meter_updates_on_detail_only_and_clears_on_withdrawal() {
     use octarium_domain::session::usage::UsageSnapshot;
 

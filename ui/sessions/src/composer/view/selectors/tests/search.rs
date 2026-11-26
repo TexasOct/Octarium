@@ -170,9 +170,10 @@ fn SearchFixture() -> impl IntoElement {
         permission_timeout: None,
         history_error: None,
     });
-    row.session_settings.target = Some(target);
-    row.session_settings.enabled = true;
-    row.session_settings.model = Some(SettingControl::new("Advertised model 0", true, choices));
+    let settings = std::sync::Arc::make_mut(&mut row.session_settings);
+    settings.target = Some(target);
+    settings.enabled = true;
+    settings.model = Some(SettingControl::new("Advertised model 0", true, choices));
     let model = signal_with(
         TestModel {
             workspace,
@@ -436,8 +437,7 @@ fn filtered_stale_target_cannot_submit_after_the_published_incarnation_changes()
     in_engine(&mut app, move || {
         state.model.update(|model| {
             model.rows[0].incarnation = Some(2);
-            model.rows[0]
-                .session_settings
+            std::sync::Arc::make_mut(&mut model.rows[0].session_settings)
                 .target
                 .as_mut()
                 .unwrap()
@@ -652,7 +652,8 @@ fn model_trigger_hides_trailing_provider_suffix_without_altering_plain_names() {
     let full = "Gemini 4 Hydrogen · Antigravity (local agy CLI)";
     in_engine(&mut app, move || {
         state.model.update(|model| {
-            model.rows[0].session_settings.model.as_mut().unwrap().value = full.into();
+            let settings = std::sync::Arc::make_mut(&mut model.rows[0].session_settings);
+            settings.model.as_mut().unwrap().value = full.into();
         });
     });
     assert!(app.texts.values().any(|text| text == "Gemini 4 Hydrogen"));

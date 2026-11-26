@@ -69,6 +69,25 @@ impl SessionHandle {
             .unwrap_or_default()
     }
 
+    pub(super) fn settings_replacement(
+        &self,
+        snapshot: &SessionSnapshot,
+        service: Option<&ServiceId>,
+        connection: u64,
+        project: Option<&ProjectId>,
+        cached: &SettingsView,
+    ) -> Option<SettingsView> {
+        self.with_actions(|owner| {
+            owner
+                .settings
+                .project(snapshot, service, connection, project, Some(cached))
+        })
+        .unwrap_or_else(|_| {
+            let withdrawn = SettingsView::default();
+            (cached != &withdrawn).then_some(withdrawn)
+        })
+    }
+
     pub fn submit_agent(
         &mut self,
         backend: &BackendHandle,

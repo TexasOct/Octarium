@@ -294,14 +294,12 @@ fn temporary_settings_disable_is_not_a_diagnostic_but_explicit_errors_still_noti
         for enabled in [true, false, true] {
             action(&mut core, mount.host, move || {
                 model.update(|m| {
-                    m.row.session_settings.model =
-                        Some(SettingControl::new("model", enabled, vec![]));
-                    m.row.session_settings.thinking =
-                        Some(SettingControl::new("thinking", enabled, vec![]));
-                    m.row.session_settings.connect = Some(SettingConnection::new(
-                        SettingAction::EnsureRuntime {
-                            session: m.row.key.clone(),
-                        },
+                    let session = m.row.key.clone();
+                    let settings = std::sync::Arc::make_mut(&mut m.row.session_settings);
+                    settings.model = Some(SettingControl::new("model", enabled, vec![]));
+                    settings.thinking = Some(SettingControl::new("thinking", enabled, vec![]));
+                    settings.connect = Some(SettingConnection::new(
+                        SettingAction::EnsureRuntime { session },
                         enabled,
                         false,
                         None,
@@ -318,8 +316,8 @@ fn temporary_settings_disable_is_not_a_diagnostic_but_explicit_errors_still_noti
     );
     action(&mut core, mount.host, move || {
         model.update(|m| {
-            m.row.session_settings.model.as_mut().unwrap().error =
-                Some("explicit model error".into());
+            let settings = std::sync::Arc::make_mut(&mut m.row.session_settings);
+            settings.model.as_mut().unwrap().error = Some("explicit model error".into());
         })
     });
     mount.collect(&mut core);
@@ -331,10 +329,10 @@ fn temporary_settings_disable_is_not_a_diagnostic_but_explicit_errors_still_noti
     }));
     action(&mut core, mount.host, move || {
         model.update(|m| {
-            m.row.session_settings.model.as_mut().unwrap().error = None;
-            m.row.session_settings.thinking.as_mut().unwrap().loading = true;
-            m.row.session_settings.connect.as_mut().unwrap().error =
-                Some("explicit connection error".into());
+            let settings = std::sync::Arc::make_mut(&mut m.row.session_settings);
+            settings.model.as_mut().unwrap().error = None;
+            settings.thinking.as_mut().unwrap().loading = true;
+            settings.connect.as_mut().unwrap().error = Some("explicit connection error".into());
         })
     });
     mount.collect(&mut core);
@@ -346,7 +344,8 @@ fn temporary_settings_disable_is_not_a_diagnostic_but_explicit_errors_still_noti
     }));
     action(&mut core, mount.host, move || {
         model.update(|m| {
-            m.row.session_settings.status = "authored receipt".into();
+            std::sync::Arc::make_mut(&mut m.row.session_settings).status =
+                "authored receipt".into();
         })
     });
     mount.collect(&mut core);

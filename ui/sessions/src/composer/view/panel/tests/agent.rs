@@ -93,7 +93,8 @@ fn chip_fixture(
         permission_timeout: None,
         history_error: None,
     });
-    row.session_settings.target = Some(AgentTarget {
+    let settings = std::sync::Arc::make_mut(&mut row.session_settings);
+    settings.target = Some(AgentTarget {
         service: service.clone(),
         session: key.clone(),
         incarnation: 1,
@@ -103,8 +104,8 @@ fn chip_fixture(
         project: ProjectId::from_persisted_path(std::path::Path::new(&format!("/{backend}")))
             .unwrap(),
     });
-    row.session_settings.agent = Some(SettingControl::new("Pi", true, choices));
-    row.session_settings.enabled = true;
+    settings.agent = Some(SettingControl::new("Pi", true, choices));
+    settings.enabled = true;
     let composer = Composer::new(
         signal(Model { service, row }),
         signal(Some(key)),

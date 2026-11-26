@@ -191,10 +191,11 @@ fn published() -> Published {
         resume: true,
         priority: true,
     });
-    row.session_settings.target = Some(target);
-    row.session_settings.enabled = true;
-    row.session_settings.status = "s".repeat(SETTINGS_BYTES);
-    row.session_settings.model = Some(SettingControl::new(
+    let settings = std::sync::Arc::make_mut(&mut row.session_settings);
+    settings.target = Some(target);
+    settings.enabled = true;
+    settings.status = "s".repeat(SETTINGS_BYTES);
+    settings.model = Some(SettingControl::new(
         "model",
         true,
         (0..CHOICES)
@@ -475,7 +476,7 @@ fn narrow_action_gates_track_live_row_flags_and_processing_watermarks() {
         let stop = computed(move || read.stop_disabled());
         assert!(!settings.get() && !queue.get() && !attachment.get() && !stop.get());
         c.model.update(|m| {
-            m.rows[0].session_settings.enabled = false;
+            std::sync::Arc::make_mut(&mut m.rows[0].session_settings).enabled = false;
             m.rows[0].queue.cards[0].mutable = false;
             m.rows[0].composer.removable = false;
             m.rows[0].stop.enabled = false;

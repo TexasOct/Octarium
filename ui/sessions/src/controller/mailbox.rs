@@ -1361,9 +1361,14 @@ impl SessionInbox {
             if row.queue != queue {
                 row.queue = queue;
             }
-            let settings = session.settings_view(snapshot, service, request, project_id.as_ref());
-            if row.session_settings != settings {
-                row.session_settings = settings;
+            if let Some(settings) = session.settings_replacement(
+                snapshot,
+                service,
+                request,
+                project_id.as_ref(),
+                &row.session_settings,
+            ) {
+                row.session_settings = Arc::new(settings);
             }
             let agent = session.agent_view(snapshot, service, request, project_id.as_ref());
             if row.agent != agent {

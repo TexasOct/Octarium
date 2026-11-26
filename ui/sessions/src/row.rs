@@ -50,7 +50,8 @@ pub struct RowRecord {
     pub composer: ComposerView,
     pub completion: CompletionView,
     pub agent: AgentView,
-    pub session_settings: SettingsView,
+    /// Immutable composer settings shared across unrelated row publications.
+    pub session_settings: Arc<SettingsView>,
     pub subagents: SubagentsView,
     pub stop: StopView,
     pub queue: QueueView,

@@ -130,6 +130,20 @@ impl SessionSettings {
         connection: u64,
         project: Option<&ProjectId>,
     ) -> SettingsView {
+        self.project(snapshot, service, connection, project, None)
+            .expect("settings projection without a cached view always builds a view")
+    }
+
+    /// Return a replacement only when the current facts differ from the row's
+    /// cached view. Check borrowed values before cloning controls and status.
+    pub(super) fn project(
+        &self,
+        snapshot: &SessionSnapshot,
+        service: Option<&ServiceId>,
+        connection: u64,
+        project: Option<&ProjectId>,
+        cached: Option<&SettingsView>,
+    ) -> Option<SettingsView> {
         let target = service.zip(project).and_then(|(service, project)| {
             AgentTarget::capture(service, snapshot, connection, project)
         });
@@ -157,21 +171,34 @@ impl SessionSettings {
                 })
             })
         });
-        SettingsView {
-            enabled: target.is_some()
-                && !snapshot.transition_prepared
-                && !agent_switch_pending
-                && original.is_none_or(|original| original.applied || original.switch_refused),
+        let enabled = target.is_some()
+            && !snapshot.transition_prepared
+            && !agent_switch_pending
+            && original.is_none_or(|original| original.applied || original.switch_refused);
+        let status = original.map_or("", |original| original.status.as_str());
+        let controls = &snapshot.settings.controls;
+        if let Some(cached) = cached
+            && cached.target == target
+            && cached.enabled == enabled
+            && cached.agent_switch_pending == agent_switch_pending
+            && cached.status == status
+            && cached.agent == controls.agent
+            && cached.model == controls.model
+            && cached.thinking == controls.thinking
+            && cached.connect == controls.connect
+        {
+            return None;
+        }
+        Some(SettingsView {
+            enabled,
             agent_switch_pending,
             target,
-            agent: snapshot.settings.controls.agent.clone(),
-            model: snapshot.settings.controls.model.clone(),
-            thinking: snapshot.settings.controls.thinking.clone(),
-            connect: snapshot.settings.controls.connect.clone(),
-            status: original
-                .map(|original| original.status.clone())
-                .unwrap_or_default(),
-        }
+            agent: controls.agent.clone(),
+            model: controls.model.clone(),
+            thinking: controls.thinking.clone(),
+            connect: controls.connect.clone(),
+            status: status.to_owned(),
+        })
     }
     pub fn submit(
         &mut self,

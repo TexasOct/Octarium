@@ -20,6 +20,8 @@ scroll/paging/follow view, and the composer's UI-thread protocol.
 - The backend owns execution. The controller owns intent custody only; there is no
   renderer host generic and no second session owner.
 - Views hold a weak handle; a dropped view never cancels admitted work.
+- Retained rows share unchanged Composer settings data. A read without a new
+  snapshot does not replace those settings; commands still check live authority.
 - Permission responses require an explicit responding interest for the retained session.
 - History feedback distinguishes "still loading" from "no more" from "read failed".
 - Filling a short viewport does not pause follow. Scrolling to the live tail resumes follow
