@@ -84,6 +84,6 @@ gpui_platform = { package = "gpui-fast-platform", version = "=0.1.19", default-f
 [dev-dependencies]
 octarium-ui-message = { workspace = true, features = ["test-support"] }
 # Provider-free interaction probe: real engine queue/commit, no native runner.
-nsh-engine         = { version = "=0.7.0", default-features = false }
+nsh-engine         = { version = "=0.7.1", default-features = false }
 octarium-store     = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
