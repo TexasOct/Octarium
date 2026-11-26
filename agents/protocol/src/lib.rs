@@ -69,6 +69,6 @@ pub use registry::{AgentFactory, AgentRegistration, AgentRegistry, RegistryError
 pub use response::{AgentResponse, ClearedQueue, ResponsePayload, SessionOperation};
 pub use runtime::{
     AccountedPoll, AccountedPollBatch, AgentRuntimeHost, AgentStartResult, AgentStatus, AgentWake,
-    BoundedPoll, BoundedPollBatch,
+    BoundedPoll, BoundedPollBatch, PreparedStart, StartPreparation,
 };
 pub use subagents::{SubagentAction, SubagentCapabilities, SubagentObserver};

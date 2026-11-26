@@ -16,6 +16,7 @@ pub fn project_settings_controls(
     conversation: Option<&octarium_domain::session::projection::ConversationState>,
     key: &octarium_api::identity::SessionKey,
     attached: bool,
+    starting: bool,
 ) {
     let ready = !settings.pending
         && settings.operation.is_none()
@@ -68,6 +69,7 @@ pub fn project_settings_controls(
     if settings.session_settings_required && settings.confirmed_lease.is_none() {
         let loading = settings.pending
             || settings.operation.is_some()
+            || starting
             || (attached && settings.failure.is_none());
         let action = if attached {
             SettingAction::Settings(SettingsIntent::Retry)

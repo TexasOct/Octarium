@@ -61,7 +61,10 @@ fn backend_and_ui_production_dependency_graphs_exclude_concrete_adapters() {
             .filter_map(|line| line.split_whitespace().next())
         {
             assert!(
-                !matches!(current, "octarium-pi" | "octarium-codex" | "octarium-acp"),
+                !matches!(
+                    current,
+                    "octarium-pi" | "octarium-codex" | "octarium-claude" | "octarium-acp"
+                ),
                 "{name} has a production path to concrete adapter {current}"
             );
             if *name == "octarium-client" {
@@ -74,6 +77,7 @@ fn backend_and_ui_production_dependency_graphs_exclude_concrete_adapters() {
                             | "octarium-terminal-agents"
                             | "octarium-git"
                             | "portable-pty"
+                            | "rust-pty"
                     ),
                     "client production graph includes execution owner {current}"
                 );

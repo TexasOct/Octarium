@@ -1,0 +1,78 @@
+//! Antigravity CLI (`agy`) over its ACP server.
+//!
+//! `agy acp` is the product's own editor integration: it speaks ACP over
+//! stdin/stdout and reuses the CLI's cached sign-in, models and permission
+//! rules. The daemon only chooses the command and the product profile; protocol
+//! work stays in `octarium-acp`.
+use std::sync::Arc;
+
+use octarium_acp::{
+    agent::{AcpHost, Catalog, Product},
+    protocol::AcpAgentConfig,
+};
+use octarium_agent_protocol::{
+    AgentCapabilities, AgentFactory, AgentIdentity, AgentKey, AgentProfile, AgentRegistration,
+    AgentRuntimeHost, AgentVersion, Capability, SettingsDiscovery,
+};
+
+/// Native namespace and provenance of the Antigravity product.
+pub(crate) const KEY: &str = "agy";
+
+/// `agy` documents no variable that relocates its store, so `HOME` alone is the
+/// captured authority.
+const PRODUCT: Product = Product::new(KEY, ".gemini/antigravity-cli", None, &["PATH", "HOME"]);
+
+struct Profile;
+impl AgentProfile for Profile {
+    fn identity(&self) -> AgentIdentity {
+        AgentIdentity {
+            key: AgentKey::new(PRODUCT.key()),
+            display_name: "Antigravity".into(),
+            version: AgentVersion {
+                sdk: Some("3.6.0".into()),
+                ..AgentVersion::default()
+            },
+        }
+    }
+    fn capabilities(&self) -> AgentCapabilities {
+        AgentCapabilities::none()
+            .with(Capability::SavedHistory)
+            .with(Capability::StreamingDeltas)
+            .with(Capability::ToolEvents)
+            .with(Capability::ModelSwitch)
+            .with(Capability::ThinkingLevels)
+            .with(Capability::SessionOptions)
+            .with(Capability::Approvals)
+            .with(Capability::CommandTargets)
+            .with(Capability::QueueFollowUp)
+            .with(Capability::QueueControl)
+            .with(Capability::QueueResume)
+    }
+    fn settings_discovery(&self) -> SettingsDiscovery {
+        SettingsDiscovery::Session
+    }
+}
+struct Factory(AcpAgentConfig, Catalog, Option<tokio::runtime::Handle>);
+impl AgentFactory for Factory {
+    fn host(&self) -> Box<dyn AgentRuntimeHost> {
+        let host = AcpHost::with_catalog(self.0.clone(), self.1.clone());
+        match &self.2 {
+            Some(runtime) => Box::new(host.with_runtime(runtime.clone())),
+            None => Box::new(host),
+        }
+    }
+}
+pub(crate) fn registration_on(runtime: Option<tokio::runtime::Handle>) -> AgentRegistration {
+    let config = AcpAgentConfig::new(
+        std::env::var_os("OCTARIUM_AGY_PATH")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| "agy".into()),
+    )
+    .arg("acp");
+    let catalog = Catalog::new(PRODUCT, config.clone());
+    AgentRegistration::new(
+        Arc::new(Profile),
+        Arc::new(Factory(config, catalog.clone(), runtime)),
+    )
+    .with_catalog(Arc::new(catalog))
+}

@@ -344,6 +344,24 @@ impl RuntimeAdapter for BoxedRuntimeAdapter {
         self.0.start(request)
     }
 
+    fn prepare_start(
+        &self,
+        request: &octarium_agent_protocol::AgentLaunchRequest,
+        preparation: octarium_agent_protocol::StartPreparation,
+    ) -> Option<Result<Box<dyn std::any::Any + Send>, octarium_agent_protocol::AgentStartError>>
+    {
+        self.0.prepare_start(request, preparation)
+    }
+
+    fn install_start(
+        &mut self,
+        request: octarium_agent_protocol::AgentLaunchRequest,
+        prepared: octarium_agent_protocol::PreparedStart,
+    ) -> Result<octarium_agent_protocol::AgentStartResult, octarium_agent_protocol::AgentStartError>
+    {
+        self.0.install_start(request, prepared)
+    }
+
     fn send(
         &mut self,
         session_id: &SessionId,

@@ -85,7 +85,7 @@ fn settings(key: &SessionKey) -> SettingsSnapshot {
 fn live_inventory_preserves_opaque_values_labels_and_original_fences() {
     let key = key();
     let mut settings = settings(&key);
-    project_settings_controls(&mut settings, None, None, &key, true);
+    project_settings_controls(&mut settings, None, None, &key, true, false);
     let controls = &settings.controls;
     assert_eq!(controls.agent.as_ref().unwrap().value, "Backend agent name");
     assert_eq!(controls.model.as_ref().unwrap().value, "Backend model name");
@@ -110,7 +110,7 @@ fn live_inventory_preserves_opaque_values_labels_and_original_fences() {
         matches!(&options.choices[0].action, SettingAction::Settings(SettingsIntent::Fenced { change: SettingsChange::Option(change), .. }) if change.id == "opaque-option" && change.value == "opaque-next")
     );
     settings.pending = true;
-    project_settings_controls(&mut settings, None, None, &key, true);
+    project_settings_controls(&mut settings, None, None, &key, true, false);
     assert!(!settings.controls.model.as_ref().unwrap().enabled);
     assert!(!settings.controls.thinking.as_ref().unwrap().enabled);
     assert!(!settings.controls.options.as_ref().unwrap().enabled);
@@ -124,7 +124,7 @@ fn current_model_label_and_same_agent_eligibility_are_backend_owned() {
         "opaque/model",
         "Advertised current model",
     )];
-    project_settings_controls(&mut settings, None, None, &key, true);
+    project_settings_controls(&mut settings, None, None, &key, true, false);
     let model = settings.controls.model.as_ref().unwrap();
     assert_eq!(model.value, "Advertised current model");
     assert_eq!(model.choices[0].label, model.value);
@@ -138,7 +138,7 @@ fn disconnected_inventory_advertises_explicit_connection_without_fabricated_choi
         session_settings_required: true,
         ..Default::default()
     };
-    project_settings_controls(&mut settings, None, None, &key, false);
+    project_settings_controls(&mut settings, None, None, &key, false, false);
     let connect = settings.controls.connect.as_ref().unwrap();
     assert!(connect.enabled);
     assert_eq!(
@@ -148,4 +148,21 @@ fn disconnected_inventory_advertises_explicit_connection_without_fabricated_choi
     assert!(settings.controls.model.is_none());
     assert!(settings.controls.thinking.is_none());
     assert!(settings.controls.options.is_none());
+}
+
+#[test]
+fn an_automatically_starting_session_reports_progress_instead_of_a_connect_action() {
+    let key = key();
+    let mut settings = SettingsSnapshot {
+        session_settings_required: true,
+        ..Default::default()
+    };
+    project_settings_controls(&mut settings, None, None, &key, false, true);
+    let connect = settings.controls.connect.as_ref().unwrap();
+    assert!(connect.loading);
+    assert!(!connect.enabled);
+    assert_eq!(
+        connect.action,
+        SettingAction::EnsureRuntime { session: key }
+    );
 }

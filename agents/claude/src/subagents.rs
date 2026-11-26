@@ -1,0 +1,1179 @@
+//! Native subagent observation.
+//!
+//! Claude Code publishes subagent lifecycle frames and keeps one transcript per
+//! child under `<session>/subagents/`. This module projects those facts into the
+//! neutral observation model; it never guesses a child identity from display
+//! text and never steers a run.
+use std::{
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use octarium_domain::{
+    SessionId,
+    session::{
+        history::HistoryBatch,
+        subagents::{
+            ChildHistorySource, ChildHistoryTruncated, ChildSessionHistory, InspectionError,
+            InspectionErrorCode, InspectionMessage, InspectionMessageKind, SubagentActivity,
+            SubagentState,
+            observation::{
+                InspectProducer, OBSERVATION_INSPECTION_KIND, OBSERVATION_KIND,
+                ObservationControls, ObservationCoverage, ObservationExecution, ObservationField,
+                ObservationFields, ObservationFreshness, ObservationIdentity,
+                ObservationInspectReply, ObservationInspectRequest, ObservationNode,
+                ObservationNodeKind, ObservationOmitted, ObservationRunner, ObservationSnapshot,
+                ObservationSteerRequest, ObservationStreamPhase, ObservationTarget,
+                ObservationTruncated,
+            },
+        },
+    },
+};
+use serde_json::Value;
+
+use crate::history;
+
+pub(crate) const PROVIDER: &str = "claude";
+/// One snapshot never materializes more than this many runs.
+pub(crate) const MAX_RUNS: usize = 64;
+/// Deeper nesting is retained as a flat run with coverage marked incomplete.
+pub(crate) const MAX_DEPTH: u64 = 8;
+/// Bounds on one inspection reply, independent of the transcript on disk.
+pub(crate) const MAX_MESSAGES: usize = 200;
+const MAX_TEXT: usize = 8 * 1024;
+const MAX_LABEL: usize = 512;
+const MAX_META_BYTES: u64 = 64 * 1024;
+const MAX_RUN_FILES: usize = 256;
+
+pub(crate) fn now_ms() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as f64)
+        .unwrap_or(0.0)
+}
+
+fn status(value: &str) -> SubagentState {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "completed" | "complete" | "success" => SubagentState::Complete,
+        "failed" | "error" => SubagentState::Failed,
+        "stopped" | "killed" | "cancelled" | "canceled" | "aborted" => SubagentState::Stopped,
+        "paused" | "waiting" => SubagentState::Paused,
+        "queued" | "pending" => SubagentState::Queued,
+        "rejected" | "refused" => SubagentState::Rejected,
+        _ => SubagentState::Running,
+    }
+}
+
+fn bounded(text: &str, limit: usize) -> (String, bool) {
+    if text.len() <= limit {
+        return (text.to_owned(), false);
+    }
+    let mut end = limit;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    (text[..end].to_owned(), true)
+}
+
+fn token(value: &Value) -> Option<&str> {
+    value.as_str().filter(|text| {
+        !text.is_empty() && text.len() <= MAX_LABEL && !text.chars().any(char::is_control)
+    })
+}
+
+/// Native directory layout for one session's child transcripts.
+#[derive(Clone)]
+pub(crate) struct SessionDir {
+    pub(crate) home: PathBuf,
+    pub(crate) workspace: PathBuf,
+    pub(crate) session: String,
+}
+
+impl SessionDir {
+    pub(crate) fn new(home: &Path, workspace: &Path, session: &str) -> Self {
+        Self {
+            home: home.to_path_buf(),
+            workspace: workspace.to_path_buf(),
+            session: session.to_owned(),
+        }
+    }
+
+    fn root(&self) -> PathBuf {
+        let file = crate::storage::session_path(&self.home, &self.workspace, &self.session);
+        file.with_extension("")
+    }
+
+    pub(crate) fn subagents(&self) -> PathBuf {
+        self.root().join("subagents")
+    }
+
+    pub(crate) fn transcript(&self, agent_id: &str) -> PathBuf {
+        self.subagents().join(format!("agent-{agent_id}.jsonl"))
+    }
+}
+
+/// One child discovered on disk. Native files are the only source of identity.
+pub(crate) struct AgentFile {
+    pub(crate) agent_id: String,
+    pub(crate) tool_use_id: Option<String>,
+    pub(crate) agent_type: Option<String>,
+    pub(crate) label: Option<String>,
+    pub(crate) spawn_depth: u64,
+    pub(crate) finished: bool,
+    pub(crate) updated_ms: f64,
+}
+
+fn file_timestamp(path: &Path) -> f64 {
+    std::fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map_or(0.0, |elapsed| elapsed.as_millis() as f64)
+}
+
+/// Bounded native scan of one session's child metadata.
+pub(crate) fn scan(dir: &SessionDir) -> Result<(Vec<AgentFile>, bool), String> {
+    let directory = dir.subagents();
+    let entries = match std::fs::read_dir(&directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok((Vec::new(), false));
+        }
+        Err(error) => return Err(error.to_string()),
+    };
+    let mut files = Vec::new();
+    let mut truncated = false;
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(_) => continue,
+        };
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let Some(agent_id) = name
+            .strip_prefix("agent-")
+            .and_then(|rest| rest.strip_suffix(".meta.json"))
+        else {
+            continue;
+        };
+        if files.len() >= MAX_RUN_FILES {
+            truncated = true;
+            break;
+        }
+        if agent_id.is_empty() || agent_id.len() > 128 || agent_id.chars().any(char::is_control) {
+            continue;
+        }
+        let meta = std::fs::File::open(&path)
+            .and_then(|file| {
+                use std::io::Read as _;
+                let mut bytes = Vec::new();
+                file.take(MAX_META_BYTES).read_to_end(&mut bytes)?;
+                Ok(bytes)
+            })
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+        let Some(meta) = meta else {
+            continue;
+        };
+        files.push(AgentFile {
+            agent_id: agent_id.to_owned(),
+            tool_use_id: meta["toolUseId"].as_str().map(str::to_owned),
+            agent_type: meta["agentType"].as_str().map(str::to_owned),
+            label: meta["description"].as_str().map(str::to_owned),
+            spawn_depth: meta["spawnDepth"].as_u64().unwrap_or(1),
+            finished: meta["finished"].as_bool().unwrap_or(false),
+            updated_ms: file_timestamp(&path),
+        });
+    }
+    files.sort_by(|left, right| left.agent_id.cmp(&right.agent_id));
+    Ok((files, truncated))
+}
+
+fn resolve_agent(dir: &SessionDir, run_id: &str) -> Option<AgentFile> {
+    let (files, _) = scan(dir).ok()?;
+    files
+        .into_iter()
+        .find(|file| file.agent_id == run_id || file.tool_use_id.as_deref() == Some(run_id))
+}
+
+/// One observed run. Identity fields come from the agent's own frames/files.
+struct LiveRun {
+    tool_use_id: Option<String>,
+    parent_tool_use_id: Option<String>,
+    agent_id: Option<String>,
+    agent_type: Option<String>,
+    label: String,
+    task: Option<String>,
+    state: SubagentState,
+    background: bool,
+    depth: u64,
+    started_at: Option<f64>,
+    updated_at: Option<f64>,
+    ended_at: Option<f64>,
+    current_tool: Option<String>,
+    current_tool_started_at: Option<f64>,
+    tool_count: u64,
+    turn_count: u64,
+    tokens: Option<u64>,
+    final_output: Option<String>,
+}
+
+impl LiveRun {
+    fn view(&self) -> RunView {
+        RunView {
+            run_id: self
+                .agent_id
+                .clone()
+                .or_else(|| self.tool_use_id.clone())
+                .unwrap_or_default(),
+            tool_use_id: self.tool_use_id.clone(),
+            parent_tool_use_id: self.parent_tool_use_id.clone(),
+            agent_type: self.agent_type.clone(),
+            label: self.label.clone(),
+            task: self.task.clone(),
+            state: self.state,
+            background: self.background,
+            started_at: self.started_at,
+            updated_at: self.updated_at,
+            ended_at: self.ended_at,
+            current_tool: self.current_tool.clone(),
+            current_tool_started_at: self.current_tool_started_at,
+            tool_count: self.tool_count,
+            turn_count: self.turn_count,
+            final_output: self.final_output.clone(),
+        }
+    }
+}
+
+/// Neutral facts for one run, shared by snapshots and inspections.
+#[derive(Clone)]
+pub(crate) struct RunView {
+    pub(crate) run_id: String,
+    pub(crate) tool_use_id: Option<String>,
+    pub(crate) parent_tool_use_id: Option<String>,
+    pub(crate) agent_type: Option<String>,
+    pub(crate) label: String,
+    pub(crate) task: Option<String>,
+    pub(crate) state: SubagentState,
+    pub(crate) background: bool,
+    pub(crate) started_at: Option<f64>,
+    pub(crate) updated_at: Option<f64>,
+    pub(crate) ended_at: Option<f64>,
+    pub(crate) current_tool: Option<String>,
+    pub(crate) current_tool_started_at: Option<f64>,
+    pub(crate) tool_count: u64,
+    pub(crate) turn_count: u64,
+    pub(crate) final_output: Option<String>,
+}
+
+/// Live tracker for one session generation.
+pub(crate) struct Tracker {
+    owner: String,
+    epoch: String,
+    revision: u64,
+    runs: Vec<LiveRun>,
+    spawned: u64,
+    disk_complete: bool,
+    observed: bool,
+    steer: bool,
+}
+
+impl Tracker {
+    pub(crate) fn new(owner: String, generation: u64) -> Self {
+        let epoch = epoch(&owner, generation);
+        Self {
+            owner,
+            epoch,
+            revision: 0,
+            runs: Vec::new(),
+            spawned: 0,
+            disk_complete: false,
+            observed: false,
+            steer: false,
+        }
+    }
+
+    /// Steering availability is a runtime fact (registered hook callback).
+    pub(crate) fn set_steering(&mut self, steer: bool) {
+        self.steer = steer;
+    }
+
+    /// Two identities name the same run when either side's native tool-use id is
+    /// the agent id the frames publish later.
+    pub(crate) fn same_run(&self, left: &str, right: &str) -> bool {
+        if left == right {
+            return true;
+        }
+        self.runs.iter().any(|run| {
+            (run.agent_id.as_deref() == Some(left) || run.tool_use_id.as_deref() == Some(left))
+                && (run.agent_id.as_deref() == Some(right)
+                    || run.tool_use_id.as_deref() == Some(right))
+        })
+    }
+
+    /// Whether this exact run can still accept a message.
+    pub(crate) fn live(&self, run_id: &str) -> bool {
+        self.runs.iter().any(|run| {
+            (run.agent_id.as_deref() == Some(run_id) || run.tool_use_id.as_deref() == Some(run_id))
+                && matches!(
+                    run.state,
+                    SubagentState::Queued | SubagentState::Running | SubagentState::Paused
+                )
+        })
+    }
+
+    fn index_of_tool(&self, tool_use_id: &str) -> Option<usize> {
+        self.runs
+            .iter()
+            .position(|run| run.tool_use_id.as_deref() == Some(tool_use_id))
+    }
+
+    fn index_of_agent(&self, agent_id: &str) -> Option<usize> {
+        self.runs.iter().position(|run| {
+            run.agent_id.as_deref() == Some(agent_id)
+                || run.tool_use_id.as_deref() == Some(agent_id)
+        })
+    }
+
+    fn start(&mut self, tool_use_id: &str, prompt: &Value) -> usize {
+        if let Some(index) = self.index_of_tool(tool_use_id) {
+            return index;
+        }
+        let now = now_ms();
+        self.runs.push(LiveRun {
+            tool_use_id: Some(tool_use_id.to_owned()),
+            parent_tool_use_id: None,
+            agent_id: None,
+            agent_type: prompt["subagent_type"].as_str().map(str::to_owned),
+            label: prompt["description"]
+                .as_str()
+                .map(|label| bounded(label, MAX_LABEL).0)
+                .unwrap_or_else(|| "Subagent".into()),
+            task: prompt["prompt"]
+                .as_str()
+                .map(|task| bounded(task, MAX_TEXT).0),
+            state: SubagentState::Running,
+            background: prompt["run_in_background"].as_bool().unwrap_or(false),
+            depth: 1,
+            started_at: Some(now),
+            updated_at: Some(now),
+            ended_at: None,
+            current_tool: None,
+            current_tool_started_at: None,
+            tool_count: 0,
+            turn_count: 0,
+            tokens: None,
+            final_output: None,
+        });
+        self.observed = true;
+        self.runs.len() - 1
+    }
+
+    /// Feed one source frame. `true` means the observable state changed.
+    pub(crate) fn on_frame(&mut self, raw: &Value) -> bool {
+        match (raw["type"].as_str(), raw["subtype"].as_str()) {
+            (Some("system"), Some("task_started")) => {
+                let Some(tool_use_id) = token(&raw["tool_use_id"]) else {
+                    return false;
+                };
+                let index = self.start(tool_use_id, raw);
+                let run = &mut self.runs[index];
+                run.agent_id = token(&raw["task_id"]).map(str::to_owned);
+                run.agent_type = token(&raw["subagent_type"])
+                    .map(str::to_owned)
+                    .or(run.agent_type.take());
+                run.depth = raw["spawn_depth"].as_u64().unwrap_or(1).max(1);
+                run.background = raw["is_backgrounded"].as_bool().unwrap_or(false);
+                run.task = raw["prompt"]
+                    .as_str()
+                    .map(|task| bounded(task, MAX_TEXT).0)
+                    .or(run.task.take());
+                run.label = raw["description"]
+                    .as_str()
+                    .map(|label| bounded(label, MAX_LABEL).0)
+                    .unwrap_or_else(|| run.label.clone());
+                true
+            }
+            (Some("system"), Some("task_progress")) => {
+                let Some(run) = self.lookup(raw) else {
+                    return false;
+                };
+                let now = now_ms();
+                run.updated_at = Some(now);
+                if let Some(tool) = token(&raw["last_tool_name"]) {
+                    if run.current_tool.as_deref() != Some(tool) {
+                        run.current_tool_started_at = Some(now);
+                    }
+                    run.current_tool = Some(tool.to_owned());
+                }
+                if let Some(tools) = raw["usage"]["tool_uses"].as_u64() {
+                    run.tool_count = run.tool_count.max(tools);
+                }
+                if let Some(tokens) = raw["usage"]["total_tokens"].as_u64() {
+                    run.tokens = Some(tokens);
+                }
+                if run.state == SubagentState::Queued {
+                    run.state = SubagentState::Running;
+                }
+                true
+            }
+            (Some("system"), Some("task_updated")) => {
+                let Some(run) = self.lookup(raw) else {
+                    return false;
+                };
+                let now = now_ms();
+                run.updated_at = Some(now);
+                if let Some(state) = raw["patch"]["status"].as_str() {
+                    run.state = status(state);
+                    if !matches!(run.state, SubagentState::Running | SubagentState::Queued)
+                        && run.ended_at.is_none()
+                    {
+                        run.ended_at = raw["patch"]["end_time"].as_f64().or(Some(now));
+                    }
+                }
+                if let Some(error) = raw["patch"]["error"]
+                    .as_str()
+                    .filter(|text| !text.is_empty())
+                {
+                    run.final_output = Some(bounded(error, MAX_TEXT).0);
+                }
+                true
+            }
+            (Some("system"), Some("task_notification")) => {
+                let Some(run) = self.lookup(raw) else {
+                    return false;
+                };
+                let now = now_ms();
+                run.updated_at = Some(now);
+                if let Some(state) = raw["status"].as_str() {
+                    run.state = status(state);
+                }
+                if !matches!(run.state, SubagentState::Running | SubagentState::Queued) {
+                    run.ended_at = raw["usage"]["duration_ms"]
+                        .as_f64()
+                        .map(|duration| run.started_at.unwrap_or(now) + duration)
+                        .or(Some(now));
+                }
+                if let Some(summary) = raw["summary"].as_str().filter(|text| !text.is_empty()) {
+                    run.final_output = Some(bounded(summary, MAX_TEXT).0);
+                }
+                true
+            }
+            (Some("result"), _) => {
+                let spawned = raw["subagent_stats"]["spawned"].as_u64().unwrap_or(0);
+                if spawned == self.spawned {
+                    return false;
+                }
+                self.spawned = spawned;
+                true
+            }
+            _ => self.on_content_frame(raw),
+        }
+    }
+
+    fn lookup(&mut self, raw: &Value) -> Option<&mut LiveRun> {
+        let tool_use_id = raw["tool_use_id"].as_str();
+        let agent_id = raw["task_id"].as_str();
+        let index = agent_id
+            .and_then(|id| self.index_of_agent(id))
+            .or_else(|| tool_use_id.and_then(|id| self.index_of_tool(id)))?;
+        self.runs.get_mut(index)
+    }
+
+    /// Content frames are a fallback for agents started before this generation
+    /// and for background children whose tool result returns early.
+    fn on_content_frame(&mut self, raw: &Value) -> bool {
+        let parent = raw["parent_tool_use_id"].as_str();
+        if matches!(raw["type"].as_str(), Some("assistant")) {
+            if let Some(parent) = parent {
+                let index = self.start(parent, &Value::Null);
+                let now = now_ms();
+                let run = &mut self.runs[index];
+                run.state = SubagentState::Running;
+                run.updated_at = Some(now);
+                run.turn_count = run.turn_count.saturating_add(1);
+                let mut nested = Vec::new();
+                if let Some(blocks) = raw["message"]["content"].as_array() {
+                    for block in blocks {
+                        if block["type"] != "tool_use" {
+                            continue;
+                        }
+                        run.tool_count = run.tool_count.saturating_add(1);
+                        if let Some(name) = block["name"].as_str() {
+                            run.current_tool = Some(name.to_owned());
+                            run.current_tool_started_at = Some(now);
+                        }
+                        if matches!(block["name"].as_str(), Some("Agent" | "Task"))
+                            && let Some(id) = block["id"].as_str()
+                        {
+                            nested.push((id.to_owned(), block["input"].clone()));
+                        }
+                    }
+                }
+                let child_depth = self
+                    .runs
+                    .iter()
+                    .find(|run| run.tool_use_id.as_deref() == Some(parent))
+                    .map_or(2, |run| run.depth.saturating_add(1));
+                for (id, input) in nested {
+                    let index = self.start(&id, &input);
+                    let child = &mut self.runs[index];
+                    child.parent_tool_use_id = Some(parent.to_owned());
+                    child.depth = child_depth;
+                }
+                return true;
+            }
+            if let Some(blocks) = raw["message"]["content"].as_array() {
+                for block in blocks {
+                    if block["type"] != "tool_use"
+                        || !matches!(block["name"].as_str(), Some("Agent" | "Task"))
+                    {
+                        continue;
+                    }
+                    let Some(id) = block["id"].as_str() else {
+                        continue;
+                    };
+                    let index = self.start(id, &block["input"]);
+                    let run = &mut self.runs[index];
+                    run.agent_type = block["input"]["subagent_type"]
+                        .as_str()
+                        .map(str::to_owned)
+                        .or(run.agent_type.take());
+                    return true;
+                }
+            }
+            return false;
+        }
+        if matches!(raw["type"].as_str(), Some("user"))
+            && parent.is_none()
+            && let Some(blocks) = raw["message"]["content"].as_array()
+        {
+            let mut changed = false;
+            for block in blocks {
+                if block["type"] != "tool_result" {
+                    continue;
+                }
+                let Some(id) = block["tool_use_id"].as_str() else {
+                    continue;
+                };
+                let Some(index) = self.index_of_tool(id) else {
+                    continue;
+                };
+                let now = now_ms();
+                let run = &mut self.runs[index];
+                if matches!(run.state, SubagentState::Running | SubagentState::Queued) {
+                    run.state = if block["is_error"].as_bool().unwrap_or(false) {
+                        SubagentState::Failed
+                    } else {
+                        SubagentState::Complete
+                    };
+                    run.ended_at = Some(now);
+                }
+                run.updated_at = Some(now);
+                run.current_tool = None;
+                let text = crate::tools::result_text(&block["content"]);
+                if !text.is_empty() {
+                    run.final_output = Some(bounded(&text, MAX_TEXT).0);
+                }
+                changed = true;
+            }
+            return changed;
+        }
+        false
+    }
+
+    /// Join whatever native metadata exists. A missing directory is not an error.
+    pub(crate) fn adopt_disk(&mut self, dir: &SessionDir) -> bool {
+        let Ok((files, truncated)) = scan(dir) else {
+            return false;
+        };
+        let mut changed = false;
+        for file in files {
+            let index = file
+                .tool_use_id
+                .as_deref()
+                .and_then(|id| self.index_of_tool(id))
+                .or_else(|| self.index_of_agent(&file.agent_id));
+            let index = match index {
+                Some(index) => index,
+                None => {
+                    if self.runs.len() >= MAX_RUNS {
+                        continue;
+                    }
+                    self.runs.push(LiveRun {
+                        tool_use_id: file.tool_use_id.clone(),
+                        parent_tool_use_id: None,
+                        agent_id: Some(file.agent_id.clone()),
+                        agent_type: file.agent_type.clone(),
+                        label: file
+                            .label
+                            .clone()
+                            .map(|label| bounded(&label, MAX_LABEL).0)
+                            .unwrap_or_else(|| "Subagent".into()),
+                        task: None,
+                        state: if file.finished {
+                            SubagentState::Complete
+                        } else {
+                            SubagentState::Running
+                        },
+                        background: false,
+                        depth: file.spawn_depth.max(1),
+                        started_at: Some(file.updated_ms),
+                        updated_at: Some(file.updated_ms),
+                        ended_at: file.finished.then_some(file.updated_ms),
+                        current_tool: None,
+                        current_tool_started_at: None,
+                        tool_count: 0,
+                        turn_count: 0,
+                        tokens: None,
+                        final_output: None,
+                    });
+                    self.observed = true;
+                    changed = true;
+                    continue;
+                }
+            };
+            let run = &mut self.runs[index];
+            if run.agent_id.is_none() {
+                run.agent_id = Some(file.agent_id.clone());
+                changed = true;
+            }
+            if run.agent_type.is_none() && file.agent_type.is_some() {
+                run.agent_type = file.agent_type.clone();
+                changed = true;
+            }
+            if file.label.is_some() && run.label == "Subagent" {
+                run.label = bounded(file.label.as_deref().unwrap_or_default(), MAX_LABEL).0;
+                changed = true;
+            }
+            if file.finished && run.state == SubagentState::Running {
+                run.state = SubagentState::Complete;
+                run.ended_at = Some(file.updated_ms);
+                run.updated_at = Some(file.updated_ms);
+                changed = true;
+            }
+        }
+        self.disk_complete = !truncated;
+        changed
+    }
+
+    /// Publishable snapshot. `None` until something was actually observed.
+    pub(crate) fn publish(&mut self) -> Option<Box<ObservationSnapshot>> {
+        if !self.observed && self.runs.is_empty() {
+            return None;
+        }
+        self.revision = self.revision.saturating_add(1);
+        let mut omitted = self.spawned.saturating_sub(self.runs.len() as u64);
+        let mut views: Vec<RunView> = Vec::new();
+        for run in &self.runs {
+            if views.len() >= MAX_RUNS || run.depth > MAX_DEPTH {
+                omitted = omitted.saturating_add(1);
+                continue;
+            }
+            views.push(run.view());
+        }
+        let by_tool: std::collections::HashMap<String, String> = views
+            .iter()
+            .filter_map(|view| {
+                view.tool_use_id
+                    .as_ref()
+                    .map(|tool| (tool.clone(), view.run_id.clone()))
+            })
+            .collect();
+        let mut children: std::collections::HashMap<String, Vec<RunView>> =
+            std::collections::HashMap::new();
+        let mut roots = Vec::new();
+        for view in &views {
+            match view
+                .parent_tool_use_id
+                .as_ref()
+                .and_then(|parent| by_tool.get(parent))
+                .filter(|parent| *parent != &view.run_id)
+            {
+                Some(parent) => children
+                    .entry(parent.clone())
+                    .or_default()
+                    .push(view.clone()),
+                None => roots.push(view.clone()),
+            }
+        }
+        let active = views
+            .iter()
+            .filter(|view| matches!(view.state, SubagentState::Queued | SubagentState::Running))
+            .count() as u64;
+        let roots = roots
+            .iter()
+            .map(|view| build_node(view, &children, &self.owner, 1, &by_tool, self.steer))
+            .collect();
+        Some(Box::new(ObservationSnapshot {
+            kind: OBSERVATION_KIND.into(),
+            inventory_mode: Some("native-task-frames".into()),
+            version: 1,
+            owner_session_uuid: self.owner.clone(),
+            epoch: self.epoch.clone(),
+            revision: self.revision,
+            coverage: ObservationCoverage {
+                complete: self.disk_complete && omitted == 0,
+                modes: vec!["foreground".into(), "background".into()],
+                limitations: vec![
+                    "live activity is projected from native task frames; a child without task frames keeps only its transcript".into(),
+                ],
+            },
+            roots,
+            active_executions: active,
+            omitted: ObservationOmitted {
+                roots: omitted,
+                nodes: 0,
+                history: 0,
+            },
+            history_error: None,
+        }))
+    }
+}
+
+fn build_node(
+    view: &RunView,
+    children: &std::collections::HashMap<String, Vec<RunView>>,
+    owner: &str,
+    depth: u64,
+    by_tool: &std::collections::HashMap<String, String>,
+    steer: bool,
+) -> ObservationNode {
+    ObservationNode {
+        identity: identity(owner, &view.run_id),
+        parent: view
+            .parent_tool_use_id
+            .as_ref()
+            .and_then(|parent| by_tool.get(parent))
+            .map(|parent| identity(owner, parent)),
+        kind: ObservationNodeKind::Agent,
+        label: view.label.clone(),
+        state: view.state,
+        mode: view.agent_type.clone(),
+        execution: Some(if view.background {
+            ObservationExecution::Async
+        } else {
+            ObservationExecution::Foreground
+        }),
+        detached: false,
+        workflow_key: None,
+        predecessor: None,
+        context: view.task.clone(),
+        runner: Some(ObservationRunner {
+            kind: "agent".into(),
+            provider: view.agent_type.clone(),
+            machine: None,
+        }),
+        freshness: Some(ObservationFreshness::Live),
+        controls: Some(ObservationControls { steer }),
+        started_at: view.started_at,
+        updated_at: view.updated_at,
+        ended_at: view.ended_at,
+        activity: Some(SubagentActivity {
+            state: Some(format!("{:?}", view.state).to_lowercase()),
+            current_tool: view.current_tool.clone(),
+            last_activity_at: view.updated_at,
+            current_tool_started_at: view.current_tool_started_at,
+            turn_count: (view.turn_count > 0).then_some(view.turn_count),
+            tool_count: (view.tool_count > 0).then_some(view.tool_count),
+        }),
+        host_step: None,
+        children: if depth < MAX_DEPTH {
+            children
+                .get(&view.run_id)
+                .map(|items| {
+                    items
+                        .iter()
+                        .map(|child| build_node(child, children, owner, depth + 1, by_tool, steer))
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        },
+    }
+}
+
+/// One runtime generation's observation epoch.
+pub(crate) fn epoch(owner: &str, generation: u64) -> String {
+    format!("{PROVIDER}:{owner}:{generation}")
+}
+
+pub(crate) fn identity(owner: &str, run_id: &str) -> ObservationIdentity {
+    ObservationIdentity {
+        owner_session_uuid: owner.to_owned(),
+        provider_id: PROVIDER.to_owned(),
+        run_id: run_id.to_owned(),
+        node_id: run_id.to_owned(),
+    }
+}
+
+/// One inspection result, already in neutral vocabulary.
+pub(crate) struct Inspection {
+    pub(crate) reply: ObservationInspectReply,
+    pub(crate) history: Option<HistoryBatch>,
+}
+
+fn field(available: bool) -> ObservationField {
+    if available {
+        ObservationField::Available
+    } else {
+        ObservationField::Absent
+    }
+}
+
+/// Read one child transcript and normalize it, bounded by the request.
+pub(crate) fn inspect(
+    request: &ObservationInspectRequest,
+    dir: &SessionDir,
+    owner: &str,
+    epoch: &str,
+    revision: u64,
+    known: Option<&RunView>,
+) -> Inspection {
+    let run_id = &request.target.identity.run_id;
+    let file = resolve_agent(dir, run_id);
+    let agent_id = file
+        .as_ref()
+        .map(|file| file.agent_id.clone())
+        .unwrap_or_else(|| run_id.clone());
+    let path = dir.transcript(&agent_id);
+    let reply = |error: Option<InspectionError>, history: Option<ChildSessionHistory>| {
+        ObservationInspectReply {
+            stream: None,
+            history,
+            producer: Some(InspectProducer::Capture),
+            kind: OBSERVATION_INSPECTION_KIND.into(),
+            version: 1,
+            request_id: request.request_id.clone(),
+            target: ObservationTarget {
+                identity: identity(owner, run_id),
+                epoch: epoch.to_owned(),
+            },
+            revision,
+            node_kind: Some(ObservationNodeKind::Agent),
+            label: file
+                .as_ref()
+                .and_then(|file| file.label.clone())
+                .or_else(|| known.map(|view| view.label.clone())),
+            status: Some(
+                file.as_ref()
+                    .map(|file| {
+                        if file.finished {
+                            SubagentState::Complete
+                        } else {
+                            known
+                                .map(|view| view.state)
+                                .unwrap_or(SubagentState::Running)
+                        }
+                    })
+                    .or_else(|| known.map(|view| view.state))
+                    .unwrap_or(SubagentState::Running),
+            ),
+            execution_error: None,
+            host_step: None,
+            task: known.and_then(|view| view.task.clone()),
+            messages: Vec::new(),
+            transcript: None,
+            final_output: known.and_then(|view| view.final_output.clone()),
+            fields: ObservationFields {
+                task: field(known.and_then(|view| view.task.as_ref()).is_some()),
+                transcript: ObservationField::Absent,
+                output: field(known.and_then(|view| view.final_output.as_ref()).is_some()),
+            },
+            field_errors: None,
+            truncated: ObservationTruncated {
+                task: false,
+                messages: 0,
+                final_output: false,
+                transcript: false,
+            },
+            error,
+        }
+    };
+    let bytes = match history::read_file(&path) {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            return Inspection {
+                reply: reply(
+                    Some(InspectionError {
+                        code: InspectionErrorCode::NotFound,
+                        message: "Claude Code child transcript is not available".into(),
+                    }),
+                    None,
+                ),
+                history: None,
+            };
+        }
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    let mut messages = Vec::new();
+    let mut raw_entries = Vec::new();
+    let mut malformed = 0u64;
+    let mut omitted = 0u64;
+    let mut task = None;
+    let mut final_output = None;
+    let mut leaf = None;
+    let mut task_entry = None;
+    for line in text.lines().filter(|line| !line.trim().is_empty()) {
+        let Ok(raw) = serde_json::from_str::<Value>(line) else {
+            malformed = malformed.saturating_add(1);
+            continue;
+        };
+        let entry_type = raw["type"].as_str().unwrap_or_default();
+        if !matches!(entry_type, "user" | "assistant") {
+            continue;
+        }
+        let id = raw["uuid"].as_str().map(str::to_owned);
+        leaf = id.clone().or(leaf);
+        let role = raw["message"]["role"].as_str().unwrap_or(entry_type);
+        let content = &raw["message"]["content"];
+        let mut produced = Vec::new();
+        let mut blocks = Vec::new();
+        match content {
+            Value::String(value) => {
+                if entry_type == "user" && task.is_none() {
+                    task = Some(bounded(value, MAX_TEXT).0);
+                    task_entry = id.clone();
+                }
+                produced.push((
+                    InspectionMessageKind::Text,
+                    value.clone(),
+                    None,
+                    None,
+                    false,
+                ));
+                blocks.push(serde_json::json!({"type":"text","text":value}));
+            }
+            Value::Array(items) => {
+                for item in items {
+                    match item["type"].as_str() {
+                        Some("text") => {
+                            let value = item["text"].as_str().unwrap_or_default();
+                            if entry_type == "user" && task.is_none() {
+                                task = Some(bounded(value, MAX_TEXT).0);
+                                task_entry = id.clone();
+                            }
+                            produced.push((
+                                InspectionMessageKind::Text,
+                                value.to_owned(),
+                                None,
+                                None,
+                                false,
+                            ));
+                            blocks.push(item.clone());
+                        }
+                        Some("tool_use") => produced.push((
+                            InspectionMessageKind::ToolCall,
+                            String::new(),
+                            item["name"].as_str().map(str::to_owned),
+                            item["id"].as_str().map(str::to_owned),
+                            false,
+                        )),
+                        Some("tool_result") => {
+                            let value = crate::tools::result_text(&item["content"]);
+                            produced.push((
+                                InspectionMessageKind::ToolResult,
+                                value,
+                                None,
+                                item["tool_use_id"].as_str().map(str::to_owned),
+                                item["is_error"].as_bool().unwrap_or(false),
+                            ));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+        if entry_type == "assistant" {
+            let text: String = blocks
+                .iter()
+                .filter_map(|block| block["text"].as_str())
+                .collect::<Vec<_>>()
+                .join("");
+            if !text.is_empty() {
+                final_output = Some(bounded(&text, MAX_TEXT).0);
+            }
+        }
+        if raw_entries.len() < MAX_MESSAGES {
+            raw_entries.push(raw.clone());
+        } else {
+            omitted = omitted.saturating_add(1);
+        }
+        for (kind, text, name, tool_call_id, is_error) in produced {
+            if messages.len() >= request.limit.min(MAX_MESSAGES) {
+                omitted = omitted.saturating_add(1);
+                continue;
+            }
+            messages.push(InspectionMessage {
+                normalized: None,
+                raw_message: Some(raw.clone()),
+                tool_event: None,
+                tool_call_id,
+                content: None,
+                phase: Some(ObservationStreamPhase::Complete),
+                role: role.to_owned(),
+                kind,
+                text: bounded(&text, MAX_TEXT).0,
+                name,
+                is_error: Some(is_error),
+            });
+        }
+    }
+    let history = history::decode(&bytes, None).ok();
+    let child = ChildSessionHistory {
+        locator: Some(ChildHistorySource {
+            path: path.clone(),
+            session: SessionId::new(owner.to_owned()),
+        }),
+        version: 1,
+        session_id: Some(owner.to_owned()),
+        leaf_id: leaf.clone(),
+        execution_leaf_id: leaf,
+        task_entry_id: task_entry,
+        entries: raw_entries,
+        truncated: ChildHistoryTruncated {
+            earlier: false,
+            oversized_records: 0,
+            malformed_records: malformed,
+            partial_records: 0,
+        },
+        error: None,
+    };
+    let mut reply = reply(None, Some(child));
+    reply.task = task.or(reply.task);
+    reply.final_output = final_output.or(reply.final_output);
+    reply.messages = messages;
+    reply.fields = ObservationFields {
+        task: field(reply.task.is_some()),
+        transcript: ObservationField::Available,
+        output: field(reply.final_output.is_some()),
+    };
+    reply.truncated = ObservationTruncated {
+        task: false,
+        messages: omitted,
+        final_output: reply
+            .final_output
+            .as_ref()
+            .is_some_and(|text| text.len() >= MAX_TEXT),
+        transcript: false,
+    };
+    reply.status = Some(
+        file.as_ref()
+            .map(|file| {
+                if file.finished {
+                    SubagentState::Complete
+                } else {
+                    known
+                        .map(|view| view.state)
+                        .unwrap_or(SubagentState::Running)
+                }
+            })
+            .or_else(|| known.map(|view| view.state))
+            .unwrap_or(SubagentState::Running),
+    );
+    Inspection { reply, history }
+}
+
+/// Validate and allocate one inspection request without touching the runtime.
+pub fn new_inspection_request(
+    target: ObservationTarget,
+    limit: usize,
+) -> Result<ObservationInspectRequest, String> {
+    if target.identity.provider_id != PROVIDER {
+        return Err("subagent target does not belong to Claude Code".into());
+    }
+    validate_target(&target)?;
+    if limit == 0 || limit > MAX_MESSAGES {
+        return Err("invalid inspection message bound".into());
+    }
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
+    Ok(ObservationInspectRequest {
+        request_id: format!("claude-inspect-{}-{sequence}", std::process::id()),
+        target,
+        limit,
+    })
+}
+
+/// Validate and allocate one steering request without touching the runtime.
+pub fn new_steer_request(
+    target: ObservationTarget,
+    text: String,
+    receipt_only: bool,
+) -> Result<ObservationSteerRequest, String> {
+    if target.identity.provider_id != PROVIDER {
+        return Err("subagent target does not belong to Claude Code".into());
+    }
+    validate_target(&target)?;
+    if text.len() > octarium_domain::session::subagents::observation::MAX_STEER_TEXT_BYTES
+        || (!receipt_only && text.trim().is_empty())
+    {
+        return Err("invalid subagent steering text".into());
+    }
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
+    Ok(ObservationSteerRequest {
+        request_id: format!("claude-steer-{}-{sequence}", std::process::id()),
+        target,
+        message: text,
+        receipt_only,
+    })
+}
+
+fn validate_target(target: &ObservationTarget) -> Result<(), String> {
+    let identity = &target.identity;
+    for value in [
+        identity.owner_session_uuid.as_str(),
+        identity.run_id.as_str(),
+        identity.node_id.as_str(),
+        target.epoch.as_str(),
+    ] {
+        if value.is_empty() || value.len() > 512 || value.chars().any(char::is_control) {
+            return Err("invalid subagent target".into());
+        }
+    }
+    Ok(())
+}
+
+/// Child entries are only meaningful when the exact parent opened them.
+pub(crate) fn owns(owner: &str, target: &ObservationTarget) -> bool {
+    target.identity.provider_id == PROVIDER && target.identity.owner_session_uuid == owner
+}
+
+/// Snapshot for a session that is no longer live: disk metadata only.
+pub(crate) fn disk_snapshot(
+    dir: &SessionDir,
+    owner: &str,
+    epoch: &str,
+    revision: u64,
+    steer: bool,
+) -> Option<Box<ObservationSnapshot>> {
+    let (files, _truncated) = scan(dir).ok()?;
+    if files.is_empty() {
+        return None;
+    }
+    let mut tracker = Tracker {
+        owner: owner.to_owned(),
+        epoch: epoch.to_owned(),
+        revision,
+        runs: Vec::new(),
+        spawned: 0,
+        // Metadata is written when a child starts; a live child may not be on
+        // disk yet, so a file-only inventory never claims completeness.
+        disk_complete: false,
+        observed: false,
+        steer,
+    };
+    tracker.adopt_disk(dir);
+    // A file-only inventory cannot prove that no live child is missing.
+    tracker.disk_complete = false;
+    tracker.publish()
+}
+
+#[cfg(test)]
+mod tests;

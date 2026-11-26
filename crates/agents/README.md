@@ -21,6 +21,7 @@ project/session settings a lookup may use.
 
 - Callers see descriptors and lookups, never concrete adapters.
 - One runtime host per session; a host is never shared across sessions.
+- Per-agent discovery listings run concurrently; their merge stays in registry order.
 - The session-to-agent binding is immutable. Changing agent opens a separate session.
 - Workspace-scoped directories read durable state from the registry; a one-adapter test
   host may read in-memory maps instead.

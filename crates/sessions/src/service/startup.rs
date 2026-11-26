@@ -202,6 +202,13 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 Some(&id.0),
             )
         });
+        let agents = self.agents.clone();
+        let preparation = octarium_agent_protocol::StartPreparation {
+            permission_consumer: self.permission_consumer.clone(),
+            event_ready_wake: None,
+            logger: self.logger.clone(),
+            identity: log_identity.clone(),
+        };
         let Some(owned) = self.sessions.get_mut(id) else {
             return Err(ExecutionFeedback::NotOpen);
         };
@@ -243,8 +250,21 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             let result = std::fs::create_dir_all(&session_root)
                 .map_err(|error| error.to_string())
                 .and_then(|()| {
-                    phase = "adoption";
+                    phase = "connection";
                     reason = "worker_failed";
+                    let request = octarium_agent_protocol::AgentLaunchRequest {
+                        fresh_membership_epoch,
+                        session: start_session_id.clone(),
+                        workspace: workspace_root.clone(),
+                        storage_root: Some(session_root.clone()),
+                        resume: native.clone(),
+                        selection: selection.clone(),
+                    };
+                    // A slow handshake runs before the runtime writer lock, so
+                    // other sessions keep sending and stopping meanwhile.
+                    let prepared = agents
+                        .as_ref()
+                        .and_then(|agents| agents.prepare_start(&request, preparation.clone()));
                     let mut runtime = runtime
                         .lock()
                         .map_err(|_| "runtime supervisor lock is poisoned".to_owned())?;
@@ -257,14 +277,11 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                             if let Some(context) = log_identity {
                                 runtime.bind_session_identity(&start_session_id, context);
                             }
-                            runtime.start(octarium_agent_protocol::AgentLaunchRequest {
-                                fresh_membership_epoch,
-                                session: start_session_id.clone(),
-                                workspace: workspace_root.clone(),
-                                storage_root: Some(session_root.clone()),
-                                resume: native.clone(),
-                                selection: selection.clone(),
-                            })
+                            match prepared {
+                                Some(Ok(prepared)) => runtime.install_start(request, prepared),
+                                Some(Err(error)) => Err(error),
+                                None => runtime.start(request),
+                            }
                         }
                         .map_err(|error| {
                             match &error {

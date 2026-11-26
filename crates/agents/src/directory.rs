@@ -132,6 +132,37 @@ impl AgentDirectory {
             .cloned()
             .unwrap_or_else(|| self.legacy.clone()))
     }
+    /// Prepare a slow start without the runtime host's writer lock. Only agents
+    /// whose settings require a live session participate; every other agent
+    /// keeps the synchronous `start` path.
+    pub fn prepare_start(
+        &self,
+        request: &AgentLaunchRequest,
+        preparation: StartPreparation,
+    ) -> Option<Result<PreparedStart, AgentStartError>> {
+        let key = self.candidate_key(&request.session, None).ok()?;
+        let registration = self.registry.registration(&key).ok()?;
+        if registration.profile.settings_discovery() != SettingsDiscovery::Session {
+            return None;
+        }
+        let mut host = registration.factory.host();
+        host.set_permission_consumer(preparation.permission_consumer.clone());
+        host.set_event_ready_wake(preparation.event_ready_wake.clone());
+        host.set_logger(preparation.logger.clone());
+        if let Some(identity) = preparation.identity.clone() {
+            host.bind_session_identity(&request.session, identity);
+        }
+        match host.prepare_start(request, preparation) {
+            Some(Ok(payload)) => Some(Ok(PreparedStart::new(
+                key,
+                request.session.clone(),
+                payload,
+            ))),
+            Some(Err(error)) => Some(Err(error)),
+            None => None,
+        }
+    }
+
     pub fn profile(&self, id: &SessionId) -> Option<Arc<dyn AgentProfile>> {
         self.key(id)
             .ok()

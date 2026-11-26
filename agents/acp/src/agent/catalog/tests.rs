@@ -1,4 +1,5 @@
 use super::*;
+use crate::agent::TEST_PRODUCT;
 
 #[cfg(unix)]
 #[test]
@@ -11,7 +12,7 @@ fn registered_process_pins_physical_storage_when_home_alias_is_retargeted() {
     std::fs::create_dir_all(&b).unwrap();
     std::os::unix::fs::symlink(&a, &alias).unwrap();
     let config = AcpAgentConfig::new("/bin/sh").env("CODEX_HOME", alias.to_str().unwrap());
-    let catalog = Catalog::new(config.clone());
+    let catalog = Catalog::new(TEST_PRODUCT, config.clone());
     let workspace = tmp.path().canonicalize().unwrap();
     let identity = catalog.identity(&workspace, "remote").unwrap();
     std::fs::remove_file(&alias).unwrap();
@@ -25,7 +26,9 @@ fn registered_process_pins_physical_storage_when_home_alias_is_retargeted() {
         a.canonicalize().unwrap().to_str().unwrap()
     );
     assert!(
-        Catalog::new(config).decode(&identity.locator).is_err(),
+        Catalog::new(TEST_PRODUCT, config)
+            .decode(&identity.locator)
+            .is_err(),
         "new registration under a different physical store cannot reuse the old locator"
     );
 }
@@ -40,7 +43,7 @@ fn absent_store_pins_existing_ancestors_and_foreign_authority_is_refused() {
     std::os::unix::fs::symlink(&physical, &alias).unwrap();
     let config = AcpAgentConfig::new("/bin/sh")
         .env("CODEX_HOME", alias.join("not-created").to_str().unwrap());
-    let catalog = Catalog::new(config.clone());
+    let catalog = Catalog::new(TEST_PRODUCT, config.clone());
     let expected = physical.canonicalize().unwrap().join("not-created");
     assert_eq!(
         catalog.process_config().unwrap().environment()["CODEX_HOME"],
@@ -49,10 +52,13 @@ fn absent_store_pins_existing_ancestors_and_foreign_authority_is_refused() {
     let workspace = tmp.path().canonicalize().unwrap();
     let identity = catalog.identity(&workspace, "remote").unwrap();
     assert_eq!(
-        Catalog::new(config).decode(&identity.locator).unwrap(),
+        Catalog::new(TEST_PRODUCT, config)
+            .decode(&identity.locator)
+            .unwrap(),
         (workspace.clone(), "remote".into())
     );
     let foreign = Catalog::new(
+        TEST_PRODUCT,
         AcpAgentConfig::new("/bin/sh")
             .env("CODEX_HOME", tmp.path().join("other").to_str().unwrap()),
     );
@@ -64,4 +70,55 @@ fn absent_store_pins_existing_ancestors_and_foreign_authority_is_refused() {
         catalog.identity(&workspace, "remote").unwrap().session_id.0,
         "remote"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn products_keep_separate_namespaces_storage_and_discovery_authority() {
+    let tmp = tempfile::tempdir().unwrap();
+    let workspace = tmp.path().canonicalize().unwrap();
+    let antigravity = Catalog::new(
+        Product::new("agy", ".gemini/antigravity-cli", None, &["PATH", "HOME"]),
+        AcpAgentConfig::new("/bin/sh"),
+    );
+    let codex = Catalog::new(TEST_PRODUCT, AcpAgentConfig::new("/bin/sh"));
+    let codex_identity = codex.identity(&workspace, "remote").unwrap();
+    assert!(matches!(
+        &codex_identity.locator,
+        NativeSessionRef::Opaque { namespace, .. } if namespace == "codex-acp"
+    ));
+    assert!(antigravity.decode(&codex_identity.locator).is_err());
+    assert!(
+        antigravity
+            .storage_root(&workspace)
+            .unwrap()
+            .ends_with("agy")
+    );
+    let antigravity_identity = antigravity.identity(&workspace, "remote").unwrap();
+    assert!(matches!(
+        &antigravity_identity.locator,
+        NativeSessionRef::Opaque { namespace, .. } if namespace == "agy"
+    ));
+    assert!(codex.decode(&antigravity_identity.locator).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_product_without_a_relocation_variable_derives_its_store_from_home() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let antigravity = Catalog::new(
+        Product::new("agy", ".gemini/antigravity-cli", None, &["PATH", "HOME"]),
+        AcpAgentConfig::new("/bin/sh").env("HOME", home.to_str().unwrap()),
+    );
+    let workspace = tmp.path().canonicalize().unwrap();
+    let identity = antigravity.identity(&workspace, "remote").unwrap();
+    assert_eq!(
+        identity.authority,
+        Some(home.canonicalize().unwrap().join(".gemini/antigravity-cli"))
+    );
+    let config = antigravity.process_config().unwrap();
+    assert!(!config.environment().contains_key("CODEX_HOME"));
+    assert_eq!(config.environment()["HOME"], home.to_str().unwrap());
 }

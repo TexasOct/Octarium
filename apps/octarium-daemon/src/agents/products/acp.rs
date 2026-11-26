@@ -2,7 +2,7 @@
 use std::sync::Arc;
 
 use octarium_acp::{
-    agent::{AcpHost, Catalog},
+    agent::{AcpHost, Catalog, Product},
     protocol::AcpAgentConfig,
 };
 use octarium_agent_protocol::{
@@ -10,11 +10,20 @@ use octarium_agent_protocol::{
     AgentRuntimeHost, AgentVersion, Capability, SettingsDiscovery,
 };
 
+/// Codex ACP keeps its original product key so existing native locators stay
+/// valid.
+const PRODUCT: Product = Product::new(
+    octarium_acp::agent::KEY,
+    ".codex",
+    Some("CODEX_HOME"),
+    &["PATH", "CODEX_PATH", "CODEX_HOME", "HOME"],
+);
+
 struct Profile;
 impl AgentProfile for Profile {
     fn identity(&self) -> AgentIdentity {
         AgentIdentity {
-            key: AgentKey::new(octarium_acp::agent::KEY),
+            key: AgentKey::new(PRODUCT.key()),
             display_name: "Codex ACP（实验）".into(),
             version: AgentVersion {
                 sdk: Some("3.6.0".into()),
@@ -56,7 +65,7 @@ pub(crate) fn registration_on(runtime: Option<tokio::runtime::Handle>) -> AgentR
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| "codex-acp".into()),
     );
-    let catalog = Catalog::new(config.clone());
+    let catalog = Catalog::new(PRODUCT, config.clone());
     AgentRegistration::new(
         Arc::new(Profile),
         Arc::new(Factory(config, catalog.clone(), runtime)),

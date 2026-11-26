@@ -306,16 +306,19 @@ fn saved_open_resumes_the_native_session_without_a_prompt_or_duplicate_load() {
 }
 
 #[test]
-fn first_text_input_connects_and_discovers_settings_without_an_explicit_connect() {
+fn first_text_input_joins_the_automatic_connection_without_an_explicit_connect() {
     let directory = tempfile::tempdir().unwrap();
     let log = directory.path().join("methods.jsonl");
     with_session(logged_config("config-settings", &log), |handle, session| {
-        let dormant = await_settings(handle, session, |settings| settings.catalog_loaded);
-        assert!(dormant.confirmed_lease.is_none());
+        let attached = await_settings(handle, session, |settings| {
+            settings.confirmed_lease.is_some()
+        });
+        assert!(attached.session_settings_required);
         assert!(
             methods(&log)
                 .iter()
-                .all(|frame| frame["method"] != "session/new")
+                .any(|frame| frame["method"] == "session/new"),
+            "creation must start the connection"
         );
         let request = retry(|| {
             handle.command(Command::Prompt {
@@ -390,8 +393,9 @@ fn first_input_does_not_replay_cached_models_into_session_discovered_settings() 
             let RequestPoll::Ready(Ok(CommandResult::SessionCreated(session))) = outcome else {
                 panic!("create initialized: {outcome:?}");
             };
-            let settings = await_settings(handle, &session, |settings| settings.catalog_loaded);
-            assert!(settings.confirmed_lease.is_none());
+            let settings = await_settings(handle, &session, |settings| {
+                settings.confirmed_lease.is_some()
+            });
             assert!(
                 settings.failure.is_none(),
                 "offline catalog cannot reject cached display: {:?}",

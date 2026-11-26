@@ -24,7 +24,7 @@ profile, starts `octarium-supervisor` on demand, then attaches to the daemon soc
 | `apps/octarium-daemon` | `octarium-daemon` | Backend: store, agents, sessions, files, Git, PTY |
 | `apps/octarium-supervisor` | `octarium-supervisor` | Process management for one deployment |
 | `agents/protocol` | `octarium-agent-protocol` | Agent-neutral port contract |
-| `agents/pi`, `agents/codex`, `agents/acp` | adapter crates | Concrete agent products |
+| `agents/pi`, `agents/codex`, `agents/claude`, `agents/acp` | adapter crates | Concrete agent products |
 | `crates/` | core, daemon and support crates | Domain values, API/contracts, wire, transport, store, service, sessions, host, Git, logging |
 | `ui/` | `octarium-ui-*`, `octarium-i18n` | Feature views and the shared visual layer |
 

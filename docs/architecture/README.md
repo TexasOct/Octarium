@@ -39,7 +39,7 @@ supervisor 只管理进程，不实现业务；`octarium-daemon-manager` 是共�
 | L2 实现 | 持久化、业务 wire、传输扩展、具体能力、后端证据 | `octarium-store`、`octarium-wire`、`octarium-quic`、`octarium-git`、`octarium-terminal-agents`、`octarium-telemetry` |
 | L1 契约 | 与传输无关的接口与基础机制 | `octarium-api`、`octarium-agent-protocol`、`octarium-transport`、`octarium-bootstrap`、`octarium-logging` |
 | L0 值类型 | 纯数据、纯路径、纯锁策略 | `octarium-domain`、`octarium-protocol`、`octarium-sync`、`octarium-paths`、`octarium-daemon-manager` |
-| agent 适配 | 具体 agent 产品 | `octarium-pi`、`octarium-codex`、`octarium-acp`（都只依赖 L1 及以下） |
+| agent 适配 | 具体 agent 产品 | `octarium-pi`、`octarium-codex`、`octarium-claude`、`octarium-acp`（都只依赖 L1 及以下） |
 | UI 特性 | 客户端视图与视图状态 | `ui/` 下十个 `octarium-ui-*` crate，加 `octarium-i18n`（见 [工作区与文件](../business/workspaces.md)） |
 
 `octarium-test-support` 是测试专用组合，只被 dev-dependencies 引用。
@@ -55,7 +55,7 @@ supervisor 只管理进程，不实现业务；`octarium-daemon-manager` 是共�
    自己不开 socket。
 3. **具体 agent 在业务库之外**。`octarium-agent-protocol` 描述 Octarium 需要 agent
    提供什么，不命名任何产品的命令、事件、CLI 参数或文件布局；`octarium-pi`、
-   `octarium-codex`、`octarium-acp` 向下实现它。业务库（`service`、`sessions`、
+   `octarium-codex`、`octarium-claude`、`octarium-acp` 向下实现它。业务库（`service`、`sessions`、
    `store`）只依赖中性契约，不构造具体 adapter。
 4. **`octarium-protocol` 没有 workspace 依赖**。它只拥有帧布局、版本、ALPN、限值与
    握手信封；业务对象是上层映射进来的字节。这样协议契约不会被业务重构带着走。
@@ -126,7 +126,7 @@ daemon 工作线程完成。UI 帧内不存在服务锁。
 | `octarium-daemon-manager` | 部署目录与 daemon 进程生命周期 |
 | `octarium-test-support` | 测试 fixture（仅 dev） |
 | `octarium-agent-protocol` | 中性 agent 端口 |
-| `octarium-pi` / `octarium-codex` / `octarium-acp` | 三个 agent 适配器 |
+| `octarium-pi` / `octarium-codex` / `octarium-claude` / `octarium-acp` | 四个 agent 适配器 |
 | `octarium-ui-theme` | 主题、token、唯一 NSH 样式适配器 |
 | `octarium-ui-surface` | 页面注册、Dock、菜单、通知 |
 | `octarium-ui-text` / `octarium-ui-syntax` | 富文本与语法高亮 |

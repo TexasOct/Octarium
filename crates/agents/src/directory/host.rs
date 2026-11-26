@@ -70,50 +70,11 @@ impl DirectoryHost {
                 session_id: id.clone(),
             })
     }
-}
-impl AgentRuntimeHost for DirectoryHost {
-    fn has_pending_cleanup(&self) -> bool {
-        !self.failed_starts.is_empty() || self.hosts.values().any(|host| host.has_pending_cleanup())
-    }
-    fn set_permission_consumer(
-        &mut self,
-        consumer: octarium_domain::session::permission::PermissionConsumer,
-    ) {
-        self.permission_consumer = consumer.clone();
-        for host in self.hosts.values_mut() {
-            host.set_permission_consumer(consumer.clone());
-        }
-    }
-    fn set_logger(&mut self, logger: Option<octarium_logging::Logger>) {
-        self.logger = logger.clone();
-        for host in self.hosts.values_mut() {
-            host.set_logger(logger.clone());
-        }
-    }
-    fn bind_session_identity(&mut self, id: &SessionId, identity: octarium_logging::LogContext) {
-        self.identities.insert(id.clone(), identity);
-    }
-    fn set_event_ready_wake(&mut self, wake: Option<AgentWake>) {
-        self.wake = wake.clone();
-        for host in self.hosts.values_mut() {
-            host.set_event_ready_wake(wake.clone());
-        }
-    }
-    fn status(&self, id: &SessionId) -> AgentStatus {
-        if let Some(failed) = self.failed_starts.get(id) {
-            return AgentStatus::Stopping {
-                generation: failed.generation,
-            };
-        }
-        self.directory
-            .key(id)
-            .ok()
-            .and_then(|key| self.hosts.get(&key))
-            .map_or(AgentStatus::NotRunning, |host| host.status(id))
-    }
-    fn start(
+
+    fn start_common(
         &mut self,
         mut request: AgentLaunchRequest,
+        prepared: Option<PreparedStart>,
     ) -> Result<AgentStartResult, AgentStartError> {
         self.reap_failed_starts();
         if let Some(failed) = self.failed_starts.get(&request.session) {
@@ -226,7 +187,17 @@ impl AgentRuntimeHost for DirectoryHost {
             host.bind_session_identity(&request.session, identity);
         }
         let fresh = request.fresh_membership_epoch.is_some();
-        let started = host.start(request)?;
+        let started = match prepared {
+            Some(prepared) => {
+                if prepared.key() != &key {
+                    return Err(AgentStartError::InvalidResume {
+                        detail: "Prepared start belongs to another agent".into(),
+                    });
+                }
+                host.install_start(request, prepared)?
+            }
+            None => host.start(request)?,
+        };
         let custody = host
             .queue_custody()
             .is_some_and(|port| port.reserve(&id, started.generation));
@@ -252,6 +223,59 @@ impl AgentRuntimeHost for DirectoryHost {
         }
         Ok(started)
     }
+}
+impl AgentRuntimeHost for DirectoryHost {
+    fn has_pending_cleanup(&self) -> bool {
+        !self.failed_starts.is_empty() || self.hosts.values().any(|host| host.has_pending_cleanup())
+    }
+    fn set_permission_consumer(
+        &mut self,
+        consumer: octarium_domain::session::permission::PermissionConsumer,
+    ) {
+        self.permission_consumer = consumer.clone();
+        for host in self.hosts.values_mut() {
+            host.set_permission_consumer(consumer.clone());
+        }
+    }
+    fn set_logger(&mut self, logger: Option<octarium_logging::Logger>) {
+        self.logger = logger.clone();
+        for host in self.hosts.values_mut() {
+            host.set_logger(logger.clone());
+        }
+    }
+    fn bind_session_identity(&mut self, id: &SessionId, identity: octarium_logging::LogContext) {
+        self.identities.insert(id.clone(), identity);
+    }
+    fn set_event_ready_wake(&mut self, wake: Option<AgentWake>) {
+        self.wake = wake.clone();
+        for host in self.hosts.values_mut() {
+            host.set_event_ready_wake(wake.clone());
+        }
+    }
+    fn status(&self, id: &SessionId) -> AgentStatus {
+        if let Some(failed) = self.failed_starts.get(id) {
+            return AgentStatus::Stopping {
+                generation: failed.generation,
+            };
+        }
+        self.directory
+            .key(id)
+            .ok()
+            .and_then(|key| self.hosts.get(&key))
+            .map_or(AgentStatus::NotRunning, |host| host.status(id))
+    }
+    fn start(&mut self, request: AgentLaunchRequest) -> Result<AgentStartResult, AgentStartError> {
+        self.start_common(request, None)
+    }
+
+    fn install_start(
+        &mut self,
+        request: AgentLaunchRequest,
+        prepared: PreparedStart,
+    ) -> Result<AgentStartResult, AgentStartError> {
+        self.start_common(request, Some(prepared))
+    }
+
     fn send(
         &mut self,
         id: &SessionId,

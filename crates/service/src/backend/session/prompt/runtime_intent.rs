@@ -19,14 +19,17 @@ pub(in crate::backend) struct PendingRuntimeIntent {
 enum RuntimeCompletion {
     Command(CommandCompletion),
     Reserved(std::sync::mpsc::Sender<Result<RuntimeLease, BackendError>>),
-    SavedOpen(SessionKey),
+    /// An attachment with no client receipt: saved opens that need a live
+    /// session and sessions created for agents that discover settings only
+    /// after connecting.
+    Background(SessionKey),
 }
 
 impl RuntimeCompletion {
     fn id(&self) -> Option<&RequestId> {
         match self {
             Self::Command(completion) => Some(completion.id()),
-            Self::Reserved(_) | Self::SavedOpen(_) => None,
+            Self::Reserved(_) | Self::Background(_) => None,
         }
     }
 
@@ -45,6 +48,9 @@ struct RuntimeIntentObserver {
 
 enum RuntimeContinuation {
     Connect,
+    /// A freshly created session has no native history to adopt; attach it
+    /// without waiting for saved-history reads that require this runtime.
+    ConnectFresh,
     Reserved,
     Rename {
         name: String,
@@ -116,17 +122,53 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
 
     pub(in crate::backend) fn admit_saved_open_restore(&mut self, key: &SessionKey) {
         let runtime = &self.state.services.runtime;
-        if runtime.retirement_started() || runtime.native_session_id(&key.session).is_none() {
+        if runtime.retirement_started() {
             return;
         }
-        if !runtime.agent_catalog().resume_saved_on_open(&key.session) {
+        let has_native = runtime.native_session_id(&key.session).is_some();
+        if has_native && !runtime.agent_catalog().resume_saved_on_open(&key.session) {
             return;
         }
+        if !has_native && !self.profile_requires_session_settings(&key.session) {
+            return;
+        }
+        // A session without a native conversation has no history to adopt; a
+        // saved native conversation must still finish its history reads first.
+        self.admit_background_connect(key, !has_native);
+    }
+
+    /// Creating a session for an agent whose settings only exist after a live
+    /// session is already an explicit request to use that agent. Attach without
+    /// a separate Connect action so the composer never asks for it.
+    pub(in crate::backend) fn admit_created_session_connect(&mut self, key: &SessionKey) {
+        if self.state.services.runtime.retirement_started()
+            || !self.profile_requires_session_settings(&key.session)
+        {
+            return;
+        }
+        self.admit_background_connect(key, true);
+    }
+
+    fn profile_requires_session_settings(&self, id: &SessionId) -> bool {
+        self.state
+            .services
+            .runtime
+            .session_profile(id)
+            .is_some_and(|profile| {
+                profile.settings_discovery() == octarium_agent_protocol::SettingsDiscovery::Session
+            })
+    }
+
+    fn admit_background_connect(&mut self, key: &SessionKey, fresh: bool) {
         self.admit_runtime_observer(
             key.clone(),
             RuntimeIntentObserver {
-                completion: RuntimeCompletion::SavedOpen(key.clone()),
-                continuation: RuntimeContinuation::Connect,
+                completion: RuntimeCompletion::Background(key.clone()),
+                continuation: if fresh {
+                    RuntimeContinuation::ConnectFresh
+                } else {
+                    RuntimeContinuation::Connect
+                },
                 deadline: None,
             },
         );
@@ -256,7 +298,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         continuation: RuntimeContinuation,
     ) {
         let deadline = match continuation {
-            RuntimeContinuation::Connect => None,
+            RuntimeContinuation::Connect | RuntimeContinuation::ConnectFresh => None,
             RuntimeContinuation::Reserved => {
                 unreachable!("private reserved admission owns its deadline")
             }
@@ -314,7 +356,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 });
                 let _ = completion.send(result);
             }
-            RuntimeCompletion::SavedOpen(key) => {
+            RuntimeCompletion::Background(key) => {
                 // Native startup failures already publish Crashed and a diagnostic.
                 // Admission refusals (e.g. full capacity) do not change the open receipt.
                 if let Err(error) = result
@@ -843,10 +885,16 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         if !allow_start {
             return None;
         }
-        match self.runtime_intent_reads_ready(key) {
-            Ok(false) => return None,
-            Err(error) => return Some(Err(error)),
-            Ok(true) => {}
+        let fresh_connect = self.state.sessions.runtime_intents[id]
+            .observers
+            .iter()
+            .all(|observer| matches!(observer.continuation, RuntimeContinuation::ConnectFresh));
+        if !fresh_connect {
+            match self.runtime_intent_reads_ready(key) {
+                Ok(false) => return None,
+                Err(error) => return Some(Err(error)),
+                Ok(true) => {}
+            }
         }
         if self.state.sessions.runtime_intents[id]
             .observers
@@ -856,11 +904,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         {
             return Some(Err(error));
         }
-        match self.prepare_cold_runtime(key) {
-            Ok(false) => return None,
-            Err(error) if error.code == ErrorCode::Busy => return None,
-            Err(error) => return Some(Err(error)),
-            Ok(true) => {}
+        if !fresh_connect {
+            match self.prepare_cold_runtime(key) {
+                Ok(false) => return None,
+                Err(error) if error.code == ErrorCode::Busy => return None,
+                Err(error) => return Some(Err(error)),
+                Ok(true) => {}
+            }
         }
         let selection = self.startup_selection(id);
         let prior = self

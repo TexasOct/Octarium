@@ -384,3 +384,44 @@ fn atomic_agent_creation_refuses_before_any_partial_default_or_session_publicati
         h.assert_no_runtime_work();
     }
 }
+
+struct SessionDiscoveredProfile;
+impl octarium_agent_protocol::AgentProfile for SessionDiscoveredProfile {
+    fn identity(&self) -> octarium_agent_protocol::AgentIdentity {
+        octarium_agent_protocol::AgentIdentity {
+            key: AgentKey::new("pi"),
+            display_name: "Session discovered".into(),
+            version: Default::default(),
+        }
+    }
+    fn capabilities(&self) -> octarium_agent_protocol::AgentCapabilities {
+        octarium_agent_protocol::AgentCapabilities::none()
+    }
+    fn settings_discovery(&self) -> octarium_agent_protocol::SettingsDiscovery {
+        octarium_agent_protocol::SettingsDiscovery::Session
+    }
+}
+
+#[test]
+fn creating_a_session_for_a_session_discovered_agent_attaches_without_a_connect_command() {
+    let mut h =
+        harness_with_agent_policy(None, None, None, None, Arc::new(SessionDiscoveredProfile));
+    let create = h
+        .backend
+        .command(Command::CreateSession {
+            workspace: h.workspace.clone(),
+        })
+        .unwrap();
+    h.worker.run_once();
+    let RequestPoll::Ready(Ok(octarium_api::CommandResult::SessionCreated(_))) =
+        create.try_poll().unwrap()
+    else {
+        panic!("expected the creation receipt");
+    };
+    h.run_jobs();
+    assert_eq!(
+        h.trace.lock().unwrap().start_calls,
+        1,
+        "creating a session for a live-settings agent must attach it"
+    );
+}

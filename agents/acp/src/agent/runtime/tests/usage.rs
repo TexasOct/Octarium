@@ -37,7 +37,7 @@ fn actual_settings_change_retires_context_until_fresh_usage_without_guessing_ide
         format!("{}/tests/support/agent.py", env!("CARGO_MANIFEST_DIR")),
         "usage-settings".into(),
     ]);
-    let mut host = SessionHost::new(config);
+    let mut host = SessionHost::new(crate::agent::TEST_PRODUCT, config);
     let session = SessionId::new("usage-runtime");
     host.start(AgentLaunchRequest::new(session.clone(), directory.path()))
         .unwrap();

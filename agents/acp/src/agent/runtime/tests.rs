@@ -14,7 +14,7 @@ fn abort_uses_reserved_completion_even_when_the_runtime_output_queue_is_full() {
         format!("{}/tests/support/agent.py", env!("CARGO_MANIFEST_DIR")),
         "cancel".into(),
     ]);
-    let mut host = super::SessionHost::new(config);
+    let mut host = super::SessionHost::new(crate::agent::TEST_PRODUCT, config);
     let session = octarium_domain::SessionId::new("saturated-runtime");
     host.start(AgentLaunchRequest::new(session.clone(), directory.path()))
         .unwrap();
@@ -74,7 +74,7 @@ fn stopped_leaf_reclaims_heavy_state_only_after_terminal_drain_custody_and_holds
         format!("{}/tests/support/agent.py", env!("CARGO_MANIFEST_DIR")),
         "complete".into(),
     ]);
-    let mut host = super::SessionHost::new(config);
+    let mut host = super::SessionHost::new(crate::agent::TEST_PRODUCT, config);
     let session = octarium_domain::SessionId::new("retired-leaf");
     host.start(AgentLaunchRequest::new(session.clone(), directory.path()))
         .unwrap();

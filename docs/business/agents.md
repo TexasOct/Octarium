@@ -4,7 +4,7 @@ Octarium 不实现 agent，它通过一个中性端口驱动外部 agent 产品�
 目录、模型与设置、子代理观察，以及三个现有适配器的差异。
 
 相关 crate：`octarium-agent-protocol`、`octarium-agents`、`octarium-pi`、
-`octarium-codex`、`octarium-acp`。
+`octarium-codex`、`octarium-claude`、`octarium-acp`。
 
 ## 中性端口
 
@@ -38,7 +38,7 @@ Octarium 不实现 agent，它通过一个中性端口驱动外部 agent 产品�
 2. 某次持久会话由哪个 agent 拥有（不可变绑定）；
 3. 某个所在范围的设置可以读哪些值（项目默认 / 会话）。
 
-- 注册由组合根注入：daemon 组装 Pi、Codex、ACP，业务库只看得到描述符。
+- 注册由组合根注入：daemon 组装 Pi、Codex、Claude Code、Codex ACP 与 Antigravity，业务库只看得到描述符。
 - 宿主（host）按会话创建，不跨会话共享。
 - 原生身份采纳在 `native`，候选选择与持久绑定在 `binding`，分页历史目录在 `catalog`，
   运行时宿主适配在 `host`。
@@ -55,21 +55,70 @@ Octarium 不实现 agent，它通过一个中性端口驱动外部 agent 产品�
 - `open_history_index` 是独立的可选能力，用于 worker 构建索引，有自己的源与记录预算。
 - 输入/工作预算是分开校验的；源字节不等于堆字节。
 
-## 三个适配器
+## 四个适配器
 
 | crate | 进程与协议 | 备注 |
 | --- | --- | --- |
 | `octarium-pi` | Pi RPC/JSONL 子进程；拥有协议名、意图适配、原生回执关联、子进程语义、保存格式与 SDK/插件兼容 | 子代理观察的扩展宿主 |
 | `octarium-codex` | 原生 Codex App Server（JSONL、请求关联、thread/turn/item 身份、原生存储引用、子进程生命周期） | 不依赖 Pi 或 GPUI |
-| `octarium-acp` | 官方 `agent-client-protocol` SDK（`process` feature）承载 JSON-RPC/stdio，本 crate 显式拥有进程关闭与回收 | 通过 `codex-acp` 服务器接 Codex；`OCTARIUM_CODEX_ACP_PATH` 覆盖 |
+| `octarium-claude` | Claude Code `--print` 子进程的双向 stream-json：初始化握手发布命令与模型，逐块 delta 与会话文件会话历史，`control_request` 承载中断、改名与 `can_use_tool` 授权；子代理由原生 task 帧与每个子会话记录观察，steer 借助宿主 `PreToolUse` 回调在子代理下一个工具边界注入 | `OCTARIUM_CLAUDE_PATH` 覆盖可执行文件；无应答方的授权请求失败关闭；steer 只在注册回调成功且子代理仍有工具边界时可达 |
+| `octarium-acp` | 官方 `agent-client-protocol` SDK（`process` feature）承载 JSON-RPC/stdio，本 crate 显式拥有进程关闭与回收 | 同一 crate 承载两个产品：Codex ACP（`codex-acp` 服务器，`OCTARIUM_CODEX_ACP_PATH` 覆盖）与 Antigravity（`agy acp`，`OCTARIUM_AGY_PATH` 覆盖）；产品描述符只区分原生 locator 命名空间、存储 root 与模型／命令来源 |
 
-三者都把已接受的更新映射到同一套 `octarium_domain::session::event::SessionEvent`，
+四者都把已接受的更新映射到同一套 `octarium_domain::session::event::SessionEvent`，
 因此会话运行时、投影和 UI 不为产品分支。
 
+Claude Code 的模型目录来自一次有界握手：启动 `--print` 子进程、只发送 `initialize`
+控制请求、读到应答即回收，不会开始或恢复任何会话。会话历史由 agent 自己写入
+`<home>/projects/<项目 slug>/<session>.jsonl`，适配器只读；项目 slug 用解析后的工作区
+绝对路径生成，否则适配器会读到相邻目录。
+
+Antigravity 走 `agy` 自带的 ACP 服务：`agy acp` 复用 CLI 已登录凭据，模型、思考级别、
+权限与命令都由会话配置发现；`OCTARIUM_AGY_PATH` 只在需要指定可执行文件时覆盖 `agy`。
+未安装 `agy` 不影响 daemon 注册，只有实际使用该产品时才报告不可用。
+
 **已实现不等于等价验收**：Codex 的 provider 对照与原生 Desktop 验收仍按当前验证记录
-为准；ACP 需要一个已安装的 ACP server 与对应产品版本。不要从"crate 存在"推断产品级等价。
+为准；ACP 需要一个已安装的 ACP server 与对应产品版本。Antigravity 目前只有注册、产品
+隔离与协议夹具覆盖，真实 `agy` 登录态与原生桌面验收尚未执行。Claude Code 的夹具覆盖
+协议映射，另有一条显式运行的安装态控制（`--test installed --run-ignored all`）验证
+握手、一次真实回合与授权委派，不覆盖模型质量或桌面验收。不要从 "crate 存在" 或
+"产品已注册" 推断产品级等价。
+
+## 连接与并发
+
+- 为需要会话内发现的 agent（ACP 产品）创建会话时，daemon 直接开始连接，不再要求用户先点
+  “连接”；手动连接只保留为失败重试和主动恢复入口。
+- 慢握手在 runtime writer lock 之外完成：适配器先 `prepare_start` 建立原生连接，随后
+  `install_start` 才进入 host 并发布 generation。A 会话连接期间，B 会话仍可发送、改设置
+  和停止；`Busy` 不再横跨整个握手。
+- `saved_sessions` 以注册表顺序合并，但各 agent 的列表请求并发执行；一个慢 ACP server
+  不会把其他 agent 的发现串行化。
 
 ## 子代理观察
+
+### Claude Code 的原生观察
+
+Claude Code 自己发布子代理生命周期：`system/task_started`、`task_progress`、`task_updated`、
+`task_notification` 携带 `task_id`、`tool_use_id`、`description`、`subagent_type`、
+`spawn_depth`、`is_backgrounded`、进度用量与最终摘要。适配器把这些帧映射为
+`SubagentEvent::Observation(Snapshot)`，把 `task_id` 当作 `run_id`，`tool_use_id` 只用于
+父链解析；子代理自己的对话写在
+`<home>/projects/<slug>/<session>/subagents/agent-<task_id>.jsonl`，元数据在同目录的
+`.meta.json`（含 `agentType`、`description`、`toolUseId`、`spawnDepth`、`finished`）。
+`SubagentObserver::steer` 用同一份 `initialize` 协议的钩子回调：第二次 `initialize` 注册
+`PreToolUse` 宿主回调（`hookCallbackIds`），之后 agent 在每次工具边界发
+`hook_callback` 控制请求并带上 `agent_id`；宿主对目标子代理的请求回答
+`hookSpecificOutput.additionalContext`，消息在该子代理的下一个工具边界进入它的上下文。
+收据状态为 `Queued`（已受理）→ `Delivered`（该边界的回调已按目标回答）或 `Refused`
+（子代理在下一个边界前结束）；进程消失则为 `Unknown`。注册被拒绝时握手仍成功、steer
+保持 false，能力位不会多声明。
+
+`SubagentObserver::refresh` / `inspect` 只读这些原生文件：refresh 重新扫描元数据形成快照并
+明确标记 `coverage.complete=false`（磁盘上没有写元数据的活跃子代理可能缺席），inspect
+返回子会话消息、最终输出与 `ChildSessionHistory`（带 locator 与 `execution_leaf_id`，
+供子会话历史视图读取）。steer 不是宿主通道，能力位为 false 且调用返回 `Unsupported`；
+没有 task 帧时退化为 `parent_tool_use_id` 内容帧的部分覆盖。
+
+### Pi 扩展观察
 
 观察以 Octarium 自有 Pi 扩展实现，不重写插件源码、不安装 module-loader hook、不锁定
 bundle 文件名：
@@ -109,5 +158,6 @@ bundle 文件名：
 cargo nextest run -p octarium-agent-protocol --lib
 cargo nextest run -p octarium-agents --lib
 cargo nextest run -p octarium-pi --lib
+cargo nextest run -p octarium-claude --lib
 node --test agents/pi/tests/node/installed/*.test.mjs   # 安装态观察器对照
 ```

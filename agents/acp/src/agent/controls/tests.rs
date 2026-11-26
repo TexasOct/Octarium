@@ -17,7 +17,7 @@ fn options(model: &str, reasoning: bool) -> Vec<acp::SessionConfigOption> {
 
 #[test]
 fn baseline_replays_early_snapshot_then_later_snapshots_replace_every_option() {
-    let mut controls = Controls::default();
+    let mut controls = Controls::new(super::super::KEY);
     controls.replace(options("b", false));
     controls.started(acp::NewSessionResponse::new("session").config_options(options("a", true)));
     assert_eq!(controls.model().unwrap().id, "b");
@@ -44,7 +44,7 @@ fn baseline_replays_early_snapshot_then_later_snapshots_replace_every_option() {
 
 #[test]
 fn setters_use_advertised_ids_not_categories_labels_or_builtin_thinking_names() {
-    let mut controls = Controls::default();
+    let mut controls = Controls::new(super::super::KEY);
     controls.started(acp::NewSessionResponse::new("session").config_options(options("a", true)));
     let (id, value) = controls
         .model_change(&ModelIdentity::new(super::super::KEY, "b"))
@@ -78,7 +78,7 @@ fn setters_use_advertised_ids_not_categories_labels_or_builtin_thinking_names() 
 
 #[test]
 fn command_notifications_do_not_invalidate_configuration_choices() {
-    let mut controls = Controls::default();
+    let mut controls = Controls::new(super::super::KEY);
     controls.started(acp::NewSessionResponse::new("session").config_options(options("a", true)));
     let revision = controls.facts().revision;
     let update = serde_json::from_value(json!({"sessionUpdate":"available_commands_update", "availableCommands":[{"name":"review","description":"Review"}]})).unwrap();
@@ -90,7 +90,7 @@ fn command_notifications_do_not_invalidate_configuration_choices() {
 
 #[test]
 fn command_snapshots_preserve_unknown_empty_and_early_observations_without_settings_authority() {
-    let mut controls = Controls::default();
+    let mut controls = Controls::new(super::super::KEY);
     assert_eq!(controls.commands().revision, None);
     let update = |commands| {
         serde_json::from_value(json!({
@@ -135,7 +135,7 @@ fn command_snapshots_preserve_unknown_empty_and_early_observations_without_setti
 
 #[test]
 fn command_hints_are_metadata_and_conflicting_hints_withdraw_authority() {
-    let mut controls = Controls::default();
+    let mut controls = Controls::new(super::super::KEY);
     let update = |commands| {
         serde_json::from_value(json!({
             "sessionUpdate":"available_commands_update", "availableCommands":commands
@@ -166,7 +166,7 @@ fn command_hints_are_metadata_and_conflicting_hints_withdraw_authority() {
 
 #[test]
 fn extra_options_preserve_groups_boolean_types_and_unlisted_current_values() {
-    let mut controls = Controls::default();
+    let mut controls = Controls::new(super::super::KEY);
     let options: Vec<acp::SessionConfigOption> = serde_json::from_value(json!([
         {"id":"opaque-policy", "name":"Policy", "type":"select", "category":"mode", "currentValue":"unlisted",
          "options":[{"group":"guard", "name":"Guard", "options":[{"value":"safe", "name":"Safe", "description":"Ask first"}]}]},
@@ -220,7 +220,7 @@ fn extra_options_preserve_groups_boolean_types_and_unlisted_current_values() {
 
 #[test]
 fn legacy_modes_replay_early_updates_but_never_override_modern_config_options() {
-    let mut controls = Controls::default();
+    let mut controls = Controls::new(super::super::KEY);
     controls.mode_changed(acp::SessionModeId::new("safe"));
     let modes: acp::SessionModeState =
         serde_json::from_value(json!({"currentModeId":"auto", "availableModes":[
@@ -246,7 +246,7 @@ fn legacy_modes_replay_early_updates_but_never_override_modern_config_options() 
 
 #[test]
 fn primary_selector_metadata_and_secondary_categories_remain_accessible() {
-    let mut controls = Controls::default();
+    let mut controls = Controls::new(super::super::KEY);
     let options: Vec<acp::SessionConfigOption> = serde_json::from_value(json!([
         {"id":"primary-model", "name":"Model", "category":"model", "type":"select", "currentValue":"a",
          "options":[{"group":"models", "name":"Server models", "options":[{"value":"a", "name":"Advertised A", "description":"Model detail"}]}]},
@@ -306,7 +306,7 @@ fn primary_selector_metadata_and_secondary_categories_remain_accessible() {
 
 #[test]
 fn unknown_effective_choice_is_preserved_without_becoming_an_advertised_choice() {
-    let mut controls = Controls::default();
+    let mut controls = Controls::new(super::super::KEY);
     controls.started(
         acp::NewSessionResponse::new("session").config_options(options("unlisted", false)),
     );
@@ -315,5 +315,28 @@ fn unknown_effective_choice_is_preserved_without_becoming_an_advertised_choice()
         controls
             .model_change(&ModelIdentity::new(super::super::KEY, "unlisted"))
             .is_none()
+    );
+}
+
+#[test]
+fn provenance_follows_the_registered_product_not_the_crate_default() {
+    let mut controls = Controls::new("agy");
+    controls.started(acp::NewSessionResponse::new("session").config_options(options("a", true)));
+    assert!(
+        controls
+            .models()
+            .iter()
+            .all(|model| model.provider == "agy")
+    );
+    assert_eq!(controls.model().unwrap().provider, "agy");
+    assert!(
+        controls
+            .model_change(&ModelIdentity::new(super::super::KEY, "b"))
+            .is_none()
+    );
+    assert!(
+        controls
+            .model_change(&ModelIdentity::new("agy", "b"))
+            .is_some()
     );
 }

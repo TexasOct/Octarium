@@ -17,7 +17,7 @@ PTY over the protocol.
 | `backend/state/` | `DaemonState` |
 | `backend/files/`, `backend/git/`, `backend/pty/`, `backend/resources/` | backend-facing adapters |
 | `backend/provisioning.rs` | workspace draft reservations |
-| `agents/` | built-in agent products (Pi, Codex, ACP) and fixtures |
+| `agents/` | built-in agent products (Pi, Codex, Claude Code, Codex ACP, Antigravity ACP) and fixtures |
 | `metadata.rs` | best-effort host display metadata (never backend identity) |
 | `logging.rs` | daemon logging instance |
 

@@ -1,12 +1,16 @@
 //! Session routing for one registered ACP agent. Each leaf owns a distinct
 //! process/conversation and remains retained through terminal custody drain.
-use std::{collections::HashMap, time::Duration};
+use std::{any::Any, collections::HashMap, time::Duration};
 
 use octarium_agent_protocol::*;
 use octarium_domain::{SessionId, session::permission::PermissionConsumer};
 use octarium_logging::LogContext;
 
-use super::{catalog::Catalog, runtime::SessionHost};
+use super::{
+    Product,
+    catalog::Catalog,
+    runtime::{PreparedAcp, SessionHost},
+};
 use crate::protocol::AcpAgentConfig;
 
 pub struct AcpHost {
@@ -20,8 +24,8 @@ pub struct AcpHost {
 }
 
 impl AcpHost {
-    pub fn new(config: AcpAgentConfig) -> Self {
-        let catalog = Catalog::new(config.clone());
+    pub fn new(product: Product, config: AcpAgentConfig) -> Self {
+        let catalog = Catalog::new(product, config.clone());
         Self::with_catalog(config, catalog)
     }
 
@@ -36,6 +40,27 @@ impl AcpHost {
             wake: None,
             permission_consumer: PermissionConsumer::default(),
         }
+    }
+
+    fn session_host(&mut self, session: &SessionId) -> &mut SessionHost {
+        let config = self.config.clone();
+        let catalog = self.catalog.clone();
+        let runtime = self.runtime.clone();
+        let wake = self.wake.clone();
+        let consumer = self.permission_consumer.clone();
+        let identity = self.identities.remove(session);
+        self.sessions.entry(session.clone()).or_insert_with(|| {
+            let mut host = SessionHost::with_catalog(config, catalog);
+            if let Some(runtime) = runtime {
+                host = host.with_runtime(runtime);
+            }
+            host.set_event_ready_wake(wake);
+            host.set_permission_consumer(consumer);
+            if let Some(identity) = identity {
+                host.bind_session_identity(session, identity);
+            }
+            host
+        })
     }
 
     /// Share the host's Tokio runtime for ACP session driver tasks.
@@ -89,19 +114,48 @@ impl AgentRuntimeHost for AcpHost {
 
     fn start(&mut self, request: AgentLaunchRequest) -> Result<AgentStartResult, AgentStartError> {
         let session = request.session.clone();
-        let host = self.sessions.entry(session.clone()).or_insert_with(|| {
-            let mut host = SessionHost::with_catalog(self.config.clone(), self.catalog.clone());
-            if let Some(runtime) = &self.runtime {
-                host = host.with_runtime(runtime.clone());
-            }
-            host.set_event_ready_wake(self.wake.clone());
-            host.set_permission_consumer(self.permission_consumer.clone());
-            if let Some(context) = self.identities.remove(&session) {
-                host.bind_session_identity(&session, context);
-            }
-            host
-        });
-        host.start(request)
+        self.session_host(&session).start(request)
+    }
+
+    fn prepare_start(
+        &self,
+        request: &AgentLaunchRequest,
+        _preparation: StartPreparation,
+    ) -> Option<Result<Box<dyn Any + Send>, AgentStartError>> {
+        let mut host = SessionHost::with_catalog(self.config.clone(), self.catalog.clone());
+        if let Some(runtime) = &self.runtime {
+            host = host.with_runtime(runtime.clone());
+        }
+        host.set_event_ready_wake(self.wake.clone());
+        host.set_permission_consumer(self.permission_consumer.clone());
+        if let Some(context) = self.identities.get(&request.session) {
+            host.bind_session_identity(&request.session, context.clone());
+        }
+        Some(
+            host.prepare(request)
+                .map(|prepared| Box::new(prepared) as Box<dyn Any + Send>),
+        )
+    }
+
+    fn install_start(
+        &mut self,
+        request: AgentLaunchRequest,
+        prepared: PreparedStart,
+    ) -> Result<AgentStartResult, AgentStartError> {
+        if prepared.key().as_str() != self.catalog.product_key() {
+            return Err(AgentStartError::InvalidResume {
+                detail: "Prepared ACP start belongs to another product".into(),
+            });
+        }
+        let payload = prepared.into_payload();
+        let prepared =
+            payload
+                .downcast::<PreparedAcp>()
+                .map_err(|_| AgentStartError::InvalidResume {
+                    detail: "Prepared ACP start belongs to another adapter".into(),
+                })?;
+        let session = request.session.clone();
+        self.session_host(&session).install(request, *prepared)
     }
 
     fn send(

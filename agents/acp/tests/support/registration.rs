@@ -3,11 +3,17 @@ use std::sync::Arc;
 
 pub use octarium_acp::agent::KEY;
 use octarium_acp::{
-    agent::{AcpHost, Catalog},
+    agent::{AcpHost, Catalog, Product},
     protocol::AcpAgentConfig,
 };
 use octarium_agent_protocol::*;
 pub const DISPLAY_NAME: &str = "ACP adapter fixture";
+pub const PRODUCT: Product = Product::new(
+    KEY,
+    ".codex",
+    Some("CODEX_HOME"),
+    &["PATH", "CODEX_PATH", "CODEX_HOME", "HOME"],
+);
 struct Profile;
 impl AgentProfile for Profile {
     fn identity(&self) -> AgentIdentity {
@@ -47,7 +53,7 @@ impl AgentFactory for Factory {
     }
 }
 pub fn registration(config: AcpAgentConfig) -> AgentRegistration {
-    let catalog = Catalog::new(config.clone());
+    let catalog = Catalog::new(PRODUCT, config.clone());
     AgentRegistration::new(
         Arc::new(Profile),
         Arc::new(Factory(config, catalog.clone())),

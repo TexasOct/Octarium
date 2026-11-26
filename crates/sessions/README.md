@@ -22,6 +22,8 @@ Per-session runtime coordination and retained state, independent of any UI toolk
 - A newer `incarnation` invalidates older queue ids, leases and decisions.
 - History decoding stays adapter-owned; this crate owns when a read may activate a
   conversation (`requires_runtime_history`).
+- A slow agent handshake is prepared outside the runtime writer lock; other sessions keep
+  sending, changing settings and stopping, and only installation is serialized.
 - `octarium-pi` is an optional `test-support` dependency only, never a production one.
 
 ## Verify

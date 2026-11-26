@@ -1,0 +1,1710 @@
+//! Bounded ownership, enqueue wake, nonblocking drain and physical stop.
+//!
+//! One session thread owns one child process. Callers mutate through a bounded
+//! command queue and read through a bounded envelope queue; neither side ever
+//! waits on the agent while holding the other's lock.
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+        mpsc::{self, SyncSender},
+    },
+    time::{Duration, Instant},
+};
+
+use octarium_agent_protocol::{
+    AgentCommandError, AgentEnvelope, AgentEvent, AgentLaunchRequest, AgentResponse,
+    AgentRuntimeHost, AgentStartError, AgentStartResult, AgentStatus, AgentStopOutcome, AgentWake,
+    Capability, Generation, HistoryAnchor, NativeSessionIdentity, Receipt, ResponsePayload,
+    SessionIntent, SessionOperation,
+    intent::ExtensionReply,
+    observation::{ObservationOrigin, ObservationProducer},
+};
+use octarium_agent_protocol::{SubagentAction, SubagentObserver};
+use octarium_domain::{
+    SessionId,
+    session::{
+        event::SessionEvent,
+        history::HistoryBatch,
+        permission::{
+            PermissionConsumer, PermissionDecision, PermissionOption, PermissionOptionKind,
+            PermissionRequest,
+        },
+        subagents::{
+            SessionLiveness, SubagentEvent, SubagentInspectionRequest,
+            observation::{
+                ControlDeliveryState, OBSERVATION_CONTROL_KIND, ObservationControlReceipt,
+                ObservationEvent, ObservationInspection, ObservationSteerRequest,
+                ObservationTarget,
+            },
+        },
+    },
+};
+use octarium_sync::PoisonExt;
+
+use crate::{
+    ClaudeConfig, MAX_PROMPT_BYTES, history, process, protocol, storage, subagents, tools,
+};
+
+const EVENT_CAPACITY: usize = 256;
+const EVENT_BYTES: usize = 16 * 1024 * 1024;
+const COMMAND_CAPACITY: usize = 64;
+const SESSION_CAPACITY: usize = 16;
+
+struct Queue {
+    events: VecDeque<(AgentEnvelope, usize)>,
+    bytes: usize,
+}
+
+struct Sink {
+    queue: Mutex<Queue>,
+    wake: Mutex<Option<AgentWake>>,
+}
+
+impl Sink {
+    fn new() -> Self {
+        Self {
+            queue: Mutex::new(Queue {
+                events: VecDeque::new(),
+                bytes: 0,
+            }),
+            wake: Mutex::new(None),
+        }
+    }
+
+    /// Bounded admission. `force` is reserved for correlated responses, which
+    /// must not be lost; ordinary source events are dropped and counted instead.
+    fn push(&self, envelope: AgentEnvelope, force: bool) -> bool {
+        let size = format!("{:?}", envelope.kind).len();
+        {
+            let mut queue = self.queue.lock_or_recover();
+            if !force
+                && (queue.events.len() >= EVENT_CAPACITY
+                    || queue.bytes.saturating_add(size) > EVENT_BYTES)
+            {
+                return false;
+            }
+            queue.bytes = queue.bytes.saturating_add(size);
+            queue.events.push_back((envelope, size));
+        }
+        let wake = self.wake.lock_or_recover().clone();
+        if let Some(wake) = wake {
+            wake();
+        }
+        true
+    }
+
+    fn drain(&self) -> Vec<AgentEnvelope> {
+        let mut queue = self.queue.lock_or_recover();
+        let events = queue.events.drain(..).map(|(event, _)| event).collect();
+        queue.bytes = 0;
+        events
+    }
+}
+
+#[derive(Clone)]
+struct Emitter {
+    sink: Arc<Sink>,
+    session: SessionId,
+    generation: Generation,
+    producer: ObservationProducer,
+}
+
+impl Emitter {
+    fn push(&self, kind: AgentEvent, force: bool) -> bool {
+        self.sink.push(
+            AgentEnvelope {
+                session_id: self.session.clone(),
+                generation: self.generation,
+                observation: self.producer.observe(ObservationOrigin::Output),
+                kind,
+            },
+            force,
+        )
+    }
+}
+
+/// One admitted intent's terminal slot. Dropping work cannot silently drop its
+/// receipt: an unresolved completion reports an uncertain outcome.
+struct Completion {
+    emitter: Emitter,
+    receipt: Receipt,
+    operation: SessionOperation,
+    finished: bool,
+}
+
+impl Completion {
+    fn response(mut self, mut response: AgentResponse) {
+        response.id = Some(self.receipt.0.clone());
+        if response.command.is_none() {
+            response.command = Some(self.operation.clone());
+        }
+        self.emitter
+            .push(AgentEvent::Response(Box::new(response)), true);
+        self.finished = true;
+    }
+
+    fn finish(self, payload: ResponsePayload) {
+        let operation = self.operation.clone();
+        self.response(AgentResponse {
+            id: None,
+            command: Some(operation),
+            success: true,
+            error: None,
+            payload,
+            selection_metadata: None,
+            output: None,
+        });
+    }
+
+    fn finish_value(self, value: serde_json::Value) {
+        let response = protocol::response_for(&self.operation, value);
+        self.response(response);
+    }
+
+    fn fail(self, error: String) {
+        let response = protocol::invalid_response(self.operation.clone(), error);
+        self.response(response);
+    }
+}
+
+impl Drop for Completion {
+    fn drop(&mut self) {
+        if self.finished {
+            return;
+        }
+        self.emitter.push(
+            AgentEvent::Response(Box::new(AgentResponse {
+                id: Some(self.receipt.0.clone()),
+                command: Some(self.operation.clone()),
+                success: false,
+                error: Some(
+                    "Claude Code disconnected before the request completed; delivery may be uncertain"
+                        .into(),
+                ),
+                payload: ResponsePayload::UnknownOutcome,
+                selection_metadata: None,
+                output: None,
+            })),
+            true,
+        );
+    }
+}
+
+/// Permission authority shared with every session thread.
+#[derive(Default)]
+struct PermissionGate {
+    consumer: Mutex<PermissionConsumer>,
+    pending: Mutex<Option<PermissionRequest>>,
+}
+
+impl PermissionGate {
+    fn offer(&self, request: PermissionRequest) {
+        *self.pending.lock_or_recover() = Some(request);
+    }
+
+    fn clear(&self) {
+        *self.pending.lock_or_recover() = None;
+    }
+
+    fn accepts(&self, id: &str, decision: &PermissionDecision) -> bool {
+        self.pending
+            .lock_or_recover()
+            .as_ref()
+            .is_some_and(|request| request.id == id && request.accepts(decision))
+    }
+
+    fn epoch(&self) -> Option<u64> {
+        self.consumer.lock_or_recover().current()
+    }
+
+    fn current(&self, epoch: u64) -> bool {
+        self.consumer.lock_or_recover().current() == Some(epoch)
+    }
+}
+
+struct PendingPermission {
+    request: PermissionRequest,
+    request_id: String,
+    input: serde_json::Value,
+    epoch: u64,
+}
+
+enum Command {
+    Intent {
+        intent: SessionIntent,
+        completion: Completion,
+    },
+    /// One host-to-child message, delivered at that child's next tool boundary.
+    Steer {
+        request_id: String,
+        run_id: String,
+        text: String,
+        receipt_only: bool,
+    },
+}
+
+struct Worker {
+    generation: Generation,
+    home: PathBuf,
+    workspace: PathBuf,
+    emitter: Emitter,
+    projection: protocol::Projection,
+    owned: process::Owned<Command>,
+    completions: HashMap<String, Completion>,
+    permission: Option<PendingPermission>,
+    gate: Arc<PermissionGate>,
+    startup: Option<SyncSender<Result<NativeSessionIdentity, AgentStartError>>>,
+    pending_initialize: Option<Result<serde_json::Value, String>>,
+    receipt: u64,
+    _claim: Option<storage::Claim>,
+    expected_resume: Option<String>,
+    subagents: subagents::Tracker,
+    subagent_dir: Option<subagents::SessionDir>,
+    subagent_revision: Arc<AtomicU64>,
+    /// Registered hook callback state. `None` until the second handshake runs.
+    hooks_pending: Option<(std::time::Instant, serde_json::Value, NativeSessionIdentity)>,
+    steer_available: bool,
+    steer_flag: Arc<std::sync::atomic::AtomicBool>,
+    steers: Vec<PendingSteer>,
+}
+
+/// One accepted message waiting for its agent's next tool boundary.
+struct PendingSteer {
+    request_id: String,
+    run_id: String,
+    text: String,
+    receipt_only: bool,
+}
+
+const MAX_PENDING_STEERS: usize = 8;
+const HOOKS_TIMEOUT: Duration = Duration::from_secs(2);
+
+impl Worker {
+    fn emit(&mut self, event: AgentEvent) {
+        if !self.emitter.push(event, false) {
+            self.projection.note_dropped();
+        }
+    }
+
+    fn emit_all(&mut self, events: Vec<AgentEvent>) {
+        for event in events {
+            self.emit(event);
+        }
+    }
+
+    fn write(&mut self, frame: &serde_json::Value) -> Result<(), String> {
+        let text = serde_json::to_string(frame).map_err(|error| error.to_string())?;
+        self.owned.write(&text).map_err(|error| error.to_string())
+    }
+
+    fn flush_dropped(&mut self) {
+        if let Some(event) = self.projection.dropped_diagnostic() {
+            self.emit(event);
+        }
+    }
+
+    fn line(&mut self, line: String) {
+        let raw = match protocol::decode_line(&line) {
+            Ok(raw) => raw,
+            Err(error) => {
+                self.emit(AgentEvent::MalformedRecord { line, error });
+                return;
+            }
+        };
+        let mut subagents_changed = self.subagents.on_frame(&raw);
+        if raw["type"] == "result"
+            && let Some(dir) = self.subagent_dir.clone()
+        {
+            subagents_changed |= self.subagents.adopt_disk(&dir);
+        }
+        let decoded = self.projection.frame(raw);
+        for event in decoded.events {
+            self.emit(event);
+        }
+        for reply in decoded.replies {
+            let _ = self.write(&reply);
+        }
+        if let Some(reply) = decoded.control {
+            self.control_reply(reply);
+        }
+        if let Some(permission) = decoded.permission {
+            self.permission_request(permission);
+        }
+        if let Some(hook) = decoded.hook {
+            self.handle_hook(hook);
+        }
+        self.flush_dropped();
+        self.maybe_initialize();
+        self.expire_steers();
+        if subagents_changed {
+            self.publish_subagents();
+        }
+    }
+
+    fn publish_subagents(&mut self) {
+        let Some(snapshot) = self.subagents.publish() else {
+            return;
+        };
+        self.subagent_revision
+            .store(snapshot.revision, Ordering::Release);
+        self.emit(AgentEvent::Session(SessionEvent::Subagents(
+            SubagentEvent::Observation(ObservationEvent::Snapshot(Some(snapshot))),
+        )));
+    }
+
+    fn control_reply(&mut self, reply: protocol::ControlReply) {
+        if reply.request_id == protocol::INITIALIZE_ID {
+            self.pending_initialize = Some(reply.response);
+            return;
+        }
+        if reply.request_id == protocol::HOOKS_ID {
+            // Steering is an enhancement: a refusal degrades the capability but
+            // never fails the session.
+            self.finish_initialize(reply.response.is_ok());
+            return;
+        }
+        let Some(completion) = self.completions.remove(&reply.request_id) else {
+            return;
+        };
+        match reply.response {
+            Ok(value) => completion.finish_value(value),
+            Err(error) => completion.fail(error),
+        }
+    }
+
+    /// Handshake completion needs both the agent's identity frame and its
+    /// initialize answer; either may arrive first.
+    fn maybe_initialize(&mut self) {
+        if self.pending_initialize.is_none() {
+            return;
+        }
+        let response = self.pending_initialize.take().expect("checked");
+        self.begin_initialize(response);
+    }
+
+    /// First half: adopt native identity, then ask for the steering callback.
+    fn begin_initialize(&mut self, response: Result<serde_json::Value, String>) {
+        if self.startup.is_none() {
+            return;
+        }
+        let session = self.projection.session().to_owned();
+        if let Some(expected) = &self.expected_resume
+            && expected != &session
+        {
+            self.fail_startup(AgentStartError::InvalidResume {
+                detail: format!(
+                    "Claude Code resumed {session} instead of the requested {expected}"
+                ),
+            });
+            return;
+        }
+        let native = match storage::identity(&self.home, &session) {
+            Ok(native) => native,
+            Err(detail) => {
+                self.fail_startup(AgentStartError::Unavailable {
+                    reason: detail,
+                    hint: None,
+                });
+                return;
+            }
+        };
+        if self._claim.is_none() {
+            match storage::Claim::acquire(storage::claim_key(&native)) {
+                Ok(claim) => self._claim = Some(claim),
+                Err(detail) => {
+                    self.fail_startup(AgentStartError::Unavailable {
+                        reason: detail,
+                        hint: None,
+                    });
+                    return;
+                }
+            }
+        }
+        self.projection.set_session_file(Some(storage::session_path(
+            &self.home,
+            &self.workspace,
+            &native.session_id.0,
+        )));
+        let dir = subagents::SessionDir::new(&self.home, &self.workspace, &native.session_id.0);
+        self.subagents.adopt_disk(&dir);
+        self.subagent_dir = Some(dir);
+        self.emit(AgentEvent::Session(SessionEvent::SessionLiveness(
+            SessionLiveness {
+                active: true,
+                subagents_registered: true,
+            },
+        )));
+        self.publish_subagents();
+        let value = match response {
+            Ok(value) => value,
+            Err(error) => {
+                self.fail_startup(AgentStartError::Transport {
+                    detail: error,
+                    phase: "handshake",
+                    reason: "refused",
+                });
+                return;
+            }
+        };
+        self.hooks_pending = Some((std::time::Instant::now(), value, native));
+        let _ = self.write(&protocol::hooks_frame());
+    }
+
+    /// Second half: publish commands/models with the steering fact and finish the
+    /// handshake. Called by the hook reply or its bounded deadline.
+    fn finish_initialize(&mut self, steer: bool) {
+        let Some((_, value, native)) = self.hooks_pending.take() else {
+            return;
+        };
+        self.steer_available = steer;
+        self.steer_flag.store(steer, Ordering::Release);
+        self.subagents.set_steering(steer);
+        let events = self.projection.initialize(&value, steer);
+        self.emit_all(events);
+        self.publish_subagents();
+        if let Some(startup) = self.startup.take() {
+            startup.send(Ok(native)).ok();
+        }
+    }
+
+    fn fail_startup(&mut self, error: AgentStartError) {
+        self.startup
+            .take()
+            .map(|startup| startup.send(Err(error)).ok());
+    }
+
+    fn steer_deadline(&mut self) {
+        let Some((sent, _, _)) = &self.hooks_pending else {
+            return;
+        };
+        if sent.elapsed() >= HOOKS_TIMEOUT {
+            self.finish_initialize(false);
+        }
+    }
+
+    fn steer(&mut self, request_id: String, run_id: String, text: String, receipt_only: bool) {
+        let target = subagents::identity(&self.subagents_owner(), &run_id);
+        self.control_receipt(
+            &request_id,
+            &target,
+            if self.steer_available {
+                ControlDeliveryState::Queued
+            } else {
+                ControlDeliveryState::Refused
+            },
+            self.steer_available
+                .then_some(())
+                .is_none()
+                .then(|| "Claude Code did not register a steering callback".to_owned()),
+        );
+        if !self.steer_available {
+            return;
+        }
+        if self.steers.len() >= MAX_PENDING_STEERS {
+            self.control_receipt(
+                &request_id,
+                &target,
+                ControlDeliveryState::Refused,
+                Some("the steering queue is full".into()),
+            );
+            return;
+        }
+        if !self.subagents.live(&run_id) {
+            self.control_receipt(
+                &request_id,
+                &target,
+                ControlDeliveryState::Refused,
+                Some("the subagent is not running".into()),
+            );
+            return;
+        }
+        self.steers.push(PendingSteer {
+            request_id,
+            run_id,
+            text,
+            receipt_only,
+        });
+    }
+
+    fn subagents_owner(&self) -> String {
+        self.projection.session().to_owned()
+    }
+
+    fn control_receipt(
+        &mut self,
+        request_id: &str,
+        identity: &octarium_domain::session::subagents::observation::ObservationIdentity,
+        state: ControlDeliveryState,
+        reason: Option<String>,
+    ) {
+        let receipt = ObservationControlReceipt {
+            kind: OBSERVATION_CONTROL_KIND.to_owned(),
+            version: 1,
+            request_id: request_id.to_owned(),
+            target: ObservationTarget {
+                identity: identity.clone(),
+                epoch: subagents::epoch(&identity.owner_session_uuid, self.generation),
+            },
+            state,
+            reason,
+        };
+        self.emit(AgentEvent::Session(SessionEvent::Subagents(
+            SubagentEvent::Observation(ObservationEvent::Control(Some(Box::new(receipt)))),
+        )));
+    }
+
+    fn handle_hook(&mut self, hook: protocol::HookCallback) {
+        let agent = hook.agent_id.clone();
+        let position = self.steers.iter().position(|steer| {
+            agent
+                .as_deref()
+                .is_some_and(|agent| self.subagents.same_run(&steer.run_id, agent))
+        });
+        let mut answer = None;
+        if let Some(position) = position {
+            let steer = self.steers.remove(position);
+            if !steer.receipt_only {
+                answer = Some(format!("User steer from Octarium: {}", steer.text));
+            }
+            let identity = subagents::identity(&self.subagents_owner(), &steer.run_id);
+            self.control_receipt(
+                &steer.request_id,
+                &identity,
+                ControlDeliveryState::Delivered,
+                None,
+            );
+        }
+        let reply = protocol::hook_response(&hook.request_id, answer.as_deref());
+        let _ = self.write(&reply);
+        let _ = hook.agent_type;
+        let _ = hook.tool_name;
+        let _ = hook.tool_use_id;
+    }
+
+    /// A finished child can no longer take a message; say so instead of holding
+    /// an accepted receipt open forever.
+    fn expire_steers(&mut self) {
+        let owner = self.subagents_owner();
+        let mut expired = Vec::new();
+        self.steers.retain(|steer| {
+            if self.subagents.live(&steer.run_id) {
+                true
+            } else {
+                expired.push((steer.request_id.clone(), steer.run_id.clone()));
+                false
+            }
+        });
+        for (request_id, run_id) in expired {
+            let identity = subagents::identity(&owner, &run_id);
+            self.control_receipt(
+                &request_id,
+                &identity,
+                ControlDeliveryState::Refused,
+                Some("the subagent finished before its next tool boundary".into()),
+            );
+        }
+    }
+
+    fn permission_request(&mut self, wire: protocol::WirePermission) {
+        let epoch = match self.gate.epoch() {
+            Some(epoch) => epoch,
+            None => {
+                // Absence of a responding client is not authority to allow.
+                let reply = protocol::permission_response(
+                    &wire.request_id,
+                    false,
+                    "No permission responder is attached",
+                    wire.input.clone(),
+                );
+                let _ = self.write(&reply);
+                self.emit(AgentEvent::PermissionSettled {
+                    request: wire.request_id,
+                    timed_out: false,
+                });
+                return;
+            }
+        };
+        let title = wire
+            .description
+            .clone()
+            .filter(|text| !text.is_empty())
+            .unwrap_or_else(|| format!("{} requests permission", wire.tool_name));
+        let request = PermissionRequest::new(
+            wire.request_id.clone(),
+            wire.tool_name,
+            title,
+            vec![
+                PermissionOption::new(
+                    "allow".into(),
+                    "Allow once".into(),
+                    PermissionOptionKind::AllowOnce,
+                ),
+                PermissionOption::new(
+                    "deny".into(),
+                    "Deny".into(),
+                    PermissionOptionKind::RejectOnce,
+                ),
+            ],
+        );
+        self.permission = Some(PendingPermission {
+            request: request.clone(),
+            request_id: wire.request_id,
+            input: wire.input,
+            epoch,
+        });
+        self.gate.offer(request.clone());
+        self.emit(AgentEvent::PermissionRequested(request));
+    }
+
+    fn command(&mut self, command: Command) {
+        let (intent, completion) = match command {
+            Command::Intent { intent, completion } => (intent, completion),
+            Command::Steer {
+                request_id,
+                run_id,
+                text,
+                receipt_only,
+            } => return self.steer(request_id, run_id, text, receipt_only),
+        };
+        match intent {
+            SessionIntent::Prompt { text, images, .. } => {
+                let frame = protocol::prompt_frame(&text, &images, self.projection.session());
+                match self.write(&frame) {
+                    Ok(()) => {
+                        let events = self.projection.prompt_accepted();
+                        self.emit_all(events);
+                        completion.finish(ResponsePayload::Prompt { queued: false });
+                    }
+                    Err(error) => completion.fail(error),
+                }
+            }
+            SessionIntent::SetModel { model } => {
+                let id = self.next_request_id();
+                let frame = protocol::set_model_frame(&id, &model.id);
+                self.control(id, SessionOperation::SetModel, frame, completion);
+            }
+            SessionIntent::RenameSession { name } => match name {
+                Some(title) if !title.trim().is_empty() => {
+                    let id = self.next_request_id();
+                    let frame = protocol::rename_frame(&id, title.trim());
+                    self.control(id, SessionOperation::RenameSession, frame, completion);
+                }
+                _ => completion.fail("Claude Code cannot clear a session title".into()),
+            },
+            SessionIntent::Abort => {
+                self.projection.set_aborted();
+                let id = self.next_request_id();
+                let frame = protocol::interrupt_frame(&id);
+                self.control(id, SessionOperation::Abort, frame, completion);
+            }
+            SessionIntent::ReadSelection => {
+                let selection = self.projection.selection();
+                let response = AgentResponse {
+                    id: None,
+                    command: Some(SessionOperation::ReadSelection),
+                    success: true,
+                    error: None,
+                    payload: ResponsePayload::Selection(Ok(selection.clone())),
+                    selection_metadata: Some(protocol::selection_metadata(&selection)),
+                    output: None,
+                };
+                completion.response(response);
+            }
+            SessionIntent::ReadModels => {
+                completion.finish(ResponsePayload::Models(Ok(self
+                    .projection
+                    .models()
+                    .to_vec())));
+            }
+            SessionIntent::DiscoverCommands => {
+                completion.finish(ResponsePayload::Commands(Ok(self
+                    .projection
+                    .commands()
+                    .clone())))
+            }
+            SessionIntent::ReadHistory { anchor } => self.read_history(anchor, completion),
+            SessionIntent::DecidePermission { request, decision } => {
+                self.decide_permission(&request, decision, completion);
+            }
+            other => {
+                completion.fail(format!("Claude Code does not implement {}", other.name()));
+            }
+        }
+    }
+
+    fn read_history(&mut self, anchor: HistoryAnchor, completion: Completion) {
+        let session = self.projection.session().to_owned();
+        if session.is_empty() {
+            completion.fail("Claude Code session identity is not established".into());
+            return;
+        }
+        let path = storage::session_path(&self.home, &self.workspace, &session);
+        let batch = match history::read_batch(&path, None) {
+            Ok(batch) => batch,
+            Err(error) => {
+                completion.fail(error.to_string());
+                return;
+            }
+        };
+        let batch = match anchor {
+            HistoryAnchor::Head => batch,
+            HistoryAnchor::After(id) => {
+                match batch
+                    .entries
+                    .iter()
+                    .position(|entry| entry.meta.id.as_deref() == Some(id.as_str()))
+                {
+                    Some(index) => HistoryBatch {
+                        entries: batch.entries[index + 1..].to_vec(),
+                        ..batch
+                    },
+                    None => {
+                        completion.fail("Claude Code history anchor is absent".into());
+                        return;
+                    }
+                }
+            }
+        };
+        self.projection.set_session_file(Some(path));
+        completion.finish(ResponsePayload::History(Some(batch)));
+    }
+
+    fn decide_permission(
+        &mut self,
+        request: &str,
+        decision: PermissionDecision,
+        completion: Completion,
+    ) {
+        let Some(pending) = self.permission.take() else {
+            completion.fail("No Claude Code permission request is pending".into());
+            return;
+        };
+        if pending.request_id != request || !pending.request.accepts(&decision) {
+            self.permission = Some(pending);
+            completion
+                .fail("Claude Code permission decision does not match the pending request".into());
+            return;
+        }
+        if !self.gate.current(pending.epoch) {
+            self.permission = Some(pending);
+            completion.fail("The permission responder epoch has been revoked".into());
+            return;
+        }
+        let allow = matches!(&decision, PermissionDecision::Select(id) if id == "allow");
+        let reply = protocol::permission_response(
+            &pending.request_id,
+            allow,
+            "Denied by the Octarium user",
+            pending.input.clone(),
+        );
+        match self.write(&reply) {
+            Ok(()) => {
+                self.gate.clear();
+                completion.finish(ResponsePayload::Ack)
+            }
+            Err(error) => {
+                self.permission = Some(pending);
+                completion.fail(error);
+            }
+        }
+    }
+
+    fn control(
+        &mut self,
+        request_id: String,
+        operation: SessionOperation,
+        frame: serde_json::Value,
+        completion: Completion,
+    ) {
+        let mut completion = completion;
+        completion.operation = operation;
+        self.completions.insert(request_id.clone(), completion);
+        if let Err(error) = self.write(&frame)
+            && let Some(completion) = self.completions.remove(&request_id)
+        {
+            completion.fail(error);
+        }
+    }
+
+    fn next_request_id(&mut self) -> String {
+        self.receipt = self.receipt.saturating_add(1);
+        format!("octarium-{}", self.receipt)
+    }
+
+    fn exit(&mut self, code: Option<i32>) {
+        if let Some(startup) = self.startup.take() {
+            startup
+                .send(Err(AgentStartError::Transport {
+                    detail: format!(
+                        "Claude Code exited before the session handshake completed (code {code:?})"
+                    ),
+                    phase: "handshake",
+                    reason: "exited",
+                }))
+                .ok();
+        }
+        self.completions.clear();
+        self.gate.clear();
+        let owner = self.subagents_owner();
+        for steer in std::mem::take(&mut self.steers) {
+            let identity = subagents::identity(&owner, &steer.run_id);
+            self.control_receipt(
+                &steer.request_id,
+                &identity,
+                ControlDeliveryState::Unknown,
+                Some("Claude Code exited before the message reached a tool boundary".into()),
+            );
+        }
+        if let Some(pending) = self.permission.take() {
+            self.emit(AgentEvent::PermissionSettled {
+                request: pending.request_id,
+                timed_out: false,
+            });
+        }
+        self.emit(AgentEvent::Exited { code });
+    }
+
+    fn stderr(&mut self) {
+        let tail = self.owned.channel.stderr_tail();
+        if !tail.trim().is_empty() {
+            self.emit(AgentEvent::Stderr(tail));
+        }
+    }
+
+    fn run(mut self) {
+        let _ = self.write(&protocol::initialize_frame());
+        let mut seen = 0u64;
+        let mut stopping: Option<Instant> = None;
+        let mut forced = false;
+        loop {
+            let mut progressed = false;
+            while let Ok(line) = self.owned.lines.try_recv() {
+                self.line(line);
+                progressed = true;
+            }
+            while let Ok(command) = self.owned.commands.try_recv() {
+                self.command(command);
+                progressed = true;
+            }
+            self.steer_deadline();
+            if stopping.is_none() && self.owned.channel.stopping() {
+                stopping = Some(Instant::now());
+                self.owned.close_input();
+            }
+            let code = self.owned.try_wait();
+            if let Some(code) = code {
+                while let Ok(line) = self.owned.lines.try_recv() {
+                    self.line(line);
+                }
+                while let Ok(command) = self.owned.commands.try_recv() {
+                    self.command(command);
+                }
+                self.stderr();
+                self.exit(code);
+                process::report_exit(&self.owned.channel, process::Exit { forced, code });
+                return;
+            }
+            if let Some(started) = stopping {
+                let grace = process::GRACEFUL_STOP;
+                if !forced && started.elapsed() >= grace {
+                    self.owned.kill_group();
+                    forced = true;
+                }
+                if started.elapsed() >= grace + process::FORCED_STOP {
+                    let code = self.owned.try_wait().flatten();
+                    self.stderr();
+                    self.exit(code);
+                    process::report_exit(&self.owned.channel, process::Exit { forced: true, code });
+                    return;
+                }
+            }
+            if !progressed {
+                self.owned
+                    .channel
+                    .notify
+                    .wait(&mut seen, Duration::from_millis(20));
+            }
+        }
+    }
+}
+
+fn arguments(
+    config: &ClaudeConfig,
+    request: &AgentLaunchRequest,
+    session: &str,
+    resuming: bool,
+) -> Result<Vec<std::ffi::OsString>, AgentStartError> {
+    use std::ffi::OsString;
+    let mut arguments: Vec<OsString> = [
+        "--print",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--include-partial-messages",
+        "--permission-prompt-tool",
+        "stdio",
+    ]
+    .into_iter()
+    .map(OsString::from)
+    .collect();
+    if resuming {
+        arguments.push("--resume".into());
+        arguments.push(session.into());
+    } else {
+        // The adapter owns the native id from the first byte; a fresh session is
+        // never discovered late from a notice that may arrive after the turn.
+        arguments.push("--session-id".into());
+        arguments.push(session.into());
+    }
+    if let Some(model) = &request.selection.model {
+        if model.provider != protocol::MODEL_PROVIDER {
+            return Err(AgentStartError::Unavailable {
+                reason: "Unsupported Claude Code startup model provider".into(),
+                hint: None,
+            });
+        }
+        if model.id != "default" {
+            arguments.push("--model".into());
+            arguments.push(model.id.clone().into());
+        }
+    }
+    if let Some(thinking) = &request.selection.thinking
+        && matches!(
+            thinking.as_str(),
+            "low" | "medium" | "high" | "xhigh" | "max"
+        )
+    {
+        arguments.push("--effort".into());
+        arguments.push(thinking.as_str().into());
+    }
+    arguments.extend(config.arguments.iter().cloned());
+    Ok(arguments)
+}
+
+fn spawn(
+    config: &ClaudeConfig,
+    request: &AgentLaunchRequest,
+    emitter: Emitter,
+    gate: Arc<PermissionGate>,
+) -> Result<
+    (
+        SessionHandle,
+        mpsc::Receiver<Result<NativeSessionIdentity, AgentStartError>>,
+    ),
+    AgentStartError,
+> {
+    let home = storage::home(config).map_err(|detail| AgentStartError::Unavailable {
+        reason: detail,
+        hint: Some("Set CLAUDE_CONFIG_DIR or a native home for the adapter".into()),
+    })?;
+    let expected = request
+        .resume
+        .as_ref()
+        .filter(|_| request.fresh_membership_epoch.is_none())
+        .map(storage::decode)
+        .transpose()
+        .map_err(|detail| AgentStartError::InvalidResume { detail })?;
+    let resuming = expected.is_some();
+    let session = match &expected {
+        Some(native) => native.session_id.0.clone(),
+        None => storage::mint_session_id().map_err(|detail| AgentStartError::Unavailable {
+            reason: detail,
+            hint: None,
+        })?,
+    };
+    let arguments = arguments(config, request, &session, resuming)?;
+    // A resume claims its exact native session before any process exists, so two
+    // runtimes can never attach to the same transcript.
+    let claim = match &expected {
+        Some(native) => Some(storage::Claim::acquire(storage::claim_key(native)).map_err(
+            |detail| AgentStartError::Unavailable {
+                reason: detail,
+                hint: None,
+            },
+        )?),
+        None => None,
+    };
+    let expected_resume = expected.as_ref().map(|native| native.session_id.0.clone());
+    let home_for_handle = home.clone();
+    let (commands, command_rx) = mpsc::sync_channel(COMMAND_CAPACITY);
+    let (child, stdin, pipes) = process::spawn(
+        &config.executable,
+        &arguments,
+        &request.workspace,
+        &home,
+        command_rx,
+    )
+    .map_err(|detail| AgentStartError::Transport {
+        detail,
+        phase: "spawn",
+        reason: "io",
+    })?;
+    let channel = Arc::clone(&pipes.channel);
+    let (startup, ready) = mpsc::sync_channel(1);
+    let generation = emitter.generation;
+    let subagent_revision = Arc::new(AtomicU64::new(0));
+    let steer_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let worker = Worker {
+        generation,
+        home,
+        workspace: request.workspace.clone(),
+        emitter: emitter.clone(),
+        projection: protocol::Projection::new(session.clone()),
+        owned: process::Owned::new(child, stdin, pipes),
+        completions: HashMap::new(),
+        permission: None,
+        gate,
+        startup: Some(startup),
+        pending_initialize: None,
+        receipt: 0,
+        _claim: claim,
+        expected_resume,
+        subagents: subagents::Tracker::new(session.clone(), generation),
+        subagent_dir: None,
+        subagent_revision: Arc::clone(&subagent_revision),
+        hooks_pending: None,
+        steer_available: false,
+        steer_flag: Arc::clone(&steer_flag),
+        steers: Vec::new(),
+    };
+    let thread = std::thread::Builder::new()
+        .name("octarium-claude-session".into())
+        .spawn(move || worker.run())
+        .map_err(|error| AgentStartError::Transport {
+            detail: error.to_string(),
+            phase: "spawn",
+            reason: "thread",
+        })?;
+    channel.adopt_thread(thread);
+    Ok((
+        SessionHandle {
+            generation,
+            native: None,
+            commands,
+            channel,
+            emitter,
+            home: home_for_handle,
+            workspace: request.workspace.clone(),
+            subagent_revision,
+            steer_flag,
+        },
+        ready,
+    ))
+}
+
+/// Per-session context the observation port may use. It carries no process and
+/// no command authority beyond the session's own bounded queue.
+struct ControlSession {
+    native: String,
+    generation: Generation,
+    home: PathBuf,
+    workspace: PathBuf,
+    commands: SyncSender<Command>,
+    channel: Arc<process::Channel>,
+    emitter: Emitter,
+    revision: Arc<AtomicU64>,
+    steer: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl ControlSession {
+    fn dir(&self) -> subagents::SessionDir {
+        subagents::SessionDir::new(&self.home, &self.workspace, &self.native)
+    }
+
+    fn epoch(&self) -> String {
+        subagents::epoch(&self.native, self.generation)
+    }
+
+    fn emit(&self, kind: AgentEvent) {
+        self.emitter.push(kind, true);
+    }
+}
+
+/// Active subagent port. Refresh and inspection read the agent's own files;
+/// only discovery goes through the live worker.
+struct SubagentControl {
+    sessions: HashMap<SessionId, ControlSession>,
+    receipts: Arc<AtomicU64>,
+}
+
+impl SubagentControl {
+    fn receipt(&self) -> Receipt {
+        let sequence = self
+            .receipts
+            .fetch_add(1, Ordering::Relaxed)
+            .saturating_add(1);
+        Receipt::new(format!("claude-subagents:{sequence}"))
+    }
+
+    fn context(&self, session: &SessionId) -> Result<&ControlSession, AgentCommandError> {
+        self.sessions
+            .get(session)
+            .ok_or_else(|| AgentCommandError::NotRunning {
+                session_id: session.clone(),
+            })
+    }
+
+    fn validate_target(
+        &self,
+        session: &SessionId,
+        target: &ObservationTarget,
+    ) -> Result<&ControlSession, AgentCommandError> {
+        let context = self.context(session)?;
+        if !subagents::owns(&context.native, target) || target.epoch != context.epoch() {
+            return Err(AgentCommandError::InvalidCommand);
+        }
+        Ok(context)
+    }
+
+    fn emit_observation(&self, context: &ControlSession, event: ObservationEvent) {
+        context.emit(AgentEvent::Session(SessionEvent::Subagents(
+            SubagentEvent::Observation(event),
+        )));
+    }
+}
+
+impl SubagentObserver for SubagentControl {
+    fn validate(
+        &mut self,
+        session: &SessionId,
+        action: &SubagentAction,
+    ) -> Result<(), AgentCommandError> {
+        match action {
+            SubagentAction::Refresh => self.context(session).map(|_| ()),
+            SubagentAction::Inspect(SubagentInspectionRequest::Observation(request)) => {
+                if request.limit == 0 || request.limit > subagents::MAX_MESSAGES {
+                    return Err(AgentCommandError::InvalidCommand);
+                }
+                self.validate_target(session, &request.target).map(|_| ())
+            }
+            SubagentAction::Steer(request) => {
+                let context = self.validate_target(session, &request.target)?;
+                if !context.steer.load(Ordering::Acquire) {
+                    return Err(AgentCommandError::Unsupported {
+                        capability: Capability::SubagentControl,
+                    });
+                }
+                if request.message.len()
+                    > octarium_domain::session::subagents::observation::MAX_STEER_TEXT_BYTES
+                    || (!request.receipt_only && request.message.trim().is_empty())
+                {
+                    return Err(AgentCommandError::InvalidCommand);
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn discover(&mut self, session: &SessionId) -> Result<Receipt, AgentCommandError> {
+        let receipt = self.receipt();
+        let context = self.context(session)?;
+        let completion = Completion {
+            emitter: context.emitter.clone(),
+            receipt: receipt.clone(),
+            operation: SessionOperation::DiscoverCommands,
+            finished: false,
+        };
+        if let Err(error) = context.commands.try_send(Command::Intent {
+            intent: SessionIntent::DiscoverCommands,
+            completion,
+        }) {
+            let (mut command, full) = match error {
+                mpsc::TrySendError::Full(Command::Intent { completion, .. }) => (completion, true),
+                mpsc::TrySendError::Disconnected(Command::Intent { completion, .. }) => {
+                    (completion, false)
+                }
+                _ => {
+                    return Err(AgentCommandError::Disconnected {
+                        session_id: session.clone(),
+                    });
+                }
+            };
+            command.finished = true;
+            return Err(if full {
+                AgentCommandError::Backpressure {
+                    session_id: session.clone(),
+                    capacity: COMMAND_CAPACITY,
+                }
+            } else {
+                AgentCommandError::Disconnected {
+                    session_id: session.clone(),
+                }
+            });
+        }
+        Ok(receipt)
+    }
+
+    fn refresh(&mut self, session: &SessionId) -> Result<Receipt, AgentCommandError> {
+        let context = self.context(session)?;
+        let revision = context
+            .revision
+            .fetch_add(1, Ordering::AcqRel)
+            .saturating_add(1);
+        let snapshot = subagents::disk_snapshot(
+            &context.dir(),
+            &context.native,
+            &context.epoch(),
+            revision,
+            context.steer.load(Ordering::Acquire),
+        );
+        self.emit_observation(context, ObservationEvent::Snapshot(snapshot));
+        Ok(self.receipt())
+    }
+
+    fn inspect(
+        &mut self,
+        session: &SessionId,
+        request: SubagentInspectionRequest,
+    ) -> Result<Receipt, AgentCommandError> {
+        let SubagentInspectionRequest::Observation(request) = request;
+        let context = self.validate_target(session, &request.target)?;
+        let revision = context.revision.load(Ordering::Acquire);
+        let inspection = subagents::inspect(
+            &request,
+            &context.dir(),
+            &context.native,
+            &context.epoch(),
+            revision,
+            None,
+        );
+        let source = serde_json::to_string(&inspection.reply).unwrap_or_default();
+        self.emit_observation(
+            context,
+            ObservationEvent::Inspection(Some(Box::new(ObservationInspection {
+                history: inspection.history,
+                reply: inspection.reply,
+                source,
+            }))),
+        );
+        Ok(self.receipt())
+    }
+
+    fn steer(
+        &mut self,
+        session: &SessionId,
+        request: ObservationSteerRequest,
+    ) -> Result<Receipt, AgentCommandError> {
+        let context = self.validate_target(session, &request.target)?;
+        if !context.steer.load(Ordering::Acquire) {
+            return Err(AgentCommandError::Unsupported {
+                capability: Capability::SubagentControl,
+            });
+        }
+        if request.message.len()
+            > octarium_domain::session::subagents::observation::MAX_STEER_TEXT_BYTES
+            || (!request.receipt_only && request.message.trim().is_empty())
+        {
+            return Err(AgentCommandError::InvalidCommand);
+        }
+        let receipt = self.receipt();
+        if let Err(error) = context.commands.try_send(Command::Steer {
+            request_id: request.request_id,
+            run_id: request.target.identity.run_id,
+            text: request.message,
+            receipt_only: request.receipt_only,
+        }) {
+            return Err(match error {
+                mpsc::TrySendError::Full(_) => AgentCommandError::Backpressure {
+                    session_id: session.clone(),
+                    capacity: COMMAND_CAPACITY,
+                },
+                mpsc::TrySendError::Disconnected(_) => AgentCommandError::Disconnected {
+                    session_id: session.clone(),
+                },
+            });
+        }
+        context.channel.signal();
+        Ok(receipt)
+    }
+}
+
+struct SessionHandle {
+    generation: Generation,
+    native: Option<NativeSessionIdentity>,
+    commands: SyncSender<Command>,
+    channel: Arc<process::Channel>,
+    emitter: Emitter,
+    home: PathBuf,
+    workspace: PathBuf,
+    subagent_revision: Arc<AtomicU64>,
+    steer_flag: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl SessionHandle {
+    fn accepting(&self, session: &SessionId) -> bool {
+        self.channel.running.load(Ordering::Acquire)
+            && !self.channel.stopping()
+            && *self.channel.admission.lock_or_recover()
+            && self.emitter.session == *session
+    }
+
+    fn stop(&mut self, timeout: Duration) -> Option<process::Exit> {
+        self.channel.stop(timeout)
+    }
+}
+
+/// Native Claude Code host. Construction and identity reads perform no
+/// subprocess work.
+pub struct ClaudeHost {
+    config: ClaudeConfig,
+    handles: HashMap<SessionId, SessionHandle>,
+    generations: HashMap<SessionId, Generation>,
+    started: HashSet<SessionId>,
+    sink: Arc<Sink>,
+    identities: HashMap<SessionId, octarium_logging::LogContext>,
+    gate: Arc<PermissionGate>,
+    receipt: u64,
+    control: Option<SubagentControl>,
+    subagent_receipts: Arc<AtomicU64>,
+}
+
+impl ClaudeHost {
+    pub fn new(config: ClaudeConfig) -> Self {
+        Self {
+            config,
+            handles: HashMap::new(),
+            generations: HashMap::new(),
+            started: HashSet::new(),
+            sink: Arc::new(Sink::new()),
+            identities: HashMap::new(),
+            gate: Arc::new(PermissionGate::default()),
+            receipt: 0,
+            control: None,
+            subagent_receipts: Arc::new(AtomicU64::new(0)),
+        }
+    }
+
+    fn reap(&mut self, session: &SessionId) {
+        let finished = self
+            .handles
+            .get(session)
+            .is_some_and(|handle| !handle.channel.running.load(Ordering::Acquire));
+        if finished && let Some(mut handle) = self.handles.remove(session) {
+            let _ = handle.stop(Duration::from_millis(50));
+        }
+    }
+}
+
+impl AgentRuntimeHost for ClaudeHost {
+    fn bind_session_identity(
+        &mut self,
+        session: &SessionId,
+        context: octarium_logging::LogContext,
+    ) {
+        self.identities.insert(session.clone(), context);
+    }
+
+    fn set_event_ready_wake(&mut self, wake: Option<AgentWake>) {
+        *self.sink.wake.lock_or_recover() = wake;
+    }
+
+    fn set_permission_consumer(&mut self, consumer: PermissionConsumer) {
+        *self.gate.consumer.lock_or_recover() = consumer;
+    }
+
+    fn status(&self, session: &SessionId) -> AgentStatus {
+        match self.handles.get(session) {
+            Some(handle) if handle.channel.running.load(Ordering::Acquire) => {
+                if handle.channel.stopping() {
+                    AgentStatus::Stopping {
+                        generation: handle.generation,
+                    }
+                } else {
+                    AgentStatus::Running {
+                        generation: handle.generation,
+                    }
+                }
+            }
+            _ => AgentStatus::NotRunning,
+        }
+    }
+
+    fn has_pending_cleanup(&self) -> bool {
+        self.handles.values().any(|handle| {
+            !handle.channel.running.load(Ordering::Acquire) || handle.channel.stopping()
+        })
+    }
+
+    fn start(&mut self, request: AgentLaunchRequest) -> Result<AgentStartResult, AgentStartError> {
+        for session in self.handles.keys().cloned().collect::<Vec<_>>() {
+            self.reap(&session);
+        }
+        if let Some(handle) = self.handles.get(&request.session) {
+            if handle.accepting(&request.session)
+                && let Some(native) = &handle.native
+            {
+                return Ok(AgentStartResult::new(handle.generation, native.clone()));
+            }
+            return Err(AgentStartError::Stopping {
+                session_id: request.session,
+                generation: handle.generation,
+            });
+        }
+        if self.started.contains(&request.session)
+            && request.resume.is_none()
+            && request.fresh_membership_epoch.is_none()
+        {
+            return Err(AgentStartError::InvalidResume {
+                detail:
+                    "Claude Code context already exists; an explicit native locator is required"
+                        .into(),
+            });
+        }
+        if self.handles.len() >= SESSION_CAPACITY {
+            return Err(AgentStartError::Capacity {
+                capacity: SESSION_CAPACITY,
+            });
+        }
+        let session = request.session.clone();
+        let generation = self
+            .generations
+            .get(&session)
+            .copied()
+            .unwrap_or(0)
+            .checked_add(1)
+            .ok_or_else(|| AgentStartError::Unavailable {
+                reason: "Claude Code generation exhausted".into(),
+                hint: None,
+            })?;
+        self.generations.insert(session.clone(), generation);
+        let producer = self
+            .identities
+            .remove(&session)
+            .map(|context| ObservationProducer::default().with_session_identity(&context))
+            .unwrap_or_default();
+        let emitter = Emitter {
+            sink: Arc::clone(&self.sink),
+            session: session.clone(),
+            generation,
+            producer,
+        };
+        let (mut handle, ready) = spawn(&self.config, &request, emitter, Arc::clone(&self.gate))?;
+        handle.generation = generation;
+        self.handles.insert(session.clone(), handle);
+        let initialized = match ready.recv_timeout(self.config.startup_timeout) {
+            Ok(result) => result,
+            Err(_) => Err(AgentStartError::Transport {
+                detail: "Claude Code initialization timed out".into(),
+                phase: "handshake",
+                reason: "deadline",
+            }),
+        };
+        match initialized {
+            Ok(native) => {
+                let handle = self.handles.get_mut(&session).expect("owned startup");
+                handle.native = Some(native.clone());
+                self.started.insert(session);
+                Ok(AgentStartResult::new(generation, native))
+            }
+            Err(error) => {
+                let terminal = self
+                    .handles
+                    .get_mut(&session)
+                    .expect("owned startup")
+                    .stop(Duration::from_millis(300))
+                    .is_some();
+                if terminal {
+                    self.handles.remove(&session);
+                }
+                Err(error)
+            }
+        }
+    }
+
+    fn send(
+        &mut self,
+        session: &SessionId,
+        intent: SessionIntent,
+    ) -> Result<Receipt, AgentCommandError> {
+        match self.status(session) {
+            AgentStatus::NotRunning => {
+                return Err(AgentCommandError::NotRunning {
+                    session_id: session.clone(),
+                });
+            }
+            AgentStatus::Stopping { .. } => {
+                return Err(AgentCommandError::Stopping {
+                    session_id: session.clone(),
+                });
+            }
+            AgentStatus::Running { .. } => {}
+        }
+        intent.validate_command_target(crate::capabilities())?;
+        if let Some(capability) = intent.required_capability()
+            && !crate::capabilities().supports(capability)
+        {
+            return Err(AgentCommandError::Unsupported { capability });
+        }
+        if matches!(&intent, SessionIntent::RenameSession { name: None }) {
+            return Err(AgentCommandError::Rejected {
+                code: Some("title_required".into()),
+                message: "Claude Code cannot clear a session title".into(),
+            });
+        }
+        if matches!(&intent, SessionIntent::Prompt { text, .. } if text.len() > MAX_PROMPT_BYTES) {
+            return Err(AgentCommandError::Rejected {
+                code: Some("input_too_large".into()),
+                message: "Claude Code prompt exceeds the 64 KiB input bound".into(),
+            });
+        }
+        if let SessionIntent::DecidePermission { request, decision } = &intent
+            && !self.gate.accepts(request, decision)
+        {
+            return Err(AgentCommandError::InvalidCommand);
+        }
+        if let SessionIntent::Prompt { images, .. } = &intent
+            && (images.len() > 8
+                || images
+                    .iter()
+                    .any(|image| !tools::valid_image(&image.mime_type, image.data.len()))
+                || images.iter().map(|image| image.data.len()).sum::<usize>() > 3 * 1024 * 1024)
+        {
+            return Err(AgentCommandError::Rejected {
+                code: Some("invalid_images".into()),
+                message: "Claude Code images exceed supported MIME/count/byte bounds".into(),
+            });
+        }
+        self.receipt = self
+            .receipt
+            .checked_add(1)
+            .ok_or(AgentCommandError::InvalidCommand)?;
+        let receipt = Receipt::new(format!("claude:{}", self.receipt));
+        let handle =
+            self.handles
+                .get_mut(session)
+                .ok_or_else(|| AgentCommandError::NotRunning {
+                    session_id: session.clone(),
+                })?;
+        if !handle.accepting(session) {
+            return Err(AgentCommandError::Disconnected {
+                session_id: session.clone(),
+            });
+        }
+        let completion = Completion {
+            emitter: handle.emitter.clone(),
+            receipt: receipt.clone(),
+            operation: intent.operation(),
+            finished: false,
+        };
+        if let Err(error) = handle
+            .commands
+            .try_send(Command::Intent { intent, completion })
+        {
+            let (mut completion, full) = match error {
+                mpsc::TrySendError::Full(Command::Intent { completion, .. }) => (completion, true),
+                mpsc::TrySendError::Disconnected(Command::Intent { completion, .. }) => {
+                    (completion, false)
+                }
+                _ => {
+                    return Err(AgentCommandError::Disconnected {
+                        session_id: session.clone(),
+                    });
+                }
+            };
+            completion.finished = true;
+            return Err(if full {
+                AgentCommandError::Backpressure {
+                    session_id: session.clone(),
+                    capacity: COMMAND_CAPACITY,
+                }
+            } else {
+                AgentCommandError::Disconnected {
+                    session_id: session.clone(),
+                }
+            });
+        }
+        handle.channel.signal();
+        Ok(receipt)
+    }
+
+    fn extension_response_typed(
+        &mut self,
+        _session: &SessionId,
+        _reply: ExtensionReply,
+    ) -> Result<(), AgentCommandError> {
+        Err(AgentCommandError::Unsupported {
+            capability: Capability::ExtensionUi,
+        })
+    }
+
+    fn stop(&mut self, session: &SessionId, timeout: Duration) -> AgentStopOutcome {
+        let Some(handle) = self.handles.get_mut(session) else {
+            return AgentStopOutcome::NotRunning {
+                session_id: session.clone(),
+            };
+        };
+        let generation = handle.generation;
+        match handle.stop(timeout) {
+            Some(exit) => {
+                self.handles.remove(session);
+                if exit.forced {
+                    AgentStopOutcome::Forced {
+                        session_id: session.clone(),
+                        generation,
+                        code: exit.code,
+                    }
+                } else {
+                    AgentStopOutcome::Stopped {
+                        session_id: session.clone(),
+                        generation,
+                        code: exit.code,
+                    }
+                }
+            }
+            None => AgentStopOutcome::TimedOut {
+                session_id: session.clone(),
+                generation,
+            },
+        }
+    }
+
+    fn poll(&mut self) -> Vec<AgentEnvelope> {
+        self.sink.drain()
+    }
+
+    fn subagents(&mut self) -> Option<&mut dyn SubagentObserver> {
+        let mut sessions = HashMap::new();
+        for (id, handle) in &self.handles {
+            let Some(native) = &handle.native else {
+                continue;
+            };
+            if !handle.accepting(id) {
+                continue;
+            }
+            sessions.insert(
+                id.clone(),
+                ControlSession {
+                    native: native.session_id.0.clone(),
+                    generation: handle.generation,
+                    home: handle.home.clone(),
+                    workspace: handle.workspace.clone(),
+                    commands: handle.commands.clone(),
+                    channel: Arc::clone(&handle.channel),
+                    emitter: handle.emitter.clone(),
+                    revision: Arc::clone(&handle.subagent_revision),
+                    steer: Arc::clone(&handle.steer_flag),
+                },
+            );
+        }
+        self.control = Some(SubagentControl {
+            sessions,
+            receipts: Arc::clone(&self.subagent_receipts),
+        });
+        self.control
+            .as_mut()
+            .map(|control| control as &mut dyn SubagentObserver)
+    }
+}
+
+impl Drop for ClaudeHost {
+    fn drop(&mut self) {
+        for handle in self.handles.values_mut() {
+            let _ = handle.stop(Duration::from_millis(250));
+        }
+    }
+}

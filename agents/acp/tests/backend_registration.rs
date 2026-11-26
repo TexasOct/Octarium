@@ -412,7 +412,7 @@ fn await_settings(
 }
 
 #[test]
-fn explicit_connection_discovers_settings_without_prompt_and_fences_each_real_mutation() {
+fn automatic_connection_discovers_settings_without_prompt_and_fences_each_real_mutation() {
     use octarium_api::commands::{
         ModelChoice, SessionSettingsFence, SettingsChange, SettingsIntent, ThinkingChoice,
     };
@@ -421,22 +421,11 @@ fn explicit_connection_discovers_settings_without_prompt_and_fences_each_real_mu
         "config-settings".into(),
     ]);
     with_session(config, |handle, session| {
-        let dormant = read_settings(handle, session);
-        assert!(dormant.session_settings_required);
-        assert!(dormant.confirmed_lease.is_none());
-        assert!(dormant.models.is_empty());
-        let connection = retry(|| {
-            handle.command(Command::EnsureSessionRuntime {
-                session: session.clone(),
-            })
-        });
-        assert!(matches!(
-            connection.wait_timeout(Duration::from_secs(5)).unwrap(),
-            RequestPoll::Ready(Ok(CommandResult::RuntimeAttached { .. }))
-        ));
         let before = await_settings(handle, session, |s| {
             s.confirmed_lease.is_some() && s.operation.is_none() && s.failure.is_none()
         });
+        assert!(before.session_settings_required);
+        assert_eq!(before.models.len(), 2);
         assert_eq!(before.models.len(), 2);
         assert_eq!(before.levels, [ThinkingChoice("quick".into())]);
         assert_eq!(

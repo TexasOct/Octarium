@@ -66,6 +66,14 @@ struct Run {
     drained_after_join: bool,
     published_queue_state: Option<QueueState>,
 }
+
+/// A connected ACP conversation that has not been installed on a host yet.
+pub(super) struct PreparedAcp {
+    pub(super) session: SessionId,
+    pub(super) native: NativeSessionIdentity,
+    pub(super) stream: AcpStream,
+    pub(super) producer: ObservationProducer,
+}
 impl Run {
     fn emit(&mut self, kind: AgentEvent) {
         assert!(
@@ -557,8 +565,8 @@ impl Run {
 }
 impl SessionHost {
     #[cfg(test)]
-    pub(super) fn new(config: AcpAgentConfig) -> Self {
-        let catalog = super::catalog::Catalog::new(config.clone());
+    pub(super) fn new(product: super::Product, config: AcpAgentConfig) -> Self {
+        let catalog = super::catalog::Catalog::new(product, config.clone());
         Self::with_catalog(config, catalog)
     }
     pub(super) fn with_catalog(_config: AcpAgentConfig, catalog: super::catalog::Catalog) -> Self {
@@ -612,44 +620,13 @@ impl SessionHost {
         }
     }
 }
-impl AgentRuntimeHost for SessionHost {
-    fn set_permission_consumer(
-        &mut self,
-        consumer: octarium_domain::session::permission::PermissionConsumer,
-    ) {
-        self.permission_consumer = consumer;
-    }
-    fn bind_session_identity(&mut self, session: &SessionId, context: LogContext) {
-        self.identity = Some((session.clone(), context));
-    }
-    fn set_event_ready_wake(&mut self, wake: Option<AgentWake>) {
-        self.wake = wake.clone();
-        if let Some(run) = &mut self.run {
-            run.inputs.set_wake(wake.clone());
-            run.stream.set_event_ready_wake(wake);
-        }
-        if self.run.as_ref().is_some_and(|r| !r.queue.is_empty()) {
-            self.announce();
-        }
-    }
-    fn status(&self, session: &SessionId) -> AgentStatus {
-        match &self.run {
-            Some(run) if &run.local == session && run.stream.physical_exit().is_none() => {
-                if run.stopping {
-                    AgentStatus::Stopping {
-                        generation: run.generation,
-                    }
-                } else {
-                    AgentStatus::Running {
-                        generation: run.generation,
-                    }
-                }
-            }
-            _ => AgentStatus::NotRunning,
-        }
-    }
-    fn start(&mut self, request: AgentLaunchRequest) -> Result<AgentStartResult, AgentStartError> {
-        self.retire_drained();
+impl SessionHost {
+    /// Connect without mutating this host. The returned stream owns the process
+    /// until it is installed here or dropped.
+    pub(super) fn prepare(
+        &self,
+        request: &AgentLaunchRequest,
+    ) -> Result<PreparedAcp, AgentStartError> {
         if self.run.is_some() {
             return Err(AgentStartError::InvalidResume {
                 detail: "Previous ACP runtime still owns its conversation or terminal drain".into(),
@@ -679,10 +656,6 @@ impl AgentRuntimeHost for SessionHost {
                 detail: "An existing ACP conversation requires its exact native locator".into(),
             });
         }
-        let generation = self.next_generation;
-        let next_generation = generation.checked_add(1).ok_or(AgentStartError::Capacity {
-            capacity: usize::MAX,
-        })?;
         if !request.selection.is_empty() || request.selection.preceding_model_change.is_some() {
             return Err(AgentStartError::Unavailable { reason: "ACP discovers model/thinking options after connection; offline launch selections cannot be applied".into(), hint: None });
         }
@@ -731,6 +704,58 @@ impl AgentRuntimeHost for SessionHost {
                 detail: "ACP load changed native identity".into(),
             });
         }
+        Ok(PreparedAcp {
+            session: request.session.clone(),
+            native,
+            stream,
+            producer,
+        })
+    }
+
+    /// Install a connection produced by `prepare` and publish its generation.
+    pub(super) fn install(
+        &mut self,
+        request: AgentLaunchRequest,
+        prepared: PreparedAcp,
+    ) -> Result<AgentStartResult, AgentStartError> {
+        self.retire_drained();
+        if self.run.is_some() {
+            return Err(AgentStartError::InvalidResume {
+                detail: "Previous ACP runtime still owns its conversation or terminal drain".into(),
+            });
+        }
+        if prepared.session != request.session {
+            return Err(AgentStartError::InvalidResume {
+                detail: "Prepared ACP connection belongs to another session".into(),
+            });
+        }
+        if let Some((local, native)) = &self.retained_native
+            && (local != &request.session || request.resume.as_ref() != Some(&native.locator))
+        {
+            return Err(AgentStartError::InvalidResume {
+                detail: "An existing ACP conversation requires its exact native locator".into(),
+            });
+        }
+        if request
+            .resume
+            .as_ref()
+            .is_some_and(|expected| expected != &prepared.native.locator)
+        {
+            return Err(AgentStartError::InvalidResume {
+                detail: "ACP load changed native identity".into(),
+            });
+        }
+        let generation = self.next_generation;
+        let next_generation = generation.checked_add(1).ok_or(AgentStartError::Capacity {
+            capacity: usize::MAX,
+        })?;
+        let PreparedAcp {
+            native,
+            mut stream,
+            producer,
+            ..
+        } = prepared;
+        stream.set_event_ready_wake(self.wake.clone());
         let history = stream.take_history();
         let retained_history = crate::storage::Store::default();
         for entry in &history.entries {
@@ -767,7 +792,7 @@ impl AgentRuntimeHost for SessionHost {
             stopping: false,
             exited: false,
             receipt: 0,
-            controls: super::controls::Controls::default(),
+            controls: super::controls::Controls::new(self.catalog.product_key()),
             configuration: None,
             mode_confirmation: None,
             permissions: Vec::new(),
@@ -785,6 +810,49 @@ impl AgentRuntimeHost for SessionHost {
         });
         Ok(AgentStartResult::new(generation, native))
     }
+}
+
+impl AgentRuntimeHost for SessionHost {
+    fn set_permission_consumer(
+        &mut self,
+        consumer: octarium_domain::session::permission::PermissionConsumer,
+    ) {
+        self.permission_consumer = consumer;
+    }
+    fn bind_session_identity(&mut self, session: &SessionId, context: LogContext) {
+        self.identity = Some((session.clone(), context));
+    }
+    fn set_event_ready_wake(&mut self, wake: Option<AgentWake>) {
+        self.wake = wake.clone();
+        if let Some(run) = &mut self.run {
+            run.inputs.set_wake(wake.clone());
+            run.stream.set_event_ready_wake(wake);
+        }
+        if self.run.as_ref().is_some_and(|r| !r.queue.is_empty()) {
+            self.announce();
+        }
+    }
+    fn status(&self, session: &SessionId) -> AgentStatus {
+        match &self.run {
+            Some(run) if &run.local == session && run.stream.physical_exit().is_none() => {
+                if run.stopping {
+                    AgentStatus::Stopping {
+                        generation: run.generation,
+                    }
+                } else {
+                    AgentStatus::Running {
+                        generation: run.generation,
+                    }
+                }
+            }
+            _ => AgentStatus::NotRunning,
+        }
+    }
+    fn start(&mut self, request: AgentLaunchRequest) -> Result<AgentStartResult, AgentStartError> {
+        let prepared = self.prepare(&request)?;
+        self.install(request, prepared)
+    }
+
     fn send(
         &mut self,
         session: &SessionId,

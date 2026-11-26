@@ -3,11 +3,21 @@
 mod catalog;
 mod controls;
 mod host;
+mod product;
 mod queue;
 mod runtime;
 
 pub use catalog::Catalog;
 pub use host::AcpHost;
+pub use product::Product;
 
-/// Namespace used by the native storage and protocol codec.
+/// Product key of the Codex ACP registration (see [`Product`]).
 pub const KEY: &str = "codex-acp";
+
+#[cfg(test)]
+pub(crate) const TEST_PRODUCT: Product = Product::new(
+    KEY,
+    ".codex",
+    Some("CODEX_HOME"),
+    &["PATH", "CODEX_PATH", "CODEX_HOME", "HOME"],
+);

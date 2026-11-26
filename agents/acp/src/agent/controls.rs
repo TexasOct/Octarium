@@ -8,8 +8,9 @@ use octarium_domain::session::settings::{SessionOption, SessionOptionChange, Ses
 
 use crate::protocol::schema::v1 as acp;
 
-#[derive(Default)]
 pub(super) struct Controls {
+    /// Model and command provenance of the product this session belongs to.
+    provider: String,
     response: Option<acp::NewSessionResponse>,
     // Notifications may precede session/new. Install its baseline first, then
     // replay the latest accepted same-session snapshot; never lose early facts.
@@ -27,6 +28,21 @@ pub(super) enum OptionChange {
 }
 
 impl Controls {
+    pub(super) fn new(provider: impl Into<String>) -> Self {
+        Self {
+            provider: provider.into(),
+            response: None,
+            // Notifications may precede session/new. Install its baseline first,
+            // then replay the latest accepted same-session snapshot.
+            early: None,
+            early_mode: None,
+            mode_observation: 0,
+            commands: CommandInventory::default(),
+            command_error: None,
+            revision: 0,
+        }
+    }
+
     pub(super) fn started(&mut self, response: acp::NewSessionResponse) {
         if self.response.is_some() {
             return;
@@ -62,7 +78,7 @@ impl Controls {
                                 }
                                 _ => None,
                             }),
-                            source: super::KEY.into(),
+                            source: self.provider.clone(),
                         })
                         .collect(),
                     ..CommandInventory::default()
@@ -169,7 +185,7 @@ impl Controls {
         Self::choices(select)
             .into_iter()
             .map(|option| AvailableModel {
-                provider: super::KEY.into(),
+                provider: self.provider.clone(),
                 id: option.value.to_string(),
                 name: option.name.clone(),
                 // Reasoning advertisement is scoped to the selected model. Never
@@ -190,7 +206,7 @@ impl Controls {
                 .into_iter()
                 .find(|model| model.id == select.current_value.to_string())
                 .unwrap_or_else(|| AvailableModel {
-                    provider: super::KEY.into(),
+                    provider: self.provider.clone(),
                     id: select.current_value.to_string(),
                     name: select.current_value.to_string(),
                     reasoning: self
@@ -386,7 +402,7 @@ impl Controls {
         &self,
         model: &ModelIdentity,
     ) -> Option<(acp::SessionConfigId, acp::SessionConfigOptionValue)> {
-        if model.provider != super::KEY {
+        if model.provider != self.provider {
             return None;
         }
         self.change(acp::SessionConfigOptionCategory::Model, &model.id)

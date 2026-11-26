@@ -93,12 +93,17 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             session: id.clone(),
         };
         let resource = self.state.sessions.get(id);
+        let starting = self.state.services.runtime.start_reservation(id).is_some()
+            || resource.is_some_and(|resource| {
+                resource.runtime_state() == &crate::domain::RuntimeState::Starting
+            });
         project_settings_controls(
             settings,
             self.input_capabilities(id),
             resource.map(|resource| resource.conversation()),
             &key,
             resource.is_some_and(|resource| resource.runtime_generation().is_some()),
+            starting,
         );
         settings.controls.agent = self.draft_agent_control(&key, settings);
     }

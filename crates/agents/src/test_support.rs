@@ -4,7 +4,7 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc, Condvar, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
@@ -33,6 +33,42 @@ pub struct Trace {
     pub native: Mutex<Option<NativeSessionIdentity>>,
     pub before_ready: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     pub stops: AtomicUsize,
+    pub discovery_gate: Mutex<Option<Arc<DiscoveryGate>>>,
+}
+
+#[derive(Default)]
+pub struct DiscoveryGate {
+    state: Mutex<(usize, bool, bool)>,
+    ready: Condvar,
+}
+
+impl DiscoveryGate {
+    /// Block until both registered agents have entered discovery. A sequential
+    /// implementation releases the first waiter by timeout and leaves
+    /// `overlapped` false.
+    pub fn pass(&self) {
+        let mut state = self.state.lock_or_recover();
+        state.0 += 1;
+        if state.0 >= 2 {
+            if !state.1 {
+                state.2 = true;
+            }
+            self.ready.notify_all();
+            return;
+        }
+        let (mut state, timeout) = self
+            .ready
+            .wait_timeout_while(state, Duration::from_secs(5), |state| !state.2 && !state.1)
+            .unwrap();
+        if timeout.timed_out() && !state.2 {
+            state.1 = true;
+            self.ready.notify_all();
+        }
+    }
+
+    pub fn overlapped(&self) -> bool {
+        self.state.lock_or_recover().2
+    }
 }
 pub struct Fake {
     pub key: &'static str,
@@ -131,6 +167,10 @@ impl AgentCatalog for Fake {
             .discoveries
             .lock_or_recover()
             .push((self.key.into(), storage.into()));
+        let gate = self.trace.discovery_gate.lock_or_recover().clone();
+        if let Some(gate) = gate {
+            gate.pass();
+        }
         Ok(self
             .saved
             .iter()

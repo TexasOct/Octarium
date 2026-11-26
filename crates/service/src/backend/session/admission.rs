@@ -459,6 +459,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let summary = self.dormant_summary(&key)?;
         self.retain_session_initialized(&key, summary, initial, false, admission, true)?;
         self.publish_registry()?;
+        self.admit_created_session_connect(&key);
         if matches!(admission, AgentAdmission::BindAndSelectProject) {
             for id in self.state.sessions.ids().cloned().collect::<Vec<_>>() {
                 self.publish_session(&id)?;

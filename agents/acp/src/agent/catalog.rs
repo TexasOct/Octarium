@@ -1,7 +1,7 @@
 //! ACP discovery is initialize/list only. Loading is an execution effect and is
 //! admitted by the normal reserved-runtime path, never an opening worker.
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -21,9 +21,12 @@ use crate::protocol::{
     schema::{ProtocolVersion, v1::*},
 };
 
+use super::Product;
+
 #[derive(Clone)]
 /// Catalog with a captured process and storage authority shared with its host.
 pub struct Catalog {
+    product: Product,
     config: AcpAgentConfig,
     authority: PathBuf,
     scope: String,
@@ -33,15 +36,15 @@ pub struct Catalog {
     absent_environment: Vec<&'static str>,
 }
 impl Catalog {
-    pub fn new(mut config: AcpAgentConfig) -> Self {
+    pub fn new(product: Product, mut config: AcpAgentConfig) -> Self {
         let mut absent_environment = Vec::new();
-        for key in ["PATH", "CODEX_PATH", "CODEX_HOME", "HOME"] {
-            if config.environment().contains_key(key) {
+        for key in product.authority_environment() {
+            if config.environment().contains_key(*key) {
                 continue;
             }
-            match std::env::var(key) {
-                Ok(value) => config = config.env(key, value),
-                Err(_) => absent_environment.push(key),
+            match std::env::var(*key) {
+                Ok(value) => config = config.env(*key, value),
+                Err(_) => absent_environment.push(*key),
             }
         }
         // Resolve the executable once using the captured search path. A later
@@ -57,34 +60,35 @@ impl Catalog {
                 .envs(config.environment().clone());
         }
         let env = config.environment();
-        let home = env
-            .get("CODEX_HOME")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("CODEX_HOME").map(PathBuf::from))
-            .or_else(|| {
-                env.get("HOME")
-                    .map(|home| PathBuf::from(home).join(".codex"))
+        let home = product
+            .home_variable()
+            .and_then(|variable| {
+                env.get(variable)
+                    .map(PathBuf::from)
+                    .or_else(|| std::env::var_os(variable).map(PathBuf::from))
             })
-            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".codex")))
+            .or_else(|| home_directory(env, product.home()))
             .unwrap_or_default();
         let authority = canonical_location(&home);
         // Spawn against the captured physical root, not a symlink alias which
         // can later select another store under the same persisted locator.
-        if authority.is_absolute()
+        if let Some(variable) = product.home_variable()
+            && authority.is_absolute()
             && let Some(value) = authority.to_str()
         {
-            config = config.env("CODEX_HOME", value);
-            absent_environment.retain(|key| *key != "CODEX_HOME");
+            config = config.env(variable, value);
+            absent_environment.retain(|key| *key != variable);
         }
         let env = config.environment();
         // Never put executable arguments, environment values or credentials in
         // persisted locators. Capture effective process authority in a digest.
-        let ambient: Vec<_> = ["PATH", "CODEX_PATH", "CODEX_HOME", "HOME"]
-            .into_iter()
+        let ambient: Vec<_> = product
+            .authority_environment()
+            .iter()
             .map(|key| {
                 (
-                    key,
-                    env.get(key).cloned().or_else(|| std::env::var(key).ok()),
+                    *key,
+                    env.get(*key).cloned().or_else(|| std::env::var(*key).ok()),
                 )
             })
             .collect();
@@ -92,12 +96,17 @@ impl Catalog {
             .expect("ACP configuration serialization");
         let scope = format!("{:x}", Sha256::digest(bytes));
         Self {
+            product,
             config,
             authority,
             scope,
             process_error,
             absent_environment,
         }
+    }
+    /// Native namespace and provenance of the registered product.
+    pub(super) fn product_key(&self) -> &'static str {
+        self.product.key()
     }
     pub(super) fn process_config(&self) -> Result<AcpAgentConfig, AgentCatalogError> {
         if let Some(detail) = &self.process_error {
@@ -137,7 +146,7 @@ impl Catalog {
             .map_err(|_| invalid("Invalid ACP locator"))?;
         Ok(NativeSessionIdentity::new(
             SessionId::new(remote),
-            NativeSessionRef::opaque(super::KEY, value),
+            NativeSessionRef::opaque(self.product.key(), value),
         )
         .with_authority(self.authority.clone()))
     }
@@ -148,7 +157,7 @@ impl Catalog {
         let NativeSessionRef::Opaque { namespace, value } = native else {
             return Err(invalid("ACP requires its own opaque locator"));
         };
-        if namespace != super::KEY || value.len() > 16384 {
+        if namespace != self.product.key() || value.len() > 16384 {
             return Err(invalid("Foreign ACP locator"));
         }
         let (version, scope, workspace, remote): (u8, String, PathBuf, String) =
@@ -170,7 +179,15 @@ fn invalid(detail: &str) -> AgentCatalogError {
     }
 }
 
-/// Resolve existing ancestors too: a not-yet-created `.codex` directory must
+fn home_directory(environment: &BTreeMap<String, String>, directory: &str) -> Option<PathBuf> {
+    environment
+        .get("HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+        .map(|home| home.join(directory))
+}
+
+/// Resolve existing ancestors too: a not-yet-created product directory must
 /// not leave its symlinked home directory as mutable process authority.
 fn canonical_location(path: &Path) -> PathBuf {
     if let Ok(path) = path.canonicalize() {
@@ -220,7 +237,7 @@ impl AgentCatalog for Catalog {
         true
     }
     fn storage_root(&self, workspace: &Path) -> Result<PathBuf, AgentCatalogError> {
-        Ok(workspace.join(".octarium").join(super::KEY))
+        Ok(workspace.join(".octarium").join(self.product.key()))
     }
     fn saved_sessions(
         &self,
@@ -293,7 +310,7 @@ impl AgentCatalog for Catalog {
         // Workspace is not part of the exclusion key: one exact remote session
         // cannot be loaded concurrently through different workspace aliases.
         Ok(Some(ExecutionSource::Opaque {
-            namespace: super::KEY.into(),
+            namespace: self.product.key().into(),
             key: serde_json::to_string(&(&self.scope, remote)).expect("ACP identity serialization"),
         }))
     }

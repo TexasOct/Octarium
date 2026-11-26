@@ -30,7 +30,7 @@ impl SessionCapture {
             && sessions.iter().any(|row| {
                 row.key == self.session && row.incarnation == Some(self.opening_incarnation)
             })
-            && matches!(self.agent.as_str(), "pi" | "codex")
+            && matches!(self.agent.as_str(), "pi" | "codex" | "claude")
             && settings_agent == Some(self.agent.as_str())
     }
 }

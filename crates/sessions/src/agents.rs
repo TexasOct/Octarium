@@ -63,6 +63,18 @@ pub trait SessionAgentDirectory: Send + Sync {
         ))
     }
     /// Permanently binds `id` to the candidate agent.
+    /// Optional slow connection preparation. The default keeps the synchronous
+    /// start path for adapters without a two-phase handshake.
+    fn prepare_start(
+        &self,
+        _request: &octarium_agent_protocol::AgentLaunchRequest,
+        _preparation: octarium_agent_protocol::StartPreparation,
+    ) -> Option<
+        Result<octarium_agent_protocol::PreparedStart, octarium_agent_protocol::AgentStartError>,
+    > {
+        None
+    }
+
     fn bind_selected(
         &self,
         id: &SessionId,
@@ -163,6 +175,15 @@ impl SessionAgentDirectory for octarium_agents::AgentDirectory {
         requested: Option<&str>,
     ) -> Result<AgentKey, BackendError> {
         octarium_agents::AgentDirectory::bind_selected(self, id, requested)
+    }
+    fn prepare_start(
+        &self,
+        request: &octarium_agent_protocol::AgentLaunchRequest,
+        preparation: octarium_agent_protocol::StartPreparation,
+    ) -> Option<
+        Result<octarium_agent_protocol::PreparedStart, octarium_agent_protocol::AgentStartError>,
+    > {
+        octarium_agents::AgentDirectory::prepare_start(self, request, preparation)
     }
 
     fn bind_new_with_project_agent(

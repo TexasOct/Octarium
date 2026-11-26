@@ -1,5 +1,6 @@
 //! Native bindings, never a coincident local key, establish discovery ownership.
 use super::*;
+use octarium_sync::PoisonExt;
 
 fn foreign_workspace(f: &Fixture) -> WorkspaceDefinition {
     let foreign = WorkspaceDefinition {
@@ -153,4 +154,26 @@ fn coincident_foreign_local_key_does_not_claim_native_identity() {
     assert_ne!(saved[0].summary.id, saved[1].summary.id);
     assert!(saved.iter().all(|s| s.summary.id.0 != "foreign"));
     assert!(directory.routing_cache().is_empty());
+}
+
+#[test]
+fn agent_discovery_lists_each_registered_agent_concurrently() {
+    let f = fixture();
+    let trace = Arc::new(Trace::default());
+    let gate = Arc::new(DiscoveryGate::default());
+    *trace.discovery_gate.lock_or_recover() = Some(gate.clone());
+    let directory = AgentDirectory::new(
+        registry(&trace, [&["first-saved"], &["second-saved"]]),
+        AgentKey::new("first"),
+    )
+    .unwrap();
+    let saved = directory
+        .composite_catalog()
+        .saved_sessions(&f.root, &f.root)
+        .unwrap();
+    assert!(
+        gate.overlapped(),
+        "per-agent discovery must overlap instead of listing sequentially"
+    );
+    assert_eq!(saved.len(), 2);
 }

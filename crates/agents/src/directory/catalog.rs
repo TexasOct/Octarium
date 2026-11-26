@@ -298,8 +298,11 @@ impl AgentCatalog for DirectoryCatalog {
         workspace: &Path,
         storage: &Path,
     ) -> Result<Vec<SavedSession>, AgentCatalogError> {
-        let mut sessions = vec![];
-        let mut ids = std::collections::HashSet::new();
+        // Resolve every agent's catalog and storage authority in registry order
+        // first. Listing is the slow part - an ACP catalog spawns its server and
+        // initializes it - so listings run concurrently and the merge below
+        // stays ordered, including first-error order.
+        let mut listings = Vec::with_capacity(self.0.registry.len());
         for key in self.0.registry.keys() {
             let catalog = self
                 .0
@@ -310,7 +313,32 @@ impl AgentCatalog for DirectoryCatalog {
                 Some(_) => storage.to_path_buf(),
                 None => catalog.storage_root(workspace)?,
             };
-            for mut saved in catalog.saved_sessions(workspace, &root)? {
+            listings.push(((*key).clone(), catalog, root));
+        }
+        let results = std::thread::scope(|scope| {
+            let handles: Vec<_> = listings
+                .iter()
+                .map(|(_, catalog, root)| {
+                    let catalog = catalog.clone();
+                    let root = root.clone();
+                    scope.spawn(move || catalog.saved_sessions(workspace, &root))
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| {
+                    handle.join().unwrap_or_else(|_| {
+                        Err(AgentCatalogError::Denied {
+                            detail: "agent discovery worker panicked".into(),
+                        })
+                    })
+                })
+                .collect::<Vec<_>>()
+        });
+        let mut sessions = vec![];
+        let mut ids = std::collections::HashSet::new();
+        for ((key, catalog, _), result) in listings.iter().zip(results) {
+            for mut saved in result? {
                 let native = catalog.saved_identity(&saved)?;
                 catalog.validate_identity(&native)?;
                 let persisted = self.0.scope.as_ref().and_then(|(registry, _)| {

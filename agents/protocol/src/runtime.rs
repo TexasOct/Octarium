@@ -41,6 +41,49 @@ use crate::{
 /// Implementations must return promptly and must not call into the UI directly.
 pub type AgentWake = Arc<dyn Fn() + Send + Sync>;
 
+/// Non-mutating context for a connection prepared outside the host lock.
+/// Preparation must not install session state; the host installs it later.
+#[derive(Clone, Default)]
+pub struct StartPreparation {
+    pub permission_consumer: octarium_domain::session::permission::PermissionConsumer,
+    pub event_ready_wake: Option<AgentWake>,
+    pub logger: Option<Logger>,
+    pub identity: Option<LogContext>,
+}
+
+/// A connection prepared without the owning host lock, awaiting installation.
+pub struct PreparedStart {
+    key: crate::AgentKey,
+    session: SessionId,
+    payload: Box<dyn std::any::Any + Send>,
+}
+
+impl PreparedStart {
+    pub fn new(
+        key: crate::AgentKey,
+        session: SessionId,
+        payload: Box<dyn std::any::Any + Send>,
+    ) -> Self {
+        Self {
+            key,
+            session,
+            payload,
+        }
+    }
+
+    pub fn key(&self) -> &crate::AgentKey {
+        &self.key
+    }
+
+    pub fn session(&self) -> &SessionId {
+        &self.session
+    }
+
+    pub fn into_payload(self) -> Box<dyn std::any::Any + Send> {
+        self.payload
+    }
+}
+
 /// Lifecycle of one session inside a host.
 ///
 /// Deliberately narrower than the product's `RuntimeState`: crash/retry/idle are
@@ -330,6 +373,30 @@ pub trait AgentRuntimeHost: Send {
     /// The complete captured request is authoritative. Implementations interpret
     /// their own native resume references and explicitly refuse unsupported ones.
     fn start(&mut self, request: AgentLaunchRequest) -> Result<AgentStartResult, AgentStartError>;
+
+    /// Optional slow half of a start for adapters whose handshake should not
+    /// hold the host's writer lock. Must establish the native connection and
+    /// return its opaque state without installing any session. Callers run this
+    /// without the host lock and then call [`Self::install_start`].
+    fn prepare_start(
+        &self,
+        _request: &AgentLaunchRequest,
+        _preparation: StartPreparation,
+    ) -> Option<Result<Box<dyn std::any::Any + Send>, AgentStartError>> {
+        None
+    }
+
+    /// Install a connection produced by [`Self::prepare_start`] on this host.
+    fn install_start(
+        &mut self,
+        _request: AgentLaunchRequest,
+        _prepared: PreparedStart,
+    ) -> Result<AgentStartResult, AgentStartError> {
+        Err(AgentStartError::Unavailable {
+            reason: "prepared start is unsupported".into(),
+            hint: None,
+        })
+    }
 
     /// Deliver one intent. Returns a receipt for intents whose answer arrives
     /// asynchronously ([`crate::AgentEvent::Response`]); other intents may return

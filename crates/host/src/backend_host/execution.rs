@@ -322,6 +322,94 @@ impl ReservedRuntime {
     }
 }
 
+impl ReservedRuntime {
+    fn start_common(
+        &mut self,
+        request: octarium_agent_protocol::AgentLaunchRequest,
+        prepared: Option<octarium_agent_protocol::PreparedStart>,
+    ) -> std::result::Result<
+        octarium_agent_protocol::AgentStartResult,
+        octarium_agent_protocol::AgentStartError,
+    > {
+        let source = self
+            .reservations
+            .1
+            .execution_source(&request)
+            .map_err(
+                |error| octarium_agent_protocol::AgentStartError::InvalidResume {
+                    detail: error.to_string(),
+                },
+            )?;
+        if request.resume.is_some() && source.is_none() {
+            return Err(octarium_agent_protocol::AgentStartError::InvalidResume {
+                detail: "catalog did not authorize the requested native source".into(),
+            });
+        }
+        let session = request.session.clone();
+        let keys = execution_keys(
+            &session,
+            &request.workspace,
+            request.storage_root.as_deref(),
+            source.as_ref(),
+            self.reservations.1.as_ref(),
+        )
+        .map_err(
+            |error| octarium_agent_protocol::AgentStartError::InvalidResume {
+                detail: error.to_string(),
+            },
+        )?;
+        self.release_drained();
+        if let Some(claim) = self.claims.get(&session) {
+            if request.fresh_membership_epoch.is_some() {
+                return Err(octarium_agent_protocol::AgentStartError::InvalidResume {
+                    detail: "fresh launch cannot join a retained execution claim".into(),
+                });
+            }
+            if claim.keys != keys || !self.reservations.owns(claim) {
+                return Err(octarium_agent_protocol::AgentStartError::InvalidResume {
+                    detail: "session execution source changed".into(),
+                });
+            }
+            if !claim.ready
+                || !matches!(self.runtime.status(&session), RuntimeStatus::Running { generation } if Some(generation) == claim.generation)
+            {
+                return Err(octarium_agent_protocol::AgentStartError::Stopping {
+                    session_id: session,
+                    generation: claim.generation.unwrap_or(0),
+                });
+            }
+        } else {
+            let claim = self
+                .reservations
+                .reserve(&self.service, &session, keys)
+                .map_err(
+                    |e| octarium_agent_protocol::AgentStartError::InvalidResume {
+                        detail: e.to_string(),
+                    },
+                )?;
+            self.claims.insert(session.clone(), claim);
+        }
+        let result = match prepared {
+            Some(prepared) => self.runtime.install_start(request, prepared),
+            None => self.runtime.start(request),
+        };
+        let generation = match &result {
+            Ok(started) => Some(started.generation),
+            Err(_) => match self.runtime.status(&session) {
+                RuntimeStatus::Running { generation } | RuntimeStatus::Stopping { generation } => {
+                    Some(generation)
+                }
+                RuntimeStatus::NotRunning => None,
+            },
+        };
+        let claim = self.claims.get_mut(&session).expect("reserved startup");
+        claim.generation = generation;
+        claim.ready = result.is_ok();
+        self.release_drained();
+        result
+    }
+}
+
 impl RuntimeAdapter for ReservedRuntime {
     fn has_pending_cleanup(&self) -> bool {
         self.runtime.has_pending_cleanup()
@@ -400,79 +488,18 @@ impl RuntimeAdapter for ReservedRuntime {
         octarium_agent_protocol::AgentStartResult,
         octarium_agent_protocol::AgentStartError,
     > {
-        let source = self
-            .reservations
-            .1
-            .execution_source(&request)
-            .map_err(
-                |error| octarium_agent_protocol::AgentStartError::InvalidResume {
-                    detail: error.to_string(),
-                },
-            )?;
-        if request.resume.is_some() && source.is_none() {
-            return Err(octarium_agent_protocol::AgentStartError::InvalidResume {
-                detail: "catalog did not authorize the requested native source".into(),
-            });
-        }
-        let session = request.session.clone();
-        let keys = execution_keys(
-            &session,
-            &request.workspace,
-            request.storage_root.as_deref(),
-            source.as_ref(),
-            self.reservations.1.as_ref(),
-        )
-        .map_err(
-            |error| octarium_agent_protocol::AgentStartError::InvalidResume {
-                detail: error.to_string(),
-            },
-        )?;
-        self.release_drained();
-        if let Some(claim) = self.claims.get(&session) {
-            if request.fresh_membership_epoch.is_some() {
-                return Err(octarium_agent_protocol::AgentStartError::InvalidResume {
-                    detail: "fresh launch cannot join a retained execution claim".into(),
-                });
-            }
-            if claim.keys != keys || !self.reservations.owns(claim) {
-                return Err(octarium_agent_protocol::AgentStartError::InvalidResume {
-                    detail: "session execution source changed".into(),
-                });
-            }
-            if !claim.ready
-                || !matches!(self.runtime.status(&session), RuntimeStatus::Running { generation } if Some(generation) == claim.generation)
-            {
-                return Err(octarium_agent_protocol::AgentStartError::Stopping {
-                    session_id: session,
-                    generation: claim.generation.unwrap_or(0),
-                });
-            }
-        } else {
-            let claim = self
-                .reservations
-                .reserve(&self.service, &session, keys)
-                .map_err(
-                    |e| octarium_agent_protocol::AgentStartError::InvalidResume {
-                        detail: e.to_string(),
-                    },
-                )?;
-            self.claims.insert(session.clone(), claim);
-        }
-        let result = self.runtime.start(request);
-        let generation = match &result {
-            Ok(started) => Some(started.generation),
-            Err(_) => match self.runtime.status(&session) {
-                RuntimeStatus::Running { generation } | RuntimeStatus::Stopping { generation } => {
-                    Some(generation)
-                }
-                RuntimeStatus::NotRunning => None,
-            },
-        };
-        let claim = self.claims.get_mut(&session).expect("reserved startup");
-        claim.generation = generation;
-        claim.ready = result.is_ok();
-        self.release_drained();
-        result
+        self.start_common(request, None)
+    }
+
+    fn install_start(
+        &mut self,
+        request: octarium_agent_protocol::AgentLaunchRequest,
+        prepared: octarium_agent_protocol::PreparedStart,
+    ) -> std::result::Result<
+        octarium_agent_protocol::AgentStartResult,
+        octarium_agent_protocol::AgentStartError,
+    > {
+        self.start_common(request, Some(prepared))
     }
 
     fn send(

@@ -1,0 +1,160 @@
+//! Source-owned tool adaptation. Native tool names never leak into generic logic.
+use octarium_agent_protocol::ToolDisplayProfile;
+use octarium_domain::session::tool::{ToolCategory, ToolPresentation};
+use serde_json::Value;
+
+/// Claude Code built-in tool names mapped onto presentation categories.
+/// `mcp__<server>__<tool>` names stay [`ToolCategory::Generic`]; the server is
+/// not a category and the tool's own input decides only the preview.
+const RULES: &[(&str, ToolCategory)] = &[
+    ("Read", ToolCategory::Read),
+    ("LSP", ToolCategory::Read),
+    ("Write", ToolCategory::Write),
+    ("Edit", ToolCategory::Edit),
+    ("MultiEdit", ToolCategory::Edit),
+    ("NotebookEdit", ToolCategory::Edit),
+    ("Glob", ToolCategory::Search),
+    ("Grep", ToolCategory::Search),
+    ("ToolSearch", ToolCategory::Search),
+    ("Bash", ToolCategory::Execute),
+    ("BashOutput", ToolCategory::Execute),
+    ("KillShell", ToolCategory::Execute),
+    ("WebFetch", ToolCategory::Network),
+    ("WebSearch", ToolCategory::Network),
+    ("Task", ToolCategory::Delegate),
+    ("SendMessage", ToolCategory::Delegate),
+    ("ListAgents", ToolCategory::Delegate),
+    ("ExitPlanMode", ToolCategory::Plan),
+    ("TodoWrite", ToolCategory::Plan),
+    ("Review", ToolCategory::Review),
+    ("ReportFindings", ToolCategory::Review),
+];
+
+pub(crate) fn profile() -> ToolDisplayProfile {
+    RULES
+        .iter()
+        .fold(ToolDisplayProfile::new(), |profile, (name, category)| {
+            profile.exact(*name, *category)
+        })
+        .prefix("mcp__", ToolCategory::Generic)
+}
+
+fn string(input: &Value, key: &str) -> Option<String> {
+    input
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+}
+
+fn joined(input: &Value, key: &str) -> Option<String> {
+    let items = input.get(key)?.as_array()?;
+    let texts: Vec<_> = items.iter().filter_map(Value::as_str).collect();
+    (!texts.is_empty()).then(|| texts.join(" "))
+}
+
+/// Presentation facts for one `tool_use` block. Categories never authorize
+/// execution, and an unknown tool still renders through its native name.
+pub(crate) fn presentation(name: &str, input: &Value) -> ToolPresentation {
+    let mut presentation = ToolPresentation::default();
+    presentation.category = profile().resolve(name);
+    let (target, preview) = match name {
+        "Bash" | "BashOutput" | "KillShell" => {
+            let command = string(input, "command")
+                .or_else(|| string(input, "shell_id"))
+                .unwrap_or_default();
+            presentation.command = Some(command.clone());
+            presentation.execution_sources = (!command.is_empty())
+                .then(|| command.clone())
+                .into_iter()
+                .collect();
+            let description = string(input, "description");
+            (
+                description.clone(),
+                if command.is_empty() {
+                    description.unwrap_or_default()
+                } else {
+                    command
+                },
+            )
+        }
+        "Read" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit" => (
+            string(input, "file_path").or_else(|| string(input, "notebook_path")),
+            string(input, "file_path")
+                .or_else(|| string(input, "notebook_path"))
+                .unwrap_or_default(),
+        ),
+        "Glob" => (
+            string(input, "pattern"),
+            joined(input, "pattern").unwrap_or_default(),
+        ),
+        "Grep" => (
+            string(input, "pattern"),
+            string(input, "pattern")
+                .map(|pattern| {
+                    string(input, "path")
+                        .map_or(pattern.clone(), |path| format!("{pattern} · {path}"))
+                })
+                .unwrap_or_default(),
+        ),
+        "WebFetch" => (
+            string(input, "url"),
+            string(input, "url").unwrap_or_default(),
+        ),
+        "WebSearch" => (
+            string(input, "query"),
+            string(input, "query").unwrap_or_default(),
+        ),
+        "Task" => (
+            string(input, "subagent_type"),
+            string(input, "description")
+                .or_else(|| string(input, "prompt"))
+                .unwrap_or_default(),
+        ),
+        "SendMessage" => (
+            string(input, "recipient"),
+            string(input, "content").unwrap_or_default(),
+        ),
+        _ => {
+            let target = string(input, "path")
+                .or_else(|| string(input, "file_path"))
+                .or_else(|| string(input, "url"))
+                .or_else(|| string(input, "query"));
+            let preview = target.clone().unwrap_or_else(|| {
+                serde_json::to_string(input)
+                    .map(|text| text.chars().take(160).collect())
+                    .unwrap_or_default()
+            });
+            (target, preview)
+        }
+    };
+    presentation.target = target;
+    presentation.preview = preview;
+    presentation
+}
+
+/// Text carried by one `tool_result` block's `content`, without reinterpreting
+/// structured payloads the agent did not describe as text.
+pub(crate) fn result_text(content: &Value) -> String {
+    match content {
+        Value::String(text) => text.clone(),
+        Value::Array(blocks) => blocks
+            .iter()
+            .filter_map(|block| block.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+/// Bounded image guard shared with prompt admission.
+pub(crate) fn valid_image(mime_type: &str, encoded_len: usize) -> bool {
+    matches!(
+        mime_type,
+        "image/png" | "image/jpeg" | "image/webp" | "image/gif"
+    ) && encoded_len <= 2 * 1024 * 1024
+}
+
+#[cfg(test)]
+mod tests;

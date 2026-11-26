@@ -3,7 +3,7 @@
 Agent-neutral port contract: what Octarium needs from any agent, and nothing about how a
 particular agent provides it.
 
-**Layer**: L1. Implementations (`octarium-pi`, `octarium-codex`, `octarium-acp`) sit
+**Layer**: L1. Implementations (`octarium-pi`, `octarium-codex`, `octarium-claude`, `octarium-acp`) sit
 below this crate and own their wire format, process model, storage layout and version
 gates.
 

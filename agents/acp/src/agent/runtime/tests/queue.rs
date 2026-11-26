@@ -17,7 +17,7 @@ fn host(mode: &str) -> (SessionHost, SessionId, tempfile::TempDir) {
         format!("{}/tests/support/agent.py", env!("CARGO_MANIFEST_DIR")),
         mode.into(),
     ]);
-    let mut host = SessionHost::new(config);
+    let mut host = SessionHost::new(crate::agent::TEST_PRODUCT, config);
     let session = SessionId::new("fifo-runtime");
     host.start(AgentLaunchRequest::new(session.clone(), directory.path()))
         .unwrap();

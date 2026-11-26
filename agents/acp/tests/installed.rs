@@ -6,7 +6,7 @@ use std::{
 
 #[path = "support/installed_config.rs"]
 mod installed_config;
-use installed_config::codex_config;
+use installed_config::{agy_config, codex_config};
 use octarium_acp::{AcpStream, Event, SessionOptions, StreamEvent, protocol::schema::v1 as acp};
 use octarium_domain::{
     ConversationState,
@@ -76,4 +76,53 @@ fn installed_codex_acp_updates_the_existing_domain_stream() {
         state.timeline.len()
     );
     stream.shutdown(Duration::from_secs(5)).unwrap();
+}
+
+#[test]
+#[ignore = "requires installed agy with cached sign-in; opens a real ACP session but sends no prompt"]
+fn installed_antigravity_keeps_its_own_namespace_and_model_provenance() {
+    use octarium_acp::agent::{AcpHost, Catalog, Product};
+    use octarium_agent_protocol::{
+        AgentEvent, AgentLaunchRequest, AgentRuntimeHost, NativeSessionRef, ResponsePayload,
+        SessionIntent,
+    };
+    use octarium_domain::SessionId;
+
+    let workspace = tempfile::tempdir().unwrap();
+    let config = agy_config();
+    let product = Product::new("agy", ".gemini/antigravity-cli", None, &["PATH", "HOME"]);
+    let catalog = Catalog::new(product, config.clone());
+    let mut host = AcpHost::with_catalog(config, catalog);
+    let session = SessionId::new("installed-agy-probe");
+    let started = host
+        .start(AgentLaunchRequest::new(session.clone(), workspace.path()))
+        .unwrap();
+    assert!(
+        matches!(&started.native.locator, NativeSessionRef::Opaque { namespace, .. } if namespace == "agy")
+    );
+
+    let request = host.send(&session, SessionIntent::ReadModels).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut models = None;
+    while Instant::now() < deadline && models.is_none() {
+        for envelope in host.poll() {
+            if let AgentEvent::Response(response) = envelope.kind
+                && response.id.as_deref() == Some(request.as_str())
+                && let ResponsePayload::Models(Ok(available)) = response.payload
+            {
+                models = Some(available);
+            }
+        }
+        if models.is_none() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    let models = models.expect("agy must report its session model options");
+    assert!(!models.is_empty(), "agy advertised no models");
+    assert!(
+        models.iter().all(|model| model.provider == "agy"),
+        "model provenance must stay inside the Antigravity product"
+    );
+    eprintln!("installed agy advertised {} models", models.len());
+    let _ = host.stop(&session, Duration::from_secs(5));
 }
