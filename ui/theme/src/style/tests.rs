@@ -258,6 +258,67 @@ fn composition_gate_changes_accessibility_without_dimming_available_controls() {
     }
 }
 
+#[component]
+fn QuietActionFixture() -> impl IntoElement {
+    let invoked = signal(false);
+    action_button()
+        .accessibility_label("Permission action")
+        .disabled(move || invoked.get())
+        .on_press(move || invoked.set(true))
+        .child(text("Permission action"))
+}
+
+#[test]
+fn quiet_action_exposes_keyboard_focus_and_updates_disabled_state_on_press() {
+    use nsh_core::{EventKind, EventPayload, platform::InputModality, tailwind::state::FOCUSED};
+
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(800.0), Points(700.0)),
+    );
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<QuietActionFixture>(|| ()));
+    let mounted = core.commit().unwrap();
+    let mut buttons = mounted.items.iter().filter_map(|item| match item {
+        MountItem::ViewProps { id, props }
+            if props.accessibility.label.as_deref() == Some("Permission action") =>
+        {
+            Some((*id, props))
+        }
+        _ => None,
+    });
+    let (id, props) = buttons.next().unwrap();
+    assert!(buttons.next().is_none());
+    assert_eq!(props.accessibility.role, AccessibilityRole::Button);
+    assert!(props.focus_stop(true));
+
+    let rest = mounted
+        .items
+        .iter()
+        .find_map(|item| match item {
+            MountItem::ViewStyle { id: target, style } if *target == id => {
+                Some(style.background_color)
+            }
+            _ => None,
+        })
+        .unwrap();
+    core.set_input_modality(InputModality::Keyboard);
+    core.set_states(id, FOCUSED);
+    assert!(core.commit().unwrap().items.iter().any(|item| matches!(
+        item,
+        MountItem::ViewStyle { id: target, style }
+            if *target == id && style.background_color != rest
+    )));
+
+    assert!(core.component_event(id, EventKind::Press, &EventPayload::None));
+    core.run_component_tasks();
+    assert!(core.commit().unwrap().items.iter().any(|item| matches!(
+        item,
+        MountItem::ViewProps { id: target, props }
+            if *target == id && props.accessibility.state.disabled && !props.focus_stop(true)
+    )));
+}
+
 #[test]
 fn buttons_and_selectors_never_draw_focus_outlines_or_take_focus_stops() {
     use nsh_core::{platform::InputModality, tailwind::state::FOCUSED};

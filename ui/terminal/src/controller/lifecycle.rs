@@ -45,15 +45,13 @@ impl Worker {
         self.title.clear();
         self.frame = None;
         self.pending = Some((kind, request));
-        self.settlement = Some(match attached {
-            Some(terminal) => StartSettlement::launch(
-                ScopedFactory::attach(opener, scope.clone(), terminal),
-                scope.root(),
-            ),
-            None => {
-                StartSettlement::launch(ScopedFactory::launch(opener, scope.clone()), scope.root())
-            }
-        });
+        let factory = match attached {
+            Some(terminal) => ScopedFactory::attach(opener, scope.clone(), terminal),
+            None => ScopedFactory::launch(opener, scope.clone()),
+        };
+        #[cfg(target_os = "macos")]
+        let factory = factory.with_termini(self.termini.clone());
+        self.settlement = Some(StartSettlement::launch(factory, scope.root()));
         self.dirty = true;
     }
 

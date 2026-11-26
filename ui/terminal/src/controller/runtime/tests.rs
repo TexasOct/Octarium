@@ -5,6 +5,8 @@ mod output;
 fn events() -> TerminalEvents {
     TerminalEvents {
         state: Arc::new(State {
+            #[cfg(target_os = "macos")]
+            termini: None,
             dirty: AtomicBool::new(false),
             sync_pending: AtomicUsize::new(0),
             parser_present: AtomicBool::new(false),

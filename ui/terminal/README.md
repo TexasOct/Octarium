@@ -32,6 +32,26 @@ NSH terminal view. The desktop supplies the concrete PTY adapter.
 
 Business view: [代码与终端](../../docs/business/code-and-terminal.md#终端).
 
+## Try the Termini renderer (macOS 14+)
+
+From the repository root:
+
+```sh
+bash ui/terminal/termini/build.sh
+OCTARIUM_TERMINI_BRIDGE="$PWD/target/termini/libOctariumTermini.dylib" \
+  cargo run --locked --bin octarium-ui
+```
+
+Open a terminal panel. This switches the live renderer to Termini while the
+existing AppKit grid retains keyboard, IME, selection, scrollback and clipboard
+custody. The PTY remains daemon-owned. Launch without `OCTARIUM_TERMINI_BRIDGE`
+to use the existing renderer. The experiment does not change shipped builds.
+The replay journal is capped at 4 MiB per terminal; if it overflows, the panel
+falls back to the existing renderer rather than replaying incomplete VT data.
+
+Adjust the Swift surface in `termini/OctariumBridge.swift` (rerun `build.sh` after
+changes), or its AppKit mounting in `src/view/appkit/termini.rs`.
+
 ## Verify
 
 ```sh

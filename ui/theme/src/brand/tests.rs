@@ -130,3 +130,26 @@ fn official_marks_render_vectors_and_preserve_brand_or_inherited_colors() {
         }
     }
 }
+
+#[test]
+fn agent_brand_recognizes_registered_native_and_acp_keys_only() {
+    assert_eq!(agent_brand("pi"), Some(TerminalAgentKind::Pi));
+    assert_eq!(agent_brand("codex"), Some(TerminalAgentKind::Codex));
+    assert_eq!(agent_brand("codex-acp"), Some(TerminalAgentKind::Codex));
+    assert_eq!(agent_brand("claude"), Some(TerminalAgentKind::ClaudeCode));
+    assert_eq!(
+        agent_brand("claude-code"),
+        Some(TerminalAgentKind::ClaudeCode)
+    );
+    assert_eq!(
+        agent_brand("claude-acp"),
+        Some(TerminalAgentKind::ClaudeCode)
+    );
+    assert_eq!(agent_brand("opencode"), Some(TerminalAgentKind::OpenCode));
+    assert_eq!(
+        agent_brand("opencode-acp"),
+        Some(TerminalAgentKind::OpenCode)
+    );
+    assert_eq!(agent_brand("fixture"), None);
+    assert_eq!(agent_brand("Codex"), Some(TerminalAgentKind::Codex));
+}

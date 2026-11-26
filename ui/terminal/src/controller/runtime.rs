@@ -52,6 +52,8 @@ const TURN: Duration = Duration::from_millis(20);
 const EXITED_TURN: Duration = Duration::from_millis(200);
 
 struct State {
+    #[cfg(target_os = "macos")]
+    termini: Option<Arc<crate::termini::Stream>>,
     dirty: AtomicBool,
     sync_pending: AtomicUsize,
     parser_present: AtomicBool,
@@ -217,10 +219,24 @@ impl Runtime {
         self.state.sync_pending.load(Ordering::Relaxed)
     }
 
-    /// Called on the launch executor, never on the UI thread.
+    #[cfg(test)]
     pub(super) fn observe(
         remote: Box<dyn Pty>,
         terminal: octarium_domain::workspace::WorkspaceTerminalId,
+    ) -> Result<Arc<Self>, TerminalStartError> {
+        Self::observe_with(
+            remote,
+            terminal,
+            #[cfg(target_os = "macos")]
+            None,
+        )
+    }
+
+    /// Called on the launch executor, never on the UI thread.
+    fn observe_with(
+        remote: Box<dyn Pty>,
+        terminal: octarium_domain::workspace::WorkspaceTerminalId,
+        #[cfg(target_os = "macos")] termini: Option<Arc<crate::termini::Stream>>,
     ) -> Result<Arc<Self>, TerminalStartError> {
         let size = TerminalSize::default();
         let (queue, receive) = mpsc::channel(INPUT_QUEUE);
@@ -231,6 +247,8 @@ impl Runtime {
         }));
         let input = InputSender { queue, wake };
         let state = Arc::new(State {
+            #[cfg(target_os = "macos")]
+            termini,
             dirty: AtomicBool::new(true),
             sync_pending: AtomicUsize::new(0),
             parser_present: AtomicBool::new(false),
@@ -584,6 +602,8 @@ pub(super) struct ScopedFactory {
     opener: PtyOpener,
     scope: TerminalScope,
     attached: Option<u64>,
+    #[cfg(target_os = "macos")]
+    termini: Option<Arc<crate::termini::Stream>>,
 }
 
 impl ScopedFactory {
@@ -592,6 +612,8 @@ impl ScopedFactory {
             opener,
             scope,
             attached: None,
+            #[cfg(target_os = "macos")]
+            termini: None,
         }
     }
 
@@ -600,7 +622,15 @@ impl ScopedFactory {
             opener,
             scope,
             attached: Some(terminal),
+            #[cfg(target_os = "macos")]
+            termini: None,
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn with_termini(mut self, stream: Option<Arc<crate::termini::Stream>>) -> Self {
+        self.termini = stream;
+        self
     }
 }
 
@@ -628,7 +658,12 @@ impl TerminalFactory for ScopedFactory {
                 .map_err(|error| TerminalStartError::new("openpty", "unavailable", error)),
             None => self.opener.open_classified(size, self.scope.terminal()),
         }?;
-        Runtime::observe(remote, self.scope.terminal().clone())
+        Runtime::observe_with(
+            remote,
+            self.scope.terminal().clone(),
+            #[cfg(target_os = "macos")]
+            self.termini,
+        )
     }
 }
 

@@ -14,6 +14,8 @@
 //! observation detaches, and only an explicit close ends it.
 mod capture;
 mod executor;
+#[cfg(target_os = "macos")]
+mod termini;
 pub use executor::install_background_runtime;
 
 pub mod controller;

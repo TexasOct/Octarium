@@ -273,6 +273,10 @@ impl Worker {
             })
             .map_err(|_| "Terminal mount identifiers are exhausted")?;
         let mailbox = Mailbox::new(mount);
+        #[cfg(target_os = "macos")]
+        if let Some(stream) = controller.termini() {
+            mailbox.set_termini(stream);
+        }
         let frames = mailbox.clone();
         let retained_controller = controller.clone();
         let display_active = Arc::new(AtomicBool::new(true));

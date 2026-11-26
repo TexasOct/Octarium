@@ -207,6 +207,8 @@ struct Admission {
 }
 
 struct Inner {
+    #[cfg(target_os = "macos")]
+    termini: Option<Arc<crate::termini::Stream>>,
     pointer: Arc<Mutex<pointer::Custody>>,
     commands: mpsc::Sender<Command>,
     view: Arc<Mutex<Option<Arc<TerminalView>>>>,
@@ -264,6 +266,11 @@ impl TerminalController {
         let worker_colors = colors.clone();
         let pointer = Arc::new(Mutex::new(pointer::Custody::default()));
         let worker_pointer = pointer.clone();
+        #[cfg(target_os = "macos")]
+        let termini =
+            crate::view::termini_enabled().then(|| Arc::new(crate::termini::Stream::default()));
+        #[cfg(target_os = "macos")]
+        let worker_termini = termini.clone();
         let memory = crate::memory::register();
         let worker_memory = memory.clone();
         let worker_view = view.clone();
@@ -274,6 +281,8 @@ impl TerminalController {
         crate::executor::runtime().spawn(async move {
             Worker {
                 pointer: worker_pointer,
+                #[cfg(target_os = "macos")]
+                termini: worker_termini,
                 commands: queue,
                 view: worker_view,
                 receipts: worker_receipts,
@@ -311,6 +320,8 @@ impl TerminalController {
         Ok(Self {
             inner: Arc::new(Inner {
                 pointer,
+                #[cfg(target_os = "macos")]
+                termini,
                 commands,
                 view,
                 receipts,
@@ -392,6 +403,11 @@ impl TerminalController {
     }
 
     /// Current observation generation; input fenced by another one is refused.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn termini(&self) -> Option<Arc<crate::termini::Stream>> {
+        self.inner.termini.clone()
+    }
+
     pub fn generation(&self) -> u64 {
         self.inner.generation.load(Ordering::Acquire)
     }
@@ -584,6 +600,8 @@ impl TerminalController {
 
 /// An explicit close whose real settlement may outlive the 5 second deadline.
 struct Worker {
+    #[cfg(target_os = "macos")]
+    termini: Option<Arc<crate::termini::Stream>>,
     pointer: Arc<Mutex<pointer::Custody>>,
     commands: mpsc::Receiver<Command>,
     view: Arc<Mutex<Option<Arc<TerminalView>>>>,

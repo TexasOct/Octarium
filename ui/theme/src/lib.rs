@@ -9,6 +9,7 @@
 //! Neither holds reactive or window state. Application state, persisted
 //! appearance choices and business policy stay in their owners.
 
+pub mod brand;
 pub mod design;
 pub mod fonts;
 pub mod icons;

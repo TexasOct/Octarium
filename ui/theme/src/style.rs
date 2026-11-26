@@ -396,8 +396,22 @@ impl<E: Styled> ModernStyled for E {}
 
 /// The standard quiet command in a header or toolbar.
 pub fn action() -> View {
-    control_feedback(view())
-        .flex_row()
+    action_frame(control_feedback(view()))
+}
+
+/// The standard quiet command with button semantics and visible keyboard focus.
+pub fn action_button() -> nsh_base::ButtonElement {
+    action_frame(
+        nsh_base::button()
+            .hover(|style| style.bg(hover_surface()).text_color(color(ColorRole::Text)))
+            .active(|style| style.bg(raised_surface()))
+            .focus_visible(|style| style.bg(color(ColorRole::Focus)))
+            .disabled_style(|style| style.opacity(disabled_opacity())),
+    )
+}
+
+fn action_frame<E: ModernStyled>(base: E) -> E {
+    base.flex_row()
         .items_center()
         .justify_center()
         .flex_none()

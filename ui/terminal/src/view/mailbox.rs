@@ -39,6 +39,8 @@ struct Slot {
 }
 
 pub(super) struct Mailbox {
+    #[cfg(target_os = "macos")]
+    termini: std::sync::OnceLock<Arc<crate::termini::Stream>>,
     mount: u64,
     slot: Mutex<Slot>,
     memory: Option<Arc<Mutex<crate::memory::DisplayMemory>>>,
@@ -52,6 +54,8 @@ fn registry() -> &'static Mutex<HashMap<u64, Weak<Mailbox>>> {
 impl Mailbox {
     pub(super) fn new(mount: u64) -> Arc<Self> {
         let mailbox = Arc::new(Self {
+            #[cfg(target_os = "macos")]
+            termini: std::sync::OnceLock::new(),
             mount,
             slot: Mutex::default(),
             memory: crate::memory::register_display(false),
@@ -60,6 +64,11 @@ impl Mailbox {
             .lock_or_recover()
             .insert(mount, Arc::downgrade(&mailbox));
         mailbox
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn set_termini(&self, stream: Arc<crate::termini::Stream>) {
+        let _ = self.termini.set(stream);
     }
 
     /// Only the latest complete frame survives. Construction and validation are
@@ -119,6 +128,14 @@ impl Drop for Mailbox {
     fn drop(&mut self) {
         registry().lock_or_recover().remove(&self.mount);
     }
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn termini(mount: u64) -> Option<Arc<crate::termini::Stream>> {
+    let mailbox = registry().lock().ok()?.get(&mount)?.upgrade()?;
+    (!mailbox.slot.lock().ok()?.revoked)
+        .then(|| mailbox.termini.get().cloned())
+        .flatten()
 }
 
 /// A notification may have been overtaken by another complete frame. Reading

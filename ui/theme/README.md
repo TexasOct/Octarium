@@ -12,7 +12,7 @@ visual layer.
 | `design.rs` | design tokens, materials, spacing and radii |
 | `style/` | the single adapter turning tokens into NSH styles |
 | `fonts.rs` | font families, sizes and fallbacks |
-| `icons.rs` | icon selection and sizing |
+| `icons.rs`, `brand.rs` | product icons and shared agent brand marks |
 | `native.rs` | platform-native appearance behavior |
 | `occlusion/` | background occlusion and blur decisions |
 

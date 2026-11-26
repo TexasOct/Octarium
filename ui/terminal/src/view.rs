@@ -15,7 +15,6 @@ use crate::{
 mod agent;
 mod appkit;
 mod body;
-mod brand;
 mod copy;
 mod links;
 mod mailbox;
@@ -30,7 +29,7 @@ pub use body::{
     TerminalInputRecovery, TerminalTabState, terminal_actions, terminal_agent, terminal_body,
     terminal_clean_exit, terminal_input_recovery, terminal_tab_state,
 };
-pub use brand::agent_icon;
+pub use octarium_ui_theme::brand::agent_icon;
 pub use page::{TerminalPageCopy, TerminalPageText, localize_terminal_page_text};
 pub use tab::{
     TerminalTabLabel, agent_product_name, observe_terminal_tab_agent, terminal_tab_label,
@@ -50,8 +49,18 @@ pub const FRAME_PROP: &str = "frame";
 /// OSC 52 clipboard write from a program, applied once per serial.
 pub const CLIPBOARD_PROP: &str = "clipboard";
 pub const EVENT: &str = "terminal";
+
+#[cfg(target_os = "macos")]
+pub(crate) fn termini_enabled() -> bool {
+    appkit::termini::enabled()
+}
 pub fn register(components: &nsh_platform_macos::Components) {
     appkit::register(components);
+}
+
+/// Register the retained AppKit terminal grid above an already-painted workspace.
+pub fn register_over_workspace(components: &nsh_platform_macos::Components) {
+    appkit::register_over_workspace(components);
 }
 
 /// Build the retained grid for an alternate desktop host without changing the

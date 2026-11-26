@@ -183,6 +183,10 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
             state.dirty.store(true, Ordering::Release);
         }
         if fresh_parser {
+            #[cfg(target_os = "macos")]
+            if let Some(stream) = &state.termini {
+                stream.reset(&output.replay_prelude);
+            }
             parser.advance(&mut *term.lock_or_recover(), &output.replay_prelude);
             // Prelude is mode state, never stream credit.
             parser.stop_sync(&mut *term.lock_or_recover());
@@ -210,6 +214,10 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
                     // later reaches the parser inside a synchronized update.
                     let settled = capture.feed(chunk, &mut |bytes| {
                         if !bytes.is_empty() {
+                            #[cfg(target_os = "macos")]
+                            if let Some(stream) = &state.termini {
+                                stream.append(bytes);
+                            }
                             parser.advance(&mut *term.lock_or_recover(), bytes);
                         }
                     });

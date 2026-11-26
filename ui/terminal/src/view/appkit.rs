@@ -35,6 +35,7 @@ use super::{
 mod draw;
 mod image_paste;
 mod input;
+pub(super) mod termini;
 mod text;
 
 #[cfg(test)]
@@ -115,6 +116,7 @@ struct State {
     selected: Value<NSRange>,
     /// Last emitted/confirmed geometry; pending identity blocks dedup changes until ACK.
     emitted_size: Value<Option<(u16, u16, u16, u16)>>,
+    termini_size: Value<Option<(u16, u16, u16, u16)>>,
     geometry_pending: Value<Option<(u64, u64, u64)>>,
     geometry_revision: Value<u64>,
     stroke_revision: Value<u64>,
@@ -719,7 +721,12 @@ impl Grid {
         }
         let (_, width, height) = self.metrics();
         let (rows, columns) = self.content().size(width, height);
-        let size = (rows, columns, width.ceil() as u16, height.ceil() as u16);
+        let size = self.ivars().termini_size.get().unwrap_or((
+            rows,
+            columns,
+            width.ceil() as u16,
+            height.ceil() as u16,
+        ));
         if protocol::valid_size(size.0, size.1, size.2, size.3)
             && self.ivars().emitted_size.get() != Some(size)
         {
@@ -797,6 +804,7 @@ impl Grid {
 }
 
 pub(super) struct Terminal {
+    projection: termini::Projection,
     grid: Retained<Grid>,
 }
 
@@ -816,6 +824,7 @@ impl Terminal {
             marked: RefCell::new(String::new()),
             selected: Value::new(NSRange::new(0, 0)),
             emitted_size: Value::new(None),
+            termini_size: Value::new(None),
             geometry_pending: Value::new(None),
             geometry_revision: Value::new(0),
             stroke_revision: Value::new(0),
@@ -840,7 +849,10 @@ impl Terminal {
             // Copy-clear only the grid's own backing, never the workspace.
             grid.setWantsLayer(true);
         }
-        Self { grid }
+        Self {
+            grid,
+            projection: termini::Projection::default(),
+        }
     }
 }
 
@@ -874,6 +886,24 @@ impl NativeComponent for Terminal {
     }
 
     fn set_prop(&mut self, name: &str, value: Option<&serde_json::Value>) {
+        if name == "terminiTick" {
+            let state = self.grid.ivars();
+            let mount = state.facts.borrow().as_ref().map(|frame| frame.mount);
+            if state.display_active.get()
+                && let Some(mount) = mount
+            {
+                self.projection
+                    .tick(&self.grid, mount, state.font.borrow().as_ref());
+                let size = self
+                    .projection
+                    .size()
+                    .filter(|&(r, c, w, h)| protocol::valid_size(r, c, w, h));
+                if state.termini_size.replace(size) != size {
+                    self.grid.resize_grid();
+                }
+            }
+            return;
+        }
         if name == super::CLIPBOARD_PROP {
             let Some(write) = value
                 .and_then(|value| serde_json::from_value::<ClipboardWrite>(value.clone()).ok())
@@ -913,6 +943,7 @@ impl NativeComponent for Terminal {
             let active = value.and_then(serde_json::Value::as_bool).unwrap_or(true);
             self.grid.ivars().display_active.set(active);
             self.grid.setHidden(!active);
+            self.projection.visible(active);
             if let Some(memory) = &self.grid.ivars().memory {
                 let mut stats = octarium_sync::PoisonExt::lock_or_recover(&**memory);
                 stats.active = active;
@@ -1005,6 +1036,7 @@ impl NativeComponent for Terminal {
             let font = value
                 .and_then(|value| serde_json::from_value::<protocol::Font>(value.clone()).ok())
                 .unwrap_or_default();
+            self.projection.font(Some(&font));
             *self.grid.ivars().font.borrow_mut() = Some(font);
             self.grid.resize_grid();
             self.grid.setNeedsDisplay(true);
@@ -1124,9 +1156,19 @@ pub(super) fn native_host(
     ))
 }
 
-pub(super) fn register(components: &nsh_platform_macos::Components) {
+fn register_with(components: &nsh_platform_macos::Components, over_workspace: bool) {
     components.register(
         super::COMPONENT,
-        Rc::new(|context| native_host(move |name, value| context.emit(name, value), false)),
+        Rc::new(move |context| {
+            native_host(move |name, value| context.emit(name, value), over_workspace)
+        }),
     );
+}
+
+pub(super) fn register(components: &nsh_platform_macos::Components) {
+    register_with(components, false);
+}
+
+pub(super) fn register_over_workspace(components: &nsh_platform_macos::Components) {
+    register_with(components, true);
 }

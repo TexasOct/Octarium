@@ -456,7 +456,7 @@ pub mod dimension {
     /// composer surface share one left/right boundary.
     pub const READING_INSET_X: f32 = 12.0;
     pub const INSPECTOR_OVERLAY_WIDTH: f32 = 285.0;
-    pub const NAVIGATION_OVERLAY: f32 = 255.0;
+    pub const NAVIGATION_OVERLAY: f32 = 316.0;
     /// User-resizable desktop drawers; the reading area absorbs window shrink.
     pub const NAVIGATION_MIN: f32 = 180.0;
     pub const NAVIGATION_MAX: f32 = 360.0;
@@ -497,6 +497,11 @@ pub mod dimension {
     pub const TAB_STATUS_DOT: f32 = 4.0;
     pub const COMPOSER_ACTION: f32 = 30.0;
     pub const COMPOSER_ACTION_ICON: f32 = 15.0;
+    pub const COMPOSER_AGENT_MARK: f32 = 14.0;
+    pub const COMPOSER_CONTEXT_METER: f32 = 18.0;
+    /// Context tooltip content width, inside the stock tooltip frame.
+    pub const COMPOSER_CONTEXT_TOOLTIP: f32 = 216.0;
+    pub const COMPOSER_CONTEXT_BAR: f32 = 3.0;
     pub const STOP_ICON: f32 = 13.5;
     pub const COMPOSER_TEXTAREA: f32 = 66.0;
     /// Content-driven native textarea ceiling, further limited by pane height.
