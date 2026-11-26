@@ -8,6 +8,30 @@ use octarium_ui_theme::style::{self, ColorRole, dimension};
 #[cfg(test)]
 mod tests;
 
+// Pointer reach into each tile; independent of the painted divider and layout gap.
+const TILE_DIVIDER_HIT_PADDING: f32 = 10.0;
+/// The divider thickens to this while the pointer is on it or dragging it, and
+/// only the stroke thickens: the reach itself stays invisible.
+const TILE_DIVIDER_ACTIVE_STROKE: f32 = 4.0;
+
+/// The stroke is one point at rest and a few while the divider is live: the
+/// reach stays invisible, the feedback stays a line.
+fn stroke_extent(hovered: bool, dragged: bool) -> f32 {
+    if hovered || dragged {
+        TILE_DIVIDER_ACTIVE_STROKE
+    } else {
+        dimension::BORDER
+    }
+}
+
+fn stroke_role(dragged: bool) -> ColorRole {
+    if dragged {
+        ColorRole::Accent
+    } else {
+        ColorRole::SoftBorder
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SplitterLayout {
     /// Grip bounds in the Dock frame: x, y, width, height.
@@ -52,13 +76,21 @@ fn build_splitter(
     let gesture = signal(Gesture::default());
     let resize = Rc::new(resize);
     let drag_resize = resize.clone();
+    // The wide grip is invisible; only the stroke answers with a thicker line,
+    // so a state change never paints the whole reach.
+    let hovered = signal(false);
+    let dragged = signal(false);
     let start = move || {
         if !blocked.get_untracked() {
             let current = layout.get_untracked();
             gesture.update(|g| g.begin(current.ratio, current.available));
+            dragged.set(true);
         }
     };
     let update = move |offset: f32, finish: bool| {
+        if finish {
+            dragged.set(false);
+        }
         let mut current = gesture.get_untracked();
         let value = if finish {
             current.finish(offset, !blocked.get_untracked())
@@ -80,6 +112,12 @@ fn build_splitter(
     let focused = signal(false);
     focus.on_focus_in(move || focused.set(true));
     focus.on_focus_out(move || focused.set(false));
+    effect(move || {
+        if blocked.get() {
+            hovered.set(false);
+            dragged.set(false);
+        }
+    });
     let key_step = step.clone();
     effect(move || {
         if focused.get() && !blocked.get() {
@@ -109,58 +147,64 @@ fn build_splitter(
             }
         }
     });
-    style::resize_grip()
+    // A tiled divider paints one point, but its grip must be a target the
+    // pointer can find: the band is centered on the stroke and the layout gap
+    // still comes from the host's bounds. The Git hairline splitter keeps
+    // NSH's stock band.
+    let pad = if hairline {
+        0.0
+    } else {
+        TILE_DIVIDER_HIT_PADDING
+    };
+    let column = axis == Axis::Horizontal;
+    // Grip size: the painted stroke plus the pointer's reach on both sides.
+    let grip = move || {
+        let bounds = layout.get().bounds;
+        (
+            bounds[2] + if column { 2.0 * pad } else { 0.0 },
+            bounds[3] + if column { 0.0 } else { 2.0 * pad },
+        )
+    };
+    let stroke = move || stroke_extent(hovered.get(), dragged.get());
+    let stroke_color = move || stroke_role(dragged.get());
+    style::resize_target()
+        // Keyboard focus is the one state that marks the reach: a pointer needs
+        // no halo, it sees the stroke thicken under it.
+        .focus_visible(|s| s.bg(style::tint(ColorRole::Focus, 0.15)))
         // Layout inhibition protects the input, not the divider’s appearance.
         .disabled_style(|s| s.opacity(1.0))
         .element_ref(&focus)
         .absolute()
-        .left(move || px(layout.get().bounds[0]))
-        .top(move || px(layout.get().bounds[1]))
-        .w(move || px(layout.get().bounds[2]))
-        .h(move || px(layout.get().bounds[3]))
-        .style_when(
-            move || !hairline,
-            |s| s.bg(style::color(ColorRole::SoftBorder)),
+        .left(move || px(layout.get().bounds[0] - if column { pad } else { 0.0 }))
+        .top(move || px(layout.get().bounds[1] - if column { 0.0 } else { pad }))
+        .w(move || px(grip().0))
+        .h(move || px(grip().1))
+        .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
+        .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
+        .child(
+            // The stroke stays centered in the wider grip: one point at rest,
+            // a few while the pointer is on it.
+            view()
+                .absolute()
+                .left(move || {
+                    px(if column {
+                        (grip().0 - stroke()).max(0.0) / 2.0
+                    } else {
+                        0.0
+                    })
+                })
+                .top(move || {
+                    px(if column {
+                        0.0
+                    } else {
+                        (grip().1 - stroke()).max(0.0) / 2.0
+                    })
+                })
+                .w(move || px(if column { stroke() } else { grip().0 }))
+                .h(move || px(if column { grip().1 } else { stroke() }))
+                .pointer_events(nsh_core::PointerEvents::None)
+                .bg(style::color(stroke_color())),
         )
-        .child(when(
-            move || hairline,
-            move || {
-                let extent = move || layout.get().bounds;
-                let horizontal = axis == Axis::Vertical;
-                view()
-                    .absolute()
-                    .left(move || {
-                        px(if horizontal {
-                            0.0
-                        } else {
-                            (extent()[2] - dimension::BORDER).max(0.0) / 2.0
-                        })
-                    })
-                    .top(move || {
-                        px(if horizontal {
-                            (extent()[3] - dimension::BORDER).max(0.0) / 2.0
-                        } else {
-                            0.0
-                        })
-                    })
-                    .w(move || {
-                        px(if horizontal {
-                            extent()[2]
-                        } else {
-                            dimension::BORDER
-                        })
-                    })
-                    .h(move || {
-                        px(if horizontal {
-                            dimension::BORDER
-                        } else {
-                            extent()[3]
-                        })
-                    })
-                    .pointer_events(nsh_core::PointerEvents::None)
-                    .bg(style::color(ColorRole::SoftBorder))
-            },
-        ))
         .z_index(4)
         .focusable(true)
         .disabled(move || blocked.get())
@@ -189,13 +233,17 @@ fn build_splitter(
             _ => {}
         })
         .child(
-            // NSH's default band straddles this leading edge by 4pt;
-            // only the stroke is thin, never the native drag target.
             resize_handle()
                 .element_ref(&octarium_ui_theme::occlusion::region(move || {
                     !blocked.get()
                 }))
                 .axis(axis)
+                // Fill the grip: the responder, not just its stroke, is the target.
+                .map(|handle| match (hairline, axis) {
+                    (false, Axis::Horizontal) => handle.left(px(0.0)).w(move || px(grip().0)),
+                    (false, Axis::Vertical) => handle.top(px(0.0)).h(move || px(grip().1)),
+                    (true, _) => handle,
+                })
                 .disabled(move || blocked.get())
                 .on_drag_start(start)
                 .on_drag_move(move |offset: &Points| drag_move(offset.0, false))

@@ -54,7 +54,25 @@ pub fn retained_tile_body(
     bounds: impl Fn() -> [f32; 4] + 'static,
     visible: impl Fn() -> bool + 'static,
 ) -> View {
-    let bounds = std::rc::Rc::new(move || body_bounds(bounds()));
+    retained_tile_body_with_header(element, bounds, || true, visible)
+}
+
+/// Position a retained body inside a tile, reserving the Dock header only while
+/// `header_visible` holds so compact file screens can fill the full tile.
+pub fn retained_tile_body_with_header(
+    element: &ElementRef,
+    bounds: impl Fn() -> [f32; 4] + 'static,
+    header_visible: impl Fn() -> bool + 'static,
+    visible: impl Fn() -> bool + 'static,
+) -> View {
+    let bounds = std::rc::Rc::new(move || {
+        let rect = bounds();
+        if header_visible() {
+            body_bounds(rect)
+        } else {
+            [rect[0], rect[1], rect[2].max(0.0), rect[3].max(0.0)]
+        }
+    });
     let x = bounds.clone();
     let y = bounds.clone();
     let width = bounds.clone();

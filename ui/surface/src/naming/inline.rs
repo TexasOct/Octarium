@@ -31,6 +31,7 @@ pub fn inline_naming(
         ..
     } = f;
     let focused = signal(false);
+    let yield_keyboard = use_context::<octarium_ui_theme::occlusion::KeyboardYield>();
     let dismiss_current = current.clone();
     let cancel = dismiss.clone();
     effect(move || {
@@ -72,7 +73,12 @@ pub fn inline_naming(
                         .placeholder(placeholder)
                         .value(move || value.get())
                         .auto_focus(true)
-                        .on_focus(move || focused.set(true))
+                        .on_focus(move || {
+                            focused.set(true);
+                            if let Some(yield_keyboard) = &yield_keyboard {
+                                (yield_keyboard.0)();
+                            }
+                        })
                         .on_blur(move || focused.set(false))
                         .submit_behavior(SubmitBehavior::Submit)
                         .readonly(move || !native_editable.get())
