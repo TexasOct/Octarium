@@ -183,57 +183,67 @@ fn contents<M: FilesModel>(
             .modern_secondary(),
         )
         .child(
-            octarium_ui_theme::style::quiet_scroll_x()
+            // Vertical viewport for the whole tree: expanded folders can push the
+            // rows past the pane's height, so the tree must scroll up and down.
+            style::quiet_scroll()
                 .flex_1()
                 .min_h(px(0.0))
                 .min_w(px(0.0))
-                // The scroll content is one column: a horizontal scroller lays
-                // its children out in a row, which would stack the tree sideways.
                 .child(
-                    view()
-                        .flex_col()
-                        .children(root_input)
-                        .child(each(
-                    move || {
-                        tree.with(|tree| {
-                            tree.as_ref()
-                                .map(|(scope, root)| project_tree(scope, root))
-                                .unwrap_or_default()
-                        })
-                    },
-                    |(scope, item, _, _)| (scope.clone(), item.key.clone()),
-                    move |row, _| {
-                        let (scope, item, depth, _) = row.get_untracked();
-                        let input = inline.as_ref().and_then(|inline| {
-                            (item.kind == TreeProjectionKind::Directory)
-                                .then(|| (inline.0)(Some((scope, item.key, depth + 1))))
-                        });
-                        view()
-                            .flex_col()
-                            .child(resources::context(
-                                row_menus.clone(),
-                                row,
-                                view().child(tree_row(
-                                    row,
-                                    model,
-                                    submit.clone(),
-                                    open.clone(),
-                                    selected_target,
-                                    refused,
-                                    copy,
+                    // Inside it, a horizontal viewport keeps long paths readable
+                    // instead of truncating them to the column width.
+                    style::quiet_scroll_x()
+                        .min_w(px(0.0))
+                        // The scroll content is one column: a horizontal scroller
+                        // lays its children out in a row, which would stack the
+                        // tree sideways.
+                        .child(
+                            view()
+                                .flex_col()
+                                .children(root_input)
+                                .child(each(
+                                    move || {
+                                        tree.with(|tree| {
+                                            tree.as_ref()
+                                                .map(|(scope, root)| project_tree(scope, root))
+                                                .unwrap_or_default()
+                                        })
+                                    },
+                                    |(scope, item, _, _)| (scope.clone(), item.key.clone()),
+                                    move |row, _| {
+                                        let (scope, item, depth, _) = row.get_untracked();
+                                        let input = inline.as_ref().and_then(|inline| {
+                                            (item.kind == TreeProjectionKind::Directory).then(|| {
+                                                (inline.0)(Some((scope, item.key, depth + 1)))
+                                            })
+                                        });
+                                        view()
+                                            .flex_col()
+                                            .child(resources::context(
+                                                row_menus.clone(),
+                                                row,
+                                                view().child(tree_row(
+                                                    row,
+                                                    model,
+                                                    submit.clone(),
+                                                    open.clone(),
+                                                    selected_target,
+                                                    refused,
+                                                    copy,
+                                                )),
+                                                model,
+                                                resources::Actions {
+                                                    submit: submit.clone(),
+                                                    open_file: open.clone(),
+                                                    create: row_create.clone(),
+                                                },
+                                                refused,
+                                                copy,
+                                            ))
+                                            .children(input)
+                                    },
                                 )),
-                                model,
-                                resources::Actions {
-                                    submit: submit.clone(),
-                                    open_file: open.clone(),
-                                    create: row_create.clone(),
-                                },
-                                refused,
-                                copy,
-                            ))
-                            .children(input)
-                    },
-                        )),
+                        ),
                 ),
         )
 }

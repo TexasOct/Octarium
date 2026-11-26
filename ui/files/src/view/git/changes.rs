@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use octarium_api::git::{GitChange, GitCommitFile};
+use octarium_api::git::{GitChange, GitCommitFile, GitLineStats};
 
 /// One visible line of the change tree.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -20,6 +20,8 @@ pub struct ChangeRow {
     pub change: Option<GitChange>,
     /// Index into the observed file list, so a press never re-scans by path.
     pub file: Option<usize>,
+    /// Lines a working-tree file adds and removes; commit rows carry none.
+    pub lines: Option<GitLineStats>,
 }
 
 /// The path a row keys on: the repository-relative path, lossy but stable.
@@ -27,22 +29,24 @@ pub fn path(file: &GitCommitFile) -> String {
     String::from_utf8_lossy(file.path.as_bytes()).into_owned()
 }
 
+type Entry = (String, String, GitChange, Option<usize>, Option<GitLineStats>);
+
 #[derive(Default)]
 struct Node {
     directories: BTreeMap<String, Node>,
-    files: Vec<(String, String, GitChange, Option<usize>)>,
+    files: Vec<Entry>,
 }
 
 /// Fold plain `(path, change)` entries into rows. The working-tree status has no
 /// file index to keep, so its rows carry none.
 pub fn rows_of(
-    entries: impl IntoIterator<Item = (String, GitChange)>,
+    entries: impl IntoIterator<Item = (String, GitChange, Option<GitLineStats>)>,
     folded: &BTreeSet<String>,
 ) -> Vec<ChangeRow> {
     rows_inner(
         entries
             .into_iter()
-            .map(|(path, change)| (path, change, None))
+            .map(|(path, change, lines)| (path, change, None, lines))
             .collect(),
         folded,
     )
@@ -55,18 +59,18 @@ pub fn rows(files: &[GitCommitFile], folded: &BTreeSet<String>) -> Vec<ChangeRow
         files
             .iter()
             .enumerate()
-            .map(|(index, file)| (path(file), file.change, Some(index)))
+            .map(|(index, file)| (path(file), file.change, Some(index), None))
             .collect(),
         folded,
     )
 }
 
 fn rows_inner(
-    entries: Vec<(String, GitChange, Option<usize>)>,
+    entries: Vec<(String, GitChange, Option<usize>, Option<GitLineStats>)>,
     folded: &BTreeSet<String>,
 ) -> Vec<ChangeRow> {
     let mut root = Node::default();
-    for (path, change, index) in entries {
+    for (path, change, index, lines) in entries {
         let mut node = &mut root;
         let mut prefix = String::new();
         let segments = path.split('/').map(str::to_owned).collect::<Vec<_>>();
@@ -77,7 +81,7 @@ fn rows_inner(
             }
             prefix.push_str(&segment);
             if position == last {
-                node.files.push((segment, prefix.clone(), change, index));
+                node.files.push((segment, prefix.clone(), change, index, lines));
             } else {
                 node = node.directories.entry(segment).or_default();
             }
@@ -110,12 +114,13 @@ fn append(
             expanded,
             change: None,
             file: None,
+            lines: None,
         });
         if expanded {
             append(child, &key, depth + 1, folded, out);
         }
     }
-    for (name, key, change, index) in &node.files {
+    for (name, key, change, index, lines) in &node.files {
         out.push(ChangeRow {
             key: key.clone(),
             name: name.clone(),
@@ -124,6 +129,7 @@ fn append(
             expanded: false,
             change: Some(*change),
             file: *index,
+            lines: *lines,
         });
     }
 }

@@ -46,7 +46,10 @@ impl RemoteGit {
             return Err(cancelled());
         }
         let operation = match operation {
-            RemoteGitOperation::Observe => WireGitOperation::Observe,
+            RemoteGitOperation::Observe { skip, log } => WireGitOperation::Observe {
+                log: log.map(|log| log.min(u32::MAX as usize) as u32),
+                skip: (skip > 0).then(|| skip.min(u32::MAX as usize) as u32),
+            },
             RemoteGitOperation::Probe => WireGitOperation::Probe,
             RemoteGitOperation::Init(request) => WireGitOperation::Init {
                 request: (&request)
@@ -113,7 +116,7 @@ impl RemoteGit {
     }
 }
 pub enum RemoteGitOperation {
-    Observe,
+    Observe { skip: usize, log: Option<usize> },
     Probe,
     Init(GitInitRequest),
     Mutate(GitMutation),

@@ -116,12 +116,14 @@ pub(super) fn body<M: FilesModel>(
     view()
         .flex_col()
         .w_full()
-        .gap(px(space::MD))
+        .gap(px(space::SM))
         .px(px(dimension::FILE_TREE_INSET_X))
-        .pb(px(space::SM))
+        .pt(px(space::SM))
+        .pb(px(space::MD))
         .child(
             text(move || heading(&model, &requested, copy))
-                .modern_type(style::typography::HEADING)
+                .modern_type(style::typography::AGENT_DETAIL_HEADING)
+                .text_color(style::color(ColorRole::Text))
                 .w_full(),
         )
         .child(text(move || explanation(&model, &requested, copy)).modern_secondary())
@@ -401,7 +403,7 @@ fn card<M: FilesModel>(
                 let later = worktree_submit.clone();
                 card_frame(copy)
                     .child(field(copy, MessageId::GitSetupWorktreePath, drafts.worktree_path.clone(), false))
-                    .child(field(copy, MessageId::GitSetupWorktreeBranch, drafts.worktree_branch.clone(), false))
+                    .child(field(copy, MessageId::GitSetupWorktreeBranch, drafts.worktree_branch.clone(), true))
                     .child(
                         view()
                             .flex_row()
@@ -410,7 +412,14 @@ fn card<M: FilesModel>(
                             .child(
                                 style::primary_action()
                                     .label(move || tr(copy, MessageId::GitSetupWorktreeCreate))
-                                    .disabled(move || model.with(|m| m.git().loading))
+                                    .disabled({
+                                        let drafts = drafts.clone();
+                                        move || {
+                                            model.with(|m| m.git().loading)
+                                                || drafts.worktree_path.get().trim().is_empty()
+                                                || drafts.worktree_branch.get().trim().is_empty()
+                                        }
+                                    })
                                     .on_press(move || {
                                         let path = drafts.worktree_path.get_untracked().trim().to_owned();
                                         let branch = drafts.worktree_branch.get_untracked().trim().to_owned();
@@ -433,7 +442,15 @@ fn card<M: FilesModel>(
                                 style::quiet_action()
                                     .label(move || tr(copy, MessageId::GitSetupWorktreeLater))
                                     .on_press(move || {
-                                        admit(&model, &later, || GitAction::DismissSetup(SetupStep::Worktree))
+                                        // A form the toolbar opened closes by itself;
+                                        // only the onboarding prompt records a dismissal.
+                                        if requested.get_untracked().is_some() {
+                                            requested.set(None);
+                                        } else {
+                                            admit(&model, &later, || {
+                                                GitAction::DismissSetup(SetupStep::Worktree)
+                                            });
+                                        }
                                     })
                                     .child(text(move || tr(copy, MessageId::GitSetupWorktreeLater))),
                             ),
@@ -502,7 +519,7 @@ fn card<M: FilesModel>(
                 let later = remote_later.clone();
                 card_frame(copy)
                     .child(field(copy, MessageId::GitSetupRemoteName, drafts.remote_name.clone(), false))
-                    .child(field(copy, MessageId::GitSetupRemoteUrl, drafts.remote_url.clone(), false))
+                    .child(field(copy, MessageId::GitSetupRemoteUrl, drafts.remote_url.clone(), true))
                     .child(
                         view()
                             .flex_row()
@@ -511,7 +528,13 @@ fn card<M: FilesModel>(
                             .child(
                                 style::primary_action()
                                     .label(move || tr(copy, MessageId::GitSetupRemoteAdd))
-                                    .disabled(move || model.with(|m| m.git().loading))
+                                    .disabled({
+                                        let drafts = drafts.clone();
+                                        move || {
+                                            model.with(|m| m.git().loading)
+                                                || drafts.remote_url.get().trim().is_empty()
+                                        }
+                                    })
                                     .on_press(move || {
                                         let name = drafts.remote_name_or_default();
                                         let url = drafts.remote_url.get_untracked().trim().to_owned();
@@ -531,9 +554,13 @@ fn card<M: FilesModel>(
                                 style::quiet_action()
                                     .label(move || tr(copy, MessageId::GitSetupLater))
                                     .on_press(move || {
-                                        admit(&model, &later, || {
-                                            GitAction::DismissSetup(SetupStep::Remote)
-                                        })
+                                        if requested.get_untracked().is_some() {
+                                            requested.set(None);
+                                        } else {
+                                            admit(&model, &later, || {
+                                                GitAction::DismissSetup(SetupStep::Remote)
+                                            });
+                                        }
                                     })
                                     .child(text(move || tr(copy, MessageId::GitSetupLater))),
                             ),
@@ -595,25 +622,38 @@ fn created_worktree<M: FilesModel>(model: &Signal<M>) -> String {
 }
 
 fn field(copy: GitCopy, label: MessageId, value: Signal<String>, focus: bool) -> View {
+    let yield_keyboard = use_context::<octarium_ui_theme::occlusion::KeyboardYield>();
     view()
         .flex_col()
         .w_full()
         .gap(px(space::XS))
-        .child(text(move || tr(copy, label)).modern_secondary())
+        .child(
+            text(move || tr(copy, label))
+                .modern_secondary()
+                .text_color(style::color(ColorRole::Muted)),
+        )
         .child(
             input()
                 .label(move || tr(copy, label))
                 .value(move || value.get())
                 .auto_focus(focus)
+                .on_focus(move || {
+                    if let Some(yield_keyboard) = &yield_keyboard {
+                        (yield_keyboard.0)();
+                    }
+                })
                 .submit_behavior(SubmitBehavior::Submit)
                 .on_change(move |text: &str| value.set(text.to_owned()))
                 .w_full()
                 .min_h(px(dimension::CONTROL_HEIGHT))
+                .px(px(space::SM))
+                .rounded(px(style::shape::CONTROL))
                 .modern_type(style::typography::UI)
                 .text_color(style::color(ColorRole::Text))
                 .bg(style::color(ColorRole::Inset))
                 .border(px(dimension::BORDER))
                 .border_color(style::color(ColorRole::InputBorder))
+                .hover(|s| s.border_color(style::color(ColorRole::Muted)))
                 .focus(|s| s.border_color(style::color(ColorRole::Accent))),
         )
 }

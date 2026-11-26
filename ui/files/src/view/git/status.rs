@@ -1,5 +1,5 @@
 //! Pure presentation projection of independent index and worktree states.
-use octarium_api::git::{GitChange, GitPath, GitPathStatus};
+use octarium_api::git::{GitChange, GitLineStats, GitPath, GitPathStatus};
 use octarium_i18n::message::MessageId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -25,6 +25,8 @@ pub(super) struct Row {
     pub path: GitPath,
     pub original_path: Option<GitPath>,
     pub change: GitChange,
+    /// Lines the group's own side of the change adds and removes.
+    pub lines: Option<GitLineStats>,
 }
 
 pub(super) fn rows(paths: &[GitPathStatus], group: Group) -> Vec<Row> {
@@ -44,6 +46,10 @@ pub(super) fn rows(paths: &[GitPathStatus], group: Group) -> Vec<Row> {
                 path: path.path.clone(),
                 original_path: path.original_path.clone(),
                 change,
+                lines: match group {
+                    Group::Staged => path.index_lines,
+                    _ => path.worktree_lines,
+                },
             })
         })
         .collect::<Vec<_>>();

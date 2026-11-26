@@ -32,7 +32,14 @@ pub struct WireGitRequest {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WireGitOperation {
-    Observe,
+    Observe {
+        /// Newest commits to read; absent keeps the controller's default.
+        #[serde(default)]
+        log: Option<u32>,
+        /// Commits to skip from HEAD before reading `log`.
+        #[serde(default)]
+        skip: Option<u32>,
+    },
     /// Side-effect-free facts about the workspace root and installed tool. A
     /// root without `.git` answers successfully with an absence state.
     Probe,
@@ -230,6 +237,11 @@ pub struct WireGitSubmoduleStatus {
     pub tracked_changes: bool,
     pub untracked_changes: bool,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WireGitLineStats {
+    pub added: u64,
+    pub removed: u64,
+}
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WireGitPathStatus {
     pub path: WireGitPath,
@@ -238,6 +250,10 @@ pub struct WireGitPathStatus {
     pub worktree: WireGitChange,
     pub conflicted: bool,
     pub submodule: Option<WireGitSubmoduleStatus>,
+    #[serde(default)]
+    pub index_lines: Option<WireGitLineStats>,
+    #[serde(default)]
+    pub worktree_lines: Option<WireGitLineStats>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WireGitHead {
@@ -522,9 +538,12 @@ fields!(
         index,
         worktree,
         conflicted,
-        submodule
+        submodule,
+        index_lines,
+        worktree_lines
     }
 );
+fields!(WireGitLineStats, GitLineStats { added, removed });
 fields!(
     WireGitHead,
     GitHead {

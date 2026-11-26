@@ -216,6 +216,14 @@ pub struct GitSubmoduleStatus {
     pub untracked_changes: bool,
 }
 
+/// Added and removed text lines of one side of a change; absent for binary
+/// content or when the count could not be taken.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct GitLineStats {
+    pub added: u64,
+    pub removed: u64,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GitPathStatus {
     pub path: GitPath,
@@ -224,6 +232,10 @@ pub struct GitPathStatus {
     pub worktree: GitChange,
     pub conflicted: bool,
     pub submodule: Option<GitSubmoduleStatus>,
+    /// HEAD to index, for the staged group.
+    pub index_lines: Option<GitLineStats>,
+    /// Index to worktree, for the unstaged group.
+    pub worktree_lines: Option<GitLineStats>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]

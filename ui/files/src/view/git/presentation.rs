@@ -51,6 +51,19 @@ pub(super) fn status<M: FilesModel>(model: Signal<M>, copy: GitCopy) -> impl Int
                         .unwrap_or_default()
                 })
             });
+            let tree_rows = computed(move || {
+                let rows = paths.with(|rows| rows.clone());
+                changes::rows_of(
+                    rows.into_iter().map(|row| {
+                        (
+                            String::from_utf8_lossy(row.path.as_bytes()).into_owned(),
+                            row.change,
+                            row.lines,
+                        )
+                    }),
+                    &folded.get(),
+                )
+            });
             view()
                 .flex_col()
                 .min_w(px(0.0))
@@ -91,65 +104,33 @@ pub(super) fn status<M: FilesModel>(model: Signal<M>, copy: GitCopy) -> impl Int
                         ),
                 )
                 .child(
-                    // The tree is the only part of a pane that may grow wider
-                    // than the drawer; every other line stays inside it.
-                    style::quiet_scroll_x()
-                        .style_when(move || !expanded.get(), |s| s.hidden())
-                        .min_w(px(0.0))
-                        // A horizontal scroller lays its children out in a row:
-                        // the rows must live in one column inside it.
-                        .child(view().flex_col().min_w(px(0.0)).child(each(
-                            move || {
-                                let rows = paths.with(|rows| rows.clone());
-                                changes::rows_of(
-                                    rows.into_iter().map(|row| {
-                                        (
-                                            String::from_utf8_lossy(row.path.as_bytes())
-                                                .into_owned(),
-                                            row.change,
-                                        )
-                                    }),
-                                    &folded.get(),
-                                )
-                                .into_iter()
-                                .take(200)
+                    virtual_list(
+                        move || tree_rows.with(Vec::len),
+                        move |position| {
+                            let bound = computed(move || {
+                                tree_rows.with(|rows| rows.get(position.index()).cloned())
+                            });
+                            view().w_full().min_w(px(0.0)).child(each(
+                                move || bound.get().into_iter().collect::<Vec<_>>(),
+                                move |row| (group, row.key.clone()),
+                                move |row, _| status_row(row, folded, copy),
+                            ))
+                        },
+                    )
+                    .viewport(ListViewport::Parent)
+                    .estimated_item_size(px(dimension::FILE_TREE_ROW_HEIGHT))
+                    .w_full()
+                    .min_w(px(0.0))
+                    .keys(move || {
+                        tree_rows.with(|rows| {
+                            rows.iter()
+                                .map(|row| (group, row.key.clone()))
                                 .collect::<Vec<_>>()
-                            },
-                            move |row| (group, row.key.clone()),
-                            move |row, _| status_row(row, folded, copy),
-                        ))),
-                )
-                .child(
-                    text(move || {
-                        if expanded.get() && paths.with(Vec::len) > 200 {
-                            tr(copy, MessageId::GitStatusLimit)
-                        } else {
-                            String::new()
-                        }
+                        })
                     })
-                    .modern_secondary(),
+                    .style_when(move || !expanded.get(), |s| s.hidden()),
                 )
         }))
-        // What the pane reads is a fact about its source, so it is a footnote
-        // under the changes rather than the first thing in the pane.
-        .child(
-            view()
-                .flex_row()
-                .items_start()
-                .gap(px(space::XS))
-                .child(
-                    style::icon("info")
-                        .w(px(dimension::COMPACT_ICON))
-                        .h(px(dimension::COMPACT_ICON))
-                        .text_color(style::color(style::ColorRole::Quiet)),
-                )
-                .child(
-                    text(move || tr(copy, MessageId::GitDiskOnly))
-                        .modern_secondary()
-                        .text_color(style::color(style::ColorRole::Quiet))
-                        .flex_1(),
-                ),
-        )
 }
 
 /// A changed path is drawn like a file-tree row: guides for depth, a folder that
@@ -173,6 +154,7 @@ fn status_row(
                 let expanded = row.get().expanded;
                 style::files_tree_row()
                     .flex_1()
+                    .min_w(px(0.0))
                     .role(AccessibilityRole::Button)
                     .accessibility_state(move || nsh_core::AccessibilityState {
                         expanded: Some(row.get().expanded),
@@ -187,8 +169,9 @@ fn status_row(
                     )
                     .child(
                         text(move || row.get().name.clone())
-                            .flex_none()
-                            .whitespace_nowrap(),
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .truncate(),
                     )
                     .on_press(move || {
                         let key = row.get_untracked().key;
@@ -204,6 +187,7 @@ fn status_row(
             move || {
                 style::files_tree_row()
                     .flex_1()
+                    .min_w(px(0.0))
                     .role(AccessibilityRole::Text)
                     .label(move || {
                         let row = row.get();
@@ -222,11 +206,56 @@ fn status_row(
                                         .map_or(style::ColorRole::Body, status::tone),
                                 )
                             })
-                            .flex_none()
-                            .whitespace_nowrap(),
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .truncate(),
                     )
+                    .child(line_stats(move || row.get().lines))
             }
         }))
+}
+
+/// Added and removed lines at the right edge of a file row: an icon and a count
+/// per side, tinted like the status colours. A side that is zero stays hidden,
+/// and an unmeasured file shows nothing.
+fn line_stats(
+    lines: impl Fn() -> Option<octarium_api::git::GitLineStats> + Copy + 'static,
+) -> impl IntoElement {
+    let side = move |icon: &'static str, role: style::ColorRole, count: fn(u64, u64) -> u64| {
+        view()
+            .flex_row()
+            .items_center()
+            .flex_none()
+            .gap(px(2.0))
+            .style_when(
+                move || lines().is_none_or(|l| count(l.added, l.removed) == 0),
+                |s| s.hidden(),
+            )
+            .child(
+                style::icon(icon)
+                    .w(px(dimension::COMPACT_ICON))
+                    .h(px(dimension::COMPACT_ICON))
+                    .text_color(style::color(role)),
+            )
+            .child(
+                text(move || {
+                    lines()
+                        .map(|l| count(l.added, l.removed).to_string())
+                        .unwrap_or_default()
+                })
+                .modern_secondary()
+                .text_color(style::color(role))
+                .flex_none()
+                .whitespace_nowrap(),
+            )
+    };
+    view()
+        .flex_row()
+        .items_center()
+        .flex_none()
+        .gap(px(space::XS))
+        .child(side("plus", style::ColorRole::Success, |a, _| a))
+        .child(side("minus", style::ColorRole::Danger, |_, r| r))
 }
 
 pub(super) fn diff_text(content: &GitDiffContent, copy: GitCopy) -> String {

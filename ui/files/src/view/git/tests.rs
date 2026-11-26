@@ -40,6 +40,8 @@ fn path(name: &str, index: GitChange, worktree: GitChange) -> GitPathStatus {
         worktree,
         conflicted: false,
         submodule: None,
+        index_lines: None,
+        worktree_lines: None,
     }
 }
 fn model() -> Model {
@@ -167,6 +169,7 @@ struct Mounted {
     labels: HashMap<NodeId, String>,
     texts: HashMap<NodeId, String>,
     vertical_scrolls: Vec<NodeId>,
+    load_more_lists: Vec<NodeId>,
 }
 impl Mounted {
     fn new() -> Self {
@@ -183,6 +186,7 @@ impl Mounted {
             labels: HashMap::new(),
             texts: HashMap::new(),
             vertical_scrolls: Vec::new(),
+            load_more_lists: Vec::new(),
         };
         ui.commit();
         ui
@@ -240,10 +244,18 @@ impl Mounted {
                             self.vertical_scrolls.push(id);
                         }
                     }
+                    MountItem::Events { id, events } => {
+                        if events.contains(EventKind::LoadMore)
+                            && !self.load_more_lists.contains(&id)
+                        {
+                            self.load_more_lists.push(id);
+                        }
+                    }
                     MountItem::Delete { id } => {
                         self.labels.remove(&id);
                         self.texts.remove(&id);
                         self.vertical_scrolls.retain(|scroll| *scroll != id);
+                        self.load_more_lists.retain(|list| *list != id);
                     }
                     _ => {}
                 }
@@ -303,32 +315,50 @@ fn groups_keep_index_and_disk_independent_and_conflicts_exclusive() {
     );
 }
 #[test]
-fn mounted_split_gives_changes_and_history_separate_resizable_viewports() {
+fn mounted_tabs_switch_auto_refresh_and_resize_commit_detail_split() {
     let mut ui = Mounted::new();
-    let grip = ui.target("Resize tile");
-    let viewports = |ui: &Mounted| {
-        let mut bounds = ui
-            .vertical_scrolls
-            .iter()
-            .map(|id| {
-                let measured = ui.core.measure(*id).expect("scroll viewport");
-                (measured.page.y.0, measured.frame.size.height.0)
+    // Changes tab starts active; the log tab is hidden until selected.
+    assert!(ui.has("Unstaged (2)"));
+    assert!(!ui.has("Latest 100"));
+    assert!(!ui.has("Latest"));
+    INTENTS.with(|slot| slot.borrow_mut().clear());
+
+    let log_tab = ui.target("Log");
+    ui.press(log_tab);
+    assert!(!ui.has("Latest 100"));
+    INTENTS.with(|slot| {
+        let intents = slot.borrow();
+        assert_eq!(intents.len(), 1);
+        assert!(matches!(
+            intents[0].action,
+            GitAction::Log(GitLogPage::Latest(LOG_PAGE))
+        ));
+    });
+
+    // Selecting a commit on the Log tab opens the resizable commit detail split.
+    ui.update(|| {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                let snapshot = m.git.snapshot.as_ref().unwrap();
+                let target = GitCommitTarget {
+                    service: snapshot.service.clone(),
+                    workspace: snapshot.workspace.clone(),
+                    repository: snapshot.repository.clone(),
+                    commit: snapshot.value.log[0].clone(),
+                };
+                m.git.target = Some(target);
+                m.git.changes = Some(Arc::new(GitCommitChanges {
+                    commit: snapshot.value.log[0].clone(),
+                    base: None,
+                    files: Vec::new(),
+                }));
             })
-            .collect::<Vec<_>>();
-        bounds.sort_by(|a, b| a.0.total_cmp(&b.0));
-        assert_eq!(bounds.len(), 2, "one vertical viewport per panel");
-        (bounds[0], bounds[1])
-    };
-    let ((top, changes), (bottom, history)) = viewports(&ui);
+        })
+    });
+    let grip = ui.target("Resize tile");
     let divider = ui.core.measure(grip).expect("divider geometry");
-    assert!(changes > 0.0 && history > 0.0);
-    assert!(
-        (top + changes + dimension::RESIZE_HANDLE - bottom).abs() <= 1.0,
-        "only the divider separates the panels: {top} + {changes} vs {bottom}"
-    );
     assert!(divider.frame.size.height.0 > 0.0);
-    assert!((divider.page.y.0 - (top + changes)).abs() <= 1.0);
-    assert!((divider.page.y.0 + divider.frame.size.height.0 - bottom).abs() <= 1.0);
+    let before_y = divider.page.y.0;
     assert!(ui.core.component_event(
         grip,
         EventKind::AccessibilityAction,
@@ -338,22 +368,161 @@ fn mounted_split_gives_changes_and_history_separate_resizable_viewports() {
         )]),
     ));
     ui.commit();
-    let ((_, resized_changes), (_, resized_history)) = viewports(&ui);
-    assert!(resized_changes > changes, "upper viewport must grow");
-    assert!(
-        resized_history < history,
-        "lower viewport must give up the same space"
-    );
-    assert!((resized_changes + resized_history - changes - history).abs() <= 1.0);
+    let after_y = ui.core.measure(grip).expect("divider geometry").page.y.0;
+    assert!(after_y > before_y, "upper commit list must grow");
 
-    ui.core
-        .set_viewport(Size::new(Points(300.0), Points(250.0)));
+    // When scrolled into an older window, "Latest" jumps back and refreshes.
+    ui.update(|| {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                m.git.log_offset = 100;
+            })
+        })
+    });
+    INTENTS.with(|slot| slot.borrow_mut().clear());
+    let latest = ui.target("Latest");
+    ui.press(latest);
+    INTENTS.with(|slot| {
+        let intents = slot.borrow();
+        assert_eq!(intents.len(), 1);
+        assert!(matches!(
+            intents[0].action,
+            GitAction::Log(GitLogPage::Latest(LOG_PAGE))
+        ));
+    });
+
+    // Switching back to Changes does not dispatch an extra Log refresh.
+    INTENTS.with(|slot| slot.borrow_mut().clear());
+    let changes_tab = ui.target("Changes");
+    ui.press(changes_tab);
+    INTENTS.with(|slot| assert!(slot.borrow().is_empty()));
+}
+
+#[test]
+fn mounted_log_scroll_down_loads_older_commits_even_across_busy_refresh() {
+    let mut ui = Mounted::new();
+    ui.update(|| {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                let snapshot = Arc::make_mut(m.git.snapshot.as_mut().unwrap());
+                snapshot.value.log = (0..100)
+                    .map(|i| GitCommit {
+                        oid: format!("{i:040x}"),
+                        parents: Vec::new(),
+                        author: "Ada".into(),
+                        committed_at: 0,
+                        subject: format!("commit {i}"),
+                    })
+                    .collect();
+                m.git.log_has_older = true;
+                m.git.loading = true;
+            })
+        })
+    });
+    // Switching to Log while loading=true defers Latest(100) refresh.
+    let log_tab = ui.target("Log");
+    ui.press(log_tab);
+    INTENTS.with(|slot| assert!(slot.borrow().is_empty()));
+
+    // Firing LoadMore while loading is busy queues the older-page request.
+    let list_id = *ui.load_more_lists.last().expect("virtual list node");
+    assert!(ui.core.component_event(list_id, EventKind::LoadMore, &EventPayload::None));
     ui.commit();
-    let ((top, changes), (bottom, history)) = viewports(&ui);
-    assert!(changes >= 75.0 && history >= 75.0, "{changes}, {history}");
-    assert!((changes - history).abs() <= 1.0);
-    assert!((top + changes + dimension::RESIZE_HANDLE - bottom).abs() <= 1.0);
-    assert!(bottom + history <= 250.0);
+    INTENTS.with(|slot| assert!(slot.borrow().is_empty()));
+
+    // Settling the initial load flushes deferred Latest(100) first while keeping
+    // the queued older-page load, which then fires as soon as Latest settles.
+    ui.update(|| {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                m.git.loading = false;
+            })
+        })
+    });
+    INTENTS.with(|slot| {
+        let intents = slot.borrow();
+        assert_eq!(intents.len(), 1);
+        assert!(matches!(
+            intents[0].action,
+            GitAction::Log(GitLogPage::Latest(LOG_PAGE))
+        ));
+    });
+    INTENTS.with(|slot| slot.borrow_mut().clear());
+    ui.update(|| {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                m.git.loading = true;
+            })
+        })
+    });
+    ui.update(|| {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                m.git.loading = false;
+            })
+        })
+    });
+    INTENTS.with(|slot| {
+        let intents = slot.borrow();
+        assert_eq!(intents.len(), 1);
+        assert!(matches!(
+            intents[0].action,
+            GitAction::Log(GitLogPage::Older {
+                skip: 100,
+                count: LOG_PAGE
+            })
+        ));
+    });
+
+    // Advance snapshot to 200 commits and verify scrolling down near the bottom
+    // via ScrollEvent triggers the next page (skip = 200).
+    ui.update(|| {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                let snapshot = Arc::make_mut(m.git.snapshot.as_mut().unwrap());
+                snapshot.value.log = (0..200)
+                    .map(|i| GitCommit {
+                        oid: format!("{i:040x}"),
+                        parents: Vec::new(),
+                        author: "Ada".into(),
+                        committed_at: 0,
+                        subject: format!("commit {i}"),
+                    })
+                    .collect();
+                m.git.log_has_older = true;
+                m.git.loading = false;
+            })
+        })
+    });
+    INTENTS.with(|slot| slot.borrow_mut().clear());
+    let scroll_payload = EventPayload::Map(vec![
+        (
+            "offset",
+            nsh_core::PayloadValue::Point(nsh_core::Point::new(Points(0.0), Points(8000.0))),
+        ),
+        (
+            "contentSize",
+            nsh_core::PayloadValue::Size(Size::new(Points(300.0), Points(8800.0))),
+        ),
+        (
+            "size",
+            nsh_core::PayloadValue::Size(Size::new(Points(300.0), Points(600.0))),
+        ),
+        ("zoomScale", nsh_core::PayloadValue::Number(1.0)),
+    ]);
+    assert!(ui.core.component_event(list_id, EventKind::Scroll, &scroll_payload));
+    ui.commit();
+    INTENTS.with(|slot| {
+        let intents = slot.borrow();
+        assert_eq!(intents.len(), 1);
+        assert!(matches!(
+            intents[0].action,
+            GitAction::Log(GitLogPage::Older {
+                skip: 200,
+                count: LOG_PAGE
+            })
+        ));
+    });
 }
 
 #[test]
@@ -368,6 +537,8 @@ fn mounted_history_keeps_both_lines_and_head_inside_a_narrow_row() {
             });
         })
     });
+    let log_tab = ui.target("Log");
+    ui.press(log_tab);
     ui.core
         .set_viewport(Size::new(Points(305.0), Points(700.0)));
     ui.commit();
@@ -445,7 +616,6 @@ fn mounted_groups_refresh_pins_states_and_locale_are_reactive() {
         "Staged (1)",
         "src",
         "a.rs",
-        "saved files",
     ] {
         assert!(ui.has(text), "{text}");
     }
@@ -513,6 +683,35 @@ fn mounted_groups_refresh_pins_states_and_locale_are_reactive() {
         })
     });
     assert!(!ui.has("Local only"));
+}
+
+#[test]
+fn mounted_status_group_virtualizes_past_200_paths_without_limit_notice() {
+    let mut ui = Mounted::new();
+    ui.update(|| {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                let paths = (0..220)
+                    .map(|i| {
+                        path(
+                            &format!("dir/file_{i:03}.rs"),
+                            GitChange::Unchanged,
+                            GitChange::Modified,
+                        )
+                    })
+                    .collect();
+                if let Some(overview) = m.git.overview.as_mut()
+                    && let octarium_api::observe::resources::GitOverview::Repository {
+                        status, ..
+                    } = Arc::make_mut(overview)
+                {
+                    status.paths = paths;
+                }
+            })
+        })
+    });
+    assert!(ui.has("Unstaged (220)"));
+    assert!(!ui.has("First 200 paths"));
 }
 
 #[test]

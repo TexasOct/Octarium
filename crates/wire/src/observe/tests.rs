@@ -361,6 +361,8 @@ fn git_overview_rejects_linked_worktree_swap_and_mismatched_query_scope() {
         worktree: GitChange::Modified,
         conflicted: false,
         submodule: None,
+        index_lines: None,
+        worktree_lines: None,
     });
     assert!(
         rx.receive(change(

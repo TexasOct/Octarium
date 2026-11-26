@@ -164,6 +164,7 @@ struct Mounted {
     styles: HashMap<NodeId, nsh_core::ViewStyle>,
     frames: HashMap<NodeId, nsh_core::Bounds<Points>>,
     horizontal_scrolls: Vec<NodeId>,
+    vertical_scrolls: Vec<NodeId>,
     scroll_content: HashMap<NodeId, nsh_core::Size<Points>>,
 }
 impl Mounted {
@@ -208,6 +209,7 @@ impl Mounted {
             styles: HashMap::new(),
             frames: HashMap::new(),
             horizontal_scrolls: Vec::new(),
+            vertical_scrolls: Vec::new(),
             scroll_content: HashMap::new(),
         };
         ui.commit();
@@ -261,6 +263,13 @@ impl Mounted {
                     ..
                 } => {
                     self.horizontal_scrolls.push(id);
+                }
+                MountItem::ScrollConfig {
+                    id,
+                    horizontal: false,
+                    ..
+                } => {
+                    self.vertical_scrolls.push(id);
                 }
                 MountItem::ScrollContent { id, size } => {
                     self.scroll_content.insert(id, size);
@@ -586,4 +595,43 @@ fn actual_current_contents_updates_rows_errors_loading_and_exact_refresh_intents
         })
     });
     assert!(!ui.has("updated/"));
+}
+
+#[test]
+fn expanded_tree_scrolls_vertically_instead_of_clipping() {
+    let mut ui = Mounted::new();
+    ui.update(|model| {
+        model.update(|model| {
+            let workspace = model.files.scope.as_ref().unwrap().workspace.workspace.clone();
+            let mut tree = FilesTreeModel::new(workspace, "root", []);
+            let load = tree.begin_root_load().unwrap();
+            tree.apply_loaded(
+                &load,
+                (0..60)
+                    .map(|i| WorkspaceNode {
+                        name: format!("file_{i:02}.rs"),
+                        relative_path: format!("file_{i:02}.rs").into(),
+                        is_directory: false,
+                        is_symlink: false,
+                        size: None,
+                        modified: None,
+                    })
+                    .collect(),
+            )
+            .unwrap();
+            model.files.tree = tree.projection();
+        })
+    });
+    // The rows overflow the pane, and they live in a vertical viewport whose
+    // content is taller than itself: the pane can scroll to the last row.
+    let scrollable = ui.vertical_scrolls.iter().any(|id| {
+        let viewport = ui.frames.get(id).map(|frame| frame.size.height.0);
+        let content = ui.scroll_content.get(id).map(|size| size.height.0);
+        matches!((viewport, content), (Some(viewport), Some(content)) if content > viewport)
+    });
+    assert!(
+        scrollable,
+        "a tree taller than the pane must scroll vertically: vertical={:?} content={:?}",
+        ui.vertical_scrolls, ui.scroll_content
+    );
 }

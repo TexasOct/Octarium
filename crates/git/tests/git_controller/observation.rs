@@ -88,6 +88,20 @@ fn local_log_is_bounded_and_keeps_real_subjects_and_parent_edges() {
     assert_eq!(log[0].parents, vec![log[1].oid.clone()]);
     assert_eq!(log[0].oid, snapshot.value.status.head.oid.clone().unwrap());
     assert!(!repo.root.join(".git/FETCH_HEAD").exists());
+
+    let page2 = repo
+        .controller()
+        .observe_log_range(&GitCancellation::default(), 50, 25)
+        .unwrap();
+    assert_eq!(page2.value.log.len(), 25);
+    assert_eq!(page2.value.log[0], log[50]);
+    assert_eq!(page2.value.log[24], log[74]);
+
+    let beyond = repo
+        .controller()
+        .observe_log_range(&GitCancellation::default(), 500, 25)
+        .unwrap();
+    assert!(beyond.value.log.is_empty());
 }
 
 #[test]

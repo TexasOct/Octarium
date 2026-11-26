@@ -58,6 +58,8 @@ fn byte_paths_remain_distinct_even_when_display_is_lossy() {
         worktree: GitChange::Untracked,
         conflicted: false,
         submodule: None,
+        index_lines: None,
+        worktree_lines: None,
     };
     let rows = status::rows(&[make(0xff), make(0xfe)], status::Group::Unstaged);
     assert_eq!(rows.len(), 2);
@@ -135,4 +137,182 @@ fn absence_is_a_pane_state_and_only_failures_interrupt_the_window() {
             "exact patch"
         );
     });
+}
+
+#[test]
+fn reader_sliding_window_pages_both_older_and_newer_commits() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use crate::git::port::{GitCancel, GitCompletion, GitJob, GitService};
+    use crate::git::reader::{GitReader, LOG_WINDOW_MAX};
+
+    struct PagedService {
+        commits: Vec<GitCommit>,
+        workspace: WorkspaceKey,
+        service: ServiceId,
+        repository: GitRepository,
+        revision: AtomicU64,
+    }
+    struct PageJob {
+        snapshot: GitObservation<GitSnapshot>,
+    }
+    impl GitJob for PageJob {
+        fn cancellation(&self) -> GitCancel {
+            Arc::new(|| {})
+        }
+        fn run(self: Box<Self>) -> GitCompletion {
+            GitCompletion {
+                mutation: None,
+                observation: Ok(self.snapshot),
+            }
+        }
+    }
+    impl GitService for PagedService {
+        fn prepare(&self, _: Option<GitMutation>) -> Box<dyn GitJob> {
+            self.prepare_log_page(0, LOG_PAGE)
+        }
+        fn prepare_log_page(&self, skip: usize, log: usize) -> Box<dyn GitJob> {
+            let revision = self.revision.fetch_add(1, Ordering::Relaxed) + 1;
+            let end = (skip + log).min(self.commits.len());
+            let page = if skip < self.commits.len() {
+                self.commits[skip..end].to_vec()
+            } else {
+                Vec::new()
+            };
+            Box::new(PageJob {
+                snapshot: GitObservation {
+                    workspace: self.workspace.clone(),
+                    service: self.service.clone(),
+                    repository: self.repository.clone(),
+                    revision,
+                    observed_at: SystemTime::UNIX_EPOCH,
+                    value: GitSnapshot {
+                        status: GitStatus {
+                            head: GitHead {
+                                branch: Some("main".into()),
+                                oid: Some(self.commits[0].oid.clone()),
+                                ..Default::default()
+                            },
+                            ..Default::default()
+                        },
+                        log: page,
+                        ..Default::default()
+                    },
+                },
+            })
+        }
+    }
+
+    let workspace = WorkspaceKey {
+        backend: BackendId::parse("git-view").unwrap(),
+        workspace: WorkspaceId::new(),
+    };
+    let repository = GitRepository {
+        common_directory: "/repo/.git".into(),
+        git_directory: "/repo/.git".into(),
+        worktree_root: "/repo".into(),
+        workspace_root: "/repo".into(),
+    };
+    let commits: Vec<GitCommit> = (0..550)
+        .map(|i| GitCommit {
+            oid: format!("{i:040x}"),
+            parents: Vec::new(),
+            author: "Ada".into(),
+            committed_at: 0,
+            subject: format!("commit {i}"),
+        })
+        .collect();
+    let mut reader = GitReader::start().unwrap();
+    let svc = Arc::new(PagedService {
+        commits,
+        workspace: workspace.clone(),
+        service: ServiceId {
+            backend: BackendId::parse("git-view").unwrap(),
+            epoch: 1,
+        },
+        repository: repository.clone(),
+        revision: AtomicU64::new(0),
+    });
+    let scope = GitScope {
+        workspace,
+        request: 1,
+        incarnation: 1,
+    };
+    reader.attach(scope.clone(), svc, repository.workspace_root);
+    let run = |reader: &mut GitReader, action: GitAction| {
+        let generation = reader.view.generation;
+        reader.submit(GitIntent {
+            scope: scope.clone(),
+            generation,
+            action,
+        });
+        for _ in 0..200 {
+            if reader.tick() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        panic!("GitReader job timed out");
+    };
+
+    run(&mut reader, GitAction::Observe);
+    assert_eq!(reader.view.log_offset, 0);
+    assert!(reader.view.log_has_older);
+    assert_eq!(reader.view.snapshot.as_ref().unwrap().value.log.len(), 100);
+
+    for next in [100, 200, 300, 400] {
+        run(
+            &mut reader,
+            GitAction::Log(GitLogPage::Older {
+                skip: next,
+                count: LOG_PAGE,
+            }),
+        );
+    }
+    // Past LOG_WINDOW_MAX (400), the oldest-unused top page slides out.
+    assert_eq!(reader.view.log_offset, 100);
+    let log = &reader.view.snapshot.as_ref().unwrap().value.log;
+    assert_eq!(log.len(), LOG_WINDOW_MAX);
+    assert_eq!(log[0].subject, "commit 100");
+    assert_eq!(log[399].subject, "commit 499");
+    assert!(reader.view.log_has_older);
+
+    // Final short page marks end of history.
+    run(
+        &mut reader,
+        GitAction::Log(GitLogPage::Older {
+            skip: 500,
+            count: LOG_PAGE,
+        }),
+    );
+    assert_eq!(reader.view.log_offset, 150);
+    assert!(!reader.view.log_has_older);
+    assert_eq!(
+        reader.view.snapshot.as_ref().unwrap().value.log.last().unwrap().subject,
+        "commit 549"
+    );
+
+    // Scrolling back toward the start reloads newer commits and restores older edge.
+    run(
+        &mut reader,
+        GitAction::Log(GitLogPage::Newer {
+            skip: 50,
+            count: LOG_PAGE,
+        }),
+    );
+    assert_eq!(reader.view.log_offset, 50);
+    assert!(reader.view.log_has_older);
+    assert_eq!(
+        reader.view.snapshot.as_ref().unwrap().value.log[0].subject,
+        "commit 50"
+    );
+
+    // Back to latest resets directly to HEAD (offset 0, newest 100).
+    run(&mut reader, GitAction::Log(GitLogPage::Latest(LOG_PAGE)));
+    assert_eq!(reader.view.log_offset, 0);
+    assert!(reader.view.log_has_older);
+    assert_eq!(reader.view.snapshot.as_ref().unwrap().value.log.len(), 100);
+    assert_eq!(
+        reader.view.snapshot.as_ref().unwrap().value.log[0].subject,
+        "commit 0"
+    );
 }

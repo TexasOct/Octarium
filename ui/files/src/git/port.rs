@@ -61,6 +61,15 @@ pub trait GitProbeJob: Send + 'static {
 pub trait GitService: Send + Sync {
     /// Allocate an operation, without filesystem/process work or locking a worker.
     fn prepare(&self, mutation: Option<GitMutation>) -> Box<dyn GitJob>;
+    /// An observation that reads the newest `log` commits of history.
+    fn prepare_log(&self, _log: usize) -> Box<dyn GitJob> {
+        self.prepare(None)
+    }
+    /// An observation that reads `log` commits starting `skip` commits from HEAD.
+    fn prepare_log_page(&self, skip: usize, log: usize) -> Box<dyn GitJob> {
+        let _ = skip;
+        self.prepare_log(log)
+    }
     /// Allocate a side-effect-free presence probe.
     fn prepare_probe(&self) -> Result<Box<dyn GitProbeJob>, BackendError> {
         Err(BackendError::new(

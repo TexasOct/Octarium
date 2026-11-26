@@ -89,6 +89,8 @@ pub(super) fn status(bytes: &[u8]) -> Result<GitStatus, BackendError> {
                 worktree: GitChange::Untracked,
                 conflicted: false,
                 submodule: None,
+                index_lines: None,
+                worktree_lines: None,
             });
             continue;
         }
@@ -130,6 +132,8 @@ pub(super) fn status(bytes: &[u8]) -> Result<GitStatus, BackendError> {
             worktree: change(fields[1][1])?,
             conflicted,
             submodule,
+            index_lines: None,
+            worktree_lines: None,
         });
     }
     if !oid_seen || !head_seen {
@@ -286,4 +290,37 @@ pub(super) fn line_path(bytes: &[u8]) -> Result<PathBuf, BackendError> {
         return Err(malformed());
     }
     Ok(path)
+}
+
+/// `git diff --numstat -z` into per-path line counts. Binary entries (`-`) are
+/// omitted so they stay unmeasured rather than reading as zero. A rename record
+/// (`added\tremoved\t\0old\0new\0`) is keyed on its new path.
+pub(super) fn numstat(
+    bytes: &[u8],
+) -> Result<std::collections::HashMap<Vec<u8>, octarium_api::git::GitLineStats>, BackendError> {
+    let mut result = std::collections::HashMap::new();
+    let mut records = bytes.split(|byte| *byte == 0).filter(|r| !r.is_empty());
+    // A trailing empty record is the terminator; rename paths follow as records.
+    let mut pending = Vec::new();
+    while let Some(record) = records.next() {
+        let mut parts = record.splitn(3, |byte| *byte == b'\t');
+        let (Some(added), Some(removed), Some(name)) = (parts.next(), parts.next(), parts.next())
+        else {
+            return Err(malformed());
+        };
+        let name = if name.is_empty() {
+            let _old = records.next().ok_or_else(malformed)?;
+            records.next().ok_or_else(malformed)?.to_vec()
+        } else {
+            name.to_vec()
+        };
+        pending.push((added.to_vec(), removed.to_vec(), name));
+    }
+    for (added, removed, name) in pending {
+        let number = |v: &[u8]| text(v).ok().and_then(|v| v.parse::<u64>().ok());
+        if let (Some(added), Some(removed)) = (number(&added), number(&removed)) {
+            result.insert(name, octarium_api::git::GitLineStats { added, removed });
+        }
+    }
+    Ok(result)
 }

@@ -184,26 +184,48 @@ impl GitController {
         &self,
         cancel: &GitCancellation,
     ) -> Result<GitObservation<GitSnapshot>, BackendError> {
+        self.observe_log(cancel, DEFAULT_LOG)
+    }
+
+    /// Like [`Self::observe`], reading the newest `log` commits of history.
+    /// The count is clamped, so a peer cannot ask for an unbounded read.
+    pub fn observe_log(
+        &self,
+        cancel: &GitCancellation,
+        log: usize,
+    ) -> Result<GitObservation<GitSnapshot>, BackendError> {
+        self.observe_log_range(cancel, 0, log)
+    }
+
+    /// Reads `log` commits of history starting after `skip` commits from HEAD.
+    /// The per-request count is clamped, so a peer cannot ask for an unbounded read.
+    pub fn observe_log_range(
+        &self,
+        cancel: &GitCancellation,
+        skip: usize,
+        log: usize,
+    ) -> Result<GitObservation<GitSnapshot>, BackendError> {
+        let count = log.clamp(1, MAX_LOG).to_string();
+        let skip_arg = (skip > 0).then(|| format!("--skip={skip}"));
         self.observe_with(cancel, |op| {
             let status = read_status(op, &self.repository)?;
             let log = if let Some(oid) = &status.head.oid {
-                parse::log(&op.read(
-                    &self.repository.worktree_root,
-                    &[
-                        "log",
-                        "-n",
-                        "100",
-                        "-z",
-                        "--no-decorate",
-                        "--no-show-signature",
-                        "--no-notes",
-                        "--no-color",
-                        "--encoding=UTF-8",
-                        "--format=%H%x00%P%x00%ct%x00%an%x00%s",
-                        oid,
-                        "--",
-                    ],
-                )?)?
+                let mut args = vec!["log", "-n", &count];
+                if let Some(skip_arg) = &skip_arg {
+                    args.push(skip_arg);
+                }
+                args.extend([
+                    "-z",
+                    "--no-decorate",
+                    "--no-show-signature",
+                    "--no-notes",
+                    "--no-color",
+                    "--encoding=UTF-8",
+                    "--format=%H%x00%P%x00%ct%x00%an%x00%s",
+                    oid,
+                    "--",
+                ]);
+                parse::log(&op.read(&self.repository.worktree_root, &args)?)?
             } else {
                 Vec::new()
             };
@@ -462,6 +484,7 @@ fn read_status(op: &Operation<'_>, repository: &GitRepository) -> Result<GitStat
             "--ignore-submodules=none",
         ],
     )?)?;
+    attach_lines(op, repository, &mut status)?;
     let scope = repository
         .workspace_root
         .strip_prefix(&repository.worktree_root)
@@ -475,6 +498,60 @@ fn read_status(op: &Operation<'_>, repository: &GitRepository) -> Result<GitStat
         });
     }
     Ok(status)
+}
+
+/// Commits a plain observation reads, and the most any observation may read.
+pub const DEFAULT_LOG: usize = 100;
+pub const MAX_LOG: usize = 5000;
+
+/// Line counts are a presentation aid: a failed count leaves the path
+/// unmeasured instead of failing the whole status.
+fn attach_lines(
+    op: &Operation<'_>,
+    repository: &GitRepository,
+    status: &mut GitStatus,
+) -> Result<(), BackendError> {
+    let numstat = |cached: bool| {
+        let mut args = vec!["diff", "--numstat", "-z", "--no-ext-diff", "--no-textconv"];
+        if cached {
+            args.push("--cached");
+        }
+        op.read(&repository.worktree_root, &args)
+            .ok()
+            .and_then(|bytes| parse::numstat(&bytes).ok())
+            .unwrap_or_default()
+    };
+    let (worktree, index) = (numstat(false), numstat(true));
+    for entry in &mut status.paths {
+        let key = entry.path.as_bytes();
+        entry.index_lines = index.get(key).copied();
+        entry.worktree_lines = worktree.get(key).copied();
+        if entry.worktree == octarium_api::git::GitChange::Untracked {
+            entry.worktree_lines = untracked_lines(&repository.worktree_root, key);
+        }
+    }
+    Ok(())
+}
+
+/// Every line of a new text file is an addition. Large or binary files stay
+/// unmeasured.
+fn untracked_lines(root: &Path, name: &[u8]) -> Option<octarium_api::git::GitLineStats> {
+    const LIMIT: u64 = 1024 * 1024;
+    let path = root.join(process::native_path(name).ok()?);
+    let meta = std::fs::symlink_metadata(&path).ok()?;
+    if !meta.is_file() || meta.len() > LIMIT {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    if bytes.contains(&0) {
+        return None;
+    }
+    let newlines = bytes.iter().filter(|byte| **byte == b'\n').count() as u64;
+    let tail = u64::from(bytes.last().is_some_and(|byte| *byte != b'\n'));
+    Some(octarium_api::git::GitLineStats {
+        added: newlines + tail,
+        removed: 0,
+    })
 }
 
 fn read_branches(

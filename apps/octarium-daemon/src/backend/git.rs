@@ -307,9 +307,17 @@ impl GitService {
         }
         let controller = controller.as_ref().expect("opened Git controller");
         match operation {
-            WireGitOperation::Observe => Ok(WireGitResult::Snapshot {
+            WireGitOperation::Observe { log, skip } => Ok(WireGitResult::Snapshot {
                 mutation: None,
-                observation: observation(controller.observe(&cancel)),
+                observation: observation(match (skip.unwrap_or(0) as usize, log) {
+                    (0, Some(log)) => controller.observe_log(&cancel, log as usize),
+                    (0, None) => controller.observe(&cancel),
+                    (skip, log) => controller.observe_log_range(
+                        &cancel,
+                        skip,
+                        log.map_or(octarium_git::DEFAULT_LOG, |n| n as usize),
+                    ),
+                }),
             }),
             WireGitOperation::Mutate { mutation } => {
                 let mutation = mutation

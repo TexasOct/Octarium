@@ -21,7 +21,25 @@ impl GitService for RemoteGit {
     fn prepare(&self, mutation: Option<GitMutation>) -> Box<dyn GitJob> {
         Box::new(Job {
             remote: self.clone(),
-            operation: mutation.map_or(RemoteGitOperation::Observe, RemoteGitOperation::Mutate),
+            operation: mutation.map_or(
+                RemoteGitOperation::Observe { skip: 0, log: None },
+                RemoteGitOperation::Mutate,
+            ),
+            cancel: GitCancellation::default(),
+        })
+    }
+
+    fn prepare_log(&self, log: usize) -> Box<dyn GitJob> {
+        self.prepare_log_page(0, log)
+    }
+
+    fn prepare_log_page(&self, skip: usize, log: usize) -> Box<dyn GitJob> {
+        Box::new(Job {
+            remote: self.clone(),
+            operation: RemoteGitOperation::Observe {
+                skip,
+                log: Some(log),
+            },
             cancel: GitCancellation::default(),
         })
     }

@@ -29,9 +29,26 @@ pub struct GitScope {
     pub incarnation: u64,
 }
 
+pub const LOG_PAGE: usize = 100;
+pub const LOG_WINDOW_MAX: usize = 400;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GitLogPage {
+    /// Replace window from HEAD (`skip = 0`). Unlike `Observe`, keeps the
+    /// selected commit if it remains in the window.
+    Latest(usize),
+    /// Load `count` older commits starting at `skip` and append to the window.
+    Older { skip: usize, count: usize },
+    /// Load `count` newer commits starting at `skip` and prepend to the window.
+    Newer { skip: usize, count: usize },
+}
+
 #[derive(Clone)]
 pub enum GitAction {
     Observe,
+    /// Paged observation over commit history. Unlike `Observe`, it keeps the
+    /// selected commit while scrolling or refreshing.
+    Log(GitLogPage),
     /// Presence facts; answers successfully for a root without a repository.
     Probe,
     /// Creates the repository and returns its first observation.
@@ -96,6 +113,10 @@ pub struct GitView {
     /// The status stream is waiting for its first value, independently of history reads.
     pub overview_pending: bool,
     pub snapshot: Option<Arc<GitObservation<GitSnapshot>>>,
+    /// Zero-based index from HEAD of `snapshot.value.log[0]`.
+    pub log_offset: usize,
+    /// Whether older commits may exist past `log_offset + snapshot.value.log.len()`.
+    pub log_has_older: bool,
     pub target: Option<GitCommitTarget>,
     pub changes: Option<Arc<GitCommitChanges>>,
     pub diff: Option<Arc<GitCommitDiff>>,
@@ -351,7 +372,8 @@ impl GitReader {
             })
         };
         let valid = match &intent.action {
-            GitAction::Observe
+            GitAction::Log(_)
+            | GitAction::Observe
             | GitAction::Probe
             | GitAction::Init(_)
             | GitAction::Mutate(_)
@@ -380,6 +402,12 @@ impl GitReader {
         // the current read and view untouched.
         let work = match &intent.action {
             GitAction::Observe => Ok(Work::Observe(service.prepare(None))),
+            GitAction::Log(page) => Ok(Work::Observe(match *page {
+                GitLogPage::Latest(count) => service.prepare_log_page(0, count),
+                GitLogPage::Older { skip, count } | GitLogPage::Newer { skip, count } => {
+                    service.prepare_log_page(skip, count)
+                }
+            })),
             GitAction::Probe => service.prepare_probe().map(Work::Probe),
             GitAction::Init(request) => service.prepare_init(request.clone()).map(Work::Init),
             GitAction::Mutate(mutation) => {
@@ -425,6 +453,7 @@ impl GitReader {
         };
         self.view.setup.busy = busy;
         match &intent.action {
+            GitAction::Log(_) => {}
             GitAction::Observe
             | GitAction::Probe
             | GitAction::Init(_)
@@ -551,6 +580,9 @@ impl GitReader {
             (GitAction::Observe, Outcome::Snapshot(completion)) => {
                 self.accept_snapshot(&scope, completion)?;
             }
+            (GitAction::Log(page), Outcome::Snapshot(completion)) => {
+                self.accept_log(&scope, page, completion)?;
+            }
             (
                 GitAction::Mutate(_) | GitAction::FirstCommit { .. },
                 Outcome::Snapshot(completion),
@@ -631,10 +663,10 @@ impl GitReader {
         Ok(())
     }
 
-    fn apply_observation(
-        &mut self,
+    fn validate_observation(
+        &self,
         scope: &GitScope,
-        observation: GitObservation<GitSnapshot>,
+        observation: &GitObservation<GitSnapshot>,
     ) -> Result<(), String> {
         if observation.workspace != scope.workspace
             || observation.service.backend != scope.workspace.backend
@@ -653,7 +685,143 @@ impl GitReader {
                 return Err("Stale Git observation refused".into());
             }
         }
+        Ok(())
+    }
+
+    fn apply_observation(
+        &mut self,
+        scope: &GitScope,
+        observation: GitObservation<GitSnapshot>,
+    ) -> Result<(), String> {
+        self.validate_observation(scope, &observation)?;
+        self.view.log_offset = 0;
+        self.view.log_has_older = observation.value.log.len() >= LOG_PAGE;
         self.view.snapshot = Some(Arc::new(observation));
+        Ok(())
+    }
+
+    fn accept_log(
+        &mut self,
+        scope: &GitScope,
+        page: GitLogPage,
+        completion: GitCompletion,
+    ) -> Result<(), String> {
+        let GitCompletion {
+            mutation: None,
+            observation,
+        } = completion
+        else {
+            return Err("Unexpected Git mutation receipt refused".into());
+        };
+        let mut incoming = observation.map_err(|e| e.to_string())?;
+        self.validate_observation(scope, &incoming)?;
+        match page {
+            GitLogPage::Latest(count) => {
+                self.view.log_offset = 0;
+                self.view.log_has_older = incoming.value.log.len() >= count;
+                if self.view.target.as_ref().is_some_and(|target| {
+                    !incoming.value.log.contains(&target.commit)
+                }) {
+                    self.view.target = None;
+                    self.view.changes = None;
+                    self.view.diff = None;
+                }
+                self.view.snapshot = Some(Arc::new(incoming));
+            }
+            GitLogPage::Older { skip, count } => {
+                let Some(previous) = self.view.snapshot.as_ref() else {
+                    return self.apply_observation(scope, incoming);
+                };
+                if previous.value.status.head.oid != incoming.value.status.head.oid {
+                    self.submit(GitIntent {
+                        scope: scope.clone(),
+                        generation: self.view.generation,
+                        action: GitAction::Log(GitLogPage::Latest(LOG_PAGE)),
+                    });
+                    return Ok(());
+                }
+                if skip != self.view.log_offset + previous.value.log.len() {
+                    return Ok(());
+                }
+                let page_full = incoming.value.log.len() >= count;
+                // A legacy backend or mock that ignores `skip` resends from 0:
+                // widen `Latest(skip + count)` once when more commits remain.
+                if skip > 0 && incoming.value.log.first() == previous.value.log.first() {
+                    if incoming.value.log.len() > previous.value.log.len() {
+                        self.view.log_offset = 0;
+                        self.view.log_has_older = incoming.value.log.len() >= skip + count;
+                        self.view.snapshot = Some(Arc::new(incoming));
+                    } else if incoming.value.log.len() >= count && skip + count <= 5000 {
+                        self.submit(GitIntent {
+                            scope: scope.clone(),
+                            generation: self.view.generation,
+                            action: GitAction::Log(GitLogPage::Latest(skip + count)),
+                        });
+                    } else {
+                        self.view.log_offset = 0;
+                        self.view.log_has_older = false;
+                        self.view.snapshot = Some(Arc::new(incoming));
+                    }
+                    return Ok(());
+                }
+                let mut combined = previous.value.log.clone();
+                let mut seen: std::collections::HashSet<String> =
+                    combined.iter().map(|c| c.oid.clone()).collect();
+                for commit in incoming.value.log {
+                    if seen.insert(commit.oid.clone()) {
+                        combined.push(commit);
+                    }
+                }
+                while combined.len() > LOG_WINDOW_MAX {
+                    let drop_count = LOG_PAGE.min(combined.len().saturating_sub(LOG_WINDOW_MAX));
+                    if drop_count == 0 {
+                        break;
+                    }
+                    combined.drain(..drop_count);
+                    self.view.log_offset += drop_count;
+                }
+                self.view.log_has_older = page_full;
+                incoming.value.log = combined;
+                self.view.snapshot = Some(Arc::new(incoming));
+            }
+            GitLogPage::Newer { skip, count } => {
+                let Some(previous) = self.view.snapshot.as_ref() else {
+                    return self.apply_observation(scope, incoming);
+                };
+                if previous.value.status.head.oid != incoming.value.status.head.oid {
+                    self.submit(GitIntent {
+                        scope: scope.clone(),
+                        generation: self.view.generation,
+                        action: GitAction::Log(GitLogPage::Latest(LOG_PAGE)),
+                    });
+                    return Ok(());
+                }
+                if skip >= self.view.log_offset {
+                    return Ok(());
+                }
+                let _ = count;
+                let existing: std::collections::HashSet<String> = previous
+                    .value
+                    .log
+                    .iter()
+                    .map(|c| c.oid.clone())
+                    .collect();
+                let mut combined: Vec<GitCommit> = incoming
+                    .value
+                    .log
+                    .into_iter()
+                    .filter(|c| !existing.contains(&c.oid))
+                    .collect();
+                combined.extend(previous.value.log.iter().cloned());
+                self.view.log_offset = skip;
+                if combined.len() > LOG_WINDOW_MAX {
+                    combined.truncate(LOG_WINDOW_MAX);
+                    self.view.log_has_older = true;
+                }
+                incoming.value.log = combined;
+                self.view.snapshot = Some(Arc::new(incoming));
+            }
+        }
         Ok(())
     }
 
