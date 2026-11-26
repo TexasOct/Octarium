@@ -93,6 +93,7 @@ pub struct GitView {
     pub setup: GitSetup,
     /// Live status for a repository; `None` for every other presence.
     pub overview: Option<Arc<GitOverview>>,
+    /// The status stream is waiting for its first value, independently of history reads.
     pub overview_pending: bool,
     pub snapshot: Option<Arc<GitObservation<GitSnapshot>>>,
     pub target: Option<GitCommitTarget>,
@@ -653,7 +654,6 @@ impl GitReader {
             }
         }
         self.view.snapshot = Some(Arc::new(observation));
-        self.view.overview_pending = true;
         Ok(())
     }
 

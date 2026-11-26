@@ -17,8 +17,33 @@ pub(super) fn status<M: FilesModel>(model: Signal<M>, copy: GitCopy) -> impl Int
         .flex_col()
         .gap(px(space::SM))
         .min_w(px(0.0))
-        .child(text(move || tr(copy, MessageId::GitDiskOnly)).modern_secondary())
+        .child(when(
+            move || head::clean(model),
+            move || {
+                view()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(space::XS))
+                    .py(px(space::LG))
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .justify_center()
+                            .w(px(dimension::CONTROL_HEIGHT))
+                            .h(px(dimension::CONTROL_HEIGHT))
+                            .rounded(px(dimension::CONTROL_HEIGHT / 2.0))
+                            .bg(style::color(style::ColorRole::SuccessSurface))
+                            .child(
+                                style::icon("check")
+                                    .text_color(style::color(style::ColorRole::Success)),
+                            ),
+                    )
+                    .child(text(move || tr(copy, MessageId::GitClean)).modern_secondary())
+            },
+        ))
         .children(Group::ALL.map(|group| {
+            let expanded = signal(true);
             let paths = computed(move || {
                 model.with(|m| {
                     overview_status(m.git())
@@ -31,46 +56,72 @@ pub(super) fn status<M: FilesModel>(model: Signal<M>, copy: GitCopy) -> impl Int
                 .min_w(px(0.0))
                 .style_when(move || paths.with(Vec::is_empty), |s| s.hidden())
                 .child(
-                    text(move || {
-                        let n = paths.with(Vec::len);
-                        if n == 0 {
-                            String::new()
-                        } else {
-                            count(copy, group.title(), n)
-                        }
-                    })
-                    .modern_secondary(),
+                    read_button()
+                        .h(px(dimension::CONTROL_HEIGHT))
+                        .flex_none()
+                        .accessibility_label(move || {
+                            Some(count(copy, group.title(), paths.with(Vec::len)).into())
+                        })
+                        .on_press(move || expanded.update(|open| *open = !*open))
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .w_full()
+                                .h_full()
+                                .min_w(px(0.0))
+                                .gap(px(space::XS))
+                                .child(dynamic(move || {
+                                    style::icon(if expanded.get() {
+                                        "chevron-down"
+                                    } else {
+                                        "chevron-right"
+                                    })
+                                    .w(px(dimension::COMPACT_ICON))
+                                    .h(px(dimension::COMPACT_ICON))
+                                    .text_color(style::color(style::ColorRole::Muted))
+                                }))
+                                .child(
+                                    text(move || count(copy, group.title(), paths.with(Vec::len)))
+                                        .modern_secondary()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .truncate(),
+                                ),
+                        ),
                 )
                 .child(
                     // The tree is the only part of a pane that may grow wider
                     // than the drawer; every other line stays inside it.
                     style::quiet_scroll_x()
+                        .style_when(move || !expanded.get(), |s| s.hidden())
                         .min_w(px(0.0))
                         // A horizontal scroller lays its children out in a row:
                         // the rows must live in one column inside it.
                         .child(view().flex_col().min_w(px(0.0)).child(each(
-                    move || {
-                        let rows = paths.with(|rows| rows.clone());
-                        changes::rows_of(
-                            rows.into_iter().map(|row| {
-                                (
-                                    String::from_utf8_lossy(row.path.as_bytes()).into_owned(),
-                                    row.change,
+                            move || {
+                                let rows = paths.with(|rows| rows.clone());
+                                changes::rows_of(
+                                    rows.into_iter().map(|row| {
+                                        (
+                                            String::from_utf8_lossy(row.path.as_bytes())
+                                                .into_owned(),
+                                            row.change,
+                                        )
+                                    }),
+                                    &folded.get(),
                                 )
-                            }),
-                            &folded.get(),
-                        )
-                        .into_iter()
-                        .take(200)
-                        .collect::<Vec<_>>()
-                    },
-                    move |row| (group, row.key.clone()),
-                    move |row, _| status_row(row, folded, copy),
+                                .into_iter()
+                                .take(200)
+                                .collect::<Vec<_>>()
+                            },
+                            move |row| (group, row.key.clone()),
+                            move |row, _| status_row(row, folded, copy),
                         ))),
                 )
                 .child(
                     text(move || {
-                        if paths.with(Vec::len) > 200 {
+                        if expanded.get() && paths.with(Vec::len) > 200 {
                             tr(copy, MessageId::GitStatusLimit)
                         } else {
                             String::new()
@@ -79,6 +130,26 @@ pub(super) fn status<M: FilesModel>(model: Signal<M>, copy: GitCopy) -> impl Int
                     .modern_secondary(),
                 )
         }))
+        // What the pane reads is a fact about its source, so it is a footnote
+        // under the changes rather than the first thing in the pane.
+        .child(
+            view()
+                .flex_row()
+                .items_start()
+                .gap(px(space::XS))
+                .child(
+                    style::icon("info")
+                        .w(px(dimension::COMPACT_ICON))
+                        .h(px(dimension::COMPACT_ICON))
+                        .text_color(style::color(style::ColorRole::Quiet)),
+                )
+                .child(
+                    text(move || tr(copy, MessageId::GitDiskOnly))
+                        .modern_secondary()
+                        .text_color(style::color(style::ColorRole::Quiet))
+                        .flex_1(),
+                ),
+        )
 }
 
 /// A changed path is drawn like a file-tree row: guides for depth, a folder that
@@ -131,7 +202,6 @@ fn status_row(
         }))
         .child(when(move || !row.get().directory, {
             move || {
-                let change = row.get().change;
                 style::files_tree_row()
                     .flex_1()
                     .role(AccessibilityRole::Text)
@@ -144,31 +214,14 @@ fn status_row(
                         )
                     })
                     .child(
-                        text(move || {
-                            row.get().change.map_or_else(String::new, |change| {
-                                status::symbol(change).to_owned()
-                            })
-                        })
-                        .modern_type(style::typography::FILE_ROW)
-                        .text_color(move || {
-                            style::color(match change {
-                                Some(octarium_api::git::GitChange::Added)
-                                | Some(octarium_api::git::GitChange::Untracked) => {
-                                    style::ColorRole::Success
-                                }
-                                Some(octarium_api::git::GitChange::Unmerged)
-                                | Some(octarium_api::git::GitChange::Deleted) => {
-                                    style::ColorRole::Danger
-                                }
-                                _ => style::ColorRole::Warning,
-                            })
-                        })
-                        .font_family("monospace")
-                        .w(px(dimension::ICON))
-                        .flex_none(),
-                    )
-                    .child(
                         text(move || row.get().name.clone())
+                            .text_color(move || {
+                                style::color(
+                                    row.get()
+                                        .change
+                                        .map_or(style::ColorRole::Body, status::tone),
+                                )
+                            })
                             .flex_none()
                             .whitespace_nowrap(),
                     )

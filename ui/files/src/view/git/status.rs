@@ -64,17 +64,34 @@ pub(super) fn change_label(change: GitChange) -> MessageId {
     }
 }
 
-pub(super) fn symbol(change: GitChange) -> &'static str {
+/// Role that tints a changed file's name. Colour carries the status on the row
+/// itself; the accessible label still states it in words.
+pub(super) fn tone(change: GitChange) -> octarium_ui_theme::style::ColorRole {
+    use octarium_ui_theme::style::ColorRole;
     match change {
-        GitChange::Unchanged => "·",
-        GitChange::Added => "A",
-        GitChange::Modified => "M",
-        GitChange::Deleted => "D",
-        GitChange::Renamed => "R",
-        GitChange::Copied => "C",
-        GitChange::TypeChanged => "T",
-        GitChange::Unmerged => "U",
-        GitChange::Untracked => "?",
+        GitChange::Added | GitChange::Untracked => ColorRole::Success,
+        GitChange::Deleted | GitChange::Unmerged => ColorRole::Danger,
+        GitChange::Unchanged => ColorRole::Body,
+        GitChange::Modified | GitChange::Renamed | GitChange::Copied | GitChange::TypeChanged => {
+            ColorRole::Warning
+        }
+    }
+}
+
+#[test]
+fn file_name_tone_uses_theme_status_roles() {
+    use octarium_ui_theme::style::ColorRole;
+
+    for (change, role) in [
+        (GitChange::Added, ColorRole::Success),
+        (GitChange::Untracked, ColorRole::Success),
+        (GitChange::Modified, ColorRole::Warning),
+        (GitChange::Renamed, ColorRole::Warning),
+        (GitChange::Deleted, ColorRole::Danger),
+        (GitChange::Unmerged, ColorRole::Danger),
+        (GitChange::Unchanged, ColorRole::Body),
+    ] {
+        assert_eq!(tone(change), role, "{change:?}");
     }
 }
 

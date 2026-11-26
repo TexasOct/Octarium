@@ -57,7 +57,7 @@ fn model() -> Model {
         status: GitStatus {
             head: GitHead {
                 branch: Some("main".into()),
-                oid: Some("abcdef123456".into()),
+                oid: Some("abcdef1234567890".into()),
                 ..Default::default()
             },
             paths: vec![
@@ -271,6 +271,16 @@ impl Mounted {
     fn has(&self, text: &str) -> bool {
         self.texts.values().any(|value| value.contains(text))
     }
+
+    fn text_bounds(&self, text: &str) -> nsh_core::Measurement {
+        let id = self
+            .texts
+            .iter()
+            .find(|(_, value)| value.contains(text))
+            .unwrap_or_else(|| panic!("missing text {text}"))
+            .0;
+        self.core.measure(*id).expect("text layout")
+    }
 }
 #[test]
 fn groups_keep_index_and_disk_independent_and_conflicts_exclusive() {
@@ -336,19 +346,92 @@ fn mounted_split_gives_changes_and_history_separate_resizable_viewports() {
     );
     assert!((resized_changes + resized_history - changes - history).abs() <= 1.0);
 
-    ui.core.set_viewport(Size::new(Points(300.0), Points(250.0)));
+    ui.core
+        .set_viewport(Size::new(Points(300.0), Points(250.0)));
     ui.commit();
     let ((top, changes), (bottom, history)) = viewports(&ui);
-    assert!(changes >= 90.0 && history >= 90.0);
+    assert!(changes >= 75.0 && history >= 75.0, "{changes}, {history}");
+    assert!((changes - history).abs() <= 1.0);
     assert!((top + changes + dimension::RESIZE_HANDLE - bottom).abs() <= 1.0);
     assert!(bottom + history <= 250.0);
 }
 
 #[test]
-fn mounted_history_shows_a_commit_and_its_author() {
+fn mounted_history_keeps_both_lines_and_head_inside_a_narrow_row() {
+    let mut ui = Mounted::new();
+    ui.update(|| {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                let snapshot = Arc::make_mut(m.git.snapshot.as_mut().unwrap());
+                snapshot.value.log[0].subject =
+                    "history subject with a very long suffix ".repeat(6);
+            });
+        })
+    });
+    ui.core
+        .set_viewport(Size::new(Points(305.0), Points(700.0)));
+    ui.commit();
+    let id = ui
+        .labels
+        .iter()
+        .find(|(_, label)| label.contains("abcdef1234567890 · history subject"))
+        .expect("full title remains accessible")
+        .0;
+    let row = ui.core.measure(*id).expect("history button layout");
+    let subject = ui.text_bounds("history subject");
+    let badge = ui.text_bounds("HEAD");
+    let metadata = ui.text_bounds("Ada Lovelace");
+    for content in [subject, badge, metadata] {
+        assert!(content.page.x.0 > row.page.x.0 + RAIL_DOT);
+        assert!(
+            content.page.x.0 + content.frame.size.width.0
+                <= row.page.x.0 + row.frame.size.width.0 + 1.0
+        );
+        assert!(content.page.y.0 >= row.page.y.0);
+        assert!(
+            content.page.y.0 + content.frame.size.height.0
+                <= row.page.y.0 + row.frame.size.height.0 + 1.0
+        );
+    }
+    assert!(badge.page.x.0 >= subject.page.x.0 + subject.frame.size.width.0 - 1.0);
+    assert!(metadata.page.y.0 > subject.page.y.0);
+}
+
+#[test]
+fn mounted_group_title_sits_next_to_its_disclosure_icon() {
     let ui = Mounted::new();
-    assert!(ui.has("history subject"), "the log row is missing");
-    assert!(ui.has("Ada Lovelace"), "the second line is missing");
+    let group = ui
+        .core
+        .measure(ui.target("Unstaged (2)"))
+        .expect("group layout");
+    let title = ui.text_bounds("Unstaged (2)");
+    assert!(title.page.x.0 >= group.page.x.0 + dimension::COMPACT_ICON);
+    let center = |measurement: nsh_core::Measurement| {
+        measurement.page.y.0 + measurement.frame.size.height.0 / 2.0
+    };
+    assert!((center(group) - center(title)).abs() <= 1.0);
+}
+
+#[test]
+fn overview_loading_only_appears_before_the_first_status() {
+    let mut ui = Mounted::new();
+    ui.update(|| {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                m.git.overview_pending = true;
+            })
+        })
+    });
+    assert!(!ui.has("Reading Git status"));
+    ui.update(|| {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                m.git.overview = None;
+            })
+        })
+    });
+    assert!(ui.has("Reading Git status"));
+    assert!(!ui.has("No Git changes"));
 }
 
 #[test]
@@ -369,7 +452,7 @@ fn mounted_groups_refresh_pins_states_and_locale_are_reactive() {
     for label in ["Stage file", "Unstage file", "Commit…"] {
         assert!(!ui.labels.values().any(|s| s == label));
     }
-    let refresh = ui.target("Load commit history");
+    let refresh = ui.target("Refresh");
     ui.press(refresh);
     INTENTS.with(|slot| {
         let intents = slot.borrow();
@@ -420,7 +503,7 @@ fn mounted_groups_refresh_pins_states_and_locale_are_reactive() {
             })
         })
     });
-    assert!(!ui.has("No Git changes"));
+    assert!(ui.has("No Git changes in this folder"));
     assert!(!ui.has("Staged (1)"));
     ui.update(|| {
         COPY.with(|slot| {
