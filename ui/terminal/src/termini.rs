@@ -3,7 +3,7 @@ use std::sync::Mutex;
 
 use octarium_sync::PoisonExt;
 
-const LIMIT: usize = 4 * 1024 * 1024;
+const LIMIT: usize = 8 * 1024 * 1024;
 const TURN: usize = 32 * 1024;
 
 #[derive(Default)]
@@ -13,12 +13,11 @@ pub(crate) struct Stream(Mutex<Journal>);
 struct Journal {
     epoch: u64,
     bytes: Vec<u8>,
-    overflow: bool,
 }
 
-pub(crate) enum Read {
-    Disabled,
-    Ready { epoch: u64, bytes: Vec<u8> },
+pub(crate) struct Read {
+    pub(crate) epoch: u64,
+    pub(crate) bytes: Vec<u8>,
 }
 
 impl Stream {
@@ -26,7 +25,6 @@ impl Stream {
         let mut journal = self.0.lock_or_recover();
         journal.epoch += 1;
         journal.bytes.clear();
-        journal.overflow = false;
         journal.append(prelude);
     }
 
@@ -36,12 +34,9 @@ impl Stream {
 
     pub(crate) fn read(&self, epoch: u64, offset: usize) -> Read {
         let journal = self.0.lock_or_recover();
-        if journal.overflow {
-            return Read::Disabled;
-        }
         let start = if epoch == journal.epoch { offset } else { 0 };
         let data = journal.bytes.get(start..).unwrap_or_default();
-        Read::Ready {
+        Read {
             epoch: journal.epoch,
             bytes: data[..data.len().min(TURN)].to_vec(),
         }
@@ -50,15 +45,16 @@ impl Stream {
 
 impl Journal {
     fn append(&mut self, bytes: &[u8]) {
-        if self.overflow {
-            return;
-        }
         if bytes.len() > LIMIT - self.bytes.len() {
-            self.bytes = Vec::new();
-            self.overflow = true;
-        } else {
-            self.bytes.extend_from_slice(bytes);
+            // A long-lived session outgrew the replay window: keep the stream
+            // live by starting a new epoch at the newest bytes. Readers reset
+            // their emulator and lose only the older scrollback, never the
+            // current screen.
+            self.bytes.clear();
+            self.epoch += 1;
         }
+        let keep = bytes.len().min(LIMIT);
+        self.bytes.extend_from_slice(&bytes[bytes.len() - keep..]);
     }
 }
 
@@ -71,21 +67,16 @@ mod tests {
         let stream = Stream::default();
         stream.reset(b"modes");
         stream.append(b"one");
-        let Read::Ready { epoch, bytes } = stream.read(0, 0) else {
-            panic!()
-        };
-        assert_eq!(bytes, b"modesone");
+        let read = stream.read(0, 0);
+        assert_eq!(read.bytes, b"modesone");
+        let epoch = read.epoch;
         stream.append(b"two");
-        let Read::Ready { bytes, .. } = stream.read(epoch, bytes.len()) else {
-            panic!()
-        };
-        assert_eq!(bytes, b"two");
+        let read = stream.read(epoch, read.bytes.len());
+        assert_eq!(read.bytes, b"two");
         stream.reset(b"reset");
-        let Read::Ready { epoch: next, bytes } = stream.read(epoch, 99) else {
-            panic!()
-        };
-        assert_ne!(epoch, next);
-        assert_eq!(bytes, b"reset");
+        let read = stream.read(epoch, 99);
+        assert_ne!(epoch, read.epoch);
+        assert_eq!(read.bytes, b"reset");
     }
 
     #[test]
@@ -93,6 +84,9 @@ mod tests {
         let stream = Stream::default();
         stream.append(&vec![0; LIMIT]);
         stream.append(b"overflow");
-        assert!(matches!(stream.read(0, 0), Read::Disabled));
+        // A new epoch keeps the stream live from the newest bytes.
+        let read = stream.read(0, 0);
+        assert_ne!(read.epoch, 0);
+        assert!(read.bytes.ends_with(b"overflow"));
     }
 }

@@ -15,8 +15,16 @@ pub fn terminal_body(
     let observed = observation(&leaf, attach);
     let native_ref = element_ref();
     let focus = leaf.focus.clone();
-    if let Some(focus) = &focus {
-        (focus.register)(native_ref);
+    // The native grid's window focus bridge; the in-tree component registers
+    // its own focus with the same owner.
+    if let Some(focus) = &focus
+        && !super::super::in_tree_grid()
+    {
+        let restore = native_ref;
+        (focus.register)(Rc::new(move || {
+            restore.command("restoreFocus", serde_json::Value::Null);
+            restore.focus();
+        }));
         if crate::perf::legacy() {
             // Measurement switch only: the timer that forced a whole-scene
             // repaint every 100 ms per mounted terminal.
@@ -94,6 +102,21 @@ pub fn terminal_body(
     let composition_observation = observed.clone();
     let owner = observed.owner;
     let grid: AnyElement = match observed.worker.clone() {
+        Some(worker) if super::super::in_tree_grid() => {
+            let grid = observed.nsh_grid(|| super::super::nsh::Inputs {
+                notice: observed.frame,
+                worker,
+                font: leaf.font.clone(),
+                focus: leaf.focus.clone(),
+                clipboard,
+                blocked: Rc::new(move || occlusion.is_some_and(|o| o.blocked())),
+                active: {
+                    let visible = leaf.visible.clone();
+                    Rc::new(move || visible.as_ref().is_none_or(|visible| visible()))
+                },
+            });
+            grid.view()
+        }
         Some(worker) => {
             let alive = observed.alive.clone();
             let controller = leaf.controller.clone();

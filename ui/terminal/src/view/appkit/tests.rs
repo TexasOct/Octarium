@@ -241,6 +241,7 @@ fn coalesced_backgrounds_match_original_bitmap_at_scales_and_dirty_clips() {
             offset: 0,
             mode: 0,
             links: Vec::new(),
+            images: Vec::new(),
             cursor: Cursor {
                 line: 0,
                 column: 0,

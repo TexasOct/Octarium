@@ -5,6 +5,7 @@ mod output;
 fn events() -> TerminalEvents {
     TerminalEvents {
         state: Arc::new(State {
+            images: Arc::new(crate::images::Store::default()),
             #[cfg(target_os = "macos")]
             termini: None,
             dirty: AtomicBool::new(false),

@@ -32,6 +32,24 @@ NSH terminal view. The desktop supplies the concrete PTY adapter.
 
 Business view: [代码与终端](../../docs/business/code-and-terminal.md#终端).
 
+## In-tree grid (both hosts)
+
+The terminal renders with NSH's own `Terminal` component (nsh-base), fed from the
+daemon's byte journal. The component owns keyboard bindings, IME composition,
+selection and copy, cursor drawing, resize settling and the virtualized
+scrollback; `view/emulator.rs` adapts `alacritty_terminal` to it, and the
+controller keeps its own parse for status, title, links, images and OSC 52.
+
+```sh
+cargo run --locked --bin octarium                                  # in-tree grid
+cargo run --locked --bin octarium --no-default-features --features gpui
+OCTARIUM_TERMINAL_GRID=native cargo run --locked --bin octarium     # native AppKit grid
+```
+
+The in-tree grid is the default. Known limits of this path: no mouse reporting
+to programs, and the image/OSC-link overlay is not drawn (the native grid's
+`Frame` still carries both, and OSC 52 clipboard writes are applied).
+
 ## Try the Termini renderer (macOS 14+)
 
 From the repository root:

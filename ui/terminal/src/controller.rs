@@ -207,6 +207,7 @@ struct Admission {
 }
 
 struct Inner {
+    images: Arc<crate::images::Store>,
     #[cfg(target_os = "macos")]
     termini: Option<Arc<crate::termini::Stream>>,
     pointer: Arc<Mutex<pointer::Custody>>,
@@ -266,9 +267,11 @@ impl TerminalController {
         let worker_colors = colors.clone();
         let pointer = Arc::new(Mutex::new(pointer::Custody::default()));
         let worker_pointer = pointer.clone();
+        let images = Arc::new(crate::images::Store::default());
+        let worker_images = images.clone();
         #[cfg(target_os = "macos")]
-        let termini =
-            crate::view::termini_enabled().then(|| Arc::new(crate::termini::Stream::default()));
+        // The view's byte feed, independent of the Termini projection.
+        let termini = Some(Arc::new(crate::termini::Stream::default()));
         #[cfg(target_os = "macos")]
         let worker_termini = termini.clone();
         let memory = crate::memory::register();
@@ -280,6 +283,7 @@ impl TerminalController {
         let worker_closed = closed.clone();
         crate::executor::runtime().spawn(async move {
             Worker {
+                images: worker_images,
                 pointer: worker_pointer,
                 #[cfg(target_os = "macos")]
                 termini: worker_termini,
@@ -319,6 +323,7 @@ impl TerminalController {
         });
         Ok(Self {
             inner: Arc::new(Inner {
+                images,
                 pointer,
                 #[cfg(target_os = "macos")]
                 termini,
@@ -403,6 +408,11 @@ impl TerminalController {
     }
 
     /// Current observation generation; input fenced by another one is refused.
+    /// Decoded images shared by the parser and every retained frame.
+    pub(crate) fn images(&self) -> Arc<crate::images::Store> {
+        self.inner.images.clone()
+    }
+
     #[cfg(target_os = "macos")]
     pub(crate) fn termini(&self) -> Option<Arc<crate::termini::Stream>> {
         self.inner.termini.clone()
@@ -600,6 +610,7 @@ impl TerminalController {
 
 /// An explicit close whose real settlement may outlive the 5 second deadline.
 struct Worker {
+    images: Arc<crate::images::Store>,
     #[cfg(target_os = "macos")]
     termini: Option<Arc<crate::termini::Stream>>,
     pointer: Arc<Mutex<pointer::Custody>>,

@@ -89,6 +89,18 @@ pub fn encode_key(
             return Some(format!("\x1b[{code};{modifier}u").into_bytes());
         }
     }
+    // Kitty's disambiguate mode also reports modified printable keys as CSI u,
+    // so a program can tell Ctrl+Shift+A from a plain Control byte. Plain
+    // Control stays legacy: Ctrl+C must still interrupt.
+    if modifier > 1
+        && mode.contains(TermMode::DISAMBIGUATE_ESC_CODES)
+        && (modifiers.alt || modifiers.shift)
+        && let Key::Text(text) = key
+        && let Some(character) = text.chars().next()
+        && text.chars().count() == 1
+    {
+        return Some(format!("\x1b[{};{modifier}u", character as u32).into_bytes());
+    }
     let arrow = match key {
         Key::Up => Some('A'),
         Key::Down => Some('B'),

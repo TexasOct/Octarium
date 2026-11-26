@@ -52,6 +52,7 @@ const TURN: Duration = Duration::from_millis(20);
 const EXITED_TURN: Duration = Duration::from_millis(200);
 
 struct State {
+    images: Arc<crate::images::Store>,
     #[cfg(target_os = "macos")]
     termini: Option<Arc<crate::termini::Stream>>,
     dirty: AtomicBool,
@@ -227,6 +228,7 @@ impl Runtime {
         Self::observe_with(
             remote,
             terminal,
+            Arc::new(crate::images::Store::default()),
             #[cfg(target_os = "macos")]
             None,
         )
@@ -236,6 +238,7 @@ impl Runtime {
     fn observe_with(
         remote: Box<dyn Pty>,
         terminal: octarium_domain::workspace::WorkspaceTerminalId,
+        images: Arc<crate::images::Store>,
         #[cfg(target_os = "macos")] termini: Option<Arc<crate::termini::Stream>>,
     ) -> Result<Arc<Self>, TerminalStartError> {
         let size = TerminalSize::default();
@@ -247,6 +250,7 @@ impl Runtime {
         }));
         let input = InputSender { queue, wake };
         let state = Arc::new(State {
+            images,
             #[cfg(target_os = "macos")]
             termini,
             dirty: AtomicBool::new(true),
@@ -602,6 +606,7 @@ pub(super) struct ScopedFactory {
     opener: PtyOpener,
     scope: TerminalScope,
     attached: Option<u64>,
+    images: Option<Arc<crate::images::Store>>,
     #[cfg(target_os = "macos")]
     termini: Option<Arc<crate::termini::Stream>>,
 }
@@ -612,6 +617,7 @@ impl ScopedFactory {
             opener,
             scope,
             attached: None,
+            images: None,
             #[cfg(target_os = "macos")]
             termini: None,
         }
@@ -622,9 +628,15 @@ impl ScopedFactory {
             opener,
             scope,
             attached: Some(terminal),
+            images: None,
             #[cfg(target_os = "macos")]
             termini: None,
         }
+    }
+
+    pub(super) fn with_images(mut self, images: Option<Arc<crate::images::Store>>) -> Self {
+        self.images = images;
+        self
     }
 
     #[cfg(target_os = "macos")]
@@ -661,6 +673,8 @@ impl TerminalFactory for ScopedFactory {
         Runtime::observe_with(
             remote,
             self.scope.terminal().clone(),
+            self.images
+                .unwrap_or_else(|| Arc::new(crate::images::Store::default())),
             #[cfg(target_os = "macos")]
             self.termini,
         )

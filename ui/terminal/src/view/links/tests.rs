@@ -12,7 +12,7 @@ fn render(bytes: &[u8], columns: u16) -> Frame {
     let mut term = Term::new(Config::default(), &size, VoidListener);
     let mut processor: Processor = Processor::new();
     processor.advance(&mut term, bytes);
-    Frame::capture(&TerminalFrame::capture(&term), 1, 1, 1).unwrap()
+    Frame::capture(&TerminalFrame::capture(&term), 1, 1, 1, Vec::new()).unwrap()
 }
 
 #[test]

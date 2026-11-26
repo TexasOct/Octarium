@@ -248,6 +248,29 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
                         }
                         readiness.wait_until(sync_deadline(&parser));
                     }
+                    // Image payloads in this segment anchor at the cursor they
+                    // were parsed against; the frame carries their placements.
+                    for raw in capture.take_images() {
+                        let Some((width, height, rgba)) =
+                            crate::images::decode(raw.kind, &raw.payload)
+                        else {
+                            continue;
+                        };
+                        let (line, column) = {
+                            let term = term.lock_or_recover();
+                            (
+                                term.grid().cursor.point.line.0,
+                                term.grid().cursor.point.column.0,
+                            )
+                        };
+                        if state
+                            .images
+                            .insert(line, column as u16, width, height, rgba)
+                            .is_some()
+                        {
+                            state.dirty.store(true, Ordering::Release);
+                        }
+                    }
                     if detached.load(Ordering::Acquire) || state.closing.load(Ordering::Acquire) {
                         break 'parse;
                     }

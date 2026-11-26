@@ -204,6 +204,7 @@ fn sample(shell: u32, group: Option<i32>) -> Sample {
         return Sample::Unavailable;
     };
     // Never inspect a foreign process group, including a recycled PGID.
+    #[cfg(unix)]
     if unsafe { libc::getsid(group) } != shell as i32 {
         return Sample::Unavailable;
     }

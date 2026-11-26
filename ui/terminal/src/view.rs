@@ -16,8 +16,10 @@ mod agent;
 mod appkit;
 mod body;
 mod copy;
+mod emulator;
 mod links;
 mod mailbox;
+mod nsh;
 mod observation;
 mod page;
 mod paint;
@@ -49,6 +51,13 @@ pub const FRAME_PROP: &str = "frame";
 /// OSC 52 clipboard write from a program, applied once per serial.
 pub const CLIPBOARD_PROP: &str = "clipboard";
 pub const EVENT: &str = "terminal";
+
+/// Whether the terminal grid draws in the NSH tree instead of a native view.
+/// In-tree by default; `OCTARIUM_TERMINAL_GRID=native` keeps the AppKit grid
+/// for comparison, and the native probes use it directly.
+pub(crate) fn in_tree_grid() -> bool {
+    std::env::var_os("OCTARIUM_TERMINAL_GRID").is_none_or(|value| value != "native")
+}
 
 #[cfg(target_os = "macos")]
 pub(crate) fn termini_enabled() -> bool {
@@ -84,10 +93,15 @@ pub struct TerminalFont {
     pub family: Option<String>,
     pub size: Option<f64>,
 }
-/// App-local focus bridge for this retained native grid, never window activation.
+/// How the window focuses this terminal.
+pub type FocusRestore = Rc<dyn Fn()>;
+
+/// App-local focus bridge for this retained terminal, never window activation.
 #[derive(Clone)]
 pub struct TerminalFocus {
-    pub register: Rc<dyn Fn(ElementRef)>,
+    /// Hands the window the one way to focus this terminal, whatever owns it
+    /// (a native grid or a component sink): the app stores the closure.
+    pub register: Rc<dyn Fn(FocusRestore)>,
     pub focused: Rc<dyn Fn()>,
 }
 /// Exact acquired workspace/controller custody, shared by all projections.

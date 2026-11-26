@@ -6,15 +6,30 @@
 //! exactly those sequences, counts them by protocol and forwards every other
 //! byte unchanged, in order, across chunk boundaries.
 //!
-//! It holds at most a short decision prefix per sequence: a payload is inspected
-//! for its introducer and then dropped, so a hostile or broken payload cannot
-//! grow this state. Painting is not part of this module; the counters say which
-//! protocol a terminal actually receives.
+//! Recognized image payloads are retained, bounded, for the image store; every
+//! other payload is still dropped after its introducer is known. Painting is
+//! not part of this module.
 use crate::perf::{Counter, count};
 
 /// Bytes an introducer may need before the protocol is known. The longest is
 /// iTerm2's `1337;File=`.
 const PREFIX: usize = 32;
+/// The largest image sequence payload retained for decoding.
+const MAX_IMAGE: usize = 8 * 1024 * 1024;
+
+/// One retained image sequence, still encoded as its protocol sent it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ImageKind {
+    Iterm2,
+    Kitty,
+    Sixel,
+}
+
+#[derive(Debug)]
+pub(crate) struct RawImage {
+    pub(crate) kind: ImageKind,
+    pub(crate) payload: Vec<u8>,
+}
 const ESC: u8 = 0x1B;
 const BEL: u8 = 0x07;
 
@@ -51,6 +66,10 @@ struct Sequence {
     opened: bool,
     /// Last byte was ESC; the next byte decides whether the string ended.
     escaped: bool,
+    /// The payload of a recognized image sequence, bounded by [`MAX_IMAGE`].
+    payload: Vec<u8>,
+    /// The payload outgrew the bound and is dropped whole.
+    overflow: bool,
 }
 
 impl Sequence {
@@ -68,6 +87,8 @@ impl Sequence {
             buffered: Vec::new(),
             opened: false,
             escaped: false,
+            payload: Vec::new(),
+            overflow: false,
         }
     }
 
@@ -124,6 +145,8 @@ enum State {
 #[derive(Debug, Default)]
 pub(crate) struct Capture {
     state: Option<State>,
+    /// Image payloads finished since the last [`Capture::take_images`].
+    images: Vec<RawImage>,
     /// Bytes settled by the call in progress: forwarded to the parser or
     /// deliberately consumed. Bytes held for an unfinished sequence are not
     /// settled yet, so stream credit can never run ahead of the parser.
@@ -138,10 +161,28 @@ impl Capture {
     pub(crate) fn new() -> Self {
         Self {
             state: None,
+            images: Vec::new(),
             settled: 0,
             accepted: 0,
             settled_total: 0,
         }
+    }
+
+    /// The image sequences completed since the last call.
+    pub(crate) fn take_images(&mut self) -> Vec<RawImage> {
+        std::mem::take(&mut self.images)
+    }
+
+    fn retain(sequence: &mut Sequence, byte: u8) {
+        if sequence.overflow {
+            return;
+        }
+        if sequence.payload.len() + 1 > MAX_IMAGE {
+            sequence.overflow = true;
+            sequence.payload.clear();
+            return;
+        }
+        sequence.payload.push(byte);
     }
 
     /// Split one chunk into bytes the parser must see and bytes this scanner
@@ -241,7 +282,10 @@ impl Capture {
                     forward(&[ESC]);
                     self.settle(1);
                 }
-                Route::Consume => self.settle(1),
+                Route::Consume => {
+                    Self::retain(sequence, ESC);
+                    self.settle(1);
+                }
                 Route::Unknown => {
                     if sequence.prefix.len() < PREFIX {
                         sequence.prefix.push(ESC);
@@ -274,10 +318,12 @@ impl Capture {
                         forward(&buffer);
                         self.settle(2 + buffer.len());
                     }
-                    // The introducer and prefix belong to the image payload.
+                    // The introducer is dropped; the payload starts here.
                     Route::Consume => {
                         let settled = 2 + sequence.buffered.len();
-                        sequence.buffered.clear();
+                        let payload = std::mem::take(&mut sequence.buffered);
+                        sequence.payload = payload;
+                        sequence.overflow = false;
                         self.settle(settled);
                     }
                     Route::Unknown => {}
@@ -287,8 +333,11 @@ impl Capture {
                 forward(&[byte]);
                 self.settle(1);
             }
-            // A recognized image protocol: the payload is dropped, never stored.
-            Route::Consume => self.settle(1),
+            // A recognized image protocol: keep its payload, bounded.
+            Route::Consume => {
+                Self::retain(sequence, byte);
+                self.settle(1);
+            }
         }
         true
     }
@@ -329,6 +378,17 @@ impl Capture {
             Route::Consume => {
                 self.settle(terminator.len());
                 count(sequence.counter());
+                if !sequence.overflow && !sequence.payload.is_empty() {
+                    let kind = match sequence.kind {
+                        Kind::Osc => ImageKind::Iterm2,
+                        Kind::Apc => ImageKind::Kitty,
+                        Kind::Dcs => ImageKind::Sixel,
+                    };
+                    self.images.push(RawImage {
+                        kind,
+                        payload: std::mem::take(&mut sequence.payload),
+                    });
+                }
             }
         }
     }

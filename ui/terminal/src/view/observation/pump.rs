@@ -63,9 +63,19 @@ pub(super) async fn run(parts: Parts<'_>) {
             let active = displaying.load(Ordering::Acquire);
             let refresh = active && refreshing.swap(false, Ordering::AcqRel);
             let captured = if active && (view.sequence != sequence || refresh) {
-                view.frame
-                    .as_ref()
-                    .map(|frame| Frame::capture(frame, mount, view.sequence, view.generation))
+                view.frame.as_ref().map(|frame| {
+                    let images = parts
+                        .mailbox
+                        .images()
+                        .map(|images| {
+                            images.placements(
+                                frame.display_offset(),
+                                frame.rows().try_into().unwrap_or(u16::MAX),
+                            )
+                        })
+                        .unwrap_or_default();
+                    Frame::capture(frame, mount, view.sequence, view.generation, images)
+                })
             } else {
                 None
             };

@@ -6,9 +6,11 @@
 mod actions;
 mod render;
 
-use std::{cell::Cell, rc::Rc, time::Duration};
+use std::{cell::Cell, cell::RefCell, rc::Rc, time::Duration};
 
 use nsh_core::prelude::*;
+
+use super::nsh;
 use octarium_ui_theme::style::{self, ColorRole, ModernStyled, space, typography};
 
 pub use self::{
@@ -53,6 +55,17 @@ pub(super) struct Observation {
     body_mounted: Signal<bool>,
     requests: Rc<Cell<u64>>,
     tab_state: Memo<TerminalTabState>,
+    /// One retained in-tree grid: its timers, focus and handlers outlive a
+    /// re-render (rebuilding it per frame leaked an interval per frame).
+    grid: Rc<RefCell<Option<Rc<nsh::Grid>>>>,
+}
+
+impl Observation {
+    /// The one in-tree grid of this observation, built on first render.
+    pub(super) fn nsh_grid(&self, make: impl FnOnce() -> nsh::Inputs) -> Rc<nsh::Grid> {
+        let mut slot = self.grid.borrow_mut();
+        slot.get_or_insert_with(|| nsh::Grid::new(make())).clone()
+    }
 }
 
 fn observation(leaf: &TerminalLeaf, attach: Option<u64>) -> Observation {
@@ -235,6 +248,7 @@ impl Observation {
             close_pending: signal(false),
             body_mounted: signal(false),
             requests: Rc::new(Cell::new(0)),
+            grid: Rc::new(RefCell::new(None)),
             tab_state: computed(move || {
                 if available {
                     tab_state(status.get().map(|s| s.state))

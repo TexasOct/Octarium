@@ -292,3 +292,125 @@ async fn terminal_owner_is_a_runtime_task_when_a_runtime_is_current() {
         "a closed task-owned terminal settles its status"
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn async_pty_writes_observes_output_resizes_and_exits() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("project");
+    std::fs::create_dir(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let store = UiMetadataStore::new(directory.path().join("metadata.json"));
+    store.save(&metadata(&root)).unwrap();
+    let drafts = DraftStore::for_metadata_path(store.path());
+    let adopted = octarium_host::activate_for_desktop(&store, &drafts).unwrap();
+    let workspace = WorkspaceKey {
+        backend: adopted.backend_id,
+        workspace: WorkspaceId::parse("ws-terminal-tracking").unwrap(),
+    };
+    let host = octarium_host::LocalBackendHost::open_with_session_root_override(
+        &store,
+        &drafts,
+        Some(workspace.clone()),
+        Some(directory.path().join("sessions")),
+        crate::agents::dependencies(),
+    )
+    .unwrap();
+    let service = host.service_id().unwrap();
+    let pty = PtyService::default();
+    let id = pty
+        .open(
+            workspace.clone(),
+            service.clone(),
+            root,
+            WirePtySize {
+                rows: 24,
+                columns: 80,
+                pixel_width: 0,
+                pixel_height: 0,
+            },
+            Some("term-async".to_owned()),
+            AgentLaunch {
+                request: None,
+                admission: host.terminal_agent_admission().unwrap(),
+            },
+        )
+        .unwrap();
+    let mut cursor = 0;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+    loop {
+        let output = pty.read(&workspace, &service, id, cursor).unwrap();
+        cursor = output.next;
+        if matches!(output.status, WirePtyStatus::Running) {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "PTY did not start");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    pty.resize(
+        &workspace,
+        &service,
+        id,
+        WirePtySize {
+            rows: 40,
+            columns: 120,
+            pixel_width: 0,
+            pixel_height: 0,
+        },
+    )
+    .unwrap();
+
+    let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+    pty.write_observed(
+        &workspace,
+        &service,
+        id,
+        b"printf 'RUST_PTY_OK\\n'; exit 0\n".to_vec(),
+        WriteCompletion::new(move |result| {
+            let _ = done_tx.send(result);
+        }),
+    );
+    assert_eq!(
+        done_rx.await.unwrap(),
+        octarium_protocol::InputResult::Written
+    );
+
+    let mut collected = Vec::new();
+    let exited;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+    loop {
+        let output = pty.read(&workspace, &service, id, cursor).unwrap();
+        cursor = output.next;
+        collected.extend_from_slice(&output.bytes);
+        if let WirePtyStatus::Exited { code } = output.status
+            && String::from_utf8_lossy(&collected).contains("RUST_PTY_OK")
+        {
+            exited = code;
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "PTY did not echo and exit; status={:?}, out={}",
+            output.status,
+            String::from_utf8_lossy(&collected)
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(exited, 0);
+
+    let (rejected_tx, rejected_rx) = tokio::sync::oneshot::channel();
+    pty.write_observed(
+        &workspace,
+        &service,
+        id,
+        b"echo late\n".to_vec(),
+        WriteCompletion::new(move |result| {
+            let _ = rejected_tx.send(result);
+        }),
+    );
+    assert_eq!(
+        rejected_rx.await.unwrap(),
+        octarium_protocol::InputResult::NotAdmitted
+    );
+    pty.drain(Instant::now() + Duration::from_secs(3)).unwrap();
+}

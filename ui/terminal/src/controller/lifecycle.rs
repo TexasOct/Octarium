@@ -49,6 +49,7 @@ impl Worker {
             Some(terminal) => ScopedFactory::attach(opener, scope.clone(), terminal),
             None => ScopedFactory::launch(opener, scope.clone()),
         };
+        let factory = factory.with_images(Some(self.images.clone()));
         #[cfg(target_os = "macos")]
         let factory = factory.with_termini(self.termini.clone());
         self.settlement = Some(StartSettlement::launch(factory, scope.root()));

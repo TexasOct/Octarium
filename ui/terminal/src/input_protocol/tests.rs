@@ -84,6 +84,51 @@ fn terminal_control_keys_are_not_application_actions() {
 }
 
 #[test]
+fn kitty_disambiguate_reports_modified_printable_keys_but_keeps_plain_control() {
+    let disambiguate = TermMode::DISAMBIGUATE_ESC_CODES;
+    // Alt+A: the escape prefix is replaced by the protocol's own encoding.
+    assert_eq!(
+        encode_key(
+            disambiguate,
+            Key::Text("a"),
+            Modifiers::new(false, true, false, false),
+            Some("a"),
+        ),
+        Some(b"\x1b[97;3u".to_vec())
+    );
+    // Ctrl+Shift+A keeps the character's case and the full modifier mask.
+    assert_eq!(
+        encode_key(
+            disambiguate,
+            Key::Text("A"),
+            Modifiers::new(true, false, true, false),
+            Some("A"),
+        ),
+        Some(b"\x1b[65;6u".to_vec())
+    );
+    // Plain Control stays legacy so Ctrl+C still interrupts.
+    assert_eq!(
+        encode_key(
+            disambiguate,
+            Key::Text("c"),
+            Modifiers::new(false, false, true, false),
+            Some("c"),
+        ),
+        Some(vec![0x03])
+    );
+    // A program that did not enable the mode gets the legacy bytes.
+    assert_eq!(
+        encode_key(
+            TermMode::empty(),
+            Key::Text("a"),
+            Modifiers::new(false, true, false, false),
+            Some("a"),
+        ),
+        Some(b"\x1ba".to_vec())
+    );
+}
+
+#[test]
 fn kitty_disambiguate_reports_modified_enter_and_escape_only_when_requested() {
     let disambiguate = TermMode::DISAMBIGUATE_ESC_CODES;
     let shift = Modifiers::new(true, false, false, false);

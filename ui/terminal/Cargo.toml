@@ -6,6 +6,14 @@ name              = "octarium-ui-terminal"
 version.workspace = true
 
 [dependencies]
+nsh-base = { workspace = true, features = ["term"] }
+base64.workspace = true
+image = { version = "=0.25.10", default-features = false, features = [
+    "png",
+    "jpeg",
+    "gif",
+    "webp",
+] }
 alacritty_terminal.workspace = true
 octarium-api.workspace       = true
 octarium-domain.workspace    = true

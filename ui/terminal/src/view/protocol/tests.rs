@@ -35,7 +35,7 @@ fn capacity_diagnostic_reports_backing_capacity_without_serializing_content() {
         &crate::runtime::TerminalSize::default(),
         alacritty_terminal::event::VoidListener,
     );
-    let mut frame = Frame::capture(&TerminalFrame::capture(&term), 1, 1, 1).unwrap();
+    let mut frame = Frame::capture(&TerminalFrame::capture(&term), 1, 1, 1, Vec::new()).unwrap();
     frame.cells[0].text.reserve(100);
     let mut stats = crate::memory::DisplayMemory::default();
     frame.measure(&mut stats);

@@ -34,6 +34,7 @@ fn frame(rows: u16, columns: u16) -> Frame {
             })
             .collect(),
         links: Vec::new(),
+        images: Vec::new(),
         cursor: Cursor {
             line: 0,
             column: 0,

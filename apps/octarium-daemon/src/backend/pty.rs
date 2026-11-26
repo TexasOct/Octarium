@@ -1,18 +1,19 @@
 //! Physical terminal processes belong to the daemon, not an observing window.
-//! Each terminal is owned by one readiness-driven task (or one thread when no
-//! runtime is current) that owns its child, PTY and bounded I/O queues, so open
-//! terminals add no OS thread. Disconnect does not close it; explicit close,
-//! workspace retirement and daemon drain do.
+//! Each terminal is owned by one async task (or one thread when no runtime is
+//! current) that owns its child, `rust-pty` master and bounded I/O queues, so
+//! open terminals add no OS thread. Disconnect does not close it; explicit
+//! close, workspace retirement and daemon drain do.
 use std::{
     collections::{HashMap, VecDeque},
-    io::{Read, Write},
-    os::fd::FromRawFd,
-    path::PathBuf,
+    ffi::OsString,
+    future::poll_fn,
+    path::{Path, PathBuf},
+    pin::Pin,
     sync::{
         Arc, Condvar, Mutex, Weak,
         atomic::{AtomicBool, Ordering},
-        mpsc,
     },
+    task::{Context, Poll},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -29,8 +30,11 @@ use octarium_wire::{
         WirePtyResize, WirePtySize, WirePtyStatus, WirePtyTarget, WirePtyWrite,
     },
 };
-use portable_pty::{CommandBuilder, PtySize, native_pty_system};
-use tokio::sync::Notify;
+use rust_pty::{ExitStatus, NativePtySystem, PtyConfig, PtyMaster, PtySystem, WindowSize};
+use tokio::{
+    io::ReadBuf,
+    sync::{Notify, mpsc, watch},
+};
 #[cfg(test)]
 mod fixture;
 mod foreground;
@@ -39,7 +43,6 @@ pub(crate) use input::WriteCompletion;
 mod replay;
 #[cfg(test)]
 mod tracking;
-mod wait;
 use octarium_api::terminal_agents::TerminalAgentObservation as Observation;
 use octarium_sync::PoisonExt;
 
@@ -69,8 +72,8 @@ struct Terminal {
     service: ServiceId,
     identity: Option<String>,
     launch: Option<WirePtyAgent>,
-    input: mpsc::SyncSender<Input>,
-    wake: wait::Wake,
+    input: mpsc::Sender<Input>,
+    close_tx: watch::Sender<bool>,
     closing: AtomicBool,
     output: Mutex<Output>,
     observers: Mutex<Vec<Weak<Notify>>>,
@@ -155,15 +158,15 @@ impl PtyService {
             .checked_add(1)
             .ok_or_else(|| failure(WireErrorCode::Busy, "PTY identity exhausted"))?;
         state.next = id;
-        let (input, receive) = mpsc::sync_channel(64);
-        let (wake, readiness) = wait::channel().map_err(io_failure)?;
+        let (input, receive) = mpsc::channel(64);
+        let (close_tx, close_rx) = watch::channel(false);
         let terminal = Arc::new(Terminal {
             workspace,
             service,
             identity,
             launch,
             input,
-            wake,
+            close_tx,
             observers: Mutex::new(Vec::new()),
             closing: AtomicBool::new(false),
             output: Mutex::new(Output {
@@ -177,7 +180,7 @@ impl PtyService {
             agent: Mutex::new(None),
         });
         let owned = terminal.clone();
-        let worker = spawn_terminal_worker(owned, root, size, receive, readiness, agent)
+        let worker = spawn_terminal_worker(owned, root, size, receive, close_rx, agent)
             .map_err(io_failure)?;
         *terminal.worker.lock_or_recover() = Some(worker);
         state.terminals.insert(id, terminal);
@@ -393,12 +396,10 @@ impl PtyService {
             return;
         }
         match terminal.input.try_send(Input::Write(write)) {
-            Ok(()) => {
-                let _ = terminal.wake.notify();
-            }
+            Ok(()) => {}
             Err(
-                mpsc::TrySendError::Full(Input::Write(write))
-                | mpsc::TrySendError::Disconnected(Input::Write(write)),
+                mpsc::error::TrySendError::Full(Input::Write(write))
+                | mpsc::error::TrySendError::Closed(Input::Write(write)),
             ) => write.reject(),
             Err(_) => unreachable!("write admission returns the original write"),
         }
@@ -430,14 +431,13 @@ impl PtyService {
             .input
             .try_send(input)
             .map_err(|error| match error {
-                mpsc::TrySendError::Full(_) => {
+                mpsc::error::TrySendError::Full(_) => {
                     failure(WireErrorCode::Busy, "PTY input queue is full")
                 }
-                mpsc::TrySendError::Disconnected(_) => {
+                mpsc::error::TrySendError::Closed(_) => {
                     failure(WireErrorCode::Stopping, "PTY worker is closed")
                 }
             })?;
-        let _ = terminal.wake.notify();
         Ok(())
     }
     pub fn close(
@@ -612,7 +612,7 @@ impl Terminal {
         {
             reporter.observe(Observation::Stopping);
         }
-        let _ = self.wake.notify();
+        let _ = self.close_tx.send(true);
     }
     fn append(&self, bytes: &[u8]) {
         let mut output = self.output.lock_or_recover();
@@ -639,13 +639,13 @@ fn validate_size(size: WirePtySize) -> Result<(), WireBackendError> {
         Ok(())
     }
 }
-fn pty_size(size: WirePtySize) -> PtySize {
-    PtySize {
-        rows: size.rows,
-        cols: size.columns,
-        pixel_width: size.pixel_width,
-        pixel_height: size.pixel_height,
-    }
+fn window_size(size: WirePtySize) -> WindowSize {
+    WindowSize::with_pixels(
+        size.columns,
+        size.rows,
+        size.pixel_width,
+        size.pixel_height,
+    )
 }
 fn failure(code: WireErrorCode, detail: impl Into<String>) -> WireBackendError {
     WireBackendError::new(code, detail)
@@ -655,23 +655,25 @@ fn io_failure(error: impl std::fmt::Display) -> WireBackendError {
 }
 
 struct Child {
-    child: Box<dyn portable_pty::Child + Send + Sync>,
+    inner: <NativePtySystem as PtySystem>::Child,
     process: Option<u32>,
+    #[cfg(unix)]
     foreground: Option<libc::pid_t>,
 }
 impl Drop for Child {
     fn drop(&mut self) {
         // Unwind and I/O-error paths retain the same process-group custody as
         // normal close. Never abandon a foreground child when the shell dies.
+        #[cfg(unix)]
         if let Some(process) = self.process {
             signal_groups(process, self.foreground, libc::SIGKILL);
         }
-        if !matches!(self.child.try_wait(), Ok(Some(_))) {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
+        if !matches!(self.inner.try_wait(), Ok(Some(_))) {
+            let _ = self.inner.kill();
         }
     }
 }
+#[cfg(unix)]
 fn signal_groups(shell: u32, foreground: Option<libc::pid_t>, signal: libc::c_int) {
     if let Some(group) = foreground.filter(|group| {
         *group > 0
@@ -690,6 +692,20 @@ fn signal_groups(shell: u32, foreground: Option<libc::pid_t>, signal: libc::c_in
         unsafe {
             libc::kill(-(shell as i32), signal);
         }
+    }
+}
+#[cfg(unix)]
+fn foreground_process_group(fd: std::os::unix::io::RawFd) -> Option<libc::pid_t> {
+    let pgid = unsafe { libc::tcgetpgrp(fd) };
+    (pgid > 0).then_some(pgid)
+}
+fn exit_code(status: ExitStatus) -> u32 {
+    match status {
+        ExitStatus::Exited(code) => u32::try_from(code).unwrap_or(1),
+        #[cfg(unix)]
+        ExitStatus::Signaled(signal) => 128 + u32::try_from(signal).unwrap_or(1),
+        #[cfg(windows)]
+        ExitStatus::Terminated(code) => code,
     }
 }
 /// One terminal's owner. It is a task when a runtime is current and a thread
@@ -773,7 +789,7 @@ fn spawn_terminal_worker(
     root: PathBuf,
     size: WirePtySize,
     receive: mpsc::Receiver<Input>,
-    readiness: wait::Wait,
+    close_rx: watch::Receiver<bool>,
     agent: AgentLaunch,
 ) -> std::io::Result<Worker> {
     if let Ok(handle) = tokio::runtime::Handle::try_current() {
@@ -801,7 +817,7 @@ fn spawn_terminal_worker(
                 outcome: None,
                 done: task_done,
             };
-            let outcome = run(task_owned, root, size, receive, readiness, agent).await;
+            let outcome = run(task_owned, root, size, receive, close_rx, agent).await;
             publish.outcome = Some(Outcome::Result(outcome));
         });
         return Ok(Worker::Task { handle: task, done });
@@ -816,7 +832,7 @@ fn spawn_terminal_worker(
                     root,
                     size,
                     receive,
-                    readiness,
+                    close_rx,
                     agent,
                 ))
             }));
@@ -841,34 +857,49 @@ fn fallback_runtime() -> &'static tokio::runtime::Runtime {
     })
 }
 
-/// Setup on the blocking pool, then the readiness loop on the shared runtime.
+/// Blocking agent/shell preparation off the runtime, then async `rust-pty` spawn and I/O loop.
 async fn run(
     terminal: Arc<Terminal>,
     root: PathBuf,
     size: WirePtySize,
     receive: mpsc::Receiver<Input>,
-    readiness: wait::Wait,
+    close_rx: watch::Receiver<bool>,
     agent: AgentLaunch,
 ) -> anyhow::Result<u32> {
     let setup_terminal = Arc::clone(&terminal);
-    let prepared = tokio::task::spawn_blocking(move || setup(&setup_terminal, root, size, agent))
-        .await
-        .map_err(|error| anyhow::anyhow!("PTY setup did not complete: {error}"))??;
-    match prepared {
-        Some(prepared) => drive(&terminal, prepared, receive, readiness).await,
-        None => Ok(0),
-    }
+    let spec =
+        tokio::task::spawn_blocking(move || prepare_launch(&setup_terminal, root, size, agent))
+            .await
+            .map_err(|error| anyhow::anyhow!("PTY setup did not complete: {error}"))??;
+    let Some(spec) = spec else {
+        return Ok(0);
+    };
+    let Some(prepared) = spawn_pty(&terminal, spec).await? else {
+        return Ok(0);
+    };
+    drive(&terminal, prepared, receive, close_rx).await
 }
 
-/// Blocking part of one terminal: native configuration, PTY allocation, child
-/// spawn and the `Running` publication. It runs on a blocking task because the
-/// adapter helpers may execute a helper process before any I/O starts.
-fn setup(
+struct LaunchSpec {
+    program: OsString,
+    args: Vec<OsString>,
+    extra_env: Vec<(OsString, OsString)>,
+    root: PathBuf,
+    size: WirePtySize,
+    prepared: Option<octarium_terminal_agents::PreparedAgent>,
+    integration: Option<octarium_terminal_agents::ShellIntegration>,
+    observer: Option<foreground::Observer>,
+}
+
+/// Blocking part of one terminal: native adapter configuration and shell
+/// integration prep. Runs on the blocking pool because adapter helpers may
+/// execute a helper process before any I/O starts.
+fn prepare_launch(
     terminal: &Terminal,
     root: PathBuf,
     size: WirePtySize,
     agent: AgentLaunch,
-) -> anyhow::Result<Option<Prepared>> {
+) -> anyhow::Result<Option<LaunchSpec>> {
     if terminal.closing.load(Ordering::Acquire) {
         return Ok(None);
     }
@@ -923,86 +954,97 @@ fn setup(
     if terminal.closing.load(Ordering::Acquire) {
         return Ok(None);
     }
-    let pair = native_pty_system().openpty(pty_size(size))?;
-    let portable_pty::PtyPair { master, slave } = pair;
-    let reader = master.try_clone_reader()?;
-    let writer = master.take_writer()?;
-    let fd = master
-        .as_raw_fd()
-        .ok_or_else(|| anyhow::anyhow!("PTY has no Unix descriptor"))?;
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-    if flags == -1 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } == -1 {
-        return Err(std::io::Error::last_os_error().into());
-    }
-    let shell = std::env::var_os("SHELL")
-        .filter(|s| std::path::Path::new(s).is_absolute())
-        .unwrap_or_else(|| "/bin/sh".into());
-    let mut command = if let Some(prepared) = &prepared {
-        let mut command = CommandBuilder::new(prepared.executable());
-        command.args(prepared.arguments());
-        for (name, value) in prepared.environment() {
-            command.env(name, value);
-        }
-        command
+    let (program, args, extra_env) = if let Some(prepared) = &prepared {
+        (
+            prepared.executable().as_os_str().to_owned(),
+            prepared.arguments().to_vec(),
+            prepared.environment().to_vec(),
+        )
     } else {
-        let mut command = CommandBuilder::new(&shell);
-        match integration
-            .as_ref()
-            .and_then(|i| i.configure(std::path::Path::new(&shell)).ok())
-        {
-            Some((arguments, environment)) => {
-                command.args(arguments);
-                for (name, value) in environment {
-                    command.env(name, value);
-                }
-            }
-            None => {
-                command.arg("-l");
-            }
-        }
-        command
+        default_shell_command(integration.as_ref())
     };
-    command.cwd(root);
-    command.env("TERM", "xterm-256color");
-    let mut child = Child {
-        child: slave.spawn_command(command)?,
-        process: None,
-        foreground: None,
-    };
-    let process = child
-        .child
-        .process_id()
-        .ok_or_else(|| anyhow::anyhow!("PTY child has no process identity"))?;
-    child.process = Some(process);
-    drop(slave);
-    terminal.output.lock_or_recover().status = WirePtyStatus::Running;
-    terminal.output_changed();
-    if let Some(reporter) = terminal.agent.lock_or_recover().as_ref() {
-        reporter.observe(Observation::Started);
-        if prepared.as_ref().is_some_and(|p| !p.supported()) {
-            reporter.observe(Observation::Unsupported);
-        }
-    }
-    Ok(Some(Prepared {
-        master,
-        reader,
-        writer,
-        fd,
-        child,
-        process,
+    Ok(Some(LaunchSpec {
+        program,
+        args,
+        extra_env,
+        root,
+        size,
         prepared,
         integration,
         observer: foreground_observer,
     }))
 }
 
-/// One live terminal process. The master keeps the descriptor; `reader` and
-/// `writer` are duplicates that share its nonblocking file description.
+fn default_shell_command(
+    integration: Option<&octarium_terminal_agents::ShellIntegration>,
+) -> (OsString, Vec<OsString>, Vec<(OsString, OsString)>) {
+    #[cfg(unix)]
+    {
+        let shell = std::env::var_os("SHELL")
+            .filter(|s| Path::new(s).is_absolute())
+            .unwrap_or_else(|| "/bin/sh".into());
+        match integration.and_then(|i| i.configure(Path::new(&shell)).ok()) {
+            Some((arguments, environment)) => (shell, arguments, environment),
+            None => (shell, vec!["-l".into()], Vec::new()),
+        }
+    }
+    #[cfg(windows)]
+    {
+        let _ = integration;
+        let shell = std::env::var_os("COMSPEC")
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "cmd.exe".into());
+        (shell, Vec::new(), Vec::new())
+    }
+}
+
+async fn spawn_pty(terminal: &Terminal, spec: LaunchSpec) -> anyhow::Result<Option<Prepared>> {
+    if terminal.closing.load(Ordering::Acquire) {
+        return Ok(None);
+    }
+    let mut config = PtyConfig::builder()
+        .working_directory(&spec.root)
+        .window_size(spec.size.columns, spec.size.rows)
+        .env("TERM", "xterm-256color");
+    for (name, value) in &spec.extra_env {
+        config = config.env(name, value);
+    }
+    let config = config.build();
+    let (master, child) = NativePtySystem::spawn(&spec.program, &spec.args, &config).await?;
+    if spec.size.pixel_width > 0 || spec.size.pixel_height > 0 {
+        let _ = master.resize(window_size(spec.size));
+    }
+    let process = rust_pty::PtyChild::pid(&child);
+    if process == 0 {
+        return Err(anyhow::anyhow!("PTY child has no process identity"));
+    }
+    let child = Child {
+        inner: child,
+        process: Some(process),
+        #[cfg(unix)]
+        foreground: None,
+    };
+    terminal.output.lock_or_recover().status = WirePtyStatus::Running;
+    terminal.output_changed();
+    if let Some(reporter) = terminal.agent.lock_or_recover().as_ref() {
+        reporter.observe(Observation::Started);
+        if spec.prepared.as_ref().is_some_and(|p| !p.supported()) {
+            reporter.observe(Observation::Unsupported);
+        }
+    }
+    Ok(Some(Prepared {
+        master,
+        child,
+        process,
+        prepared: spec.prepared,
+        integration: spec.integration,
+        observer: spec.observer,
+    }))
+}
+
+/// One live terminal process backed by `rust-pty`.
 struct Prepared {
-    master: Box<dyn portable_pty::MasterPty + Send>,
-    reader: Box<dyn Read + Send>,
-    writer: Box<dyn Write + Send>,
-    fd: std::os::fd::RawFd,
+    master: <NativePtySystem as PtySystem>::Master,
     child: Child,
     process: u32,
     prepared: Option<octarium_terminal_agents::PreparedAgent>,
@@ -1010,40 +1052,33 @@ struct Prepared {
     observer: Option<foreground::Observer>,
 }
 
-/// One readiness-driven turn per wakeup. Reads and writes happen inside
-/// `try_io`, so a `WouldBlock` clears the cached edge instead of spinning or
-/// losing a wakeup; every other step is the original bounded loop body.
+/// Async full-duplex PTY driver: `master` is polled directly via `AsyncRead` +
+/// `AsyncWrite`, while `mpsc`/`watch` deliver bounded inputs and shutdown wakes.
 async fn drive(
     terminal: &Terminal,
     prepared: Prepared,
-    receive: mpsc::Receiver<Input>,
-    readiness: wait::Wait,
+    mut receive: mpsc::Receiver<Input>,
+    mut close_rx: watch::Receiver<bool>,
 ) -> anyhow::Result<u32> {
     let Prepared {
-        master,
-        reader,
-        writer,
-        fd,
+        mut master,
         mut child,
         process,
         mut prepared,
         integration,
         observer: mut foreground_observer,
     } = prepared;
-    let mut reader = reader;
-    let mut writer = writer;
-    let pty = pty_async_fd(fd)?;
-    let wake = readiness.into_async()?;
+    #[cfg(unix)]
     let mut sigchld = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::child()).ok();
     let mut observer_failed = false;
     let mut pending = input::Pending::default();
     let mut stopping = None;
     let mut escalated = false;
+    #[cfg(unix)]
     let mut foreground = None;
     let mut exited = None;
     let mut eof = false;
-    // Set when the last read attempt observed `WouldBlock`, which is what the
-    // exit grace period keys on.
+    // Set when the last read poll returned `Pending`, which the exit grace period keys on.
     let mut drained = false;
     loop {
         if !observer_failed && let Some(prepared) = &mut prepared {
@@ -1068,21 +1103,38 @@ async fn drive(
                 }
             }
         }
-        child.foreground = master.process_group_leader();
+        #[cfg(unix)]
+        let current_foreground = foreground_process_group(master.as_raw_fd());
+        #[cfg(not(unix))]
+        let current_foreground = None;
+        #[cfg(unix)]
+        {
+            child.foreground = current_foreground;
+        }
         if !terminal.closing.load(Ordering::Acquire)
             && let Some(observer) = &mut foreground_observer
         {
-            observer.poll(terminal, process, child.foreground, integration.as_ref());
+            observer.poll(terminal, process, current_foreground, integration.as_ref());
         }
         if terminal.closing.load(Ordering::Acquire) && stopping.is_none() {
+            let _ = close_rx.borrow_and_update();
             stopping = Some(Instant::now());
             pending.clear();
-            foreground = master.process_group_leader();
-            signal_groups(process, foreground, libc::SIGHUP);
+            #[cfg(unix)]
+            {
+                foreground = current_foreground;
+                signal_groups(process, foreground, libc::SIGHUP);
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = master.close();
+                let _ = child.inner.signal(rust_pty::PtySignal::Hangup);
+            }
         }
         if !escalated && stopping.is_some_and(|at| at.elapsed() >= Duration::from_millis(500)) {
+            #[cfg(unix)]
             signal_groups(process, foreground, libc::SIGKILL);
-            let _ = child.child.kill();
+            let _ = child.inner.kill();
             escalated = true;
         }
         for _ in 0..64 {
@@ -1093,122 +1145,146 @@ async fn drive(
             }
             match receive.try_recv() {
                 Ok(Input::Write(write)) if stopping.is_none() => pending.push(write),
-                Ok(Input::Resize(size)) if stopping.is_none() => master.resize(pty_size(size))?,
+                Ok(Input::Resize(size)) if stopping.is_none() => {
+                    master.resize(window_size(size))?;
+                }
                 Ok(_) => {}
-                Err(mpsc::TryRecvError::Empty) => break,
-                Err(mpsc::TryRecvError::Disconnected) => {
+                Err(mpsc::error::TryRecvError::Empty) => break,
+                Err(mpsc::error::TryRecvError::Disconnected) => {
                     terminal.close();
                     break;
                 }
             }
         }
-        if !pending.is_empty() && stopping.is_none() {
-            // A pty master does not reliably signal writability through kqueue,
-            // so each turn attempts one bounded write instead of waiting for it.
-            match write_pending(&mut writer, &mut pending) {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
-                Err(error) => return Err(error.into()),
-            }
-        }
         if exited.is_none()
-            && let Some(status) = child.child.try_wait()?
+            && let Some(status) = child.inner.try_wait()?
         {
-            exited = Some((status.exit_code(), Instant::now()));
+            exited = Some((exit_code(status), Instant::now()));
         }
         if let Some((code, at)) = exited
             && (eof || (drained && at.elapsed() >= Duration::from_millis(100)))
         {
             return Ok(code);
         }
+        let read_enabled = !eof;
+        let can_write = !pending.is_empty() && stopping.is_none();
+        let accept_input = pending.len() <= INPUT_BYTES - WRITE_BYTES && stopping.is_none();
         let deadline = tokio::time::Instant::now() + Duration::from_millis(100);
+        let io_fut = poll_fn(|cx| {
+            let mut progressed = false;
+            if read_enabled
+                && !eof
+                && poll_read_burst(&mut master, cx, terminal, &mut eof, &mut drained)?
+            {
+                progressed = true;
+            }
+            if can_write
+                && !pending.is_empty()
+                && poll_write_pending(&mut master, cx, &mut pending)?
+            {
+                progressed = true;
+            }
+            if progressed {
+                Poll::Ready(Ok::<(), anyhow::Error>(()))
+            } else {
+                Poll::Pending
+            }
+        });
+        #[cfg(unix)]
+        let child_sig = wait_child_signal(sigchld.as_mut());
+        #[cfg(not(unix))]
+        let child_sig = std::future::pending::<()>();
         tokio::select! {
-            ready = pty.readable(), if !eof => {
-                if let Ok(mut guard) = ready {
-                    match guard.try_io(|_| read_available(&mut reader, terminal, &mut eof)) {
-                        Ok(Ok(())) => drained = false,
-                        Ok(Err(error)) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                            drained = true;
-                        }
-                        Ok(Err(error)) => return Err(error.into()),
-                        Err(_) => {}
-                    }
+            result = io_fut, if read_enabled || can_write => result?,
+            message = receive.recv(), if accept_input => {
+                match message {
+                    Some(Input::Write(write)) => pending.push(write),
+                    Some(Input::Resize(size)) => master.resize(window_size(size))?,
+                    None => terminal.close(),
                 }
             }
-            ready = wake.readable() => {
-                if let Ok(mut guard) = ready {
-                    let _ = guard.try_io(|inner| drain_wake(&inner.get_ref().0));
+            changed = close_rx.changed(), if stopping.is_none() => {
+                if changed.is_err() {
+                    terminal.close();
                 }
             }
-            () = wait_child_signal(sigchld.as_mut()) => {}
+            () = child_sig => {}
             () = tokio::time::sleep_until(deadline) => {}
         }
     }
 }
 
-/// Read one bounded burst. `WouldBlock` is returned so the readiness guard can
-/// clear its cached edge; EOF and `EIO` both end the readable side.
-fn read_available(
-    reader: &mut (impl Read + ?Sized),
+/// Read one bounded burst from `rust-pty`'s `AsyncRead` master.
+/// Using a 16 KiB buffer guarantees `WindowsPtyMaster` (>= 4 KiB) never truncates.
+fn poll_read_burst<M: PtyMaster>(
+    master: &mut M,
+    cx: &mut Context<'_>,
     terminal: &Terminal,
     eof: &mut bool,
-) -> std::io::Result<()> {
-    let mut bytes = [0; 16 << 10];
+    drained: &mut bool,
+) -> anyhow::Result<bool> {
+    let mut bytes = [0u8; 16 << 10];
+    let mut progressed = false;
     for _ in 0..16 {
-        match reader.read(&mut bytes) {
-            Ok(0) => {
+        let mut buf = ReadBuf::new(&mut bytes);
+        match Pin::new(&mut *master).poll_read(cx, &mut buf) {
+            Poll::Ready(Ok(())) => {
+                let filled = buf.filled();
+                if filled.is_empty() {
+                    *eof = true;
+                    return Ok(true);
+                }
+                terminal.append(filled);
+                *drained = false;
+                progressed = true;
+            }
+            Poll::Ready(Err(error)) if is_pty_eof_error(&error) => {
                 *eof = true;
-                return Ok(());
+                return Ok(true);
             }
-            Ok(n) => terminal.append(&bytes[..n]),
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                return Err(error);
+            Poll::Ready(Err(error)) => return Err(error.into()),
+            Poll::Pending => {
+                *drained = true;
+                break;
             }
-            Err(error) if error.raw_os_error() == Some(libc::EIO) => {
-                *eof = true;
-                return Ok(());
-            }
-            Err(error) => return Err(error),
         }
     }
-    Ok(())
+    Ok(progressed)
 }
 
 /// Write the front of the bounded FIFO once, preserving original boundaries.
-fn write_pending(
-    writer: &mut (impl Write + ?Sized),
+fn poll_write_pending<M: PtyMaster>(
+    master: &mut M,
+    cx: &mut Context<'_>,
     pending: &mut input::Pending,
-) -> std::io::Result<()> {
-    match writer.write(pending.front()) {
-        Ok(0) => Err(std::io::Error::new(
+) -> anyhow::Result<bool> {
+    match Pin::new(master).poll_write(cx, pending.front()) {
+        Poll::Ready(Ok(0)) => Err(std::io::Error::new(
             std::io::ErrorKind::BrokenPipe,
             "PTY write closed",
-        )),
-        Ok(n) => {
+        )
+        .into()),
+        Poll::Ready(Ok(n)) => {
             pending.advance(n);
-            Ok(())
+            Ok(true)
         }
-        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => Ok(()),
-        Err(error) => Err(error),
+        Poll::Ready(Err(error)) if error.kind() == std::io::ErrorKind::Interrupted => Ok(true),
+        Poll::Ready(Err(error)) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(false),
+        Poll::Ready(Err(error)) => Err(error.into()),
+        Poll::Pending => Ok(false),
     }
 }
 
-fn drain_wake(wake: &std::fs::File) -> std::io::Result<()> {
-    let mut bytes = [0; 64];
-    loop {
-        match (&mut &*wake).read(&mut bytes) {
-            Ok(0) => return Ok(()),
-            Ok(_) => {}
-            // Returned so the readiness guard clears the cached edge; otherwise
-            // the wake branch stays "ready" and the loop spins on it.
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return Err(error),
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(error),
-        }
+fn is_pty_eof_error(error: &std::io::Error) -> bool {
+    #[cfg(unix)]
+    if error.raw_os_error() == Some(libc::EIO) {
+        return true;
     }
+    let _ = error;
+    false
 }
 
+#[cfg(unix)]
 async fn wait_child_signal(sigchld: Option<&mut tokio::signal::unix::Signal>) {
     match sigchld {
         Some(signal) => {
@@ -1216,28 +1292,6 @@ async fn wait_child_signal(sigchld: Option<&mut tokio::signal::unix::Signal>) {
         }
         None => tokio::time::sleep(Duration::from_millis(20)).await,
     }
-}
-
-/// The PTY master, duplicated so readiness registration owns its own handle.
-struct PipeFd(std::fs::File);
-impl std::os::fd::AsRawFd for PipeFd {
-    fn as_raw_fd(&self) -> std::os::fd::RawFd {
-        std::os::fd::AsRawFd::as_raw_fd(&self.0)
-    }
-}
-
-fn pty_async_fd(fd: std::os::fd::RawFd) -> std::io::Result<tokio::io::unix::AsyncFd<PipeFd>> {
-    // SAFETY: `dup` returns a new owned descriptor or -1.
-    let duplicated = unsafe { libc::dup(fd) };
-    if duplicated < 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    // SAFETY: the descriptor is freshly owned and not used elsewhere.
-    let owned = unsafe { std::os::fd::OwnedFd::from_raw_fd(duplicated) };
-    tokio::io::unix::AsyncFd::with_interest(
-        PipeFd(std::fs::File::from(owned)),
-        tokio::io::Interest::READABLE | tokio::io::Interest::WRITABLE,
-    )
 }
 
 pub fn answer(
@@ -1354,15 +1408,15 @@ mod tests {
     use super::*;
 
     fn terminal(workspace: WorkspaceKey, service: ServiceId) -> Terminal {
-        let (input, _receive) = mpsc::sync_channel(1);
-        let (wake, _readiness) = wait::channel().expect("wake channel");
+        let (input, _receive) = mpsc::channel(1);
+        let (close_tx, _close_rx) = watch::channel(false);
         Terminal {
             workspace,
             service,
             identity: None,
             launch: None,
             input,
-            wake,
+            close_tx,
             observers: Mutex::new(Vec::new()),
             closing: AtomicBool::new(false),
             output: Mutex::new(Output {

@@ -9,7 +9,7 @@ use nsh_platform_macos::{
     objc2_app_kit::{NSAutoresizingMaskOptions, NSView},
 };
 
-use crate::termini::{Read, Stream};
+use crate::termini::Stream;
 
 unsafe extern "C" {
     fn dlopen(path: *const c_char, mode: c_int) -> *mut c_void;
@@ -112,10 +112,8 @@ impl Projection {
             self.failed = false;
         }
         let Some(stream) = &self.stream else { return };
-        let Read::Ready { epoch, bytes } = stream.read(self.epoch, self.offset) else {
-            self.clear();
-            return;
-        };
+        let read = stream.read(self.epoch, self.offset);
+        let (epoch, bytes) = (read.epoch, read.bytes);
         if self.epoch != epoch {
             self.clear();
             self.epoch = epoch;

@@ -35,6 +35,9 @@ pub(super) struct Frame {
     pub(super) mode: u32,
     pub(super) cells: Vec<Cell>,
     pub(super) links: Vec<super::links::OscLink>,
+    /// Decoded images the viewport shows; their pixels stay in the store.
+    #[serde(default)]
+    pub(super) images: Vec<crate::images::Placement>,
     pub(super) cursor: Cursor,
     pub(super) selection: Option<Selection>,
     /// Preserve dynamic-override provenance across idle theme changes.
@@ -121,6 +124,7 @@ impl Frame {
         mount: u64,
         sequence: u64,
         generation: u64,
+        images: Vec<crate::images::Placement>,
     ) -> Result<Self, String> {
         let rows = u16::try_from(frame.rows()).map_err(|_| "Terminal rows exceed limit")?;
         let columns =
@@ -172,6 +176,7 @@ impl Frame {
             mode: frame.mode().bits(),
             cells,
             links: super::links::capture(frame),
+            images,
             cursor: Cursor {
                 line: cursor.point.line.0,
                 column: u16::try_from(cursor.point.column.0)
@@ -250,6 +255,15 @@ impl Frame {
             previous = Some(point);
         }
         super::links::validate(&self.links, self.cells.len())?;
+        if self.images.len() > 128
+            || self.images.iter().any(|image| {
+                image.width == 0
+                    || image.height == 0
+                    || u64::from(image.width) * u64::from(image.height) > 16 * 1024 * 1024
+            })
+        {
+            return Err("Invalid terminal image placements".into());
+        }
         // Typed frames are bounded above by MAX_CELLS/MAX_FRAME_TEXT; there is
         // no expanded JSON representation to budget at the native boundary.
         Ok(())

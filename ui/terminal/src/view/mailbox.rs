@@ -39,6 +39,7 @@ struct Slot {
 }
 
 pub(super) struct Mailbox {
+    images: std::sync::OnceLock<Arc<crate::images::Store>>,
     #[cfg(target_os = "macos")]
     termini: std::sync::OnceLock<Arc<crate::termini::Stream>>,
     mount: u64,
@@ -54,6 +55,7 @@ fn registry() -> &'static Mutex<HashMap<u64, Weak<Mailbox>>> {
 impl Mailbox {
     pub(super) fn new(mount: u64) -> Arc<Self> {
         let mailbox = Arc::new(Self {
+            images: std::sync::OnceLock::new(),
             #[cfg(target_os = "macos")]
             termini: std::sync::OnceLock::new(),
             mount,
@@ -64,6 +66,10 @@ impl Mailbox {
             .lock_or_recover()
             .insert(mount, Arc::downgrade(&mailbox));
         mailbox
+    }
+
+    pub(super) fn set_images(&self, images: Arc<crate::images::Store>) {
+        let _ = self.images.set(images);
     }
 
     #[cfg(target_os = "macos")]
@@ -130,6 +136,21 @@ impl Drop for Mailbox {
     }
 }
 
+impl Mailbox {
+    pub(super) fn images(&self) -> Option<Arc<crate::images::Store>> {
+        self.images.get().cloned()
+    }
+}
+
+/// The decoded images of a mounted terminal (empty when it has none).
+#[allow(dead_code)]
+pub(super) fn images(mount: u64) -> Option<Arc<crate::images::Store>> {
+    let mailbox = registry().lock().ok()?.get(&mount)?.upgrade()?;
+    (!mailbox.slot.lock().ok()?.revoked)
+        .then(|| mailbox.images.get().cloned())
+        .flatten()
+}
+
 #[cfg(target_os = "macos")]
 pub(super) fn termini(mount: u64) -> Option<Arc<crate::termini::Stream>> {
     let mailbox = registry().lock().ok()?.get(&mount)?.upgrade()?;
@@ -164,6 +185,7 @@ mod tests {
             mode: 0,
             cells: vec![],
             links: Vec::new(),
+            images: Vec::new(),
             cursor: Cursor {
                 line: 0,
                 column: 0,

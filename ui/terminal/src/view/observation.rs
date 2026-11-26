@@ -266,6 +266,11 @@ impl Admission {
 }
 
 impl Worker {
+    /// The retained mount identity frames are fenced by.
+    pub(super) fn mount(&self) -> u64 {
+        self.mount
+    }
+
     pub(super) fn start(controller: TerminalController) -> Result<Rc<Self>, String> {
         let mount = NEXT_MOUNT
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
@@ -273,6 +278,8 @@ impl Worker {
             })
             .map_err(|_| "Terminal mount identifiers are exhausted")?;
         let mailbox = Mailbox::new(mount);
+        let images = controller.images();
+        mailbox.set_images(images);
         #[cfg(target_os = "macos")]
         if let Some(stream) = controller.termini() {
             mailbox.set_termini(stream);
