@@ -71,6 +71,7 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
     });
     let paste_notify = use_context::<super::ComposerFeedback>();
     let delivery_hint = state.clone();
+    let deferred_hint = state.clone();
     let stop_gate = state.clone();
     let stop_disabled = computed(move || stop_gate.stop_disabled());
     let stop_visible = state.clone();
@@ -228,12 +229,16 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
                 .on_layout(move |bounds: &Bounds<Points>| record_height(footer_height, bounds))
                 .child(
                     text(move || {
+                        if deferred_hint.deferred_after_turn_pending() {
+                            return super::tr(copy, MessageId::SessionDeferredSendHint, &[]);
+                        }
                         let shortcut = shortcuts.and_then(super::ComposerShortcuts::hint);
-                        match delivery_hint
-                            .current()
-                            .get()
-                            .and_then(|row| row.composer.mode)
-                        {
+                        let row = delivery_hint.current().get();
+                        let mode = row.as_ref().and_then(|row| row.composer.mode);
+                        let defer = row
+                            .as_ref()
+                            .is_some_and(|row| row.composer.defer_until_idle);
+                        match mode {
                             Some(
                                 octarium_api::commands::PromptMode::Steer
                                 | octarium_api::commands::PromptMode::FollowUp,
@@ -246,6 +251,17 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
                                 None => super::tr(copy, MessageId::SessionQueueSubmitHint, &[]),
                             },
                             Some(octarium_api::commands::PromptMode::Prompt) => match shortcut {
+                                Some(hint) => super::tr(
+                                    copy,
+                                    MessageId::SessionShortcutSendHint,
+                                    &[("shortcut", octarium_i18n::message::UiValue::Text(hint))],
+                                ),
+                                None => super::tr(copy, MessageId::SessionExplicitSendHint, &[]),
+                            },
+                            // No queued-input slot: Send captures this draft and
+                            // delivers it when the turn settles. That is an
+                            // ordinary send path, not a refusal.
+                            None if defer => match shortcut {
                                 Some(hint) => super::tr(
                                     copy,
                                     MessageId::SessionShortcutSendHint,

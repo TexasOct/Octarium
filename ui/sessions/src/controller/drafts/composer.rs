@@ -51,6 +51,9 @@ pub struct ComposerView {
     pub editable: bool,
     /// Delivery authority and policy, independent of draft contents and disk settlement.
     pub send_context_ready: bool,
+    /// Active turn without queued-input capability: Send captures the draft and
+    /// delivers it when the session settles instead of refusing.
+    pub defer_until_idle: bool,
     pub sendable: bool,
     pub pending: bool,
     pub confirmed_sends: u64,
@@ -77,6 +80,7 @@ impl Default for ComposerView {
             all_drafts_empty: false,
             editable: false,
             send_context_ready: false,
+            defer_until_idle: false,
             sendable: false,
             pending: false,
             confirmed_sends: 0,
@@ -656,7 +660,7 @@ impl Composers {
         } else {
             UiText::verbatim("")
         };
-        let send_context_ready = ready
+        let context_ready = ready
             && service.is_some()
             && state.opened.as_ref() == service
             && !importing
@@ -664,8 +668,8 @@ impl Composers {
             && policy_error.is_none()
             && !state.uncertain
             && state.send.is_none()
-            && slot == delivery.slot()
-            && delivery.sendable();
+            && slot == delivery.slot();
+        let send_context_ready = context_ready && delivery.sendable();
         ComposerView {
             context_usage: None,
             slot,
@@ -705,6 +709,7 @@ impl Composers {
                     }),
             editable: ready,
             send_context_ready,
+            defer_until_idle: context_ready && delivery.defer_until_idle(),
             sendable: send_context_ready
                 && !dirty
                 && (!state.drafts.draft(slot).trim().is_empty()

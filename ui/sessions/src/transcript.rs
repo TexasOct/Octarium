@@ -1,6 +1,8 @@
 //! Retained transcript rendering, scroll position and saved-history demand.
 mod paging;
 mod preview;
+#[cfg(test)]
+mod tests;
 pub use preview::captured_reading;
 mod state;
 
@@ -21,6 +23,19 @@ use octarium_ui_theme::style::{self, ColorRole, dimension, space};
 
 pub use self::state::admitted_source;
 use self::state::{retire_disclosures, set_follow};
+
+/// One upward-reveal step: follow a pending target while layout frames outrun
+/// the Scroll callback, but yield to a real user move outside that window.
+fn disclosure_scroll_target(actual: f32, pending: f32, delta: f32) -> f32 {
+    let base = if pending.is_finite() && actual <= pending + 2.0 && pending - actual <= 48.0 {
+        pending
+    } else {
+        actual
+    };
+    // The platform clamps to the live content range; keeping the requested
+    // target lets a later, taller layout catch up instead of losing growth.
+    (base + delta).max(0.0)
+}
 
 /// Exact reading identity: session, history generation and row scope.
 pub type ReadingSource = (SessionKey, Option<u64>, Option<u64>);
@@ -1135,8 +1150,17 @@ fn transcript_inner<Feedback: IntoElement>(
     let active_tail = layout_auto_tail.clone();
     let active_source = captured.clone();
     let anchor_list_ref = list_ref.clone();
+    let disclosure_offset = last_offset.clone();
+    let disclosure_list = list_ref.clone();
+    let disclosure_target = Rc::new(std::cell::Cell::new(f32::NAN));
     provide_context(TranscriptScrollAnchor {
         list_ref: anchor_list_ref,
+        scroll_by: std::rc::Rc::new(move |delta| {
+            let actual = disclosure_offset.get_untracked().y.0;
+            let target = disclosure_scroll_target(actual, disclosure_target.get(), delta);
+            disclosure_target.set(target);
+            disclosure_list.scroll_to_offset(px(target), false);
+        }),
         at_bottom_with_surplus: std::rc::Rc::new(move || {
             let offset_y = last_offset.get_untracked().y.0;
             if offset_y <= space::XS {

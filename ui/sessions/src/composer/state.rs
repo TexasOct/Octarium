@@ -109,6 +109,13 @@ impl PickerSearch {
     }
 }
 
+#[derive(Clone, PartialEq)]
+struct PendingSend {
+    request: u64,
+    intent: SendIntent,
+    defer_until_idle: bool,
+}
+
 #[derive(Clone)]
 pub struct Composer<M: ComposerModel> {
     model: Signal<M>,
@@ -124,7 +131,7 @@ pub struct Composer<M: ComposerModel> {
     applied_edits: Signal<Vec<EditAck>>,
     composition_text: Signal<String>,
     composition_row: Signal<Option<SessionRow>>,
-    deferred_send: Signal<Option<Rc<(u64, SendIntent)>>>,
+    deferred_send: Signal<Option<Rc<PendingSend>>>,
     awaiting_submission: Signal<Option<(SessionKey, u64)>>,
     submission_sequence: Signal<u64>,
     awaiting_stop: Signal<Option<u64>>,
@@ -287,6 +294,23 @@ impl<M: ComposerModel> Composer<M> {
         effect(move || syncing.sync_editor());
         let completing = self.clone();
         effect(move || completing.sync_completion());
+        // A deferred send wakes only when the published row changes: the
+        // turn's delivery mode and durable draft are the readiness facts.
+        let queued = self.clone();
+        effect(move || {
+            let _ = queued.current.with(|current| {
+                current.as_ref().map(|row| {
+                    (
+                        row.composer.mode,
+                        row.composer.sendable,
+                        row.composer.defer_until_idle,
+                        row.composer.durable_revision,
+                        row.composer.editable,
+                    )
+                })
+            });
+            queued.flush_send();
+        });
     }
 
     /// Whether this host still owns unresolved native or worker custody.
@@ -299,7 +323,11 @@ impl<M: ComposerModel> Composer<M> {
             || self
                 .completion
                 .with(|completion| completion.insertion.is_some())
-            || self.deferred_send.with(Option::is_some)
+            || self.deferred_send.with(|pending| {
+                pending
+                    .as_ref()
+                    .is_some_and(|pending| !pending.defer_until_idle)
+            })
             || self.awaiting_submission.get().is_some()
             || self.awaiting_stop.get().is_some()
             || self.awaiting_queue.get().is_some()
@@ -1099,6 +1127,13 @@ impl<M: ComposerModel> Composer<M> {
             Ok(()) => {
                 self.stop_sequence.set(submission);
                 self.awaiting_stop.set(Some(submission));
+                // Stopping the turn also withdraws a send that was waiting for
+                // this turn to end; an accepted stop is not a send trigger.
+                let retained = self
+                    .deferred_send
+                    .with(|pending| pending.clone())
+                    .filter(|pending| !pending.defer_until_idle);
+                self.deferred_send.set(retained);
             }
             Err(error) => self.model.update(|model| model.set_error(error)),
         }
@@ -1200,15 +1235,34 @@ impl<M: ComposerModel> Composer<M> {
 
     fn send_context_ready(&self, row: &SessionRow) -> bool {
         (row.composer.sendable || row.composer.send_context_ready)
-            && row.composer.editable
+            && self.send_context_editable(row)
+    }
+
+    fn send_context_editable(&self, row: &SessionRow) -> bool {
+        row.composer.editable
             && !row.session_settings.agent_switch_pending
             && self
                 .model
                 .with(|model| model.connected() && model.workspace() == Some(&row.key.workspace))
     }
 
+    fn send_available(&self, row: &SessionRow) -> bool {
+        (row.composer.sendable || row.composer.send_context_ready || row.composer.defer_until_idle)
+            && self.send_context_editable(row)
+    }
+
     /// True while an asynchronous send is waiting for composer edits, worker receipt,
     /// or backend prompt delivery confirmation.
+    /// A captured send is waiting for the current turn to settle, not for a
+    /// worker receipt.
+    pub fn deferred_after_turn_pending(&self) -> bool {
+        self.deferred_send.with(|pending| {
+            pending
+                .as_ref()
+                .is_some_and(|pending| pending.defer_until_idle)
+        })
+    }
+
     pub fn send_pending(&self) -> bool {
         self.deferred_send.with(Option::is_some)
             || self.awaiting_submission.with(Option::is_some)
@@ -1230,11 +1284,9 @@ impl<M: ComposerModel> Composer<M> {
         // enables Send whenever the delivery context and editable source are ready.
         self.send_pending()
             || self.local_agent_switch_pending()
-            || !self.current.with(|current| {
-                current
-                    .as_ref()
-                    .is_some_and(|row| self.send_context_ready(row))
-            })
+            || !self
+                .current
+                .with(|current| current.as_ref().is_some_and(|row| self.send_available(row)))
             || !self.has_committed_text.get()
             || !self.send_source_owned()
     }
@@ -1281,9 +1333,11 @@ impl<M: ComposerModel> Composer<M> {
         ) else {
             return;
         };
-        let Some(mode) = row.composer.mode else {
+        let mode = row.composer.mode;
+        let defer_until_idle = mode.is_none() && row.composer.defer_until_idle;
+        if mode.is_none() && !defer_until_idle {
             return;
-        };
+        }
         let intent = SendIntent {
             submission: 0,
             key: row.key.clone(),
@@ -1291,7 +1345,7 @@ impl<M: ComposerModel> Composer<M> {
             generation: row.generation,
             incarnation: row.incarnation,
             slot: row.composer.slot,
-            mode,
+            mode: mode.unwrap_or(octarium_api::commands::PromptMode::Prompt),
             text: self.editor_value.get(),
             images: row.composer.images.clone(),
             files: row.composer.files.clone(),
@@ -1309,7 +1363,11 @@ impl<M: ComposerModel> Composer<M> {
         };
         let request = self.model.with(|model| model.request());
         batch(|| {
-            self.deferred_send.set(Some(Rc::new((request, intent))));
+            self.deferred_send.set(Some(Rc::new(PendingSend {
+                request,
+                intent,
+                defer_until_idle,
+            })));
             self.flush_send();
         });
     }
@@ -1318,15 +1376,22 @@ impl<M: ComposerModel> Composer<M> {
         let (Some(port), Some(pending)) = (&self.port, self.deferred_send.get_untracked()) else {
             return;
         };
-        let (request, capture) = pending.as_ref();
+        let request = pending.request;
+        let capture = &pending.intent;
+        let defer_until_idle = pending.defer_until_idle;
         if self.composing.get() {
             return;
         }
         let cancel = || {
             self.deferred_send.set(None);
-            self.model.update(|model| {
-                model.set_error("Message not sent: the draft or its delivery context changed. Click Send to try again.".into());
-            });
+            // A deferred capture follows this session's published row only;
+            // switching away releases it silently and leaves the draft for the
+            // reader to resend.
+            if !defer_until_idle {
+                self.model.update(|model| {
+                    model.set_error("Message not sent: the draft or its delivery context changed. Click Send to try again.".into());
+                });
+            }
         };
         let Some(row) = self.current.get() else {
             cancel();
@@ -1335,17 +1400,13 @@ impl<M: ComposerModel> Composer<M> {
         let draft = &row.composer;
         if !self
             .model
-            .with(|model| model.request() == *request && model.service() == Some(&capture.service))
+            .with(|model| model.request() == request && model.service() == Some(&capture.service))
             || row.key != capture.key
             || row.generation != capture.generation
             || row.incarnation != capture.incarnation
             || draft.slot != capture.slot
-            || draft.mode != Some(capture.mode)
             || draft.binding != capture.binding
             || draft.restoration != capture.restoration
-            || !self.send_context_ready(&row)
-            || self.local_agent_switch_pending()
-            || self.editor_failure().is_some()
             || !self.editor_value.with(|text| text == &capture.text)
             || draft.images != capture.images
             || draft.files != capture.files
@@ -1358,6 +1419,26 @@ impl<M: ComposerModel> Composer<M> {
             cancel();
             return;
         }
+        if defer_until_idle {
+            // The agent has no queued-input slot: keep the exact draft until
+            // the current turn settles, then deliver it as an ordinary prompt.
+            if draft.mode.is_none() {
+                return;
+            }
+        } else if draft.mode != Some(capture.mode) {
+            cancel();
+            return;
+        }
+        if !self.send_context_ready(&row)
+            || self.local_agent_switch_pending()
+            || self.editor_failure().is_some()
+        {
+            cancel();
+            return;
+        }
+        let Some(mode) = draft.mode else {
+            return;
+        };
         let Some(durable_revision) = draft.durable_revision else {
             return;
         };
@@ -1374,10 +1455,11 @@ impl<M: ComposerModel> Composer<M> {
         let intent = SendIntent {
             submission,
             durable_revision,
+            mode,
             ..capture.clone()
         };
         batch(|| {
-            match port.send(*request, intent) {
+            match port.send(request, intent) {
                 Ok(()) => {
                     self.submission_sequence.set(submission);
                     self.awaiting_submission

@@ -395,14 +395,24 @@ impl State {
         if event.isARepeat()
             || self.applying.get()
             || !self.view.isEditable()
-            || self.pending.borrow().is_some()
             || self.quarantine.borrow().is_some()
         {
             return true;
         }
+        if self.marked.get() && !self.view.hasMarkedText() {
+            // The platform ended the composition without a text change
+            // notification: publish the committed bytes before the send.
+            self.changed();
+        }
         if self.view.hasMarkedText() {
-            self.view.unmarkText();
-            self.view.didChangeText();
+            // An input method is composing. Sending now would either commit the
+            // marked text as typed (the raw pinyin, not the chosen characters)
+            // or cut the composition off, so the shortcut belongs to the IME
+            // until the candidate is committed.
+            return true;
+        }
+        if self.pending.borrow().is_some() {
+            return true;
         }
         if let Some(proposal) = self.adopted.borrow().clone() {
             let gesture = EditorEvent {
@@ -661,6 +671,37 @@ define_class!(
             if !state.is_some_and(|state| state.send_key_down(event)) {
                 unsafe { let _: () = msg_send![super(self), keyDown: event]; }
             }
+        }
+        #[unsafe(method(performKeyEquivalent:))]
+        fn perform_key_equivalent(&self, event: &NSEvent) -> nsh_platform_macos::objc2::runtime::Bool {
+            let state = self.ivars().borrow().as_ref().and_then(std::rc::Weak::upgrade);
+            if state.is_some_and(|state| state.send_key_down(event)) {
+                return nsh_platform_macos::objc2::runtime::Bool::YES;
+            }
+            unsafe { msg_send![super(self), performKeyEquivalent: event] }
+        }
+        #[unsafe(method(unmarkText))]
+        fn unmark_text(&self) {
+            unsafe { let _: () = msg_send![super(self), unmarkText]; }
+            if let Some(state) = self.ivars().borrow().as_ref().and_then(std::rc::Weak::upgrade)
+                && state.marked.get()
+                && !self.hasMarkedText()
+            {
+                state.changed();
+            }
+        }
+        #[unsafe(method(resignFirstResponder))]
+        fn resign_first_responder(&self) -> nsh_platform_macos::objc2::runtime::Bool {
+            let accepted: nsh_platform_macos::objc2::runtime::Bool =
+                unsafe { msg_send![super(self), resignFirstResponder] };
+            if accepted.as_bool()
+                && let Some(state) = self.ivars().borrow().as_ref().and_then(std::rc::Weak::upgrade)
+                && state.marked.get()
+                && !self.hasMarkedText()
+            {
+                state.changed();
+            }
+            accepted
         }
 
         #[unsafe(method(paste:))]

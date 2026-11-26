@@ -66,7 +66,7 @@ fn measured_native_content_grows_shrinks_and_caps_without_fake_line_counts() {
 }
 
 #[test]
-fn actual_font_minimum_replaces_bootstrap_and_can_grow_then_shrink() {
+fn first_line_snaps_to_the_theme_line_box() {
     let size = |minimum_height| {
         textarea_height(
             Some(EditorMeasure {
@@ -79,10 +79,12 @@ fn actual_font_minimum_replaces_bootstrap_and_can_grow_then_shrink() {
             180.0,
         )
     };
-    // Values observed from AppKit, including its 15pt symmetric inset.
-    assert_eq!(size(31.0), 37.0);
-    assert_eq!(size(35.0), 41.0);
-    assert_eq!(size(31.0), 37.0);
+    // AppKit observes 31 for a Latin-only face and 35 when CJK falls back to a
+    // taller line fragment. Both single lines use the theme line box, so
+    // typing the first glyph never changes the composer height.
+    assert_eq!(size(31.0), dimension::COMPOSER_LINE_MIN);
+    assert_eq!(size(35.0), dimension::COMPOSER_LINE_MIN);
+    assert_eq!(size(31.0), size(35.0));
 }
 
 #[test]

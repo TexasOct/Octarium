@@ -83,7 +83,22 @@ pub fn composer_textarea_height(
     } else {
         0.0
     };
-    let measured = native_content.filter(|measure| measure.valid());
+    let measured = native_content
+        .filter(|measure| measure.valid())
+        .map(|measure| {
+            // The first line uses the theme's line box, not the fallback font's
+            // taller fragment. Empty and one-line CJK/emoji drafts otherwise jump
+            // by the difference between the typing face and its fallback.
+            if measure.height <= measure.minimum_height + 1.0 {
+                EditorMeasure {
+                    height: dimension::COMPOSER_LINE_MIN - dimension::COMPOSER_NATIVE_TOP,
+                    minimum_height: dimension::COMPOSER_LINE_MIN - dimension::COMPOSER_NATIVE_TOP,
+                    ..measure
+                }
+            } else {
+                measure
+            }
+        });
     let minimum = measured
         .map(|measure| measure.minimum_height + dimension::COMPOSER_NATIVE_TOP)
         .unwrap_or(dimension::COMPOSER_LINE_MIN)

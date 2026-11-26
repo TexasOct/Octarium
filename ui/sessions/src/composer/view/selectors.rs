@@ -234,11 +234,17 @@ fn connection_rows<M: ComposerModel>(state: Composer<M>, copy: Translations) -> 
                     .disabled(move || disabled.session_settings_disabled(&scope.get().submission()))
                     .on_press(move || press.session_settings(scope.get_untracked().submission()))
                     .child(
-                        text(move || match scope.get().control.action {
-                            SettingAction::Settings(SettingsIntent::Retry) => {
-                                tr(copy, MessageId::ComposerRetryConnection, &[])
+                        text(move || {
+                            let control = scope.get().control;
+                            if control.loading {
+                                return tr(copy, MessageId::SessionSettingsConnecting, &[]);
                             }
-                            _ => tr(copy, MessageId::SessionSettingsConnect, &[]),
+                            match control.action {
+                                SettingAction::Settings(SettingsIntent::Retry) => {
+                                    tr(copy, MessageId::ComposerRetryConnection, &[])
+                                }
+                                _ => tr(copy, MessageId::SessionSettingsConnect, &[]),
+                            }
                         })
                         .modern_type(typography::UI)
                         .text_color(style::color(ColorRole::Body)),
