@@ -288,6 +288,22 @@ impl ConversationState {
         let start = self.timeline.len();
         self.apply_history_entry(entry, effects, true);
         self.stamp_timeline_tail(start);
+        // A visible user prompt appended after AgentEnd belongs to the next
+        // segment; mark its observation boundary so finish_work stays before it.
+        if self.work_end_sequence.is_some() && start > 0 {
+            for index in start..self.timeline.len() {
+                if self.timeline_sequences[index].is_none()
+                    && matches!(
+                        &self.timeline[index],
+                        TimelineItem::HistoryMessage(msg)
+                            if msg.role == super::MessageRole::User
+                                && msg.visibility == MessageVisibility::Visible
+                    )
+                {
+                    self.timeline_sequences[index] = self.next_sequence();
+                }
+            }
+        }
     }
 
     /// Remove provisional metadata, keeping timeline positions as reconciliation

@@ -314,8 +314,7 @@ fn choice_button(
     disabled: impl Fn() -> bool + 'static,
     press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    style::action()
-        .role(nsh_core::AccessibilityRole::Button)
+    style::action_button()
         .disabled(disabled)
         .on_press(press)
         .min_w(px(0.0))

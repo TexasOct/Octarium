@@ -79,7 +79,7 @@ impl Mounted {
                         self.editors.push(id)
                     }
                     MountItem::ViewProps { id, props } => {
-                        if props.accessibility.label.as_deref() == Some("Add images…") {
+                        if props.accessibility.label.as_deref() == Some("Image or text file…") {
                             self.add_button = Some(id);
                         }
                         if props.test_id.as_deref() == Some("composer-attachment-tile") {

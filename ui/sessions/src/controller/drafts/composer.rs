@@ -23,8 +23,17 @@ use super::attachment_draft::{
     RemoveAttachment, delivery_text,
 };
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConfirmedSend {
+    pub sequence: u64,
+    pub text: String,
+    pub image_count: usize,
+    pub mode: PromptMode,
+}
+
 #[derive(Clone, PartialEq)]
 pub struct ComposerView {
+    pub context_usage: Option<crate::context_usage::ContextUsage>,
     pub slot: DraftMode,
     pub mode: Option<PromptMode>,
     pub edit_version: u64,
@@ -45,12 +54,14 @@ pub struct ComposerView {
     pub sendable: bool,
     pub pending: bool,
     pub confirmed_sends: u64,
+    pub last_confirmed_send: Option<ConfirmedSend>,
     pub status: UiText,
     pub notice: Option<UiText>,
 }
 impl Default for ComposerView {
     fn default() -> Self {
         Self {
+            context_usage: None,
             slot: DraftMode::Prompt,
             mode: None,
             edit_version: 0,
@@ -69,6 +80,7 @@ impl Default for ComposerView {
             sendable: false,
             pending: false,
             confirmed_sends: 0,
+            last_confirmed_send: None,
             status: UiText::message(MessageId::ComposerLoadingDraft),
             notice: None,
         }
@@ -224,6 +236,7 @@ struct DraftState {
     edit_version: u64,
     submission: u64,
     confirmed_sends: u64,
+    last_confirmed_send: Option<ConfirmedSend>,
     transaction: Option<SessionDraft>,
     staged: VecDeque<SessionDraft>,
     imported: Vec<octarium_api::QueueRecoveryKey>,
@@ -285,6 +298,7 @@ impl Composers {
                 edit_version: 0,
                 submission: 0,
                 confirmed_sends: 0,
+                last_confirmed_send: None,
                 transaction: None,
                 staged: VecDeque::new(),
                 imported: Vec::new(),
@@ -653,6 +667,7 @@ impl Composers {
             && slot == delivery.slot()
             && delivery.sendable();
         ComposerView {
+            context_usage: None,
             slot,
             mode: delivery.mode(),
             edit_version: state.edit_version,
@@ -697,6 +712,7 @@ impl Composers {
                     || !state.drafts.draft_files(slot).is_empty()),
             pending: state.send.as_ref().is_some_and(|send| !send.terminal),
             confirmed_sends: state.confirmed_sends,
+            last_confirmed_send: state.last_confirmed_send.clone(),
             notice: state.disk_error.clone().or_else(|| state.feedback.clone()),
             status,
         }
@@ -723,7 +739,9 @@ impl Composers {
         let count = state.drafts.draft_images(intent.slot).len()
             + state.drafts.draft_files(intent.slot).len()
             + state.imports.len();
-        if intent.sources.is_empty() || count + intent.sources.len() > attachment_draft::MAX_ITEMS {
+        if intent.sources.is_empty()
+            || count + intent.sources.len() > attachment_draft::MAX_COMPOSER_ATTACHMENTS
+        {
             return Err("At most 16 attachments can be pending; remove an item first".into());
         }
         // Two bounded batch readers for the process; no thread/IO on the native thread.
@@ -1224,6 +1242,15 @@ impl DraftState {
         }
     }
 
+    fn record_confirmed_send(&mut self, intent: &SendIntent) {
+        self.last_confirmed_send = Some(ConfirmedSend {
+            sequence: self.confirmed_sends,
+            text: intent.text.clone(),
+            image_count: intent.images.len() + intent.files.len(),
+            mode: intent.mode,
+        });
+    }
+
     fn poll_send(&mut self) -> bool {
         let Some(pending) = &self.send else {
             return false;
@@ -1265,6 +1292,7 @@ impl DraftState {
                         .is_none_or(|generation| generation == receipt.lease.generation) =>
             {
                 self.accept_sent(&pending.intent);
+                self.record_confirmed_send(&pending.intent);
                 self.feedback = None;
             }
             Ok(_) => {
@@ -1817,6 +1845,7 @@ mod tests {
             edit_version: 0,
             submission: 0,
             confirmed_sends: 0,
+            last_confirmed_send: None,
             transaction: None,
             staged: VecDeque::new(),
             imported: Vec::new(),

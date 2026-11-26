@@ -1215,6 +1215,72 @@ fn dirty_projection_rebuilds_only_the_touched_rows_and_covers_local_ack() {
 }
 
 #[test]
+fn context_meter_updates_on_detail_only_and_clears_on_withdrawal() {
+    use octarium_domain::session::usage::UsageSnapshot;
+
+    let mut fixture = Fixture::new();
+    let key = fixture.rows[0].key.clone();
+    let control = fixture.snapshots[&key].clone();
+    let mut detail = (*control).clone();
+    let mut usage = UsageSnapshot::default();
+    usage.context_tokens = Some(0);
+    usage.context_window = Some(200_000);
+    usage.counters_available = Some(false);
+    detail.conversation.usage = Some(usage.clone());
+    fixture
+        .inbox
+        .update_detail_reading(key.clone(), Some(Arc::new(detail.clone())));
+    fixture.project(true);
+    let meter = fixture.rows[0].composer.context_usage.unwrap();
+    assert_eq!(
+        (meter.used, meter.window, meter.total),
+        (Some(0), Some(200_000), None)
+    );
+
+    usage.context_tokens = Some(42_000);
+    usage.counters_available = None;
+    usage.last.input = 35_000;
+    usage.last.output = 7_000;
+    usage.last.total = 42_000;
+    usage.total = usage.last.clone();
+    detail.conversation.context_tokens = usage.context_tokens;
+    detail.conversation.usage = Some(usage);
+    fixture
+        .inbox
+        .update_detail_reading(key.clone(), Some(Arc::new(detail.clone())));
+    let rebuilt = fixture.inbox.project(
+        &fixture.handle,
+        &mut fixture.rows,
+        Projection {
+            request: 1,
+            service: Some(&fixture.backend.service),
+            owner: Some(&fixture.owner),
+            snapshots: &fixture.snapshots,
+            project: &|_| None,
+            dirty: &HashSet::new(),
+            all: false,
+        },
+    );
+    assert_eq!(rebuilt, [key.clone()]);
+    let meter = fixture.rows[0].composer.context_usage.unwrap();
+    assert_eq!(meter.used, Some(42_000));
+    assert_eq!(meter.total.unwrap().input, 35_000);
+    assert_eq!(meter.total.unwrap().output, 7_000);
+    assert!(Arc::ptr_eq(&control, &fixture.snapshots[&key]));
+
+    fixture.inbox.update_detail_reading(key.clone(), None);
+    fixture.project(true);
+    assert!(fixture.rows[0].composer.context_usage.is_none());
+
+    detail.generation = Some(control.generation.unwrap_or_default() + 1);
+    fixture
+        .inbox
+        .update_detail_reading(key, Some(Arc::new(detail)));
+    fixture.project(true);
+    assert!(fixture.rows[0].composer.context_usage.is_none());
+}
+
+#[test]
 fn only_detail_populates_a_reading_and_withdrawal_parks_it() {
     let mut fixture = Fixture::new();
     let key = fixture.rows[0].key.clone();

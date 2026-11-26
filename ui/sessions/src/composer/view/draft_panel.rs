@@ -146,7 +146,7 @@ pub fn draft_panel_with_ref(
                 .child(
                     super::attachments::add_button(
                         copy,
-                        octarium_i18n::message::MessageId::WorkspaceDraftAddImages,
+                        octarium_i18n::message::MessageId::ComposerAttachmentAdd,
                         add_attachment_disabled,
                     )
                     .disabled(move || add_attachment_disabled.get())

@@ -41,8 +41,9 @@ mod history;
 // Client-owned IM window; projection reads it together with the stream.
 mod window;
 pub use drafts::{
-    AttachmentContent, AttachmentSource, AttachmentView, ComposerView, DraftFactory,
-    ImportAttachments, RemoveAttachment, SendIntent, load_draft_image,
+    AttachmentContent, AttachmentSource, AttachmentView, ComposerView, ConfirmedSend, DraftFactory,
+    ImportAttachments, MAX_COMPOSER_ATTACHMENTS, RemoveAttachment, SendIntent,
+    load_workspace_attachment,
 };
 mod inspections;
 pub mod mailbox;

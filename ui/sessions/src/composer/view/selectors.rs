@@ -21,6 +21,13 @@ mod search;
 use search::ModelSearch;
 
 type ChoiceGroup = (String, Option<String>, Vec<(usize, ComposerPickerOption)>);
+type LeadingSlot = (Rc<dyn Fn() -> bool>, Rc<dyn Fn() -> AnyElement>);
+
+#[derive(Default)]
+struct PickerStyle {
+    pill: bool,
+    leading: Option<LeadingSlot>,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Slot {
@@ -79,7 +86,7 @@ pub(super) fn agent_selector<M: ComposerModel>(
                 .collect::<Vec<_>>()
         },
         |_| 0_u8,
-        move |scope, _| selector(state.clone(), scope, copy),
+        move |scope, _| selector(state.clone(), scope, copy, true),
     )
 }
 
@@ -165,7 +172,7 @@ fn selector_rows<M: ComposerModel>(state: Composer<M>, copy: Translations) -> im
             Slot::Model => 1,
             Slot::Thinking => 2,
         },
-        move |scope, _| selector(state.clone(), scope, copy),
+        move |scope, _| selector(state.clone(), scope, copy, false),
     )
 }
 
@@ -245,40 +252,49 @@ fn selector<M: ComposerModel>(
     state: Composer<M>,
     scope: ReadSignal<MenuScope>,
     copy: Translations,
+    pill: bool,
 ) -> impl IntoElement {
-    let picker_search = state.picker_search();
-    composer_picker(
+    let brand = move || {
+        scope.with(|scope| {
+            scope
+                .control
+                .choices
+                .iter()
+                .filter(|choice| choice.selected)
+                .find_map(|choice| match &choice.action {
+                    SettingAction::Settings(SettingsIntent::SwitchDraftAgent { agent, .. }) => {
+                        octarium_ui_theme::brand::agent_brand(agent)
+                    }
+                    _ => None,
+                })
+        })
+    };
+    let style = PickerStyle {
+        pill,
+        leading: pill.then(|| {
+            (
+                Rc::new(move || brand().is_some()) as Rc<dyn Fn() -> bool>,
+                Rc::new(move || {
+                    dynamic(move || {
+                        brand().map_or_else(
+                            || view().into_element(),
+                            |kind| {
+                                octarium_ui_theme::brand::composer_agent_mark(kind).into_element()
+                            },
+                        )
+                    })
+                    .into_element()
+                }) as Rc<dyn Fn() -> AnyElement>,
+            )
+        }),
+    };
+    settings_picker_with_style(
         move || scope.get().slot.into(),
         copy,
-        picker_search,
+        state.picker_search(),
         move || scope.get().control.loading,
-        move || {
-            let scope = scope.get();
-            if scope.control.loading {
-                return tr(copy, MessageId::ComposerLoadingChoices, &[]);
-            }
-            match scope.slot {
-                Slot::Agent => tr(copy, MessageId::SessionAgentSelect, &[]),
-                Slot::Model => tr(
-                    copy,
-                    MessageId::SessionModelSelect,
-                    &[("model", UiValue::Text(scope.control.value))],
-                ),
-                Slot::Thinking => tr(
-                    copy,
-                    MessageId::SessionThinkingSelect,
-                    &[("level", UiValue::Text(scope.control.value))],
-                ),
-            }
-        },
-        move || {
-            let scope = scope.get();
-            if scope.control.loading {
-                tr(copy, MessageId::ComposerLoadingChoices, &[])
-            } else {
-                scope.control.value
-            }
-        },
+        || false,
+        move || scope.get().control.value,
         move || {
             // Capture this opening's target and source; never retarget a stale row.
             let captured = scope.get();
@@ -294,30 +310,95 @@ fn selector<M: ComposerModel>(
                     let enabled_command = command.clone();
                     let press_state = state.clone();
                     let press_source = source.clone();
-                    ComposerPickerOption {
-                        id: choice.id.clone(),
-                        label: choice.label.clone(),
-                        description: choice.description.clone(),
-                        tooltip: choice.tooltip.clone(),
-                        aria_label: choice.aria_label.clone(),
-                        group: choice.group.clone(),
-                        selected: choice.selected,
-                        enabled: Rc::new(move || {
+                    ComposerPickerOption::setting(
+                        choice,
+                        move || {
                             enabled_source.is_some()
                                 && enabled_state.permission_source() == enabled_source
                                 && !enabled_state.session_settings_disabled(&enabled_command)
-                        }),
-                        select: Rc::new(move || {
+                        },
+                        move || {
                             if press_source.is_some()
                                 && press_state.permission_source() == press_source
                             {
                                 press_state.session_settings(command.clone());
                             }
-                        }),
-                    }
+                        },
+                    )
                 })
                 .collect()
         },
+        style,
+    )
+}
+
+/// Shared trigger labels and menu presentation; the owner supplies its choices.
+pub fn settings_picker(
+    kind: ComposerPickerKind,
+    copy: Translations,
+    search: ComposerPickerSearch,
+    loading: impl Fn() -> bool + Copy + 'static,
+    unavailable: impl Fn() -> bool + Copy + 'static,
+    value: impl Fn() -> String + Copy + 'static,
+    inventory: impl Fn() -> Vec<ComposerPickerOption> + 'static,
+) -> impl IntoElement {
+    settings_picker_with_style(
+        move || kind,
+        copy,
+        search,
+        loading,
+        unavailable,
+        value,
+        inventory,
+        PickerStyle::default(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn settings_picker_with_style(
+    kind: impl Fn() -> ComposerPickerKind + Copy + 'static,
+    copy: Translations,
+    search: ComposerPickerSearch,
+    loading: impl Fn() -> bool + Copy + 'static,
+    unavailable: impl Fn() -> bool + Copy + 'static,
+    value: impl Fn() -> String + Copy + 'static,
+    inventory: impl Fn() -> Vec<ComposerPickerOption> + 'static,
+    picker_style: PickerStyle,
+) -> impl IntoElement {
+    let displayed = move || {
+        if loading() {
+            tr(copy, MessageId::ComposerLoadingChoices, &[])
+        } else {
+            value()
+        }
+    };
+    picker_with_options(
+        kind,
+        copy,
+        search,
+        move || loading() || unavailable(),
+        move || {
+            if loading() {
+                return displayed();
+            }
+            match kind() {
+                ComposerPickerKind::Agent => tr(copy, MessageId::SessionAgentSelect, &[]),
+                ComposerPickerKind::Model => tr(
+                    copy,
+                    MessageId::SessionModelSelect,
+                    &[("model", UiValue::Text(value()))],
+                ),
+                ComposerPickerKind::Thinking => tr(
+                    copy,
+                    MessageId::SessionThinkingSelect,
+                    &[("level", UiValue::Text(value()))],
+                ),
+                ComposerPickerKind::Project => value(),
+            }
+        },
+        displayed,
+        inventory,
+        picker_style,
     )
 }
 
@@ -333,6 +414,27 @@ pub struct ComposerPickerOption {
     pub selected: bool,
     pub enabled: Rc<dyn Fn() -> bool>,
     pub select: Rc<dyn Fn()>,
+}
+
+impl ComposerPickerOption {
+    pub fn setting(
+        choice: &SettingChoice,
+        enabled: impl Fn() -> bool + 'static,
+        select: impl Fn() + 'static,
+    ) -> Self {
+        let advertised = choice.enabled;
+        Self {
+            id: choice.id.clone(),
+            label: choice.label.clone(),
+            description: choice.description.clone(),
+            tooltip: choice.tooltip.clone(),
+            aria_label: choice.aria_label.clone(),
+            group: choice.group.clone(),
+            selected: choice.selected,
+            enabled: Rc::new(move || advertised && enabled()),
+            select: Rc::new(select),
+        }
+    }
 }
 
 impl PartialEq for ComposerPickerOption {
@@ -377,13 +479,13 @@ pub fn composer_picker(
         label,
         value,
         inventory,
-        false,
-        None,
+        PickerStyle::default(),
     )
 }
 
 /// Pill-styled picker trigger used on the workspace draft page so an optional
 /// leading icon shares the full pill hover, active and press target.
+#[allow(clippy::too_many_arguments)]
 pub fn composer_pill_picker(
     kind: impl Fn() -> ComposerPickerKind + Copy + 'static,
     copy: Translations,
@@ -403,8 +505,10 @@ pub fn composer_pill_picker(
         label,
         value,
         inventory,
-        true,
-        Some((Rc::new(leading_visible), Rc::new(leading))),
+        PickerStyle {
+            pill: true,
+            leading: Some((Rc::new(leading_visible), Rc::new(leading))),
+        },
     )
 }
 
@@ -417,9 +521,9 @@ fn picker_with_options(
     label: impl Fn() -> String + 'static,
     value: impl Fn() -> String + 'static,
     inventory: impl Fn() -> Vec<ComposerPickerOption> + 'static,
-    pill: bool,
-    leading: Option<(Rc<dyn Fn() -> bool>, Rc<dyn Fn() -> AnyElement>)>,
+    picker_style: PickerStyle,
 ) -> impl IntoElement {
+    let PickerStyle { pill, leading } = picker_style;
     let thinking = move || kind() == ComposerPickerKind::Thinking;
     let model = move || kind() == ComposerPickerKind::Model;
     let open = signal(false);
@@ -462,10 +566,7 @@ fn picker_with_options(
             })
     };
     let trigger = if let Some((leading_visible, leading)) = leading {
-        trigger.child(when(
-            move || leading_visible(),
-            move || leading(),
-        ))
+        trigger.child(when(move || leading_visible(), move || leading()))
     } else {
         trigger
     };

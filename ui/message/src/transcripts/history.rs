@@ -2,19 +2,12 @@
 use std::collections::HashMap;
 
 use octarium_api::snapshots::SessionSnapshot;
-use octarium_domain::{
-    TimelineItem,
-    session::{
-        history::SessionEntry,
-    },
-};
+use octarium_domain::{TimelineItem, session::history::SessionEntry};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HistoryJoin {
     NoBoundary,
-    Joined {
-        missing: bool,
-    },
+    Joined { missing: bool },
     Invalid,
 }
 
@@ -102,7 +95,6 @@ impl Trail {
     pub(super) fn proves_entry(&self, id: &str) -> bool {
         self.links.iter().any(|(key, _)| key == id)
     }
-
 
     /// Page installs have already verified exact payload overlap. Within that
     /// reader, also require continuity of the selected active branch.

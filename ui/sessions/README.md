@@ -22,6 +22,9 @@ scroll/paging/follow view, and the composer's UI-thread protocol.
 - Views hold a weak handle; a dropped view never cancels admitted work.
 - Permission responses require an explicit responding interest for the retained session.
 - History feedback distinguishes "still loading" from "no more" from "read failed".
+- Filling a short viewport does not pause follow. Scrolling to the live tail resumes follow
+  and discards pending reads from the old position without dropping loaded pages. Only a
+  far jump to the latest from a detached transcript resets the window.
 
 Business semantics: [会话](../../docs/business/sessions.md).
 

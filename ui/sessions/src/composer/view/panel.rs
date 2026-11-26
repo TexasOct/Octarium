@@ -24,10 +24,12 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
 ) -> impl IntoElement {
     let controls = super::controls::controls(state.clone(), available_height, short, copy);
     let settings = super::selectors::toolbar(state.clone(), copy);
+    let context_meter = super::context_meter::meter(state.current(), copy);
     // Independent content-sized hit regions: Agent stays left; Jump stays on
     // the shared reading/surface right edge. No transparent full-width overlay.
-    let reading_controls = floating_chip(super::selectors::agent_selector(state.clone(), copy))
-        .left(px(dimension::READING_INSET_X));
+    let reading_controls = floating_anchor()
+        .left(px(dimension::READING_INSET_X))
+        .child(super::selectors::agent_selector(state.clone(), copy));
     let reading_action = floating_anchor()
         .right(px(dimension::READING_INSET_X))
         .child(reading_action)
@@ -178,6 +180,7 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
                 .child(add_attachments)
                 .child(settings)
                 .child(view().flex_1().min_w(px(0.0)))
+                .child(context_meter)
                 .child(
                     style::stop_action()
                         .style_when(move || !stop_visible.get(), |s| s.hidden())
@@ -269,23 +272,6 @@ fn floating_anchor() -> nsh_core::element::View {
             -(dimension::COMPOSER_ACTION + dimension::COMPOSER_WRAP_INSET_TOP)
         ))
         .z_index(1)
-}
-
-/// One floating reading control: a content-sized chip on its own layer, so the
-/// stream passes beneath it instead of the input owning that band.
-fn floating_chip<C: IntoElement>(control: C) -> nsh_core::element::View {
-    floating_anchor().child(reading_chip(control))
-}
-
-fn reading_chip<C: IntoElement>(control: C) -> impl IntoElement {
-    view()
-        .flex_row()
-        .flex_none()
-        .items_center()
-        .h(px(dimension::COMPOSER_ACTION))
-        .rounded(px(style::shape::CONTROL))
-        .bg(style::surface_tint())
-        .child(control)
 }
 
 fn record_height(target: Signal<f32>, bounds: &Bounds<Points>) {

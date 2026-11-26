@@ -16,10 +16,10 @@ use crate::composer::edits::EditAck;
 mod attachment_draft;
 pub(super) mod composer;
 pub use attachment_draft::{
-    AttachmentContent, AttachmentSource, AttachmentView, ImportAttachments, RemoveAttachment,
-    load_draft_image,
+    AttachmentContent, AttachmentSource, AttachmentView, ImportAttachments,
+    MAX_COMPOSER_ATTACHMENTS, RemoveAttachment, load_workspace_attachment,
 };
-pub use composer::{ComposerView, SendIntent};
+pub use composer::{ComposerView, ConfirmedSend, SendIntent};
 
 type PersistenceFactory =
     dyn Fn(&SessionKey) -> Result<Arc<dyn SessionDraftPersistence>, BackendError> + Send;

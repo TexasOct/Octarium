@@ -134,15 +134,7 @@ pub fn project_settings_controls(
         let value = advertised_value
             .map(|choice| choice.label.clone())
             .or_else(|| metadata.map(|model| model.name.clone()))
-            .or_else(|| {
-                selected.map(|pair| {
-                    settings
-                        .models
-                        .iter()
-                        .find(|model| model.identity == *pair)
-                        .map_or_else(|| pair.id.clone(), |model| model.name.clone())
-                })
-            })
+            .or_else(|| selected.map(|pair| settings.model_name(pair).to_owned()))
             .unwrap_or_default();
         let choices = settings
             .models
@@ -154,28 +146,19 @@ pub fn project_settings_controls(
                         .iter()
                         .find(|choice| choice.value == model.identity.id)
                 });
-                let mut choice = SettingChoice::new(
-                    format!(
-                        "session-model-option-{}-{}-{}",
-                        model.identity.provider.len(),
-                        model.identity.provider,
-                        model.identity.id
-                    ),
-                    advertised.map_or(model.name.as_str(), |choice| choice.label.as_str()),
+                let mut choice = model.setting_choice(
+                    selected,
                     action(SettingsChange::Model(model.identity.clone())),
                 );
-                choice.selected = selected == Some(&model.identity);
-                choice.group = facts.map_or_else(
-                    || Some(model.identity.provider.clone()),
-                    |_| advertised.and_then(|choice| choice.group.clone()),
-                );
-                choice.description = advertised
-                    .and_then(|choice| choice.description.clone())
-                    .or_else(|| Some(model.identity.id.clone()));
-                choice.aria_label = Some(format!(
-                    "{} / {} ({})",
-                    model.identity.provider, model.name, model.identity.id
-                ));
+                if facts.is_some() {
+                    choice.group = advertised.and_then(|choice| choice.group.clone());
+                }
+                if let Some(advertised) = advertised {
+                    choice.label.clone_from(&advertised.label);
+                    if advertised.description.is_some() {
+                        choice.description.clone_from(&advertised.description);
+                    }
+                }
                 choice
             })
             .collect();
@@ -209,8 +192,7 @@ pub fn project_settings_controls(
         let label = |level: &ThinkingChoice| {
             advertised(level)
                 .map(|choice| choice.label.clone())
-                .or_else(|| known_level(&level.0).map(str::to_owned))
-                .unwrap_or_else(|| level.0.clone())
+                .unwrap_or_else(|| level.display_label().to_owned())
         };
         let model_matches = settings.levels_model.as_ref().is_some_and(|model| {
             settings
@@ -232,7 +214,7 @@ pub fn project_settings_controls(
                     action(SettingsChange::Thinking(level.clone())),
                 );
                 choice.selected = selected == Some(level);
-                choice.enabled = facts.is_some() || known_level(&level.0).is_some();
+                choice.enabled = facts.is_some() || level.known_label().is_some();
                 choice.tooltip = advertised(level).and_then(|choice| choice.description.clone());
                 choice.group = advertised(level).and_then(|choice| choice.group.clone());
                 choice
@@ -320,16 +302,3 @@ pub fn project_settings_controls(
 
 #[cfg(test)]
 mod tests;
-
-fn known_level(level: &str) -> Option<&'static str> {
-    match level {
-        "off" => Some("Off"),
-        "minimal" => Some("Minimal"),
-        "low" => Some("Low"),
-        "medium" => Some("Medium"),
-        "high" => Some("High"),
-        "xhigh" => Some("Xhigh"),
-        "max" => Some("Max"),
-        _ => None,
-    }
-}

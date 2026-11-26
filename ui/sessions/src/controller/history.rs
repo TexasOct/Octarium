@@ -324,24 +324,8 @@ impl PagedSession {
         self.viewport_ready = false;
     }
 
-    /// Following displays the live transcript. A paged prefix is only provable
-    /// adjacent to the live window at the instant it is read; a window that is
-    /// still streaming invalidates that proof within a few entries. Re-reading
-    /// to chase it would unload the live rows the reader is watching, so older
-    /// history is a paused-reading feature and is reopened on demand.
     fn has_paged_window(&self) -> bool {
         self.pages > 0 || !self.entries.is_empty()
-    }
-
-    fn release_window(&mut self) {
-        self.entries.clear();
-        self.view = None;
-        self.pages = 0;
-        self.next_older = None;
-        self.join = HistoryJoin::NoBoundary;
-        self.excerpt_requires_fresh_pages = false;
-        self.revision = self.revision.saturating_add(1);
-        self.invalidate_viewport();
     }
 
     #[cfg(test)]
@@ -776,10 +760,7 @@ impl HistoryPager {
                 if !retry_spent
                     && (retryable(error.code)
                         || (error.code == ErrorCode::HistoryResetRequired
-                            && matches!(
-                                direction,
-                                HistoryRequest::Tail
-                            ))) =>
+                            && matches!(direction, HistoryRequest::Tail))) =>
             {
                 // The failed attempt is not the operation's outcome yet. Stay
                 // loading and publish neither an error nor a page failure.
@@ -988,7 +969,6 @@ impl HistoryPager {
         {
             return Ok(false);
         }
-        let mut release_window = false;
         match intent.action {
             Navigation::JumpLatest => {
                 // Far navigation discards the paged prefix; the next tail
@@ -1030,10 +1010,12 @@ impl HistoryPager {
                 session.navigation.following = following;
                 if following {
                     session.navigation.anchor = None;
-                    // Only the paused -> following transition drops the prefix.
-                    // A redundant Follow(true) (some panes re-send it on every
-                    // re-measure) must not unload the window again and again.
-                    release_window = changed && session.has_paged_window();
+                    // Reaching the live tail is not a jump: keep the committed
+                    // window and discard only pending work from paused reading.
+                    if changed {
+                        session.read = ReadState::Idle;
+                        session.error = None;
+                    }
                 }
                 if changed {
                     session.clear_measurement();
@@ -1070,12 +1052,6 @@ impl HistoryPager {
             }
         }
         session.navigation_sequence = intent.sequence;
-        if release_window {
-            // Rejoining the leaf drops the prefix: it cannot stay proven
-            // adjacent to a live window, and re-reading it while streaming is
-            // exactly the churn that unloaded the reader's newest rows.
-            self.release_paged_window(key);
-        }
         Ok(true)
     }
 
@@ -1129,7 +1105,9 @@ impl HistoryPager {
         let removed = self
             .sessions
             .keys()
-            .filter(|key| !live.contains(*key) && (!self.keep_parked(key) || dropped.contains(*key)))
+            .filter(|key| {
+                !live.contains(*key) && (!self.keep_parked(key) || dropped.contains(*key))
+            })
             .cloned()
             .collect::<Vec<_>>();
         for key in removed {
@@ -1139,9 +1117,9 @@ impl HistoryPager {
     }
 
     fn keep_parked(&self, key: &SessionKey) -> bool {
-        self.sessions.get(key).is_some_and(|session| {
-            session.has_paged_window() || session.namespace != 0
-        })
+        self.sessions
+            .get(key)
+            .is_some_and(|session| session.has_paged_window() || session.namespace != 0)
     }
 
     pub(super) fn invalidate_viewport(&mut self, key: &SessionKey) {
@@ -1174,17 +1152,6 @@ impl HistoryPager {
     pub(super) fn forget(&mut self, key: &SessionKey) {
         self.sessions.remove(key);
         self.transcripts.remove(key);
-    }
-
-    /// Drop a paged prefix together with the projector state that proved it.
-    /// Releasing only the entries would leave the projector's verified trail
-    /// returning the old rows, so the pane would freeze on a window whose
-    /// pages, cursors and anchors no longer exist.
-    fn release_paged_window(&mut self, key: &SessionKey) {
-        self.transcripts.release_history(key);
-        if let Some(session) = self.sessions.get_mut(key) {
-            session.release_window();
-        }
     }
 
     pub(super) fn parked(

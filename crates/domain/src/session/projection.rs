@@ -102,6 +102,15 @@ pub struct ConversationState {
     settled_preview_ends: std::collections::VecDeque<u64>,
     next_compaction: u64,
     next_observation_sequence: u64,
+    // AgentEnd closes the output before AgentSettled closes the measured clock.
+    work_end_sequence: Option<u64>,
+}
+
+struct WorkBoundary {
+    anchor: Option<TimelineItem>,
+    occurrence: usize,
+    item: TimelineItem,
+    sequence: Option<u64>,
 }
 
 /// Completion evidence sampled from the full conversation before clipping the reading.
@@ -375,6 +384,7 @@ impl ConversationState {
             settled_preview_ends: std::collections::VecDeque::new(),
             next_compaction,
             next_observation_sequence,
+            work_end_sequence: None,
         };
     }
 
@@ -676,7 +686,6 @@ impl ConversationState {
         if let Some(live_activities) = live_projection {
             self.merge_preserved_live_activities(live_activities);
         }
-        self.restore_work_boundaries(durations);
         self.restore_timeline_order(&previous_order);
         for update in unconfirmed_updates {
             self.apply_history_entry_update(update);
@@ -684,10 +693,11 @@ impl ConversationState {
         if !handoff_entries.is_empty() {
             self.settle_ended_previews(&handoff_entries);
         }
+        self.restore_work_boundaries(durations);
         effects
     }
 
-    fn take_work_boundaries(&mut self) -> Vec<(Option<TimelineItem>, usize, TimelineItem)> {
+    fn take_work_boundaries(&mut self) -> Vec<WorkBoundary> {
         let mut durations = Vec::new();
         for (index, item) in self.timeline.iter().enumerate() {
             if !matches!(item, TimelineItem::WorkDuration(_)) {
@@ -702,44 +712,64 @@ impl ConversationState {
                     .filter(|item| Self::same_record(item, anchor))
                     .count()
             });
-            durations.push((anchor.cloned(), occurrence, item.clone()));
+            durations.push(WorkBoundary {
+                anchor: anchor.cloned(),
+                occurrence,
+                item: item.clone(),
+                sequence: self.timeline_sequences.get(index).copied().flatten(),
+            });
         }
         self.retain_timeline(|item| !matches!(item, TimelineItem::WorkDuration(_)));
         durations
     }
 
     fn same_record(a: &TimelineItem, b: &TimelineItem) -> bool {
-        if let (TimelineItem::Compaction(a), TimelineItem::Compaction(b)) = (a, b) {
-            return a.id == b.id;
-        }
-        a == b || a.replaces_live_projection(b) || b.replaces_live_projection(a)
+        a == b || appended::same_projection(a, b) || appended::same_projection(b, a)
     }
 
-    fn restore_work_boundaries(
-        &mut self,
-        durations: Vec<(Option<TimelineItem>, usize, TimelineItem)>,
-    ) {
+    fn restore_work_boundaries(&mut self, durations: Vec<WorkBoundary>) {
         self.timeline_sequences.resize(self.timeline.len(), None);
         let mut positions = durations
             .into_iter()
-            .filter_map(|(anchor, occurrence, duration)| {
-                let index = match anchor {
+            .filter_map(|boundary| {
+                let mut index = match boundary.anchor {
                     Some(anchor) => self
                         .timeline
                         .iter()
                         .enumerate()
                         .filter(|(_, item)| Self::same_record(item, &anchor))
-                        .nth(occurrence.saturating_sub(1))
+                        .nth(boundary.occurrence.saturating_sub(1))
                         .map(|(index, _)| index + 1)?,
                     None => 0,
                 };
-                Some((index, duration))
+                if let Some(end) = boundary.sequence {
+                    while index < self.timeline.len() {
+                        let is_user = matches!(
+                            &self.timeline[index],
+                            TimelineItem::Message(msg) | TimelineItem::HistoryMessage(msg)
+                                if msg.role == MessageRole::User
+                        );
+                        if is_user
+                            || matches!(self.timeline[index], TimelineItem::WorkDuration(_))
+                            || !self
+                                .timeline_sequences
+                                .get(index)
+                                .copied()
+                                .flatten()
+                                .is_some_and(|seen| seen < end)
+                        {
+                            break;
+                        }
+                        index += 1;
+                    }
+                }
+                Some((index, boundary.item, boundary.sequence))
             })
             .collect::<Vec<_>>();
-        positions.sort_by_key(|(index, _)| *index);
-        for (offset, (index, duration)) in positions.into_iter().enumerate() {
-            self.timeline.insert(index + offset, duration);
-            self.timeline_sequences.insert(index + offset, None);
+        positions.sort_by_key(|(index, _, _)| *index);
+        for (offset, (index, item, sequence)) in positions.into_iter().enumerate() {
+            self.timeline.insert(index + offset, item);
+            self.timeline_sequences.insert(index + offset, sequence);
         }
     }
 
@@ -748,6 +778,7 @@ impl ConversationState {
             return false;
         }
         self.work_started_at = Some(now);
+        self.work_end_sequence = None;
         true
     }
 
@@ -755,13 +786,25 @@ impl ConversationState {
         let Some(started) = self.work_started_at.take() else {
             return false;
         };
-        let sequence = self.next_sequence();
-        self.timeline.push(TimelineItem::WorkDuration(
-            now.saturating_duration_since(started),
-        ));
-        self.timeline_sequences
-            .resize(self.timeline.len() - 1, None);
-        self.timeline_sequences.push(sequence);
+        self.timeline_sequences.resize(self.timeline.len(), None);
+        let (index, sequence) = match self.work_end_sequence.take() {
+            Some(end) => {
+                // Keep the canonical anchor ahead of trailing observations
+                // (including a queued prompt) received after AgentEnd.
+                let index = self
+                    .timeline_sequences
+                    .iter()
+                    .rposition(|seen| seen.is_none_or(|seen| seen < end))
+                    .map_or(0, |index| index + 1);
+                (index, Some(end))
+            }
+            None => (self.timeline.len(), self.next_sequence()),
+        };
+        self.timeline.insert(
+            index,
+            TimelineItem::WorkDuration(now.saturating_duration_since(started)),
+        );
+        self.timeline_sequences.insert(index, sequence);
         true
     }
 
@@ -1276,7 +1319,10 @@ impl ConversationState {
             SessionEvent::ThinkingLevelChanged { level } => {
                 self.current_thinking_level = Some(level)
             }
-            SessionEvent::AgentStart => self.phase = ConversationPhase::Streaming,
+            SessionEvent::AgentStart => {
+                self.work_end_sequence = None;
+                self.phase = ConversationPhase::Streaming;
+            }
             SessionEvent::AgentSettled => {
                 self.interrupt_compaction();
                 if self.phase != ConversationPhase::Failed {
@@ -1286,6 +1332,11 @@ impl ConversationState {
                 self.pending_extension_deadline = None;
             }
             SessionEvent::AgentEnd { will_retry } => {
+                if will_retry {
+                    self.work_end_sequence = None;
+                } else if self.work_started_at.is_some() && self.work_end_sequence.is_none() {
+                    self.work_end_sequence = self.next_sequence();
+                }
                 self.phase = if will_retry {
                     ConversationPhase::Retrying
                 } else {
@@ -1653,7 +1704,10 @@ impl ConversationState {
             } => {
                 self.observe_compaction(source_id, state, raw);
             }
-            SessionEvent::TurnStart => self.plan = None,
+            SessionEvent::TurnStart => {
+                self.work_end_sequence = None;
+                self.plan = None;
+            }
             SessionEvent::TurnEnd { .. } => {}
         }
     }

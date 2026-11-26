@@ -42,50 +42,99 @@ impl WorkspaceDraftPayload {
         self.text.trim().is_empty() && self.attachments.is_empty()
     }
 
-    /// Validate and preserve the exact image occurrences in a frozen Pi first prompt.
-    /// Other attachment kinds are editable in the draft, but not deliverable by this path.
+    /// Validate and preserve the exact image occurrences in a frozen reserved Pi prompt.
     pub fn first_prompt_images(&self) -> Result<Vec<PromptImage>, BackendError> {
         validate_payload(self)?;
         if self.is_empty() {
             return Err(invalid("reserved prompt is empty"));
         }
+        if self
+            .attachments
+            .iter()
+            .any(|attachment| matches!(attachment, WorkspaceDraftAttachment::TextFile { .. }))
+        {
+            return Err(BackendError::new(
+                ErrorCode::Unsupported,
+                "only image attachments can be sent with a reserved Pi prompt",
+            ));
+        }
+        self.prompt_images()
+    }
+
+    /// Prepare an ordinary first message without reopening any imported paths.
+    pub fn into_first_prompt(self) -> Result<(String, Vec<PromptImage>), BackendError> {
+        use octarium_domain::session::{PromptFile, prompt::prompt_delivery_text};
+
+        validate_payload(&self)?;
+        if self.is_empty() {
+            return Err(invalid("first prompt is empty"));
+        }
+        let images = self.prompt_images()?;
+        let files = self
+            .attachments
+            .into_iter()
+            .filter_map(|attachment| match attachment {
+                WorkspaceDraftAttachment::TextFile { name, text } => Some(PromptFile {
+                    name,
+                    text: text.into(),
+                }),
+                WorkspaceDraftAttachment::Image { .. } => None,
+            })
+            .collect::<Vec<_>>();
+        let text = if files.is_empty() {
+            self.text
+        } else {
+            prompt_delivery_text(&self.text, &files)
+        };
+        Ok((text, images))
+    }
+
+    fn prompt_images(&self) -> Result<Vec<PromptImage>, BackendError> {
         self.attachments
             .iter()
-            .map(|attachment| {
+            .filter_map(|attachment| {
                 let WorkspaceDraftAttachment::Image {
                     mime_type,
                     data,
                     display_name,
                 } = attachment
                 else {
-                    return Err(BackendError::new(
-                        ErrorCode::Unsupported,
-                        "only image attachments can be sent with a reserved Pi prompt",
-                    ));
+                    return None;
                 };
-                let bytes = STANDARD
-                    .decode(data)
-                    .map_err(|_| invalid("invalid workspace image encoding"))?;
-                let valid = match mime_type.as_str() {
-                    "image/png" => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
-                    "image/jpeg" => bytes.starts_with(b"\xff\xd8\xff"),
-                    "image/gif" => bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"),
-                    "image/webp" => bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"),
-                    _ => false,
-                };
-                if !valid {
-                    return Err(invalid(
-                        "unsupported workspace image format or mismatched MIME type",
-                    ));
-                }
-                Ok(PromptImage {
-                    mime_type: mime_type.clone(),
-                    data: data.as_str().into(),
-                    display_name: display_name.clone(),
-                })
+                Some(decode_draft_image(mime_type, data, display_name.as_deref()))
             })
             .collect()
     }
+}
+
+#[cfg(test)]
+mod first_prompt_tests;
+
+fn decode_draft_image(
+    mime_type: &str,
+    data: &str,
+    display_name: Option<&str>,
+) -> Result<PromptImage, BackendError> {
+    let bytes = STANDARD
+        .decode(data)
+        .map_err(|_| invalid("invalid workspace image encoding"))?;
+    let valid = match mime_type {
+        "image/png" => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+        "image/jpeg" => bytes.starts_with(b"\xff\xd8\xff"),
+        "image/gif" => bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"),
+        "image/webp" => bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"),
+        _ => false,
+    };
+    if !valid {
+        return Err(invalid(
+            "unsupported workspace image format or mismatched MIME type",
+        ));
+    }
+    Ok(PromptImage {
+        mime_type: mime_type.into(),
+        data: data.into(),
+        display_name: display_name.map(str::to_owned),
+    })
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]

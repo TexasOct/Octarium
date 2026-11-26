@@ -234,21 +234,11 @@ impl Transcripts {
             .iter()
             .filter_map(|entry| entry.meta.id.as_deref())
             .collect();
-        let count = conversation.timeline.len();
-        let mut timeline = conversation.timeline.clone();
-        timeline.extend(
-            snapshot
-                .conversation
-                .timeline
-                .iter()
-                .filter(|item| match item {
-                    octarium_domain::TimelineItem::HistoryMessage(message) => message
-                        .source_entry_id
-                        .as_deref()
-                        .is_none_or(|id| !committed_ids.contains(id)),
-                    _ => true,
-                })
-                .cloned(),
+        let (timeline, sequences, completed) = merge_committed_timeline(
+            &conversation.timeline,
+            &snapshot.conversation.timeline,
+            &snapshot.conversation.timeline_sequences,
+            &snapshot.transcript.completed,
         );
         let mut history_entries = conversation.history_entries.clone();
         history_entries.extend(
@@ -271,18 +261,6 @@ impl Transcripts {
                 .iter()
                 .map(|(key, item)| (key.clone(), item.clone())),
         );
-        let mut sequences = vec![None; count];
-        sequences.extend_from_slice(&snapshot.conversation.timeline_sequences);
-        let completed = snapshot
-            .transcript
-            .completed
-            .iter()
-            .cloned()
-            .map(|mut handoff| {
-                handoff.timeline_index += count;
-                handoff
-            })
-            .collect::<Vec<_>>();
         let mut read = TranscriptRead::from_snapshot(snapshot);
         read.timeline = &timeline;
         read.history_entries = &history_entries;
@@ -291,11 +269,16 @@ impl Transcripts {
         read.completed = &completed;
         read.sources = TranscriptRevision::Paged {
             revision: snapshot.transcript.sources,
-            start: snapshot.reading_window.map_or(0, |window| window.timeline_start),
+            start: snapshot
+                .reading_window
+                .map_or(0, |window| window.timeline_start),
             pages,
         };
         let _ = projector;
-        (self.project_read(service, snapshot, read, Some(identity)), join)
+        (
+            self.project_read(service, snapshot, read, Some(identity)),
+            join,
+        )
     }
 
     /// The dedicated around query proved this exact native ID on the current
@@ -546,6 +529,155 @@ impl Transcripts {
         }
         projector.rows.clone()
     }
+}
+
+#[derive(Hash, PartialEq, Eq)]
+enum CommittedItemKey<'a> {
+    Message(&'a str),
+    Compaction(&'a str),
+    Marker(&'a str),
+    Unknown(&'a str),
+}
+
+fn committed_item_key(item: &octarium_domain::TimelineItem) -> Option<CommittedItemKey<'_>> {
+    use octarium_domain::{TimelineItem, session::conversation::TimelineSource};
+    match item {
+        TimelineItem::HistoryMessage(message) => message
+            .source_entry_id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+            .map(CommittedItemKey::Message),
+        TimelineItem::Compaction(compaction) => compaction
+            .producer_id()
+            .filter(|id| !id.is_empty())
+            .map(CommittedItemKey::Compaction),
+        TimelineItem::Marker(marker) if marker.source == TimelineSource::History => {
+            (!marker.id.is_empty()).then_some(CommittedItemKey::Marker(marker.id.as_str()))
+        }
+        TimelineItem::Unknown(unknown) => unknown
+            .source_entry_id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+            .map(CommittedItemKey::Unknown),
+        _ => None,
+    }
+}
+
+/// Merge the client-owned committed window with the daemon's live snapshot
+/// timeline, keeping interleaved work boundaries, non-message records,
+/// observation sequences, and stream-handoff indices at their true positions.
+fn merge_committed_timeline(
+    committed: &[octarium_domain::TimelineItem],
+    snapshot: &[octarium_domain::TimelineItem],
+    snapshot_sequences: &[Option<u64>],
+    snapshot_completed: &[octarium_domain::session::provenance::CompletionHandoff],
+) -> (
+    Vec<octarium_domain::TimelineItem>,
+    Vec<Option<u64>>,
+    Vec<octarium_domain::session::provenance::CompletionHandoff>,
+) {
+    let mut committed_positions = HashMap::new();
+    for (index, item) in committed.iter().enumerate() {
+        if let Some(key) = committed_item_key(item) {
+            committed_positions.entry(key).or_insert(index);
+        }
+    }
+
+    let mut first_overlap = None;
+    let mut last_overlap_snap = None;
+    for (snap_idx, item) in snapshot.iter().enumerate() {
+        if let Some(c_idx) =
+            committed_item_key(item).and_then(|k| committed_positions.get(&k).copied())
+        {
+            if first_overlap.is_none() {
+                first_overlap = Some((snap_idx, c_idx));
+            }
+            last_overlap_snap = Some(snap_idx);
+        }
+    }
+
+    let mut timeline = Vec::with_capacity(committed.len().saturating_add(snapshot.len()));
+    let mut sequences = Vec::with_capacity(committed.len().saturating_add(snapshot.len()));
+    let mut emitted_committed = vec![None; committed.len()];
+    let mut snapshot_to_merged = vec![None; snapshot.len()];
+
+    let prefix_end = first_overlap.map_or(committed.len(), |(_, c_first)| c_first);
+    for c_idx in 0..prefix_end {
+        emitted_committed[c_idx] = Some(timeline.len());
+        timeline.push(committed[c_idx].clone());
+        sequences.push(None);
+    }
+    let mut committed_cursor = prefix_end;
+
+    for (snap_idx, snap_item) in snapshot.iter().enumerate() {
+        let snap_seq = snapshot_sequences.get(snap_idx).copied().flatten();
+        if let Some(c_idx) =
+            committed_item_key(snap_item).and_then(|k| committed_positions.get(&k).copied())
+        {
+            if c_idx >= committed_cursor {
+                while committed_cursor < c_idx {
+                    emitted_committed[committed_cursor] = Some(timeline.len());
+                    timeline.push(committed[committed_cursor].clone());
+                    sequences.push(None);
+                    committed_cursor += 1;
+                }
+                let mut merged_item = committed[c_idx].clone();
+                if let (
+                    octarium_domain::TimelineItem::HistoryMessage(committed_msg),
+                    octarium_domain::TimelineItem::HistoryMessage(snap_msg),
+                ) = (&mut merged_item, snap_item)
+                {
+                    if committed_msg.observation_sequence.is_none()
+                        && snap_msg.observation_sequence.is_some()
+                    {
+                        committed_msg.observation_sequence = snap_msg.observation_sequence;
+                    }
+                    if committed_msg.block_sequences.is_empty()
+                        && !snap_msg.block_sequences.is_empty()
+                        && committed_msg.blocks.len() == snap_msg.blocks.len()
+                    {
+                        committed_msg.block_sequences = snap_msg.block_sequences.clone();
+                    }
+                }
+                let merged_idx = timeline.len();
+                emitted_committed[c_idx] = Some(merged_idx);
+                snapshot_to_merged[snap_idx] = Some(merged_idx);
+                timeline.push(merged_item);
+                sequences.push(snap_seq);
+                committed_cursor = c_idx + 1;
+            } else {
+                snapshot_to_merged[snap_idx] = emitted_committed[c_idx];
+            }
+        } else {
+            let merged_idx = timeline.len();
+            snapshot_to_merged[snap_idx] = Some(merged_idx);
+            timeline.push(snap_item.clone());
+            sequences.push(snap_seq);
+        }
+
+        if last_overlap_snap == Some(snap_idx) {
+            while committed_cursor < committed.len() {
+                emitted_committed[committed_cursor] = Some(timeline.len());
+                timeline.push(committed[committed_cursor].clone());
+                sequences.push(None);
+                committed_cursor += 1;
+            }
+        }
+    }
+
+    let completed = snapshot_completed
+        .iter()
+        .filter_map(|handoff| {
+            let mut handoff = handoff.clone();
+            handoff.timeline_index = snapshot_to_merged
+                .get(handoff.timeline_index)
+                .copied()
+                .flatten()?;
+            Some(handoff)
+        })
+        .collect();
+
+    (timeline, sequences, completed)
 }
 
 #[cfg(test)]

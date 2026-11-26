@@ -1,5 +1,5 @@
 //! Settings catalogs, selections and confirmation projections.
-use super::controls::SettingsControls;
+use super::controls::{SettingAction, SettingChoice, SettingsControls};
 use crate::{
     commands::{ModelChoice, ThinkingChoice},
     identity::RuntimeLease,
@@ -16,6 +16,27 @@ pub struct ModelOption {
     /// Affirmative image input evidence from the model catalog.
     pub supports_image_input: bool,
 }
+impl ModelOption {
+    /// Catalog presentation shared by project drafts and ordinary sessions.
+    pub fn setting_choice(
+        &self,
+        selected: Option<&ModelChoice>,
+        action: SettingAction,
+    ) -> SettingChoice {
+        let ModelChoice { provider, id } = &self.identity;
+        let mut choice = SettingChoice::new(
+            format!("session-model-option-{}-{provider}-{id}", provider.len()),
+            &self.name,
+            action,
+        );
+        choice.group = Some(provider.clone());
+        choice.description = Some(id.clone());
+        choice.aria_label = Some(format!("{provider} / {} ({id})", self.name));
+        choice.selected = selected == Some(&self.identity);
+        choice
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Selection {
     pub model: Option<ModelChoice>,
@@ -179,6 +200,17 @@ pub struct SettingsSnapshot {
 }
 
 impl SettingsSnapshot {
+    pub fn model_option(&self, identity: &ModelChoice) -> Option<&ModelOption> {
+        self.models
+            .iter()
+            .find(|option| &option.identity == identity)
+    }
+
+    pub fn model_name<'a>(&'a self, identity: &'a ModelChoice) -> &'a str {
+        self.model_option(identity)
+            .map_or(identity.id.as_str(), |option| option.name.as_str())
+    }
+
     /// Runtime confirmation is eligible only with its observed lease. Dormant
     /// presentation uses the independent local selection instead.
     pub fn displayed(&self) -> Option<&Selection> {

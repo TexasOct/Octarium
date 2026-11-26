@@ -124,6 +124,7 @@ impl SessionRow {
     pub fn withdraw(&mut self) {
         let row = Arc::make_mut(&mut self.record);
         self.publication = NEXT_PUBLICATION.fetch_add(1, Ordering::Relaxed);
+        row.composer.context_usage = None;
         row.composer.send_context_ready = false;
         row.composer.sendable = false;
         row.stop.enabled = false;

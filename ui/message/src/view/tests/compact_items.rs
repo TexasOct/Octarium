@@ -1517,16 +1517,11 @@ fn folded_alert_rows_hide_severity_prefix_and_show_icon_plus_log_summary() {
             std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
             SignalEquals::Never,
         );
-        view()
-            .flex_col()
-            .w_full()
-            .child(each(
-                move || rows.get(),
-                |r| r.id,
-                move |r, _| {
-                    message_row(r, disclosures, current, RowStyle::Child, copy.read_only())
-                },
-            ))
+        view().flex_col().w_full().child(each(
+            move || rows.get(),
+            |r| r.id,
+            move |r, _| message_row(r, disclosures, current, RowStyle::Child, copy.read_only()),
+        ))
     }
 
     for variant in [1, 2, 3, 4] {
@@ -1569,7 +1564,9 @@ fn folded_alert_rows_hide_severity_prefix_and_show_icon_plus_log_summary() {
         let summary_id = *m
             .texts
             .iter()
-            .find(|(id, text)| text.text.starts_with(&expected.summary) && m.within(**id, header_id))
+            .find(|(id, text)| {
+                text.text.starts_with(&expected.summary) && m.within(**id, header_id)
+            })
             .unwrap()
             .0;
         assert!(

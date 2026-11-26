@@ -66,6 +66,8 @@ pub struct Section {
     /// Exact source identity plus its content occurrence, not label/text identity.
     pub key: SectionKey,
     pub presentation: SectionPresentation,
+    /// Prose backed by a live rather than a committed timeline source.
+    pub(crate) streaming: bool,
     pub label: String,
     pub text: Arc<str>,
     pub kind: ReadingKind,
@@ -78,6 +80,7 @@ impl PartialEq for Section {
     fn eq(&self, other: &Self) -> bool {
         self.key == other.key
             && self.presentation == other.presentation
+            && self.streaming == other.streaming
             && self.label == other.label
             && self.text == other.text
             && self.kind == other.kind
@@ -374,6 +377,10 @@ fn native_row(
                             index,
                         ),
                         presentation: SectionPresentation::Body,
+                        streaming: row
+                            .sources
+                            .get(index)
+                            .is_some_and(|source| source.timeline_index.is_none()),
                         label: String::new(),
                         text: text.clone(),
                         kind: if *role == MessageRole::User {
@@ -622,6 +629,7 @@ fn native_content(
     Section {
         key: (owner, source, section, index),
         presentation,
+        streaming: false,
         label: match kind {
             SectionKind::Input => locale.text(MessageId::SessionInput),
             SectionKind::Output => locale.text(MessageId::SessionOutput),

@@ -8,6 +8,7 @@
 //! Backend owns execution; there is no renderer host generic and no second
 //! session owner.
 pub mod composer;
+pub mod context_usage;
 pub mod controller;
 pub mod history_feedback;
 pub mod row;

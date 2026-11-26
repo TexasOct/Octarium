@@ -21,6 +21,25 @@ impl ModelChoice {
 /// Future level names remain verbatim. Capability validation is backend-owned.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ThinkingChoice(pub String);
+
+impl ThinkingChoice {
+    pub fn known_label(&self) -> Option<&'static str> {
+        match self.0.as_str() {
+            "off" => Some("Off"),
+            "minimal" => Some("Minimal"),
+            "low" => Some("Low"),
+            "medium" => Some("Medium"),
+            "high" => Some("High"),
+            "xhigh" => Some("Xhigh"),
+            "max" => Some("Max"),
+            _ => None,
+        }
+    }
+
+    pub fn display_label(&self) -> &str {
+        self.known_label().unwrap_or(&self.0)
+    }
+}
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PromptMode {
     Prompt,

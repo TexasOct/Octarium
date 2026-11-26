@@ -323,6 +323,72 @@ fn final_payload_enrichment_keeps_exact_producer_reading_identity() {
 }
 
 #[test]
+fn settled_work_footer_precedes_prompt_observed_after_agent_end() {
+    use std::time::{Duration, Instant};
+
+    use octarium_domain::session::{
+        conversation::HistoryApplyMode,
+        history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
+    };
+
+    let start = Instant::now();
+    let elapsed = Duration::from_secs(138);
+    let mut state = ConversationState::default();
+    let reply = identified("previous", ContentBlock::Text("previous reply".into()));
+    let mut user = NormalizedMessage::new(
+        MessageRole::User,
+        vec![ContentBlock::Text("next request".into())],
+        json!({}),
+    );
+    user.producer_message_id = Some("next-user".into());
+    state.start_work(start);
+    state.apply(SessionEvent::MessageEnd {
+        message: reply.clone(),
+    });
+    state.apply(SessionEvent::AgentEnd { will_retry: false });
+    state.apply(SessionEvent::MessageEnd {
+        message: user.clone(),
+    });
+    state.apply(SessionEvent::AgentSettled);
+    state.finish_work(start + elapsed);
+    state.start_work(start + elapsed);
+    state.apply(SessionEvent::MessageStart {
+        message: identified("next", ContentBlock::Thinking("next thinking".into())),
+    });
+
+    let mut presentation = Presentation::default();
+    let assert_order = |presentation: &Presentation| {
+        let rows = &presentation.rows;
+        assert_eq!(row_text(&rows[0]), "previous reply");
+        assert!(matches!(rows[1].body, DisplayBody::WorkDuration(value) if value == elapsed));
+        assert_eq!(row_text(&rows[2]), "next request");
+        assert!(matches!(
+            rows.last().unwrap().body,
+            DisplayBody::LiveWorkTimer
+        ));
+    };
+    presentation.update_read(observed(&state, 1), |_, _| true);
+    assert_order(&presentation);
+
+    let saved = |id: &str, message| SessionEntry {
+        meta: EntryMeta::new(Some(id.into()), None, None, json!({})),
+        kind: SessionEntryKind::Message(message),
+    };
+    state.apply_history_batch(
+        HistoryBatch {
+            entries: vec![saved("reply", reply), saved("user", user)],
+            leaf_id: Some("user".into()),
+            usage: None,
+            hooks: vec![],
+            hook_retention: None,
+        },
+        HistoryApplyMode::Full,
+    );
+    presentation.update_read(observed(&state, 2), |_, _| true);
+    assert_order(&presentation);
+}
+
+#[test]
 fn live_work_timer_stays_after_new_user_when_earlier_previews_remain() {
     let mut state = ConversationState::default();
     state.start_work(std::time::Instant::now());

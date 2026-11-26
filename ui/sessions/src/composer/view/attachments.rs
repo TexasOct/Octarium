@@ -452,39 +452,56 @@ pub(super) fn pasted<M: ComposerModel>(
     notify: Option<&super::ComposerFeedback>,
     paste: crate::composer::protocol::AttachmentPaste,
 ) {
-    use crate::composer::protocol::PasteFailure;
-    let result = if !state.attachment_paste_current(&paste) {
+    let result = if state.attachment_paste_current(&paste) {
+        let proposal = paste.proposal.clone();
+        attachment_paste_sources(paste).and_then(|sources| {
+            state
+                .import_attachments(&proposal, sources)
+                .map_err(attachment_error)
+        })
+    } else {
         Err(octarium_i18n::message::UiText::message(
             MessageId::ComposerAttachmentSourceUnavailable,
         ))
-    } else if let Some(failure) = paste.failure {
-        Err(octarium_i18n::message::UiText::message(match failure {
-            PasteFailure::TooLarge => MessageId::ComposerAttachmentFileLimit,
-            PasteFailure::Unsupported => MessageId::ComposerAttachmentClipboardUnsupported,
-        }))
-    } else {
-        let sources = if !paste.files.is_empty() {
-            paste
-                .files
-                .iter()
-                .map(|url| clipboard_path(url).map(AttachmentSource::Path))
-                .collect::<Result<Vec<_>, _>>()
-        } else {
-            paste
-                .image
-                .map(|image| vec![AttachmentSource::ClipboardImage(image)])
-                .ok_or_else(|| tr(copy, MessageId::ComposerAttachmentClipboardEmpty, &[]))
-        };
-        sources
-            .and_then(|sources| state.import_attachments(&paste.proposal, sources))
-            .map_err(|reason| {
-                octarium_i18n::message::UiText::message(MessageId::ComposerAttachmentFailed)
-                    .with_arg("reason", UiValue::Text(reason))
-            })
     };
     if let Err(error) = result {
         feedback(state, notify, copy, error);
     }
+}
+
+/// Interpret a native clipboard snapshot after its owner has verified the editor proposal.
+pub fn attachment_paste_sources(
+    paste: crate::composer::protocol::AttachmentPaste,
+) -> Result<Vec<AttachmentSource>, octarium_i18n::message::UiText> {
+    use crate::composer::protocol::PasteFailure;
+    use octarium_i18n::message::UiText;
+
+    if let Some(failure) = paste.failure {
+        return Err(UiText::message(match failure {
+            PasteFailure::TooLarge => MessageId::ComposerAttachmentFileLimit,
+            PasteFailure::Unsupported => MessageId::ComposerAttachmentClipboardUnsupported,
+        }));
+    }
+    if !paste.files.is_empty() {
+        return paste
+            .files
+            .iter()
+            .map(|url| {
+                clipboard_path(url)
+                    .map(AttachmentSource::Path)
+                    .map_err(attachment_error)
+            })
+            .collect();
+    }
+    paste
+        .image
+        .map(|image| vec![AttachmentSource::ClipboardImage(image)])
+        .ok_or_else(|| UiText::message(MessageId::ComposerAttachmentClipboardEmpty))
+}
+
+fn attachment_error(reason: String) -> octarium_i18n::message::UiText {
+    octarium_i18n::message::UiText::message(MessageId::ComposerAttachmentFailed)
+        .with_arg("reason", UiValue::Text(reason))
 }
 
 // Only local absolute file URLs returned by the native clipboard are accepted.

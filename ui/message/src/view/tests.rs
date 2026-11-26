@@ -10,6 +10,16 @@ use crate::{
 };
 
 fn row(namespace: u64, source: u64, raw: &str) -> TranscriptRow {
+    prose_row(namespace, source, raw, MessageRole::User, None)
+}
+
+fn prose_row(
+    namespace: u64,
+    source: u64,
+    raw: &str,
+    role: MessageRole,
+    timeline_index: Option<usize>,
+) -> TranscriptRow {
     let mut groups = ActivityGroups::default();
     groups.rows.push(DisplayRow {
         sent_at: None,
@@ -17,12 +27,12 @@ fn row(namespace: u64, source: u64, raw: &str) -> TranscriptRow {
         sources: vec![SourceRef {
             user: false,
             key: SourceKey(source),
-            timeline_index: None,
+            timeline_index,
             epoch: None,
             block_index: 0,
         }],
         body: DisplayBody::Prose {
-            role: MessageRole::User,
+            role,
             blocks: vec![ProseBlock {
                 text: Some(raw.into()),
                 literal_json: false,
@@ -45,6 +55,7 @@ mod documents;
 mod media;
 mod mounted;
 mod stream_code;
+mod stream_fade;
 mod streaming_markdown;
 mod tool_states;
 mod work_clock;
@@ -385,4 +396,27 @@ fn reply_without_duration_uses_one_bottom_fallback_per_user_segment_and_skips_em
     assert_eq!(replies[0].owner, rows[3].id);
     assert_eq!(replies[0].sections.len(), 2);
     assert_eq!(replies[1].owner, rows[5].id);
+}
+
+#[test]
+fn sync_tail_detects_fresh_user_even_when_assistant_lands_in_same_batch() {
+    let ns = rows::next_namespace();
+    let initial = row(ns, 1, "earlier");
+    let mut user = row(ns, 2, "just sent");
+    user.presentation = RowPresentation::User;
+    let mut assistant = row(ns, 3, "working");
+    assistant.presentation = RowPresentation::Assistant;
+
+    let tracker = RefCell::new(TailTracker {
+        initialized: true,
+        last_len: 1,
+        last_tail: Some(initial.id),
+        fresh_user: None,
+        fresh_assistant: None,
+    });
+    let next = vec![initial, user.clone(), assistant.clone()];
+    sync_tail(&next, &tracker, true);
+    let state = tracker.borrow();
+    assert_eq!(state.fresh_user, Some(user.id));
+    assert_eq!(state.fresh_assistant, Some(assistant.id));
 }

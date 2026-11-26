@@ -409,9 +409,7 @@ fn parked_paged_lanes_survive_a_workspace_switch() {
         session: octarium_domain::SessionId("idle".into()),
         ..key.clone()
     };
-    pager
-        .sessions
-        .insert(other.clone(), lane(&other, &service));
+    pager.sessions.insert(other.clone(), lane(&other, &service));
 
     pager.retain(&HashSet::new());
     assert!(
@@ -425,7 +423,7 @@ fn parked_paged_lanes_survive_a_workspace_switch() {
 }
 
 #[test]
-fn a_repeated_follow_intent_does_not_unload_the_window_again() {
+fn reaching_the_live_tail_keeps_the_paged_window() {
     let (service, key) = identity();
     let mut pager = HistoryPager::default();
     let mut lane = lane(&key, &service);
@@ -452,28 +450,322 @@ fn a_repeated_follow_intent_does_not_unload_the_window_again() {
             )
             .unwrap()
     };
-    assert!(follow(&mut pager, 1));
+    let revision = pager.sessions[&key].revision;
+    for sequence in 1..=2 {
+        assert!(follow(&mut pager, sequence));
+        let lane = &pager.sessions[&key];
+        assert!(lane.navigation.following);
+        assert_eq!(
+            lane.entries.len(),
+            2,
+            "reaching the tail must not drop older rows"
+        );
+        assert_eq!(lane.pages, 1);
+        assert!(lane.next_older.is_some());
+        assert_eq!(
+            lane.revision, revision,
+            "following must not reset the history cache"
+        );
+    }
+
     assert!(
-        pager.sessions.get(&key).unwrap().entries.is_empty(),
-        "the paused -> following transition releases the prefix"
+        pager
+            .navigate(
+                &key,
+                octarium_ui_message::navigation::NavigationIntent {
+                    namespace: 0,
+                    sequence: 3,
+                    action: octarium_ui_message::navigation::Navigation::JumpLatest,
+                }
+            )
+            .unwrap()
+    );
+    let lane = &pager.sessions[&key];
+    assert!(lane.entries.is_empty());
+    assert_eq!(lane.pages, 0);
+    assert!(lane.next_older.is_none());
+    assert!(lane.revision > revision);
+}
+
+#[test]
+fn committed_projection_keeps_work_durations_at_their_segment_boundaries() {
+    use std::time::{Duration, Instant};
+
+    use octarium_domain::{
+        ConversationSnapshot, ConversationState,
+        session::{conversation::HistoryApplyMode, event::SessionEvent},
+    };
+
+    let (service, key) = identity();
+    let mut snapshot = crate::controller::drafts::composer::test_snapshot(&key);
+
+    let msg = |id: &str, role: MessageRole, text: &str, blocks: Vec<ContentBlock>| {
+        let mut message = NormalizedMessage::new(role, blocks, json!({"id": id}));
+        message.source_entry_id = Some(id.into());
+        message.producer_message_id = Some(format!("producer-{id}"));
+        let _ = text;
+        message
+    };
+    let saved = |id: &str, parent: Option<&str>, message: NormalizedMessage| SessionEntry {
+        meta: EntryMeta::new(
+            Some(id.into()),
+            parent.map(str::to_owned),
+            None,
+            json!({"id": id}),
+        ),
+        kind: SessionEntryKind::Message(message),
+    };
+
+    let t0 = Instant::now();
+    let mut state = ConversationState::default();
+    // Simulate a live turn where every message was committed and absorbed into
+    // `committed`, plus a prior finished turn and a live turn after a new prompt.
+    let u1 = msg(
+        "u1",
+        MessageRole::User,
+        "first prompt",
+        vec![ContentBlock::Text("first prompt".into())],
+    );
+    let a1 = msg(
+        "a1",
+        MessageRole::Assistant,
+        "",
+        vec![
+            ContentBlock::Thinking("thinking".into()),
+            ContentBlock::Text("first answer".into()),
+        ],
+    );
+    let u2 = msg(
+        "u2",
+        MessageRole::User,
+        "steered prompt",
+        vec![ContentBlock::Text("steered prompt".into())],
+    );
+    let a2 = msg(
+        "a2",
+        MessageRole::Assistant,
+        "second answer",
+        vec![ContentBlock::Text("second answer".into())],
+    );
+    let u3 = msg(
+        "u3",
+        MessageRole::User,
+        "开始修复",
+        vec![ContentBlock::Text("开始修复".into())],
     );
 
-    pager
-        .sessions
-        .get_mut(&key)
-        .unwrap()
-        .apply_page(page(
-            &key,
-            &service,
-            1,
-            vec![entry("three", Some("two"))],
-            Some("older"),
-        ))
-        .unwrap();
-    assert!(follow(&mut pager, 2));
+    // Build turn 1 (9m 10s), turn 2 (11m 45s), and active turn 3 (live timer).
+    state.start_work(t0);
+    state.apply(SessionEvent::MessageEnd {
+        message: u1.clone(),
+    });
+    state.apply(SessionEvent::MessageEnd {
+        message: a1.clone(),
+    });
+    state.apply(SessionEvent::AgentEnd { will_retry: false });
+    state.apply(SessionEvent::AgentSettled);
+    state.finish_work(t0 + Duration::from_secs(9 * 60 + 10));
+
+    state.start_work(t0 + Duration::from_secs(600));
+    state.apply(SessionEvent::MessageEnd {
+        message: u2.clone(),
+    });
+    state.apply(SessionEvent::MessageEnd {
+        message: a2.clone(),
+    });
+    state.apply(SessionEvent::AgentEnd { will_retry: false });
+    state.apply(SessionEvent::AgentSettled);
+    state.finish_work(t0 + Duration::from_secs(600 + 11 * 60 + 45));
+
+    // Commit history entries (simulating HistoryBatch / EntryAppended before & after),
+    // leaving WorkDuration(9m 10s) and WorkDuration(11m 45s) at their segment ends.
+    state.apply_history_batch(
+        octarium_domain::session::history::HistoryBatch {
+            entries: vec![
+                saved("u1", None, u1.clone()),
+                saved("a1", Some("u1"), a1.clone()),
+                saved("u2", Some("a1"), u2.clone()),
+                saved("a2", Some("u2"), a2.clone()),
+                saved("u3", Some("a2"), u3.clone()),
+            ],
+            leaf_id: Some("u3".into()),
+            usage: None,
+            hooks: vec![],
+            hook_retention: None,
+        },
+        HistoryApplyMode::Full,
+    );
+    state.start_work(t0 + Duration::from_secs(1400));
+
+    snapshot.conversation = ConversationSnapshot::from(&state);
+    snapshot.transcript.sources = 1;
+
+    let mut pager = HistoryPager::default();
+    let (rows, _) = pager.project(&key, &service, &snapshot).unwrap();
+
+    let summary: Vec<String> = rows
+        .iter()
+        .map(|row| {
+            if row.work_footer {
+                if row.work_started_at.is_some() {
+                    "live_timer".into()
+                } else {
+                    format!("worked:{}", row.title)
+                }
+            } else if row.group {
+                "group".into()
+            } else {
+                let text = row
+                    .sections
+                    .iter()
+                    .map(|s| s.text.as_ref())
+                    .collect::<Vec<_>>()
+                    .join("|");
+                format!("{:?}:{text}", row.presentation)
+            }
+        })
+        .collect();
+
     assert_eq!(
-        pager.sessions.get(&key).unwrap().entries.len(),
-        1,
-        "a redundant Follow(true) must not unload the window again"
+        summary,
+        vec![
+            "User:first prompt",
+            "group",
+            "Assistant:first answer",
+            "worked:Worked for 9m 10s",
+            "User:steered prompt",
+            "Assistant:second answer",
+            "worked:Worked for 11m 45s",
+            "User:开始修复",
+            "live_timer",
+        ]
+    );
+}
+
+#[test]
+fn committed_projection_does_not_misalign_work_duration_sequence_ahead_of_operations() {
+    use std::time::{Duration, Instant};
+
+    use octarium_domain::{
+        ConversationSnapshot, ConversationState,
+        session::{conversation::HistoryApplyMode, event::SessionEvent},
+    };
+
+    let (service, key) = identity();
+    let mut snapshot = crate::controller::drafts::composer::test_snapshot(&key);
+
+    let msg = |id: &str, role: MessageRole, blocks: Vec<ContentBlock>| {
+        let mut message = NormalizedMessage::new(role, blocks, json!({"id": id}));
+        message.source_entry_id = Some(id.into());
+        message.producer_message_id = Some(format!("producer-{id}"));
+        message
+    };
+    let saved = |id: &str, parent: Option<&str>, message: NormalizedMessage| SessionEntry {
+        meta: EntryMeta::new(
+            Some(id.into()),
+            parent.map(str::to_owned),
+            None,
+            json!({"id": id}),
+        ),
+        kind: SessionEntryKind::Message(message),
+    };
+
+    let t0 = Instant::now();
+    let mut state = ConversationState::default();
+    let u1 = msg(
+        "u1",
+        MessageRole::User,
+        vec![ContentBlock::Text("design multi-daemon".into())],
+    );
+    let a1 = msg(
+        "a1",
+        MessageRole::Assistant,
+        vec![
+            ContentBlock::Thinking("step 1".into()),
+            ContentBlock::ToolCall {
+                id: "call-1".into(),
+                name: "read".into(),
+                arguments: json!({"path":"a.rs"}),
+                argument_buffer: String::new(),
+            },
+        ],
+    );
+    let mut tr1 = msg(
+        "tr1",
+        MessageRole::ToolResult,
+        vec![ContentBlock::Text("file contents".into())],
+    );
+    tr1.tool_call_id = Some("call-1".into());
+    tr1.tool_name = Some("read".into());
+    let a2 = msg(
+        "a2",
+        MessageRole::Assistant,
+        vec![ContentBlock::Text("final markdown".into())],
+    );
+
+    // Live observations assign sequential observation_sequence values: u1 < a1 < tr1 < a2 < WorkDuration.
+    state.start_work(t0);
+    state.apply(SessionEvent::MessageEnd {
+        message: u1.clone(),
+    });
+    state.apply(SessionEvent::MessageEnd {
+        message: a1.clone(),
+    });
+    state.apply(SessionEvent::MessageEnd {
+        message: tr1.clone(),
+    });
+    state.apply(SessionEvent::MessageEnd {
+        message: a2.clone(),
+    });
+    state.apply(SessionEvent::AgentEnd { will_retry: false });
+    state.apply(SessionEvent::AgentSettled);
+    state.finish_work(t0 + Duration::from_secs(8 * 60 + 5));
+
+    state.apply_history_batch(
+        octarium_domain::session::history::HistoryBatch {
+            entries: vec![
+                saved("u1", None, u1),
+                saved("a1", Some("u1"), a1),
+                saved("tr1", Some("a1"), tr1),
+                saved("a2", Some("tr1"), a2),
+            ],
+            leaf_id: Some("a2".into()),
+            usage: None,
+            hooks: vec![],
+            hook_retention: None,
+        },
+        HistoryApplyMode::Full,
+    );
+    snapshot.conversation = ConversationSnapshot::from(&state);
+    snapshot.transcript.sources = 1;
+
+    let mut pager = HistoryPager::default();
+    let (rows, _) = pager.project(&key, &service, &snapshot).unwrap();
+    let summary: Vec<String> = rows
+        .iter()
+        .map(|row| {
+            if row.work_footer {
+                row.title.clone()
+            } else if row.group {
+                "group".into()
+            } else {
+                let text = row
+                    .sections
+                    .iter()
+                    .map(|s| s.text.as_ref())
+                    .collect::<Vec<_>>()
+                    .join("|");
+                format!("{:?}:{text}", row.presentation)
+            }
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            "User:design multi-daemon",
+            "group",
+            "Assistant:final markdown",
+            "Worked for 8m 5s",
+        ]
     );
 }

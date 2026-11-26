@@ -438,11 +438,7 @@ fn mounted_group_keeps_leading_pulse_count_and_only_child_has_running_metadata()
             &nsh_core::EventPayload::None,
         );
         mounted.collect(&mut core);
-        assert_eq!(
-            mounted.wave_transitions(),
-            0,
-            "Queued/Waiting never run"
-        );
+        assert_eq!(mounted.wave_transitions(), 0, "Queued/Waiting never run");
         assert_eq!(mounted.animations(Keyframes::Pulse), 0);
         assert!(
             mounted

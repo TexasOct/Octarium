@@ -607,8 +607,11 @@ impl ConversationState {
     pub(super) fn capture_timeline_order(&self) -> TimelineOrderCapture {
         let mut capture = TimelineOrderCapture::default();
         for (index, item) in self.timeline.iter().enumerate() {
-            let sequence = self.timeline_sequences.get(index).copied().flatten();
-            capture.push(item, sequence);
+            // Work boundaries retain their sequence with their canonical anchor.
+            if !matches!(item, TimelineItem::WorkDuration(_)) {
+                let sequence = self.timeline_sequences.get(index).copied().flatten();
+                capture.push(item, sequence);
+            }
         }
         capture
     }

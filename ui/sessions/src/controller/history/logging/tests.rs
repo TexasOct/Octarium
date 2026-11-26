@@ -1388,6 +1388,15 @@ fn a_changed_retry_scope_discards_the_waiting_episode_without_an_error() {
 
 #[test]
 fn jump_latest_cancels_a_waiting_retry() {
+    assert_return_to_latest_cancels_waiting_retry(Navigation::JumpLatest);
+}
+
+#[test]
+fn resuming_follow_cancels_a_waiting_retry() {
+    assert_return_to_latest_cancels_waiting_retry(Navigation::Follow(true));
+}
+
+fn assert_return_to_latest_cancels_waiting_retry(action: Navigation) {
     let (_root, guard, logger) = test_logger();
     let (service, key) = identity();
     let backend = TestBackend::start(&service);
@@ -1403,12 +1412,31 @@ fn jump_latest_cancels_a_waiting_retry() {
     )));
     assert!(pager.poll(&key));
 
-    let jump = NavigationIntent {
-        namespace: 0,
-        sequence: 1,
-        action: Navigation::JumpLatest,
-    };
-    assert!(pager.navigate(&key, jump).unwrap());
+    assert!(
+        pager
+            .navigate(
+                &key,
+                NavigationIntent {
+                    namespace: 0,
+                    sequence: 1,
+                    action: Navigation::Follow(false),
+                },
+            )
+            .unwrap()
+    );
+    assert!(pager.view(&key).unwrap().loading);
+    assert!(
+        pager
+            .navigate(
+                &key,
+                NavigationIntent {
+                    namespace: 0,
+                    sequence: 2,
+                    action,
+                },
+            )
+            .unwrap()
+    );
     ticks.store(150, Ordering::SeqCst);
     assert!(
         pager
@@ -2073,9 +2101,7 @@ fn a_sliding_publication_appends_instead_of_detaching_the_reader() {
     let SessionEntryKind::Message(message) = four.kind else {
         unreachable!();
     };
-    next.conversation.timeline = vec![
-        octarium_domain::TimelineItem::HistoryMessage(message),
-    ];
+    next.conversation.timeline = vec![octarium_domain::TimelineItem::HistoryMessage(message)];
     next.conversation.history_entries = vec![four.meta];
     next.conversation.leaf_id = Some("four".into());
     let (rows, _) = pager.project(&key, &service, &next).unwrap();

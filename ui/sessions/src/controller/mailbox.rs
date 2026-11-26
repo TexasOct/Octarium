@@ -1310,6 +1310,9 @@ impl SessionInbox {
             }
             rebuilt.push(row.key.clone());
             let Some(snapshot) = snapshots.get(&row.key) else {
+                if row.composer.context_usage.is_some() {
+                    row.composer.context_usage = None;
+                }
                 if row.composer.sendable {
                     row.composer.send_context_ready = false;
                     row.composer.sendable = false;
@@ -1344,7 +1347,13 @@ impl SessionInbox {
             if row.subagents != subagents {
                 row.subagents = subagents;
             }
-            let composer = session.composer_view(snapshot, service);
+            let mut composer = session.composer_view(snapshot, service);
+            composer.context_usage = service.and_then(|_| {
+                crate::context_usage::ContextUsage::project(
+                    snapshot,
+                    self.reading_details.get(&row.key)?,
+                )
+            });
             if row.composer != composer {
                 row.composer = composer;
             }

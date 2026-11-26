@@ -40,13 +40,7 @@ pub fn prepend(entries: &mut Vec<SessionEntry>, older: Vec<SessionEntry>, budget
         .collect();
     let fresh: Vec<SessionEntry> = older
         .into_iter()
-        .filter(|entry| {
-            entry
-                .meta
-                .id
-                .as_ref()
-                .is_none_or(|id| !known.contains(id))
-        })
+        .filter(|entry| entry.meta.id.as_ref().is_none_or(|id| !known.contains(id)))
         .collect();
     if fresh.is_empty() {
         return;

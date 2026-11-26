@@ -299,7 +299,7 @@ impl ImportJob {
     }
 }
 
-pub(super) const MAX_ITEMS: usize = 16;
+pub const MAX_COMPOSER_ATTACHMENTS: usize = 16;
 pub(super) const MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_FILE_BYTES: usize = 4 * 1024 * 1024;
 pub(super) fn name(source: &AttachmentSource) -> String {
@@ -316,17 +316,24 @@ pub(super) fn name(source: &AttachmentSource) -> String {
     }
 }
 /// Read a selected local image through the same bounded decoder as the session composer.
+/// Import one clipboard or file-picker source using the session composer's bounded decoder.
 /// Call from an IO worker, not the view thread.
-pub fn load_draft_image(path: std::path::PathBuf) -> Result<WorkspaceDraftAttachment, UiText> {
-    let AttachmentContent::Image(image) = load(AttachmentSource::Path(path))? else {
-        return Err(UiText::message(
-            MessageId::ComposerAttachmentClipboardUnsupported,
-        ));
-    };
-    Ok(WorkspaceDraftAttachment::Image {
-        mime_type: image.mime_type,
-        data: image.data.to_string(),
-        display_name: image.display_name,
+pub fn load_workspace_attachment(
+    source: AttachmentSource,
+) -> Result<WorkspaceDraftAttachment, UiText> {
+    Ok(match load(source)? {
+        AttachmentContent::Image(image) => WorkspaceDraftAttachment::Image {
+            mime_type: image.mime_type,
+            data: image.data.to_string(),
+            display_name: image.display_name,
+        },
+        AttachmentContent::Text(file) => WorkspaceDraftAttachment::TextFile {
+            name: file.name,
+            text: file.text.to_string(),
+        },
+        AttachmentContent::Loading | AttachmentContent::Failed(_) => {
+            unreachable!("loader returns only decoded content")
+        }
     })
 }
 
@@ -590,6 +597,20 @@ mod tests {
         assert!(i18n.render(&error).contains("编码"));
         assert!(i18n.diagnostics().is_empty());
     }
+    #[test]
+    fn workspace_import_freezes_utf8_and_rejects_binary_through_the_shared_decoder() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("my 中.txt");
+        std::fs::write(&path, "line one\nline two").unwrap();
+        let attachment = load_workspace_attachment(AttachmentSource::Path(path.clone())).unwrap();
+        std::fs::write(&path, b"binary\0").unwrap();
+        assert!(
+            matches!(attachment, WorkspaceDraftAttachment::TextFile { name, text }
+            if name == "my 中.txt" && text == "line one\nline two")
+        );
+        assert!(load_workspace_attachment(AttachmentSource::Path(path)).is_err());
+    }
+
     #[test]
     fn clipboard_bmp_normalizes_on_bounded_worker_without_losing_pixels() {
         use base64::Engine as _;

@@ -46,11 +46,17 @@ pub enum RowStyle {
     Child,
 }
 
-/// Optional host-owned composer-to-bubble flight coordination.
+/// How far below its slot a confirmed send's user row begins its rise.
+pub const RISE_FROM_COMPOSER: f32 = 96.0;
+
+/// Host-owned composer-to-bubble flight coordination.
+///
+/// This signal lives on the window state, not in the rendering pass: NSH does
+/// not rebuild it between commits, so a retained row reads the same signal the
+/// send effect writes.
 #[derive(Clone, Copy)]
 pub struct SendFlightHost {
-    pub hidden_row: Signal<Option<RowId>>,
-    pub latest_user_bubble: Signal<Option<(RowId, ElementRef)>>,
+    /// True from a prompt send until its user row has risen into place.
     pub expecting_fresh_user: Signal<bool>,
 }
 
@@ -253,19 +259,19 @@ fn standard_message(
             });
             let divider = computed(move || compact.get() && position.get() > 0);
             let payload = computed(move || {
-                row.with(|row| matches!(row.activity_visual, ActivityVisual::Tool | ActivityVisual::Code))
-                    && section.with(|s| s.presentation == SectionPresentation::Code && !s.text.is_empty())
+                row.with(|row| {
+                    matches!(
+                        row.activity_visual,
+                        ActivityVisual::Tool | ActivityVisual::Code
+                    )
+                }) && section
+                    .with(|s| s.presentation == SectionPresentation::Code && !s.text.is_empty())
             });
             view()
                 .flex_col()
                 .w_full()
                 .min_w(px(0.0))
-                .style_when(
-                    move || compact.get(),
-                    |s| {
-                        s.rounded(px(style::shape::CODE))
-                    },
-                )
+                .style_when(move || compact.get(), |s| s.rounded(px(style::shape::CODE)))
                 .style_when(
                     move || compact.get() && !payload.get(),
                     |s| s.px(px(space::SM)).py(px(space::XS)),
@@ -307,9 +313,8 @@ fn standard_message(
     });
     let empty = move || {
         compact.get()
-            && row.with(|row| {
-                !row.sections.iter().any(has_section_content) && row.summary.is_empty()
-            })
+            && row
+                .with(|row| !row.sections.iter().any(has_section_content) && row.summary.is_empty())
     };
     let reveal_region = element_ref();
     let shown = std::cell::Cell::new(open.get_untracked());
@@ -717,7 +722,7 @@ fn sync_tail(rows: &[TranscriptRow], tail: &RefCell<TailTracker>, expecting_fres
             state.last_len = rows.len();
             state.last_tail = Some(last.id);
             if expecting_fresh_user
-                && rows.len() <= 2
+                && rows.len() <= 4
                 && rows
                     .first()
                     .is_some_and(|row| row.presentation == RowPresentation::User)
@@ -725,7 +730,7 @@ fn sync_tail(rows: &[TranscriptRow], tail: &RefCell<TailTracker>, expecting_fres
                 state.fresh_user = Some(rows[0].id);
             }
             if expecting_fresh_user
-                && rows.len() <= 2
+                && rows.len() <= 4
                 && last.presentation == RowPresentation::Assistant
             {
                 state.fresh_assistant = Some(last.id);
@@ -735,12 +740,28 @@ fn sync_tail(rows: &[TranscriptRow], tail: &RefCell<TailTracker>, expecting_fres
         && rows.len() > state.last_len
         && state.last_tail != Some(last.id)
     {
+        let appended = state
+            .last_tail
+            .and_then(|prev| rows.iter().rposition(|row| row.id == prev))
+            .map(|idx| &rows[idx + 1..])
+            .or_else(|| expecting_fresh_user.then(|| &rows[state.last_len.min(rows.len())..]));
         state.last_len = rows.len();
         state.last_tail = Some(last.id);
-        match last.presentation {
-            RowPresentation::User => state.fresh_user = Some(last.id),
-            RowPresentation::Assistant => state.fresh_assistant = Some(last.id),
-            _ => {}
+        if let Some(appended) = appended {
+            if let Some(user) = appended
+                .iter()
+                .rev()
+                .find(|row| row.presentation == RowPresentation::User)
+            {
+                state.fresh_user = Some(user.id);
+            }
+            if let Some(assistant) = appended
+                .iter()
+                .rev()
+                .find(|row| row.presentation == RowPresentation::Assistant)
+            {
+                state.fresh_assistant = Some(assistant.id);
+            }
         }
     } else {
         state.last_len = rows.len();
@@ -771,19 +792,21 @@ fn user_message(
         }
     });
     let bubble_ref = element_ref();
-    let handled_by_flight =
-        fresh && !reduce_motion() && flight.is_some_and(|host| host.expecting_fresh_user.get_untracked());
-    if handled_by_flight && let Some(host) = flight {
-        host.hidden_row.set(Some(row_id));
-        host.latest_user_bubble.set(Some((row_id, bubble_ref.clone())));
+    let settled = signal(!fresh);
+    let flying = fresh
+        && !reduce_motion()
+        && flight.is_some_and(|host| host.expecting_fresh_user.get_untracked());
+    if flying && let Some(host) = flight {
+        // The row is laid out where it belongs on its first commit, so the
+        // transcript never waits on the animation. It starts one composer-
+        // height lower and settles into place on the next display frame.
         spawn(async move {
-            nsh_core::element::timer(std::time::Duration::from_millis(900)).await;
-            if host.hidden_row.get_untracked() == Some(row_id) {
-                host.hidden_row.set(None);
-            }
+            nsh_core::element::next_frame().await;
+            settled.set(true);
+            host.expecting_fresh_user.set(false);
         });
     }
-    let animate = fresh && !handled_by_flight && !reduce_motion();
+    let animate = fresh && !flying && flight.is_none() && !reduce_motion();
     let emerged = signal(!animate);
     if animate {
         spawn(async move {
@@ -846,8 +869,21 @@ fn user_message(
         .gap(px(dimension::USER_MESSAGE_METADATA_GAP))
         .modern_type(typography::BODY)
         .style_when(
-            move || flight.is_some_and(|host| host.hidden_row.get() == Some(row_id)),
-            |s| s.opacity(0.0_f32),
+            move || flying,
+            |s| {
+                s.translate_y(move || {
+                    px(if settled.get() {
+                        0.0
+                    } else {
+                        RISE_FROM_COMPOSER
+                    })
+                })
+                .opacity(move || if settled.get() { 1.0_f32 } else { 0.0_f32 })
+                .style_when(
+                    move || settled.get(),
+                    |s| s.transition().duration(320.0).ease_out(),
+                )
+            },
         )
         .style_when(
             move || animate,
@@ -941,17 +977,27 @@ fn section_body(
     let wrap = signal(true);
     let formatted = signal(false);
     let json_switch = computed(move || {
-        payload.get() && section.with(|s| {
-            matches!(&s.kind, ReadingKind::Code(Some(lang)) if lang == "json") && s.formatted.is_some()
-        })
+        payload.get()
+            && section.with(|s| {
+                matches!(&s.kind, ReadingKind::Code(Some(lang)) if lang == "json")
+                    && s.formatted.is_some()
+            })
     });
-    let document = section_document(section, computed(move || !json_switch.get() || formatted.get()));
+    let document = section_document(
+        section,
+        computed(move || !json_switch.get() || formatted.get()),
+    );
     let kind = computed(move || section.with(|section| section.kind.clone()));
     let file_host = use_context::<FileOpenHost>();
     let prose =
         computed(move || section.with(|section| section.presentation == SectionPresentation::Body));
     let stream_fade = (row.with_untracked(|row| row.presentation == RowPresentation::Assistant))
-        .then(|| (stream_fade::StreamFade::new(), allow_initial_fade));
+        .then(|| {
+            (
+                computed(move || section.with(|s| s.streaming)),
+                allow_initial_fade,
+            )
+        });
     let inset_code = computed(move || compact.get() || payload.get());
     let reading = reading_without_copy_actions(
         format!("reading-{key:?}"),
@@ -1003,67 +1049,88 @@ fn section_body(
             },
             |s| s.pl(px(space::SM)),
         )
-        .child(when(payload, move || {
-            view()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .gap(px(space::XS))
-                .px(px(space::SM))
-                .py(px(space::XXS))
-                .bg(style::color(ColorRole::Chrome))
-                .rounded_t(px(style::shape::CODE))
-                .child(
-                    text(move || {
-                        let title = title();
-                        if title.is_empty() {
-                            copy.with(|i| i.borrow_mut().tr(MessageId::SessionPayloadCode, &[]))
-                        } else {
-                            title
-                        }
-                    })
-                    .modern_secondary()
-                    .flex_grow(1.0)
-                    .min_w(px(0.0)),
-                )
-                .child(
-                    view()
-                        .flex_row()
-                        .flex_wrap()
-                        .justify_end()
-                        .items_center()
-                        .min_w(px(0.0))
-                        .max_w(nsh_core::geometry::relative(1.0))
-                        .ml(auto())
-                        .gap(px(space::XXS))
-                        .child(payload_toggle("list", MessageId::SessionPayloadWrap, wrap, copy))
-                        .child(when(json_switch, move || {
-                            payload_toggle("code", MessageId::SessionPayloadFormatted, formatted, copy)
-                        }))
-                        .child(section_copy(
-                            section,
-                            row,
-                            current,
-                            style_kind,
-                            copy,
-                            SectionCopySlot::Header,
-                            || true,
-                        )),
-                )
-        }).otherwise(move || {
-            text(title)
-                .modern_secondary()
-                .min_w(px(0.0))
-                .style_when(move || section.with(|s| s.label.is_empty()), |s| s.hidden())
-        }))
-        .child(view().flex_col().min_w(px(0.0))
-            .style_when(move || payload.get(), |s| {
-                s.px(px(space::SM)).py(px(space::XS))
-                    .bg(style::color(ColorRole::Pane))
-                    .rounded_b(px(style::shape::CODE))
+        .child(
+            when(payload, move || {
+                view()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(space::XS))
+                    .px(px(space::SM))
+                    .py(px(space::XXS))
+                    .bg(style::color(ColorRole::Chrome))
+                    .rounded_t(px(style::shape::CODE))
+                    .child(
+                        text(move || {
+                            let title = title();
+                            if title.is_empty() {
+                                copy.with(|i| i.borrow_mut().tr(MessageId::SessionPayloadCode, &[]))
+                            } else {
+                                title
+                            }
+                        })
+                        .modern_secondary()
+                        .flex_grow(1.0)
+                        .min_w(px(0.0)),
+                    )
+                    .child(
+                        view()
+                            .flex_row()
+                            .flex_wrap()
+                            .justify_end()
+                            .items_center()
+                            .min_w(px(0.0))
+                            .max_w(nsh_core::geometry::relative(1.0))
+                            .ml(auto())
+                            .gap(px(space::XXS))
+                            .child(payload_toggle(
+                                "list",
+                                MessageId::SessionPayloadWrap,
+                                wrap,
+                                copy,
+                            ))
+                            .child(when(json_switch, move || {
+                                payload_toggle(
+                                    "code",
+                                    MessageId::SessionPayloadFormatted,
+                                    formatted,
+                                    copy,
+                                )
+                            }))
+                            .child(section_copy(
+                                section,
+                                row,
+                                current,
+                                style_kind,
+                                copy,
+                                SectionCopySlot::Header,
+                                || true,
+                            )),
+                    )
             })
-            .child(reading)
-            .child(images))
+            .otherwise(move || {
+                text(title)
+                    .modern_secondary()
+                    .min_w(px(0.0))
+                    .style_when(move || section.with(|s| s.label.is_empty()), |s| s.hidden())
+            }),
+        )
+        .child(
+            view()
+                .flex_col()
+                .min_w(px(0.0))
+                .style_when(
+                    move || payload.get(),
+                    |s| {
+                        s.px(px(space::SM))
+                            .py(px(space::XS))
+                            .bg(style::color(ColorRole::Pane))
+                            .rounded_b(px(style::shape::CODE))
+                    },
+                )
+                .child(reading)
+                .child(images),
+        )
         .child(section_copy(
             section,
             row,
@@ -1106,74 +1173,78 @@ fn section_copy(
     visible: impl Fn() -> bool + 'static,
 ) -> impl IntoElement {
     each(
-            move || {
-                if !visible()
-                    || (style_kind == RowStyle::Child
-                        && !row.with(|row| {
-                            matches!(
-                                row.activity_visual,
-                                ActivityVisual::Notice | ActivityVisual::DiagnosticReport
-                            )
-                        }))
-                    || row.with(|row| matches!(row.presentation, RowPresentation::User | RowPresentation::Assistant))
-                {
-                    return Vec::new();
-                }
-                section.with(|section| vec![(section.key, section.text.clone())])
-            },
-            // Arc<str> compares raw values, not allocation identity.
-            |source| source.clone(),
-            move |source, _| {
-                // Only the action owner changes on raw replacement. Its
-                // callback never reads the section's mutable item signal.
-                let (key, raw) = source.get_untracked();
-                let document_key = format!("section-{key:?}");
-                let in_header = matches!(slot, SectionCopySlot::Header);
-                style::copy_action_button(in_header, move || {
-                    if current.with_untracked(|rows| copy_source_is_current(rows, key, &raw)) {
-                        TextDocument::new(document_key.clone(), raw.clone().into()).copy_source();
-                        true
-                    } else {
-                        false
-                    }
-                })
-                .style_when(
-                    move || match slot {
-                        SectionCopySlot::Header => true,
-                        SectionCopySlot::Body(compact) => compact.get(),
-                    },
-                    |s| {
-                        s.w(px(dimension::COMPACT_CONTROL_HEIGHT))
-                            .h(px(dimension::COMPACT_CONTROL_HEIGHT))
-                    },
-                )
-                .accessibility_label(move || {
-                    Some(
-                        copy.with(|i18n| {
-                            // Presentation follows the already-keyed owning
-                            // item, not a whole-transcript search per section.
-                            // Activation below still validates live source.
-                            let notice =
-                                row.with(|row| row.activity_visual == ActivityVisual::Notice);
-                            if notice {
-                                i18n.borrow_mut().tr(
-                                    MessageId::SessionSupervisorCopySection,
-                                    &[(
-                                        "section",
-                                        octarium_i18n::message::UiValue::Text(
-                                            section.with(|s| s.label.clone()),
-                                        ),
-                                    )],
-                                )
-                            } else {
-                                i18n.borrow_mut().tr(MessageId::SubagentsCopy, &[])
-                            }
-                        })
-                        .into(),
+        move || {
+            if !visible()
+                || (style_kind == RowStyle::Child
+                    && !row.with(|row| {
+                        matches!(
+                            row.activity_visual,
+                            ActivityVisual::Notice | ActivityVisual::DiagnosticReport
+                        )
+                    }))
+                || row.with(|row| {
+                    matches!(
+                        row.presentation,
+                        RowPresentation::User | RowPresentation::Assistant
                     )
                 })
-            },
-        )
+            {
+                return Vec::new();
+            }
+            section.with(|section| vec![(section.key, section.text.clone())])
+        },
+        // Arc<str> compares raw values, not allocation identity.
+        |source| source.clone(),
+        move |source, _| {
+            // Only the action owner changes on raw replacement. Its
+            // callback never reads the section's mutable item signal.
+            let (key, raw) = source.get_untracked();
+            let document_key = format!("section-{key:?}");
+            let in_header = matches!(slot, SectionCopySlot::Header);
+            style::copy_action_button(in_header, move || {
+                if current.with_untracked(|rows| copy_source_is_current(rows, key, &raw)) {
+                    TextDocument::new(document_key.clone(), raw.clone().into()).copy_source();
+                    true
+                } else {
+                    false
+                }
+            })
+            .style_when(
+                move || match slot {
+                    SectionCopySlot::Header => true,
+                    SectionCopySlot::Body(compact) => compact.get(),
+                },
+                |s| {
+                    s.w(px(dimension::COMPACT_CONTROL_HEIGHT))
+                        .h(px(dimension::COMPACT_CONTROL_HEIGHT))
+                },
+            )
+            .accessibility_label(move || {
+                Some(
+                    copy.with(|i18n| {
+                        // Presentation follows the already-keyed owning
+                        // item, not a whole-transcript search per section.
+                        // Activation below still validates live source.
+                        let notice = row.with(|row| row.activity_visual == ActivityVisual::Notice);
+                        if notice {
+                            i18n.borrow_mut().tr(
+                                MessageId::SessionSupervisorCopySection,
+                                &[(
+                                    "section",
+                                    octarium_i18n::message::UiValue::Text(
+                                        section.with(|s| s.label.clone()),
+                                    ),
+                                )],
+                            )
+                        } else {
+                            i18n.borrow_mut().tr(MessageId::SubagentsCopy, &[])
+                        }
+                    })
+                    .into(),
+                )
+            })
+        },
+    )
 }
 
 /// Only source/context changes invalidate lazy ANSI/Markdown preparation.
@@ -1245,7 +1316,7 @@ fn reading_without_copy_actions(
     wrap: Memo<bool>,
     file_host: Option<FileOpenHost>,
     prose: Memo<bool>,
-    stream_fade: Option<(Rc<RefCell<stream_fade::StreamFade>>, bool)>,
+    stream_fade: Option<(Memo<bool>, bool)>,
 ) -> AnyElement {
     let has_file_host = file_host.is_some();
     let plain = computed(move || {
@@ -1270,29 +1341,55 @@ fn reading_without_copy_actions(
         // contains no rich code actions, even for ANSI in Markdown/code input.
         let native_text = {
             let key = key.clone();
-            move || native::reading(key.clone(), move || document.get(), || ReadingKind::Terminal, None)
+            move || {
+                native::reading(
+                    key.clone(),
+                    move || document.get(),
+                    || ReadingKind::Terminal,
+                    None,
+                )
+            }
         };
         when(move || payload.get() && !wrap.get(), {
             let native_text = native_text.clone();
-            move || scroll().horizontal().w_full().min_w(px(0.0)).whitespace_nowrap().child(native_text())
-        }).otherwise(native_text)
+            move || {
+                scroll()
+                    .horizontal()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .whitespace_nowrap()
+                    .child(native_text())
+            }
+        })
+        .otherwise(native_text)
     })
     .otherwise(move || {
         use nsh_base::text_view::{Block, CodeBlock, Document};
 
         let file_host = file_host.clone();
-        let stream_fade = stream_fade.clone();
+        let stream_fade = stream_fade.map(|(streaming, allow_initial)| {
+            (stream_fade::StreamFade::new(), streaming, allow_initial)
+        });
         // Code participants never parse their source as Markdown, even for
         // the initial builder value. The live property below owns the document.
         octarium_ui_text::markdown::prepare("".into())
             .render(&rich_key, file_host.clone())
             .document(move || {
-                Some(document.with(|document| match kind.get() {
+                let kind = kind.get();
+                let fade = stream_fade
+                    .as_ref()
+                    .filter(|_| kind == ReadingKind::Markdown && prose.get() && !compact.get());
+                if fade.is_none()
+                    && let Some((fade, _, _)) = &stream_fade
+                {
+                    fade.borrow_mut().stop_timer();
+                }
+                Some(document.with(|document| match kind {
                     ReadingKind::Code(language) => {
                         let mut code = CodeBlock::new(language, document.source().to_string());
                         code.wrap = wrap.get();
                         Document::new(vec![Block::CodeBlock(code)])
-                    },
+                    }
                     ReadingKind::Plain => reading::plain_file_links(document.source()),
                     _ => {
                         let mut projected = document.prepared_markdown().document().clone();
@@ -1300,12 +1397,10 @@ fn reading_without_copy_actions(
                             reading::link_files(&mut projected);
                         }
                         let projected = reading::project(projected);
-                        if prose.get()
-                            && !compact.get()
-                            && let Some((fade, allow_initial)) = &stream_fade
-                        {
+                        if let Some((fade, streaming, allow_initial)) = fade {
                             fade.borrow_mut().project(
                                 projected,
+                                streaming.get(),
                                 *allow_initial,
                                 ColorRole::Body,
                             )

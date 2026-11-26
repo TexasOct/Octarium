@@ -272,7 +272,10 @@ fn mounted_tool_payloads_have_distinct_regions_and_exact_literal_text_copy_and_r
                 );
             }
             assert_eq!(effective_fill(&m, literal), color(ColorRole::Pane, dark));
-            assert!(!m.scrolls.iter().any(|&id| m.within(literal, id)), "wrap defaults on");
+            assert!(
+                !m.scrolls.iter().any(|&id| m.within(literal, id)),
+                "wrap defaults on"
+            );
             assert!(
                 !m.labels
                     .iter()
@@ -313,7 +316,9 @@ fn mounted_tool_payloads_have_distinct_regions_and_exact_literal_text_copy_and_r
                 "payload regions continuous without large gaps/overlap"
             );
             let action = |m: &Mounted, title, label: &str| {
-                let (&text, _) = m.texts.iter()
+                let (&text, _) = m
+                    .texts
+                    .iter()
                     .find(|(id, t)| t.text == label && m.within(**id, title))
                     .expect("action label in this part's header");
                 m.parents[&text]
@@ -333,11 +338,20 @@ fn mounted_tool_payloads_have_distinct_regions_and_exact_literal_text_copy_and_r
                     assert_eq!(span.style.line_height.0, typography::SECONDARY.line_height);
                 }
             }
-            assert!(!m.texts.iter().any(|(&id, t)| m.within(id, output_section) && t.text == "Formatted"));
+            assert!(
+                !m.texts
+                    .iter()
+                    .any(|(&id, t)| m.within(id, output_section) && t.text == "Formatted")
+            );
             let raw_input = tool.sections.iter().find(|s| s.label == "Input").unwrap();
-            assert!(m.texts.iter().any(|(&id, t)| m.within(id, input_region) && t.text.as_str() == raw_input.text.as_ref()));
+            assert!(
+                m.texts.iter().any(|(&id, t)| m.within(id, input_region)
+                    && t.text.as_str() == raw_input.text.as_ref())
+            );
             press(&mut core, &mut m, format);
-            assert!(m.texts.iter().any(|(&id, t)| !m.retired.contains(&id) && m.within(id, input_region) && Some(t.text.as_str()) == raw_input.formatted.as_deref()));
+            assert!(m.texts.iter().any(|(&id, t)| !m.retired.contains(&id)
+                && m.within(id, input_region)
+                && Some(t.text.as_str()) == raw_input.formatted.as_deref()));
             assert!(
                 !m.styles[&surface].overflow_hidden,
                 "outer focus not clipped"
@@ -353,8 +367,14 @@ fn mounted_tool_payloads_have_distinct_regions_and_exact_literal_text_copy_and_r
             let copies = m.copies(surface);
             assert_eq!(copies.len(), if child { 0 } else { 2 });
             if !child {
-                for (title, label, source) in [(output_section, output_label, output()), (input_section, input_label, raw_input.text.to_string())] {
-                    let copy = *copies.iter().find(|&&id| m.within(id, title)).expect("copy in part header");
+                for (title, label, source) in [
+                    (output_section, output_label, output()),
+                    (input_section, input_label, raw_input.text.to_string()),
+                ] {
+                    let copy = *copies
+                        .iter()
+                        .find(|&&id| m.within(id, title))
+                        .expect("copy in part header");
                     assert_header_action(&m, title, label, copy);
                     press(&mut core, &mut m, copy);
                     assert_eq!(clipboard.text().as_deref(), Some(source.as_str()));
@@ -391,13 +411,35 @@ fn mounted_tool_payloads_have_distinct_regions_and_exact_literal_text_copy_and_r
                     <= if width == 320.0 { 760.2 } else { 320.2 }
             );
             let formatted_text = raw_input.formatted.as_deref().unwrap();
-            assert!(m.texts.iter().any(|(&id, t)| !m.retired.contains(&id) && m.within(id, input_region) && t.text.as_str() == formatted_text));
+            assert!(m.texts.iter().any(|(&id, t)| !m.retired.contains(&id)
+                && m.within(id, input_region)
+                && t.text.as_str() == formatted_text));
             press(&mut core, &mut m, output_wrap);
-            let unwrapped = *m.texts.iter().find(|(id, t)| !m.retired.contains(id) && m.within(**id, output_region) && t.text == output()).unwrap().0;
-            let local_scroll = *m.scrolls.iter().find(|&&id| !m.retired.contains(&id) && m.within(unwrapped, id)).expect("wrap off restores the horizontal viewport");
-            assert!(m.origin(local_scroll).0 + m.frames[&local_scroll].size.width.0 <= m.origin(output_region).0 + m.frames[&output_region].size.width.0 - space::SM + 0.2);
+            let unwrapped = *m
+                .texts
+                .iter()
+                .find(|(id, t)| {
+                    !m.retired.contains(id) && m.within(**id, output_region) && t.text == output()
+                })
+                .unwrap()
+                .0;
+            let local_scroll = *m
+                .scrolls
+                .iter()
+                .find(|&&id| !m.retired.contains(&id) && m.within(unwrapped, id))
+                .expect("wrap off restores the horizontal viewport");
+            assert!(
+                m.origin(local_scroll).0 + m.frames[&local_scroll].size.width.0
+                    <= m.origin(output_region).0 + m.frames[&output_region].size.width.0
+                        - space::SM
+                        + 0.2
+            );
             press(&mut core, &mut m, output_wrap);
-            assert!(!m.scrolls.iter().any(|&id| !m.retired.contains(&id) && m.within(id, output_region)));
+            assert!(
+                !m.scrolls
+                    .iter()
+                    .any(|&id| !m.retired.contains(&id) && m.within(id, output_region))
+            );
             if !child {
                 let invalidate = m.labels["invalidate literal source"];
                 press(&mut core, &mut m, invalidate);

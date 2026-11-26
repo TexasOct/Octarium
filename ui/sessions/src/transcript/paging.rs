@@ -308,6 +308,5 @@ pub(super) fn near_newer_edge(remaining: f32, viewport_height: f32) -> bool {
     remaining <= (viewport_height * 0.75).max(space::LG * 4.0)
 }
 
-
 #[cfg(test)]
 mod tests;

@@ -1,12 +1,11 @@
 //! Continuous buffer-backed character reveal and fade-in for streaming assistant Markdown.
-use std::{
-    cell::RefCell,
-    rc::Rc,
-    time::{Duration, Instant},
-};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use nsh_base::text_view::{Block, Document, Inline};
-use nsh_core::prelude::*;
+use nsh_core::{
+    prelude::*,
+    time::{self, Instant},
+};
 use octarium_ui_theme::style::{self, ColorRole};
 
 const FADE_DURATION_MS: f32 = 280.0;
@@ -40,10 +39,10 @@ impl FadeSchedule {
         allow_initial_fade: bool,
         base_role: ColorRole,
         now: Instant,
-        reduced: bool,
+        settle_immediately: bool,
     ) -> (Document, bool) {
         let total = count_document_chars(&document);
-        if reduced {
+        if settle_immediately {
             self.chunks.clear();
             self.initialized = true;
             self.known_chars = total;
@@ -184,22 +183,17 @@ impl FadeSchedule {
 pub(super) struct StreamFade {
     schedule: FadeSchedule,
     tick: Signal<u64>,
-    task: Rc<RefCell<Option<nsh_core::element::Spawned<()>>>>,
+    owner: Owner,
+    task: Option<nsh_core::element::Spawned<()>>,
 }
 
 impl StreamFade {
     pub(super) fn new() -> Rc<RefCell<Self>> {
-        let task: Rc<RefCell<Option<nsh_core::element::Spawned<()>>>> = Rc::default();
-        let cleanup_task = Rc::clone(&task);
-        cleanup(move || {
-            if let Some(handle) = cleanup_task.borrow_mut().take() {
-                handle.cancel();
-            }
-        });
         Rc::new(RefCell::new(Self {
             schedule: FadeSchedule::default(),
             tick: signal(0),
-            task,
+            owner: Owner::current(),
+            task: None,
         }))
     }
 
@@ -208,6 +202,7 @@ impl StreamFade {
     pub(super) fn project(
         &mut self,
         document: Document,
+        streaming: bool,
         allow_initial_fade: bool,
         base_role: ColorRole,
     ) -> Document {
@@ -215,8 +210,8 @@ impl StreamFade {
             document,
             allow_initial_fade,
             base_role,
-            Instant::now(),
-            reduce_motion(),
+            time::now(),
+            !streaming || reduce_motion(),
         );
         if active {
             // Subscribe only while buffered or fading characters are active.
@@ -228,21 +223,22 @@ impl StreamFade {
         projected
     }
 
-    fn ensure_timer(&self) {
-        if self.task.borrow().is_some() {
+    fn ensure_timer(&mut self) {
+        if self.task.is_some() {
             return;
         }
         let tick = self.tick;
-        *self.task.borrow_mut() = Some(set_interval(
-            Duration::from_millis(FRAME_STEP_MS),
-            move || {
+        // The document memo is cleaned up on every recomputation, including
+        // its own tick. Keep the timer under the mounted rich branch instead.
+        self.task = Some(self.owner.run(|| {
+            set_interval(Duration::from_millis(FRAME_STEP_MS), move || {
                 tick.update(|frame| *frame = frame.wrapping_add(1));
-            },
-        ));
+            })
+        }));
     }
 
-    fn stop_timer(&self) {
-        if let Some(handle) = self.task.borrow_mut().take() {
+    pub(super) fn stop_timer(&mut self) {
+        if let Some(handle) = self.task.take() {
             handle.cancel();
         }
     }
@@ -923,8 +919,7 @@ mod tests {
         run_in_runtime(|| {
             let t0 = Instant::now();
             let mut fresh = FadeSchedule::default();
-            let (doc, active) =
-                fresh.step(paragraph_doc("Hi!"), true, ColorRole::Body, t0, false);
+            let (doc, active) = fresh.step(paragraph_doc("Hi!"), true, ColorRole::Body, t0, false);
             assert!(active);
             assert!(matches!(
                 &doc.blocks[0],
@@ -932,8 +927,7 @@ mod tests {
             ));
 
             let mut reduced = FadeSchedule::default();
-            let (doc, active) =
-                reduced.step(paragraph_doc("Hi!"), true, ColorRole::Body, t0, true);
+            let (doc, active) = reduced.step(paragraph_doc("Hi!"), true, ColorRole::Body, t0, true);
             assert!(!active);
             assert!(matches!(
                 &doc.blocks[0],

@@ -1218,8 +1218,11 @@ impl<M: ComposerModel> Composer<M> {
     }
 
     pub fn confirmed_sends(&self) -> u64 {
-        self.current
-            .with(|current| current.as_ref().map_or(0, |row| row.composer.confirmed_sends))
+        self.current.with(|current| {
+            current
+                .as_ref()
+                .map_or(0, |row| row.composer.confirmed_sends)
+        })
     }
 
     pub fn send_disabled(&self) -> bool {

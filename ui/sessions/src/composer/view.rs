@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 mod attachments;
 mod completion;
+mod context_meter;
 mod controls;
 mod draft_panel;
 mod layout;
@@ -18,7 +19,9 @@ mod queue;
 mod selectors;
 mod source_editor;
 
-pub use attachments::{composer_attachment_tile, composer_attachment_tray};
+pub use attachments::{
+    attachment_paste_sources, composer_attachment_tile, composer_attachment_tray,
+};
 pub use draft_panel::{DraftAttachment, DraftComposerPanel, draft_panel, draft_panel_with_ref};
 pub use layout::{
     composer_column, composer_picker_group, composer_surface, composer_textarea_height,
@@ -27,7 +30,7 @@ pub use layout::{
 pub use panel::panel;
 pub use selectors::{
     ComposerPickerKind, ComposerPickerOption, ComposerPickerSearch, composer_picker,
-    composer_pill_picker,
+    composer_pill_picker, settings_picker,
 };
 pub use source_editor::{SourceEditor, SourceEditorEvent, source_editor};
 
