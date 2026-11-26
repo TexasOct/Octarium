@@ -139,6 +139,10 @@ impl ViewState {
             content_focus: Default::default(),
             terminal_focus_blocked: signal(false),
             terminal_focus_request: signal(None),
+            send_flight: octarium_ui_message::view::SendFlightHost {
+                expecting_fresh_user: signal(false),
+            },
+            flight_observed: Rc::default(),
             focused_content: signal(None),
             presentation: Default::default(),
             layout_checkpoint: Default::default(),

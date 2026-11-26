@@ -641,10 +641,6 @@ summary::-webkit-details-marker { display: none; }
 .git-change-name[data-tone="added"] { color: var(--success); }
 .git-change-name[data-tone="modified"] { color: var(--warning); }
 .git-change-name[data-tone="deleted"] { color: var(--danger); }
-.git-change-symbol { width: 1rem; flex: 0 0 1rem; text-align: center; font: .74rem var(--file-font); }
-.git-change-symbol[data-tone="added"] { color: var(--success); }
-.git-change-symbol[data-tone="modified"] { color: var(--warning); }
-.git-change-symbol[data-tone="deleted"] { color: var(--danger); }
 .git-change-group { display: block; }
 .git-change:focus-visible { outline-offset: -2px; }
 .git-change-actions { display: flex; flex-shrink: 0; gap: .1rem; }
@@ -1360,12 +1356,11 @@ function renderGit() {
         line.setAttribute('aria-label', `${row.path} — ${row.label}${row.staged ? ' · 已暂存' : ''}`);
         line.title = `${row.path} — ${row.label}`;
         const name = textElement('span', 'git-change-name', row.path); name.dataset.tone = row.tone;
-        const symbol = textElement('span', 'git-change-symbol', row.symbol); symbol.dataset.tone = row.tone;
         const actions = textElement('span', 'git-change-actions', '');
         const open = textElement('button', 'icon-button', ''); open.type = 'button'; open.dataset.gitAction = 'open'; open.dataset.path = row.path; open.title = '打开文件'; open.setAttribute('aria-label', `打开 ${row.path}`); open.append(icon('file-text'));
         const mutate = textElement('button', 'icon-button', ''); mutate.type = 'button'; mutate.dataset.gitAction = 'mutate'; mutate.dataset.path = row.path; mutate.disabled = row.conflict; let mutateTitle = '暂存文件'; if (row.conflict) mutateTitle = '冲突文件需要手动处理'; else if (row.staged) mutateTitle = '取消暂存文件'; mutate.title = mutateTitle; mutate.setAttribute('aria-label', mutate.title); mutate.append(icon(row.staged ? 'minus' : 'plus'));
         actions.append(open, mutate);
-        line.append(name, symbol, actions);
+        line.append(name, actions);
         line.addEventListener('click', event => { if (event.target.closest('[data-git-action]')) return; gitSelected = row.path; renderGit(); });
         line.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); gitSelected = row.path; renderGit(); } });
         group.append(line);

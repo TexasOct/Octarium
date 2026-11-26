@@ -67,9 +67,19 @@ fn inspector_overlay_exposes_close_button_that_dismisses_drawer() {
             )
             .child(inspector(state, layout, copy.read_only()).h(px(400.0)))
     }
-    let mut app = MenuHarness::without_motion(&Root::new::<OverlayFixture>(|| ()), 420.0, 600.0);
+    let mut app = MenuHarness::without_motion(&Root::new::<OverlayFixture>(|| ()), 900.0, 600.0);
     app.press("Open overlay");
     assert_eq!(OPEN.with(|slot| *slot.borrow()), Some(true));
     app.press("Hide tools panel");
     assert_eq!(OPEN.with(|slot| *slot.borrow()), Some(false));
+    // A compact detail is a full screen: its Back is the titlebar's, so the
+    // drawer header does not repeat the same close action.
+    let mut compact =
+        MenuHarness::without_motion(&Root::new::<OverlayFixture>(|| ()), 420.0, 600.0);
+    compact.press("Open overlay");
+    assert_eq!(OPEN.with(|slot| *slot.borrow()), Some(true));
+    assert!(
+        !compact.labels.contains_key("Hide tools panel"),
+        "compact detail keeps one Back, in the titlebar"
+    );
 }

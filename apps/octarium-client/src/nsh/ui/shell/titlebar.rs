@@ -137,6 +137,7 @@ pub(crate) fn titlebar(
     let width = layout.navigation_width;
     let height = layout.header_height;
     let inspector_open = layout.inspector_open();
+    let compact_detail = layout.compact_detail();
     let guarded = state.clone();
     let blocked = computed(move || guarded.navigation_blocked());
     let tr = move |id: MessageId| copy.with(|i18n| i18n.borrow_mut().tr(id, &[]));
@@ -146,6 +147,8 @@ pub(crate) fn titlebar(
     let navigate = state.clone();
     let navigation_trigger = layout.navigation_trigger;
     let inspector_trigger = layout.inspector_trigger;
+    let back_layout = layout.clone();
+    let back_state = state.clone();
     // The repository fact lives with the workspace it belongs to, not in each
     // session's header: one title bar, one branch.
     let facts = {
@@ -226,6 +229,30 @@ pub(crate) fn titlebar(
                 .gap(px(dimension::BREADCRUMB_GAP))
                 .child(
                     view()
+                        // A compact detail is a screen: its Back replaces the
+                        // drawer toggle and returns to the conversation.
+                        .style_when(move || !compact_detail.get(), |s| s.hidden())
+                        .tooltip(octarium_ui_theme::occlusion::TooltipContent(
+                            text(move || tr(MessageId::ShellBackToSession))
+                                .modern_secondary()
+                                .into_element(),
+                        ))
+                        .child(
+                            style::disclosure_action("chevron-left")
+                                .disabled_style(|s| s.opacity(1.0))
+                                .disabled(move || blocked.get())
+                                .optional_label(move || {
+                                    Some(tr(MessageId::ShellBackToSession).into())
+                                })
+                                .on_press(move || {
+                                    back_layout.close_auxiliary(&back_state);
+                                    inspector_trigger.focus();
+                                }),
+                        ),
+                )
+                .child(
+                    view()
+                        .style_when(move || compact_detail.get(), |s| s.hidden())
                         .tooltip(octarium_ui_theme::occlusion::TooltipContent(
                             text(move || {
                                 key_hint(
@@ -294,6 +321,8 @@ pub(crate) fn titlebar(
                             title_label(move || {
                                 if settings_open.get() {
                                     tr(settings_title.get())
+                                } else if compact_detail.get() {
+                                    tr(MessageId::ShellWorkspaceDetails)
                                 } else {
                                     workspace.get().map_or_else(
                                         || tr(MessageId::NavigatorWorkspaces),
@@ -306,22 +335,30 @@ pub(crate) fn titlebar(
                             .flex_none(),
                         )
                         .child(
-                            title_label(move || session_title.get().unwrap_or_default())
-                                .modern_type(typography::SECONDARY)
-                                .text_color(style::color(ColorRole::Quiet))
-                                .flex_none()
-                                .style_when(
-                                    move || {
-                                        !compact.get()
-                                            || settings_open.get()
-                                            || session_title.get().is_none()
-                                    },
-                                    |s| s.hidden(),
-                                ),
+                            title_label(move || {
+                                if compact_detail.get() {
+                                    workspace
+                                        .get()
+                                        .map_or_else(String::new, |workspace| workspace.title)
+                                } else {
+                                    session_title.get().unwrap_or_default()
+                                }
+                            })
+                            .modern_type(typography::SECONDARY)
+                            .text_color(style::color(ColorRole::Quiet))
+                            .flex_none()
+                            .style_when(
+                                move || {
+                                    !compact.get()
+                                        || settings_open.get()
+                                        || (!compact_detail.get() && session_title.get().is_none())
+                                },
+                                |s| s.hidden(),
+                            ),
                         ),
                 ),
         )
-        .child(when(move || branch().is_some(), {
+        .child(when(move || branch().is_some() && !compact.get(), {
             move || {
                 view()
                     .flex_row()
@@ -341,7 +378,7 @@ pub(crate) fn titlebar(
                     )
             }
         }))
-        .child(when(move || worktree().is_some(), {
+        .child(when(move || worktree().is_some() && !compact.get(), {
             move || {
                 view()
                     .flex_row()
@@ -367,6 +404,7 @@ pub(crate) fn titlebar(
                 .items_center()
                 .gap(px(dimension::TITLE_ACTION_GAP))
                 .px(px(dimension::TITLE_ACTION_INSET))
+                .style_when(move || compact_detail.get(), |s| s.hidden())
                 .child(naming_status(state.clone(), copy))
                 .child(
                     style::icon_action("sun")

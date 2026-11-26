@@ -3,7 +3,7 @@
 
 use super::*;
 
-mod image_picker;
+mod attachment_import;
 
 pub(crate) fn page(
     state: ViewState,
@@ -117,7 +117,6 @@ pub(crate) fn page(
     let page = state.page;
     let composing = state.draft_composing;
     let image_label = tr(copy, MessageId::WorkspaceDraftImage);
-    let event_image_label = image_label.clone();
     let append_attachments = move |added: Vec<WorkspaceDraftAttachment>| {
         if added.is_empty() {
             return;
@@ -135,13 +134,17 @@ pub(crate) fn page(
         next_occurrence.set(next);
         save_from_editor(body.get_untracked());
     };
-    let picking_images = signal(false);
+    let importing_attachments = signal(false);
     let sending = signal(false);
     let editor_ref = nsh_core::element::element_ref();
-    let (add_attachment, add_attachment_disabled) = image_picker::action(
-        image_picker::Input {
+    let attachment_import::Actions {
+        pick: add_attachment,
+        disabled: add_attachment_disabled,
+        paste: paste_attachments,
+    } = attachment_import::actions(
+        attachment_import::Input {
             page,
-            picking_images,
+            importing_attachments,
             sending,
             body,
             entries,
@@ -161,7 +164,7 @@ pub(crate) fn page(
             save: save_error,
             discovery,
             confirmed_settings,
-            picking_images,
+            importing_attachments,
             sending,
         },
     );
@@ -169,41 +172,7 @@ pub(crate) fn page(
         save_from_editor,
         move |marked| composing.set(marked),
         move |error| save_error.error.set(Some(error)),
-        move |paste| {
-            if page.get_untracked() != crate::nsh::window::Page::LocalDraft {
-                return;
-            }
-            if let Some(failure) = paste.failure {
-                save_error.error.set(Some(format!("{failure:?}")));
-                return;
-            }
-            let mut added = Vec::new();
-            for url in paste.files {
-                if let Some(path) = local_path(&url) {
-                    match read_text_attachment(&path) {
-                        Ok(text) => added.push(WorkspaceDraftAttachment::TextFile {
-                            name: path
-                                .file_name()
-                                .and_then(|name| name.to_str())
-                                .unwrap_or("attachment")
-                                .to_string(),
-                            text,
-                        }),
-                        Err(error) => save_error.error.set(Some(error)),
-                    }
-                } else {
-                    save_error
-                        .error
-                        .set(Some("The clipboard contains a nonlocal file".to_string()));
-                }
-            }
-            if let Some(image) = paste.image
-                && let Some(attachment) = image_attachment(&image, event_image_label.as_str())
-            {
-                added.push(attachment);
-            }
-            append_attachments(added);
-        },
+        move |paste| paste_attachments(paste),
         move || send(),
     );
 
@@ -273,15 +242,19 @@ pub(crate) fn page(
             .unwrap_or_else(|| tr(copy, MessageId::WorkspaceDraftAgent))
     };
     let model_label = move || {
-        target_view
-            .get()
-            .and_then(|target| target.settings.model.map(|model| model.id))
+        discovery
+            .with(|discovery| target_view.with(|target| model_value(discovery, target.as_ref())))
             .unwrap_or_else(|| tr(copy, MessageId::WorkspaceDraftModel))
     };
     let thinking_label = move || {
         target_view
             .get()
             .and_then(|target| target.settings.thinking)
+            .map(|value| {
+                octarium_api::commands::ThinkingChoice(value)
+                    .display_label()
+                    .to_owned()
+            })
             .unwrap_or_else(|| tr(copy, MessageId::WorkspaceDraftThinking))
     };
 
@@ -497,10 +470,7 @@ pub(crate) fn page(
                                     let Some(kind) = agent_kind.get() else {
                                         return view().into_element();
                                     };
-                                    octarium_ui_terminal::view::agent_icon(kind)
-                                        .w(px(14.0))
-                                        .h(px(14.0))
-                                        .into_element()
+                                    octarium_ui_theme::brand::composer_agent_mark(kind).into_element()
                                 })
                                 .into_element()
                             },
@@ -553,24 +523,19 @@ pub(crate) fn page(
                                 edited(save_error);
                             }),
                         },
-                        composer_picker(
-                                        || ComposerPickerKind::Model,
-                                        copy,
-                                        ComposerPickerSearch::new(),
-                                        move || !discovery.with(|value| matches!(value, Discovery::Ready(settings) if !settings.settings.models.is_empty())),
-                                        model_label,
-                                        model_label,
-                                        move || model_choices(discovery, &choice_state()),
-                                    ),
-                        composer_picker(
-                                        || ComposerPickerKind::Thinking,
-                                        copy,
-                                        ComposerPickerSearch::new(),
-                                        move || !discovery.with(|value| matches!(value, Discovery::Ready(settings) if !settings.settings.levels.is_empty())),
-                                        thinking_label,
-                                        thinking_label,
-                                        move || thinking_choices(discovery, &choice_state()),
-                                    ),
+                        settings_picker(
+                            ComposerPickerKind::Model, copy, ComposerPickerSearch::new(),
+                            move || discovery.with(|value| matches!(value, Discovery::Loading)),
+                            move || !discovery.with(|value| matches!(value, Discovery::Ready(project) if !project.settings.models.is_empty())),
+                            model_label, move || model_choices(discovery, &choice_state()),
+                        ),
+                        settings_picker(
+                            ComposerPickerKind::Thinking, copy, ComposerPickerSearch::new(),
+                            move || discovery.with(|value| matches!(value, Discovery::Loading)),
+                            move || !discovery.with(|value| matches!(value, Discovery::Ready(project)
+                                if target_view.with(|target| !thinking_levels(&project.settings, target.as_ref()).is_empty()))),
+                            thinking_label, move || thinking_choices(discovery, &choice_state()),
+                        ),
                         first_send,
                         editor_ref,
                     ),
@@ -621,19 +586,9 @@ fn draft_pill() -> View {
 fn draft_agent_icon_kind(
     agent: &octarium_api::workspace::drafts::WorkspaceDraftAgent,
 ) -> Option<octarium_api::terminal_agents::TerminalAgentKind> {
-    use octarium_api::{
-        terminal_agents::TerminalAgentKind, workspace::drafts::WorkspaceDraftAgent,
-    };
+    use octarium_api::workspace::drafts::WorkspaceDraftAgent;
     match agent {
         WorkspaceDraftAgent::Terminal { product } => Some(*product),
-        WorkspaceDraftAgent::Session { agent } => {
-            match agent.trim().to_ascii_lowercase().as_str() {
-                "pi" => Some(TerminalAgentKind::Pi),
-                "claude" | "claude-code" | "claude_code" => Some(TerminalAgentKind::ClaudeCode),
-                "codex" => Some(TerminalAgentKind::Codex),
-                "opencode" => Some(TerminalAgentKind::OpenCode),
-                _ => None,
-            }
-        }
+        WorkspaceDraftAgent::Session { agent } => octarium_ui_theme::brand::agent_brand(agent),
     }
 }

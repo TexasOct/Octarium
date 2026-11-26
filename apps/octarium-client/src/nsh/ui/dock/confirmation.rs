@@ -137,7 +137,9 @@ fn primary_button(
 }
 
 fn terminal_prompt(
-    projection: Signal<std::collections::HashMap<u64, crate::nsh::window::pane::terminal::Projection>>,
+    projection: Signal<
+        std::collections::HashMap<u64, crate::nsh::window::pane::terminal::Projection>,
+    >,
     id: u64,
 ) -> ClosePrompt {
     let title = projection.with(|p| {
@@ -171,10 +173,13 @@ fn terminal_prompt(
             _ => UiText::message(MessageId::TerminalConfirmCloseTitle),
         }
     });
-    ClosePrompt::new(title, UiText::message(MessageId::TerminalConfirmCloseDetail))
-        .with_confirm_label(UiText::message(MessageId::TerminalCloseAction))
-        .with_danger(true)
-        .with_icon("terminal")
+    ClosePrompt::new(
+        title,
+        UiText::message(MessageId::TerminalConfirmCloseDetail),
+    )
+    .with_confirm_label(UiText::message(MessageId::TerminalCloseAction))
+    .with_danger(true)
+    .with_icon("terminal")
 }
 
 /// One foreground decision per window. Silent closes stay offscreen unless
@@ -200,7 +205,8 @@ pub(crate) fn close(state: ViewState, copy: ReadSignal<Rc<RefCell<I18n>>>) -> im
             .with(|w| w.as_ref().map(|req| Decision::Window(req.id)))
             .or_else(|| {
                 queue.with(|q| {
-                    decisions.with(|ids| q.foreground(ids).map(|r| Decision::Close(r.id)))
+                    decisions
+                        .with(|ids| q.foreground(ids).map(|r| Decision::Close(r.id)))
                         .or_else(|| q.unavailable.then_some(Decision::Unavailable))
                 })
             })
@@ -337,7 +343,10 @@ pub(crate) fn close(state: ViewState, copy: ReadSignal<Rc<RefCell<I18n>>>) -> im
                         || match decision {
                             Decision::Close(_) => request.with(|r| {
                                 r.as_ref().is_some_and(|r| {
-                                    matches!(r.phase, ClosePhase::Confirming | ClosePhase::Failed(_))
+                                    matches!(
+                                        r.phase,
+                                        ClosePhase::Confirming | ClosePhase::Failed(_)
+                                    )
                                 })
                             }),
                             Decision::Window(_) => window_request.with(|w| w.is_some()),
@@ -444,27 +453,33 @@ pub(crate) fn close(state: ViewState, copy: ReadSignal<Rc<RefCell<I18n>>>) -> im
                         },
                         Decision::Unavailable => i18n.tr(MessageId::WorkspaceCloseUnavailable, &[]),
                         Decision::Window(_) => prompt.with(|p| i18n.render(&p.detail)),
-                        Decision::Close(_) => request.with(|r| match r.as_ref().map(|r| &r.phase) {
-                            Some(ClosePhase::Confirming) => prompt.with(|p| i18n.render(&p.detail)),
-                            Some(ClosePhase::Pending) => {
-                                i18n.tr(MessageId::WorkspaceClosePending, &[])
-                            }
-                            Some(ClosePhase::Unknown(reason)) => i18n.tr(
-                                MessageId::WorkspaceCloseUnknown,
-                                &[("reason", UiValue::Text(reason.clone()))],
-                            ),
-                            Some(ClosePhase::Failed(reason)) if !reason.is_empty() => i18n.tr(
-                                MessageId::WorkspaceCloseFailed,
-                                &[("reason", UiValue::Text(reason.clone()))],
-                            ),
-                            _ => i18n.tr(MessageId::WorkspaceCloseUnavailable, &[]),
-                        }),
+                        Decision::Close(_) => {
+                            request.with(|r| match r.as_ref().map(|r| &r.phase) {
+                                Some(ClosePhase::Confirming) => {
+                                    prompt.with(|p| i18n.render(&p.detail))
+                                }
+                                Some(ClosePhase::Pending) => {
+                                    i18n.tr(MessageId::WorkspaceClosePending, &[])
+                                }
+                                Some(ClosePhase::Unknown(reason)) => i18n.tr(
+                                    MessageId::WorkspaceCloseUnknown,
+                                    &[("reason", UiValue::Text(reason.clone()))],
+                                ),
+                                Some(ClosePhase::Failed(reason)) if !reason.is_empty() => i18n.tr(
+                                    MessageId::WorkspaceCloseFailed,
+                                    &[("reason", UiValue::Text(reason.clone()))],
+                                ),
+                                _ => i18n.tr(MessageId::WorkspaceCloseUnavailable, &[]),
+                            })
+                        }
                     }
                 })
             };
 
             let summary_items = computed(move || {
-                if needs_decision.get() || matches!(tone.get(), DialogTone::Pending | DialogTone::Error) {
+                if needs_decision.get()
+                    || matches!(tone.get(), DialogTone::Pending | DialogTone::Error)
+                {
                     Vec::new()
                 } else {
                     prompt.with(|p| p.items.clone())
@@ -474,12 +489,10 @@ pub(crate) fn close(state: ViewState, copy: ReadSignal<Rc<RefCell<I18n>>>) -> im
             let is_danger = move || prompt.with(|p| p.danger);
             let cancel_label = move || {
                 prompt.with(|p| {
-                    p.cancel_label
-                        .as_ref()
-                        .map_or_else(
-                            || copy.with(|i| i.borrow_mut().tr(MessageId::NoticeCancel, &[])),
-                            |label| render_text(copy, label),
-                        )
+                    p.cancel_label.as_ref().map_or_else(
+                        || copy.with(|i| i.borrow_mut().tr(MessageId::NoticeCancel, &[])),
+                        |label| render_text(copy, label),
+                    )
                 })
             };
             let confirm_label = move || prompt.with(|p| render_text(copy, &p.confirm_label));

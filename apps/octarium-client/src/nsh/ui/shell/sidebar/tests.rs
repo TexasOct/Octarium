@@ -148,8 +148,8 @@ fn observing_footer_omits_routine_count_but_keeps_reconnect_and_failure() {
 #[test]
 fn mounted_sidebar_project_drag_animates_sibling_displacement_and_persists_order() {
     use nsh_core::{
-        PointerType, TouchEvent, TouchPhase, TouchPoint, TransformKind, TransitionProps,
-        ViewStyle, geometry::Point,
+        PointerType, TouchEvent, TouchPhase, TouchPoint, TransformKind, TransitionProps, ViewStyle,
+        geometry::Point,
     };
     use octarium_domain::workspace::{ProjectId, WorkspaceId};
     use octarium_store::persistence::client_store::{ClientStore, Selector};
@@ -313,10 +313,7 @@ fn mounted_sidebar_project_drag_animates_sibling_displacement_and_persists_order
     let target_y = m_b.page.y.0 + (m_c.page.y.0 - m_b.page.y.0) * 0.75;
     let x = m_a.page.x.0 + 40.0;
 
-    let dispatch_touch = |core: &mut Core<ApproxTextEngine>,
-                          phase: TouchPhase,
-                          y: f32,
-                          t: f64| {
+    let dispatch_touch = |core: &mut Core<ApproxTextEngine>, phase: TouchPhase, y: f32, t: f64| {
         let path = if phase == TouchPhase::Start {
             chain_a.clone()
         } else {
@@ -393,9 +390,21 @@ fn mounted_sidebar_project_drag_animates_sibling_displacement_and_persists_order
         store.read(&Selector::project_order(backend)).value.projects,
         vec![p_b, p_a, p_c]
     );
-    let pos_a = mounted.tree_order.iter().position(|id| *id == wrap_a).unwrap();
-    let pos_b = mounted.tree_order.iter().position(|id| *id == wrap_b).unwrap();
-    let pos_c = mounted.tree_order.iter().position(|id| *id == wrap_c).unwrap();
+    let pos_a = mounted
+        .tree_order
+        .iter()
+        .position(|id| *id == wrap_a)
+        .unwrap();
+    let pos_b = mounted
+        .tree_order
+        .iter()
+        .position(|id| *id == wrap_b)
+        .unwrap();
+    let pos_c = mounted
+        .tree_order
+        .iter()
+        .position(|id| *id == wrap_c)
+        .unwrap();
     assert!(
         pos_b < pos_a && pos_a < pos_c,
         "rendered project order should be [B, A, C], got positions B={pos_b}, A={pos_a}, C={pos_c}"

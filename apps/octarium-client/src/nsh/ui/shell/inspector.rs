@@ -54,6 +54,7 @@ pub(crate) fn inspector_frame(
     Drawer {
         open,
         overlay: layout.inspector_overlay,
+        full: layout.compact,
         width: layout.inspector_width,
         // Opening the menu doesn’t replace the editor. The page selection
         // callback above still goes through the live navigation guard.

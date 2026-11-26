@@ -393,3 +393,25 @@ fn composition_blocks_workspace_and_session_navigation() {
         assert_ne!(layout.compact_page.get_untracked(), page);
     });
 }
+
+#[test]
+fn compact_details_take_the_window_and_return_through_the_titlebar() {
+    run_checked(|| {
+        let (state, layout) = fixture(500.0);
+        // The drawer keeps its 24pt gutter; the detail takes the window.
+        assert_eq!(layout.navigation_width.get(), 316.0);
+        assert_eq!(layout.inspector_width.get(), 500.0);
+        assert!(!layout.compact_detail().get());
+        layout.show_auxiliary(&state, AuxiliaryPage::Git);
+        assert!(layout.compact_detail().get());
+        assert!(layout.inspector_open().get());
+        layout.close_auxiliary(&state);
+        assert!(!layout.compact_detail().get());
+        assert!(!layout.inspector_open().get());
+        // A wide window keeps the docked inspector and its own titlebar.
+        let (wide, wide_layout) = fixture(1600.0);
+        wide_layout.show_auxiliary(&wide, AuxiliaryPage::Git);
+        assert!(wide_layout.inspector_open().get());
+        assert!(!wide_layout.compact_detail().get());
+    });
+}

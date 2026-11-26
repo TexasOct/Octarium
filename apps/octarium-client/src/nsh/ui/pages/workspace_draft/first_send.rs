@@ -26,7 +26,7 @@ pub(super) struct Input {
     pub save: SaveFeedback,
     pub discovery: Signal<Discovery>,
     pub confirmed_settings: Signal<Option<SettingsRequest>>,
-    pub picking_images: Signal<bool>,
+    pub importing_attachments: Signal<bool>,
     pub sending: Signal<bool>,
 }
 
@@ -178,6 +178,13 @@ pub(super) fn actions(
         input.sending.set(false);
     });
 
+    let has_images = move || {
+        input.entries.with(|entries| {
+            entries
+                .iter()
+                .any(|entry| matches!(entry.attachment, WorkspaceDraftAttachment::Image { .. }))
+        })
+    };
     let ready = move || {
         let scope = model.with(self::scope)?;
         let target = input.target.get()?;
@@ -189,17 +196,11 @@ pub(super) fn actions(
             &scope,
             input.confirmed_settings.get().as_ref(),
             &input.discovery.get(),
-            input.entries.with(|entries| !entries.is_empty()),
+            has_images(),
         )?;
         Some((target, initial))
     };
-    let unsupported_attachment = move || {
-        input.entries.with(|entries| {
-            entries
-                .iter()
-                .any(|entry| !matches!(entry.attachment, WorkspaceDraftAttachment::Image { .. }))
-        })
-    };
+
     let blocked = state.workspace_creation_blocked();
     let progress_state = state.clone();
     let docked = computed(move || {
@@ -211,14 +212,13 @@ pub(super) fn actions(
         page.get() == Page::LocalDraft
             && !occlusion.is_some_and(Occlusion::blocked)
             && !input.sending.get()
-            && !input.picking_images.get()
+            && !input.importing_attachments.get()
             && !blocked.get()
             && !input.save.error.with(Option::is_some)
             && !(input
                 .body
                 .with(|body| !input.editor.has_sendable_text(body))
                 && input.entries.with(Vec::is_empty))
-            && !unsupported_attachment()
             && ready().is_some()
             && input.body.with(|body| input.editor.ready_for_send(body))
     });
@@ -238,12 +238,13 @@ pub(super) fn actions(
             )
             .payload
         });
-        let images = match payload.first_prompt_images() {
-            Ok(images) => images,
+        initial.name = Some(initial_title(&payload.text));
+        let (text, images) = match payload.into_first_prompt() {
+            Ok(prompt) => prompt,
             Err(error) => {
                 if let Some(notifications) = notifications {
                     let message = if error.code == octarium_api::ErrorCode::Oversized {
-                        MessageId::WorkspaceDraftSendImagesTooLarge
+                        MessageId::WorkspaceDraftSendAttachmentsTooLarge
                     } else {
                         MessageId::WorkspaceDraftSendInvalidImage
                     };
@@ -252,14 +253,12 @@ pub(super) fn actions(
                 return;
             }
         };
-        initial.name = Some(initial_title(&payload.text));
-
         let receipt = FirstPromptReceipt::default();
         if state.create_workspace(
             target.project,
             FirstSession {
                 initial,
-                text: payload.text,
+                text,
                 images,
                 receipt: receipt.clone(),
             },
@@ -297,9 +296,7 @@ pub(super) fn actions(
                     } else {
                         tr(copy, MessageId::WorkspaceDraftSendPending)
                     }
-                } else if unsupported_attachment() {
-                    tr(copy, MessageId::WorkspaceDraftSendImagesOnly)
-                } else if !input.entries.with(Vec::is_empty) && ready().is_none() {
+                } else if has_images() && ready().is_none() {
                     tr(copy, MessageId::WorkspaceDraftSendImageModel)
                 } else {
                     String::new()
@@ -326,22 +323,22 @@ pub(super) fn actions(
                         computed(move || !can_send.get()),
                         computed(move || input.sending.get()),
                     )
-                        .disabled(move || !can_send.get())
-                        .accessibility_label(move || {
-                            Some(tr(copy, MessageId::WorkspaceDraftSendAccessibility).into())
-                        })
-                        .on_press(move || {
-                            if composing.get_untracked() {
-                                if can_send.get_untracked() {
-                                    pending_send.set(true);
-                                    input
-                                        .editor_ref
-                                        .command("commitComposition", serde_json::Value::Null);
-                                }
-                            } else {
-                                press();
+                    .disabled(move || !can_send.get())
+                    .accessibility_label(move || {
+                        Some(tr(copy, MessageId::WorkspaceDraftSendAccessibility).into())
+                    })
+                    .on_press(move || {
+                        if composing.get_untracked() {
+                            if can_send.get_untracked() {
+                                pending_send.set(true);
+                                input
+                                    .editor_ref
+                                    .command("commitComposition", serde_json::Value::Null);
                             }
-                        }),
+                        } else {
+                            press();
+                        }
+                    }),
                 ),
         );
     (toolbar, send)

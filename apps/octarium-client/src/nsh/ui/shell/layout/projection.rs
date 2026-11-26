@@ -15,19 +15,25 @@ pub(super) struct ShellLayout {
 pub(super) fn project_layout(width: f32) -> ShellLayout {
     let width = width.max(0.0);
     let compact = width <= breakpoint::COMPACT;
+    // A compact detail is a screen, not a side panel: it takes the window and
+    // its Back lives in the titlebar. The workspace drawer keeps a 24pt gutter
+    // so the conversation stays visible behind the edge.
+    let inspector_width = if compact {
+        width
+    } else if width <= breakpoint::INSPECTOR_OVERLAY {
+        dimension::INSPECTOR_OVERLAY_WIDTH.min((width - dimension::CARD_GAP * 2.0).max(0.0))
+    } else {
+        dimension::inspector_width(width)
+    };
     ShellLayout {
         compact,
         inspector_overlay: width <= breakpoint::INSPECTOR_OVERLAY,
         navigation_width: if compact {
-            dimension::NAVIGATION_OVERLAY.min(width)
+            dimension::NAVIGATION_OVERLAY.min((width - dimension::CARD_GAP * 4.0).max(0.0))
         } else {
             dimension::navigation_width(width)
         },
-        inspector_width: if width <= breakpoint::INSPECTOR_OVERLAY {
-            dimension::INSPECTOR_OVERLAY_WIDTH.min((width - dimension::CARD_GAP * 2.0).max(0.0))
-        } else {
-            dimension::inspector_width(width)
-        },
+        inspector_width,
         inset: dimension::pane_inset(width),
         gap: if compact { 0.0 } else { dimension::CARD_GAP },
         header_height: if compact {
@@ -91,26 +97,34 @@ pub(super) fn drawer_widths(
             .unwrap_or(fallback)
             .clamp(min, max)
     };
-    let mut left = wanted(
-        navigation,
-        base.navigation_width,
-        dimension::NAVIGATION_MIN,
-        dimension::NAVIGATION_MAX,
-    );
-    let mut right = wanted(
-        inspector,
-        base.inspector_width,
-        dimension::INSPECTOR_MIN,
-        dimension::INSPECTOR_MAX,
-    );
+    // Compact screens ignore retained desktop widths: the drawer is a fixed
+    // overlay and the detail is the whole window.
+    let (mut left, mut right) = if base.compact {
+        (base.navigation_width, base.inspector_width)
+    } else {
+        (
+            wanted(
+                navigation,
+                base.navigation_width,
+                dimension::NAVIGATION_MIN,
+                dimension::NAVIGATION_MAX,
+            ),
+            wanted(
+                inspector,
+                base.inspector_width,
+                dimension::INSPECTOR_MIN,
+                dimension::INSPECTOR_MAX,
+            ),
+        )
+    };
     if base.compact {
         left = left.min(width);
     } else if navigation_visible {
         left = left.min((width - dimension::WORKSPACE_MIN - base.gap * 2.0).max(0.0));
     }
-    if base.inspector_overlay {
+    if base.inspector_overlay && !base.compact {
         right = right.min((width - base.gap * 2.0).max(0.0));
-    } else if inspector_visible {
+    } else if inspector_visible && !base.compact {
         let left_docked = if navigation_visible { left } else { 0.0 };
         let available = (width - dimension::WORKSPACE_MIN - base.gap * 3.0).max(0.0);
         let excess = (left_docked + right - available).max(0.0);
@@ -145,13 +159,15 @@ mod tests {
                 layout.header_height,
                 if width <= 560.0 { 48.0 } else { 41.0 }
             );
-            assert!(layout.navigation_width <= 262.5);
-            assert!(layout.inspector_width <= 315.0);
             if width <= 560.0 {
-                assert_eq!(layout.navigation_width, 255.0);
-            }
-            if width <= 1080.0 {
-                assert_eq!(layout.inspector_width, 285.0);
+                assert_eq!(layout.navigation_width, (width - 24.0).clamp(0.0, 316.0));
+                assert_eq!(layout.inspector_width, width);
+            } else {
+                assert!(layout.navigation_width <= 262.5);
+                assert!(layout.inspector_width <= 315.0);
+                if width <= 1080.0 {
+                    assert_eq!(layout.inspector_width, 285.0);
+                }
             }
         }
     }
@@ -165,7 +181,7 @@ mod tests {
             drawer_widths(1600.0, desired.0, desired.1, true, true),
             (350.0, 460.0)
         );
-        assert_eq!(drawer_widths(500.0, None, None, true, true), (255.0, 285.0));
+        assert_eq!(drawer_widths(500.0, None, None, true, true), (316.0, 500.0));
         assert_eq!(
             drawer_widths(f32::NAN, Some(f32::INFINITY), None, true, true),
             (0.0, 0.0)

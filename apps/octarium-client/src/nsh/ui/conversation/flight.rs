@@ -1,435 +1,261 @@
-//! Composer-to-transcript floating flight animation on confirmed message send.
-use std::{
-    cell::RefCell,
-    collections::HashMap,
-    rc::Rc,
-    time::{Duration, Instant},
-};
+//! Composer-to-transcript send feedback.
+//!
+//! A prompt's user row is laid out in its final transcript slot on its first
+//! commit; only its drawn offset animates. A send therefore never hides or
+//! delays a message, and the host signals live on the window state so a
+//! retained row observes the send that armed it.
+use std::{cell::RefCell, collections::HashMap};
 
 use nsh_core::prelude::*;
-use octarium_api::SessionKey;
+use octarium_api::{SessionKey, commands::PromptMode};
 use octarium_ui_message::view::SendFlightHost;
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, typography};
 
 use crate::nsh::window::session::hosts::SessionHost;
 
-const FLIGHT_TO_TARGET_MS: f32 = 340.0;
-const FLIGHT_OUT_MS: f32 = 320.0;
-const OUT_RISE_DISTANCE: f32 = 96.0;
-const TARGET_WAIT_FRAMES: usize = 10;
+/// Frames a prompted rise is kept armed for, after which the next user row is
+/// no longer treated as its subject. A send whose row never lands (a refused
+/// delivery, a detached reading) must not animate an unrelated message.
+const FLIGHT_GRACE_FRAMES: usize = 240;
 
-#[derive(Clone, PartialEq)]
-struct FlightVisual {
-    x: f32,
-    y: f32,
-    exact_width: Option<f32>,
-    max_width: f32,
-    scale: f32,
-    opacity: f32,
-    text: String,
-    image_count: usize,
+/// One session's observed send counters. Keyed by the session the row belongs
+/// to, so switching tabs can never compare one session's count with another's.
+#[derive(Default, Clone, Copy)]
+struct Track {
+    confirmed: Option<u64>,
+    pending: bool,
+    armed: bool,
 }
 
-#[derive(Clone)]
-struct PendingSnapshot {
-    text: String,
-    image_count: usize,
+/// What one observation decided for this commit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Decision {
+    /// Nothing to change.
+    Idle,
+    /// A prompt left the composer: the next user row may rise into place.
+    Arm,
+    /// The send ended without a prompt row of ours: stop expecting one.
+    Disarm,
+}
+
+/// Pure send-tracking so the transition rules are testable without a window.
+fn decide(track: &mut Track, observed: Observation) -> Decision {
+    let Observation {
+        pending,
+        confirmed,
+        prompt,
+        visible,
+    } = observed;
+    if !visible {
+        // A hidden reading never animates, and its counters must not look like
+        // news when it comes back.
+        track.confirmed = Some(confirmed);
+        track.pending = false;
+        let was_armed = std::mem::replace(&mut track.armed, false);
+        return if was_armed {
+            Decision::Disarm
+        } else {
+            Decision::Idle
+        };
+    }
+    let Some(previous) = track.confirmed else {
+        track.confirmed = Some(confirmed);
+        track.pending = pending;
+        track.armed = pending && prompt;
+        return if track.armed {
+            Decision::Arm
+        } else {
+            Decision::Idle
+        };
+    };
+    let was_pending = track.pending;
+    track.confirmed = Some(confirmed);
+    track.pending = pending;
+    if confirmed > previous {
+        // A cursor that moves without an armed prompt is a restored or rebuilt
+        // counter, not a send this reading watched leave the composer.
+        let was_armed = std::mem::replace(&mut track.armed, false);
+        return if was_armed {
+            Decision::Arm
+        } else {
+            Decision::Disarm
+        };
+    }
+    if !pending {
+        if was_pending && std::mem::replace(&mut track.armed, false) {
+            return Decision::Disarm;
+        }
+        return Decision::Idle;
+    }
+    if !was_pending && prompt {
+        track.armed = true;
+        return Decision::Arm;
+    }
+    Decision::Idle
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct SendFlight {
-    pub host: SendFlightHost,
-    card_refs: Signal<HashMap<SessionKey, ElementRef>>,
-    overlay: Signal<Option<FlightVisual>>,
-    active_task: ReadSignal<Rc<RefCell<Option<nsh_core::element::Spawned<()>>>>>,
+struct Observation {
+    pending: bool,
+    confirmed: u64,
+    prompt: bool,
+    visible: bool,
 }
 
-impl SendFlight {
-    pub(super) fn new(
-        stage_ref: ElementRef,
-        list_ref: ElementRef,
-        hosts: Memo<Vec<SessionHost>>,
-        session_key: Memo<Option<SessionKey>>,
-        reading_visible: Memo<bool>,
-    ) -> Self {
-        let host = SendFlightHost {
-            hidden_row: signal(None),
-            latest_user_bubble: signal(None),
-            expecting_fresh_user: signal(false),
+/// Observe the active session's composer. `host` is window state, so the rows
+/// mounted by earlier commits read the same signal this effect writes.
+pub(super) fn observe(
+    host: SendFlightHost,
+    hosts: Memo<Vec<SessionHost>>,
+    session_key: Memo<Option<SessionKey>>,
+    reading_visible: Memo<bool>,
+) {
+    let tracks: RefCell<HashMap<SessionKey, Track>> = RefCell::default();
+    let shown: RefCell<Option<SessionKey>> = RefCell::default();
+    effect(move || {
+        let visible = reading_visible.get();
+        let active_key = session_key.get();
+        let shown_key = visible.then(|| active_key.clone()).flatten();
+        // Leaving (or hiding) the reading drops any pending expectation: coming
+        // back to a session that kept a draft is not a send.
+        let left = {
+            let mut slot = shown.borrow_mut();
+            if *slot == shown_key {
+                false
+            } else {
+                *slot = shown_key;
+                true
+            }
         };
-        let card_refs: Signal<HashMap<SessionKey, ElementRef>> =
-            signal_with(HashMap::new(), SignalEquals::Never);
-        let overlay = signal_with(None, SignalEquals::Never);
-        let active_task_cell: Rc<RefCell<Option<nsh_core::element::Spawned<()>>>> = Rc::default();
-        let cleanup_task = Rc::clone(&active_task_cell);
-        cleanup(move || {
-            if let Some(handle) = cleanup_task.borrow_mut().take() {
-                handle.cancel();
-            }
-        });
-        let active_task = signal_with(active_task_cell, SignalEquals::Never).read_only();
-
-        let flight = Self {
-            host,
-            card_refs,
-            overlay,
-            active_task,
+        if left {
+            host.expecting_fresh_user.set(false);
+        }
+        let Some(active_key) = active_key else {
+            return;
         };
+        let current_host =
+            hosts.with(|list| list.iter().find(|item| item.id.key == active_key).cloned());
+        let Some(current_host) = current_host else {
+            host.expecting_fresh_user.set(false);
+            return;
+        };
+        let composer = &current_host.composer;
+        let pending = composer.send_pending();
+        let Some(row) = composer.current().get() else {
+            // The row is momentarily unpublished (a workspace switch, a retired
+            // host). Keep its counters; nothing is a send while it is missing.
+            return;
+        };
+        let observed = Observation {
+            pending,
+            confirmed: row.composer.confirmed_sends,
+            prompt: row.composer.mode == Some(PromptMode::Prompt),
+            visible,
+        };
+        let decision = {
+            let mut tracks = tracks.borrow_mut();
+            let track = tracks.entry(active_key).or_default();
+            decide(track, observed)
+        };
+        match decision {
+            Decision::Arm => host.expecting_fresh_user.set(true),
+            Decision::Disarm => host.expecting_fresh_user.set(false),
+            Decision::Idle => {}
+        }
+    });
 
-        // Reset hidden/expecting state when switching sessions.
-        let prev_key = RefCell::new(session_key.get_untracked());
-        effect(move || {
-            let current = session_key.get();
-            if *prev_key.borrow() != current {
-                *prev_key.borrow_mut() = current;
-                flight.cancel_active();
-                host.expecting_fresh_user.set(false);
-            }
-        });
-
-        // Observe active session composer send lifecycle (subsequent sends and
-        // first send in an empty session).
-        let snapshots: Rc<RefCell<HashMap<SessionKey, PendingSnapshot>>> = Rc::default();
-        let last_confirmed: Rc<RefCell<HashMap<SessionKey, u64>>> = Rc::default();
-        let was_pending: Rc<RefCell<HashMap<SessionKey, bool>>> = Rc::default();
-        let observed_hosts = hosts;
-        let observed_key = session_key;
-        let observed_flight = flight;
-        let observed_stage = stage_ref.clone();
-        let observed_list = list_ref.clone();
-
-        effect(move || {
-            let Some(active_key) = observed_key.get() else {
-                return;
-            };
-            let current_host = observed_hosts
-                .with(|list| list.iter().find(|item| item.id.key == active_key).cloned());
-            let Some(current_host) = current_host else {
-                return;
-            };
-            let composer = &current_host.composer;
-            let pending = composer.send_pending();
-            let confirmed = composer.confirmed_sends();
-            let current_row = composer.current().get();
-
-            let prev_confirmed = last_confirmed
-                .borrow()
-                .get(&active_key)
-                .copied()
-                .unwrap_or(confirmed);
-            last_confirmed
-                .borrow_mut()
-                .insert(active_key.clone(), confirmed);
-
-            let prev_pending = was_pending
-                .borrow()
-                .get(&active_key)
-                .copied()
-                .unwrap_or(false);
-            was_pending.borrow_mut().insert(active_key.clone(), pending);
-
-            if pending {
-                host.expecting_fresh_user.set(true);
-                if let Some(row) = &current_row {
-                    let text = row.composer.text.clone();
-                    let image_count = row.composer.images.len() + row.composer.files.len();
-                    if !text.trim().is_empty() || image_count > 0 {
-                        snapshots
-                            .borrow_mut()
-                            .insert(active_key.clone(), PendingSnapshot { text, image_count });
-                    }
-                }
-            }
-
-            if confirmed > prev_confirmed {
-                let snapshot = snapshots.borrow_mut().remove(&active_key).or_else(|| {
-                    current_row.as_ref().map(|row| PendingSnapshot {
-                        text: row.composer.text.clone(),
-                        image_count: row.composer.images.len() + row.composer.files.len(),
-                    })
-                });
-                if let Some(snapshot) = snapshot
-                    && (!snapshot.text.trim().is_empty() || snapshot.image_count > 0)
-                    && reading_visible.get_untracked()
-                {
-                    let card = card_refs.with_untracked(|map| map.get(&active_key).cloned());
-                    observed_flight.launch(
-                        observed_stage.clone(),
-                        observed_list.clone(),
-                        card,
-                        snapshot.text,
-                        snapshot.image_count,
-                    );
-                } else {
-                    host.expecting_fresh_user.set(false);
-                }
-            } else if prev_pending && !pending {
-                // Send was cancelled or refused without confirmation.
-                snapshots.borrow_mut().remove(&active_key);
-                host.expecting_fresh_user.set(false);
-            }
-        });
-
-        flight
-    }
-
-    pub(super) fn register_card(self, key: SessionKey, card_ref: ElementRef) {
-        self.card_refs.update(|map| {
-            map.insert(key, card_ref);
-        });
-    }
-
-    pub(super) fn overlay_view(self) -> impl IntoElement {
-        each(
-            move || self.overlay.get().into_iter().collect::<Vec<_>>(),
-            |_| 0u8,
-            move |visual, _| {
-                view()
-                    .absolute()
-                    .z_index(10)
-                    .left(move || px(visual.get().x))
-                    .top(move || px(visual.get().y))
-                    .max_w(move || px(visual.get().max_width))
-                    .style_with(move |s| {
-                        let v = visual.get();
-                        let s = if let Some(w) = v.exact_width {
-                            s.w(px(w))
-                        } else {
-                            s.w(auto())
-                        };
-                        s.scale(v.scale).opacity(v.opacity)
-                    })
-                    .px(px(dimension::USER_MESSAGE_INSET_X))
-                    .py(px(dimension::USER_MESSAGE_INSET_Y))
-                    .bg(style::color(ColorRole::UserMessage))
-                    .border(px(dimension::BORDER))
-                    .border_color(style::color(ColorRole::UserMessageBorder))
-                    .text_color(style::color(ColorRole::Text))
-                    .rounded_tl(px(16.0))
-                    .rounded_tr(px(16.0))
-                    .rounded_bl(px(16.0))
-                    .rounded_br(px(5.0))
-                    .modern_type(typography::BODY)
-                    .accessibility_elements_hidden(true)
-                    .child(
-                        view()
-                            .flex_col()
-                            .min_w(px(0.0))
-                            .gap(px(4.0))
-                            .child(
-                                text(move || visual.get().text)
-                                    .modern_type(typography::BODY)
-                                    .text_color(style::color(ColorRole::Text))
-                                    .style_when(
-                                        move || visual.get().text.is_empty(),
-                                        |s| s.hidden(),
-                                    ),
-                            )
-                            .child(
-                                view()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap(px(4.0))
-                                    .style_when(
-                                        move || visual.get().image_count == 0,
-                                        |s| s.hidden(),
-                                    )
-                                    .child(
-                                        style::icon("paperclip")
-                                            .w(px(13.0))
-                                            .h(px(13.0))
-                                            .text_color(style::color(ColorRole::Muted)),
-                                    )
-                                    .child(
-                                        text(move || {
-                                            let count = visual.get().image_count;
-                                            format!("{count}")
-                                        })
-                                        .modern_secondary()
-                                        .text_color(style::color(ColorRole::Muted)),
-                                    ),
-                            ),
-                    )
-            },
-        )
-    }
-
-    fn cancel_active(self) {
-        self.active_task.with_untracked(|slot| {
-            if let Some(handle) = slot.borrow_mut().take() {
-                handle.cancel();
-            }
-        });
-        self.overlay.set(None);
-        self.host.hidden_row.set(None);
-        self.host.latest_user_bubble.set(None);
-    }
-
-    fn launch(
-        self,
-        stage_ref: ElementRef,
-        list_ref: ElementRef,
-        card_ref: Option<ElementRef>,
-        text: String,
-        image_count: usize,
-    ) {
-        self.cancel_active();
-        if reduce_motion() {
-            self.host.expecting_fresh_user.set(false);
+    // A rise that nothing consumed expires instead of capturing a later row.
+    effect(move || {
+        if !host.expecting_fresh_user.get() {
             return;
         }
-        let host = self.host;
-        let overlay = self.overlay;
-        let task_holder = self.active_task;
-        let handle = spawn(async move {
-            // Allow newly mounted user_message bubble 1..N frames to register
-            // its ElementRef when transcript rows land alongside delivery.
-            for _ in 0..TARGET_WAIT_FRAMES {
-                if host.latest_user_bubble.get_untracked().is_some() {
-                    break;
-                }
-                nsh_core::element::timer(Duration::from_millis(16)).await;
-            }
-
-            let Some(stage) = stage_ref.measure().await else {
-                host.hidden_row.set(None);
-                host.expecting_fresh_user.set(false);
-                return;
-            };
-            let list = list_ref.measure().await;
-            let composer = match card_ref {
-                Some(ref r) => r.measure().await,
-                None => None,
-            };
-            let target = if let Some((row_id, bubble_ref)) = host.latest_user_bubble.get_untracked()
-            {
-                bubble_ref.measure().await.map(|m| (row_id, m))
-            } else {
-                None
-            };
-
-            let list_top = list.as_ref().map_or(stage.page.y.0, |m| m.page.y.0);
-            let list_bottom = list
-                .as_ref()
-                .map_or(stage.page.y.0 + stage.frame.size.height.0, |m| {
-                    m.page.y.0 + m.frame.size.height.0
-                });
-            let target_visible = target.filter(|(_, m)| {
-                m.frame.size.height.0 > 0.0
-                    && m.page.y.0 + m.frame.size.height.0 >= list_top - 12.0
-                    && m.page.y.0 <= list_bottom + 24.0
-            });
-
-            let (comp_x, comp_y, comp_w) = match composer {
-                Some(c) if c.frame.size.width.0 > 0.0 => (
-                    c.page.x.0 - stage.page.x.0,
-                    c.page.y.0 - stage.page.y.0,
-                    c.frame.size.width.0,
-                ),
-                _ => (
-                    dimension::READING_INSET_X,
-                    (stage.frame.size.height.0 - 110.0).max(40.0),
-                    (stage.frame.size.width.0 - dimension::READING_INSET_X * 2.0)
-                        .min(dimension::READING_MAX)
-                        .max(200.0),
-                ),
-            };
-
-            if let Some((row_id, m)) = target_visible {
-                host.hidden_row.set(Some(row_id));
-                let target_x = m.page.x.0 - stage.page.x.0;
-                let target_y = m.page.y.0 - stage.page.y.0;
-                let target_w = m.frame.size.width.0;
-                let start_y = (comp_y - 8.0).max(target_y);
-                let start_x =
-                    target_x + (comp_x + comp_w * 0.5 - (target_x + target_w * 0.5)) * 0.14;
-                let started = Instant::now();
-
-                loop {
-                    let elapsed_ms = started.elapsed().as_secs_f32() * 1000.0;
-                    let t = (elapsed_ms / FLIGHT_TO_TARGET_MS).clamp(0.0, 1.0);
-                    let ease = 1.0 - (1.0 - t).powi(3);
-                    let x = start_x + (target_x - start_x) * ease;
-                    let y = start_y + (target_y - start_y) * ease;
-                    let scale = 0.93 + 0.07 * ease;
-                    let opacity = (0.25 + (t / 0.22) * 0.75).clamp(0.25, 1.0);
-
-                    overlay.set(Some(FlightVisual {
-                        x,
-                        y,
-                        exact_width: Some(target_w),
-                        max_width: target_w,
-                        scale,
-                        opacity,
-                        text: text.clone(),
-                        image_count,
-                    }));
-
-                    if t >= 1.0 {
-                        batch(|| {
-                            overlay.set(None);
-                            host.hidden_row.set(None);
-                            host.latest_user_bubble.set(None);
-                            host.expecting_fresh_user.set(false);
-                        });
-                        break;
-                    }
-                    nsh_core::element::timer(Duration::from_millis(16)).await;
-                }
-            } else {
-                // Out of viewport: do not hide any row; float gently upward out
-                // of the composer and fade away.
-                batch(|| {
-                    host.hidden_row.set(None);
-                    host.latest_user_bubble.set(None);
-                    host.expecting_fresh_user.set(false);
-                });
-                let max_w = (comp_w * dimension::USER_MESSAGE_FRACTION)
-                    .min(420.0)
-                    .max(120.0);
-                let start_x = comp_x + comp_w - max_w;
-                let start_y = comp_y - 8.0;
-                let end_y = start_y - OUT_RISE_DISTANCE;
-                let started = Instant::now();
-
-                loop {
-                    let elapsed_ms = started.elapsed().as_secs_f32() * 1000.0;
-                    let t = (elapsed_ms / FLIGHT_OUT_MS).clamp(0.0, 1.0);
-                    let ease = 1.0 - (1.0 - t).powi(3);
-                    let y = start_y + (end_y - start_y) * ease;
-                    let scale = 0.95 + 0.05 * ease;
-                    let opacity = if t < 0.2 {
-                        0.35 + (t / 0.2) * 0.60
-                    } else {
-                        0.95 * (1.0 - ((t - 0.2) / 0.8).powi(2))
-                    };
-
-                    overlay.set(Some(FlightVisual {
-                        x: start_x,
-                        y,
-                        exact_width: None,
-                        max_width: max_w,
-                        scale,
-                        opacity: opacity.max(0.0),
-                        text: text.clone(),
-                        image_count,
-                    }));
-
-                    if t >= 1.0 {
-                        overlay.set(None);
-                        break;
-                    }
-                    nsh_core::element::timer(Duration::from_millis(16)).await;
+        spawn(async move {
+            for _ in 0..FLIGHT_GRACE_FRAMES {
+                nsh_core::element::next_frame().await;
+                if !host.expecting_fresh_user.get_untracked() {
+                    return;
                 }
             }
-
-            task_holder.with_untracked(|slot| {
-                slot.borrow_mut().take();
-            });
+            host.expecting_fresh_user.set(false);
         });
+    });
+}
 
-        task_holder.with_untracked(|slot| {
-            *slot.borrow_mut() = Some(handle);
-        });
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn observation(pending: bool, confirmed: u64, prompt: bool, visible: bool) -> Observation {
+        Observation {
+            pending,
+            confirmed,
+            prompt,
+            visible,
+        }
+    }
+
+    #[test]
+    fn a_prompt_send_arms_once_and_keeps_expecting_through_confirmation() {
+        let mut track = Track::default();
+        // First sight of the row establishes its counter.
+        assert_eq!(
+            decide(&mut track, observation(false, 3, true, true)),
+            Decision::Idle
+        );
+        // The draft leaves the composer as a prompt.
+        assert_eq!(
+            decide(&mut track, observation(true, 3, true, true)),
+            Decision::Arm
+        );
+        // Confirmation keeps expecting: the row may land after the receipt.
+        assert_eq!(
+            decide(&mut track, observation(false, 4, true, true)),
+            Decision::Arm
+        );
+        assert!(!track.armed);
+    }
+
+    #[test]
+    fn a_cancelled_or_queued_send_never_arms_the_rise() {
+        let mut track = Track::default();
+        decide(&mut track, observation(false, 0, true, true));
+        // Follow-up and steering sends go to the queue, not to the transcript.
+        assert_eq!(
+            decide(&mut track, observation(true, 0, false, true)),
+            Decision::Idle
+        );
+        assert_eq!(
+            decide(&mut track, observation(false, 1, false, true)),
+            Decision::Disarm
+        );
+        // A prompt that ends pending without a receipt.
+        assert_eq!(
+            decide(&mut track, observation(true, 1, true, true)),
+            Decision::Arm
+        );
+        assert_eq!(
+            decide(&mut track, observation(false, 1, true, true)),
+            Decision::Disarm
+        );
+    }
+
+    #[test]
+    fn switching_away_and_back_with_a_draft_never_arms() {
+        let mut track = Track::default();
+        decide(&mut track, observation(false, 2, true, true));
+        // Another tab: hidden readings drop the expectation and rebase.
+        assert_eq!(
+            decide(&mut track, observation(false, 2, true, false)),
+            Decision::Idle
+        );
+        // Back with the same counter and an unsent draft.
+        assert_eq!(
+            decide(&mut track, observation(false, 2, true, true)),
+            Decision::Idle
+        );
+        // A counter that moved while hidden is restored state, not a send.
+        assert_eq!(
+            decide(&mut track, observation(false, 5, true, true)),
+            Decision::Disarm
+        );
     }
 }

@@ -93,7 +93,12 @@ pub(crate) fn navigation(
         let current_mode = mode.get();
         let current_rows = rows.get();
         let blocked = reconcile_state.navigation_blocked();
-        reconcile_targets.reconcile_active_drag(&reconcile_state, current_mode, &current_rows, blocked);
+        reconcile_targets.reconcile_active_drag(
+            &reconcile_state,
+            current_mode,
+            &current_rows,
+            blocked,
+        );
     });
     let empty = computed(move || rows.get().is_empty());
     let has_projects = computed(move || model.with(|model| !model.projects.is_empty()));

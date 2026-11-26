@@ -158,6 +158,11 @@ pub(crate) struct ViewState {
     pub(crate) content_focus: focus::Registry,
     pub(crate) terminal_focus_blocked: Signal<bool>,
     pub(crate) terminal_focus_request: Signal<Option<focus::Request>>,
+    /// Composer-to-transcript send feedback. Window-owned so every retained
+    /// reading row observes the same signal across commits.
+    pub(crate) send_flight: octarium_ui_message::view::SendFlightHost,
+    /// One send observer per retained reading, registered by its first commit.
+    pub(crate) flight_observed: Rc<std::cell::RefCell<std::collections::HashSet<SessionKey>>>,
     pub(crate) focused_content: Signal<
         Option<(
             octarium_api::WorkspaceKey,

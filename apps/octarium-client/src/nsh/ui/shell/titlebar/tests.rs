@@ -130,6 +130,61 @@ fn wordmark_breadcrumb_and_actions_share_the_header_axis() {
     }
 }
 
+#[component]
+fn CompactDetailFixture() -> impl IntoElement {
+    use crate::nsh::ui::shell::layout::AuxiliaryPage;
+    let state = ViewState::fixture(CONNECTION.with(|s| s.borrow_mut().take().unwrap()));
+    let (mut facts, capture) = model();
+    state.select_workspace(capture.workspace.clone());
+    let request = state.model.with_untracked(|m| m.request);
+    facts.request = request;
+    facts.registry_request = Some(request);
+    facts.selected = Some(capture.workspace);
+    state.model.set(facts.into());
+    let layout = Layout::new(
+        &state,
+        &crate::nsh::window::pane::projection::Pane::new(&state),
+    );
+    let settings =
+        octarium_ui_settings::view::panel::SettingsPanel::new(Err("isolated header".into()));
+    let copy = signal_with(
+        Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
+        SignalEquals::Never,
+    );
+    let open_state = state.clone();
+    let open_layout = layout.clone();
+    let detail = layout.compact_detail();
+    view()
+        .flex_col()
+        .w_full()
+        .h_full()
+        .optional_label(move || Some(format!("detail:{}", detail.get()).into()))
+        .child(
+            nsh_base::button()
+                .accessibility_label("Open details")
+                .on_press(move || open_layout.show_auxiliary(&open_state, AuxiliaryPage::Files)),
+        )
+        .child(titlebar(state, layout, settings, copy.read_only()))
+}
+
+#[test]
+fn compact_detail_swaps_the_drawer_toggle_for_back() {
+    let peer = peer(|_| None);
+    let mut harness = Harness::new(peer.control.clone());
+    CONNECTION.with(|s| *s.borrow_mut() = Some(harness.detach()));
+    let mut ui =
+        MenuHarness::without_motion(&Root::new::<CompactDetailFixture>(|| ()), 420.0, 700.0);
+    assert!(ui.labels.contains_key("detail:false"));
+    assert!(ui.labels.contains_key("Show sidebar"));
+    ui.press("Open details");
+    assert!(ui.labels.contains_key("detail:true"));
+    assert!(ui.labels.contains_key("Back to conversation"));
+    ui.press("Back to conversation");
+    assert!(ui.labels.contains_key("detail:false"));
+    assert!(ui.labels.contains_key("Show sidebar"));
+    assert!(ui.labels.contains_key("Show tools panel"));
+}
+
 fn ui(h: &mut Harness) -> MenuHarness {
     CONNECTION.with(|s| *s.borrow_mut() = Some(h.detach()));
     MenuHarness::new(&Root::new::<Fixture>(|| ()), 700.0, 600.0)

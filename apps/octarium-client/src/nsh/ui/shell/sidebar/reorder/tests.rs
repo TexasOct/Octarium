@@ -30,7 +30,13 @@ fn row_for(service: &ServiceId, request: u64, target: Target, title: &str) -> Ro
     }
 }
 
-fn setup_state_with_projects() -> (tempfile::TempDir, ViewState, ServiceId, Vec<ProjectId>, Vec<Row>) {
+fn setup_state_with_projects() -> (
+    tempfile::TempDir,
+    ViewState,
+    ServiceId,
+    Vec<ProjectId>,
+    Vec<Row>,
+) {
     let dir = tempfile::tempdir().unwrap();
     let store = ClientStore::open(dir.path()).unwrap();
     let state = ViewState::fixture_unavailable();
@@ -188,8 +194,14 @@ fn project_drag_displaces_siblings_animates_them_and_persists_drop() {
         // Move past Project B's midpoint (120.0), before Project C's midpoint (176.0).
         targets.move_project_drag(130.0);
         // Project A header and its child workspace both follow pointer delta (130 - 14 = 116).
-        assert_eq!(targets.project_row_offset_y(row_signals[0].read_only()), 116.0);
-        assert_eq!(targets.project_row_offset_y(row_signals[1].read_only()), 116.0);
+        assert_eq!(
+            targets.project_row_offset_y(row_signals[0].read_only()),
+            116.0
+        );
+        assert_eq!(
+            targets.project_row_offset_y(row_signals[1].read_only()),
+            116.0
+        );
         assert!(targets.is_project_dragged(row_signals[0].read_only()));
         assert!(targets.is_project_drag_header(row_signals[0].read_only()));
         assert!(targets.is_project_dragged(row_signals[1].read_only()));
@@ -197,13 +209,22 @@ fn project_drag_displaces_siblings_animates_them_and_persists_drop() {
         assert!(!targets.animate_project_transform(row_signals[0].read_only()));
 
         // Project B header and its child workspace shift up by -80.0 with transform transition.
-        assert_eq!(targets.project_row_offset_y(row_signals[2].read_only()), -80.0);
-        assert_eq!(targets.project_row_offset_y(row_signals[3].read_only()), -80.0);
+        assert_eq!(
+            targets.project_row_offset_y(row_signals[2].read_only()),
+            -80.0
+        );
+        assert_eq!(
+            targets.project_row_offset_y(row_signals[3].read_only()),
+            -80.0
+        );
         assert!(targets.animate_project_transform(row_signals[2].read_only()));
         assert!(targets.animate_project_transform(row_signals[3].read_only()));
 
         // Project C stays at 0.0 until crossed.
-        assert_eq!(targets.project_row_offset_y(row_signals[4].read_only()), 0.0);
+        assert_eq!(
+            targets.project_row_offset_y(row_signals[4].read_only()),
+            0.0
+        );
         assert!(targets.animate_project_transform(row_signals[4].read_only()));
 
         // Drop at y = 130.0 -> Project A moves after Project B (index 1).
@@ -213,9 +234,15 @@ fn project_drag_displaces_siblings_animates_them_and_persists_drop() {
 
         // On the drop commit frame, Project B snapped cleanly to 0 without double-shift,
         // and Project A starts its settle from (0 + 116) - 80 = +36.0 with animating=false.
-        assert_eq!(targets.project_row_offset_y(row_signals[2].read_only()), 0.0);
+        assert_eq!(
+            targets.project_row_offset_y(row_signals[2].read_only()),
+            0.0
+        );
         assert!(!targets.animate_project_transform(row_signals[2].read_only()));
-        assert_eq!(targets.project_row_offset_y(row_signals[0].read_only()), 36.0);
+        assert_eq!(
+            targets.project_row_offset_y(row_signals[0].read_only()),
+            36.0
+        );
         assert!(!targets.animate_project_transform(row_signals[0].read_only()));
 
         // Persisted order in ClientStore is now [B, A, C].
@@ -235,9 +262,9 @@ fn project_drag_displaces_siblings_animates_them_and_persists_drop() {
 
         // Next Binding projection reflects the persisted order [B, A, C].
         let mut binding = crate::nsh::ui::shell::sidebar::binding::Binding::default();
-        let reordered_rows = state.model.with_untracked(|m| {
-            binding.ordered_rows(m, Mode::Projects, state.presentation.get())
-        });
+        let reordered_rows = state
+            .model
+            .with_untracked(|m| binding.ordered_rows(m, Mode::Projects, state.presentation.get()));
         let project_ids: Vec<_> = reordered_rows
             .iter()
             .filter_map(|r| match &r.target {

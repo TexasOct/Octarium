@@ -1,6 +1,6 @@
 //! Session selection, creation and host custody.
 use octarium_ui_message::navigation::{Navigation, NavigationIntent};
-use octarium_ui_sessions::transcript::ReadingSource;
+use octarium_ui_sessions::transcript::{HistoryTrigger, ReadingSource};
 
 use super::*;
 
@@ -47,6 +47,7 @@ impl ViewState {
         source: &ReadingSource,
         demand: crate::HistoryDemand,
         request: u64,
+        trigger: HistoryTrigger,
     ) -> Result<(), octarium_api::ErrorCode> {
         if self.model.with_untracked(|model| model.request) != request {
             return Err(octarium_api::ErrorCode::StaleGeneration);
@@ -54,9 +55,12 @@ impl ViewState {
         let Some(connection) = &self.connection else {
             return Err(octarium_api::ErrorCode::Closed);
         };
-        let intent = source
-            .2
-            .map(|namespace| Self::navigation_intent(namespace, Navigation::Follow(false)));
+        let intent = match trigger {
+            HistoryTrigger::ViewportFill => None,
+            HistoryTrigger::Reader => source
+                .2
+                .map(|namespace| Self::navigation_intent(namespace, Navigation::Follow(false))),
+        };
         let direction = match demand {
             crate::HistoryDemand::Tail => {
                 octarium_ui_sessions::controller::mailbox::HistoryRequest::Tail

@@ -8,6 +8,7 @@
 | [index.html](index.html) | 历史 Quiet 工作区，只读视觉参考 |
 | [modern.html](modern.html) | 当前视觉参考：紧凑标题栏、面板卡片、不透明／透明／背景模糊三档；匹配规则见 [DESIGN.md](../../DESIGN.md) |
 | [settings-redesign-prototype.html](settings-redesign-prototype.html) | 设置重设计提案：仅内存演示，不修改真实偏好 |
+| [git-panel-redesign-prototype.html](git-panel-redesign-prototype.html) | Git 面板重设计提案：现状对照 + 有变更／冲突／干净／加载／失败各态，仅内存演示 |
 | [task-planning.md](task-planning.md) | 规划与导入的**提案**：尚无生产实现，不构成行为契约 |
 | [style-optimization-preview.html](style-optimization-preview.html) | 样式优化对照 |
 | [mobile-workspace-prototype.html](mobile-workspace-prototype.html) | 窄屏布局探索 |

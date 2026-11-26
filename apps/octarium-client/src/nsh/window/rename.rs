@@ -111,7 +111,8 @@ impl ViewState {
     pub(crate) fn close_confirmation_open(&self) -> bool {
         self.window_close.with(|request| request.is_some())
             || self.close_decisions.with(|ids| {
-                self.closes.with(|q| q.unavailable || q.foreground(ids).is_some())
+                self.closes
+                    .with(|q| q.unavailable || q.foreground(ids).is_some())
             })
             || self
                 .terminal_projection

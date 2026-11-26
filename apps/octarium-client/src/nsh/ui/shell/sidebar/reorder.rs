@@ -291,8 +291,9 @@ fn can_reorder_project(row: &Row, rows: &[Row]) -> bool {
     let Target::Project(project) = &row.target else {
         return false;
     };
-    visible_projects_for_row(row, rows)
-        .is_some_and(|(_, visible)| visible.len() >= 2 && visible.iter().any(|k| &k.project == project))
+    visible_projects_for_row(row, rows).is_some_and(|(_, visible)| {
+        visible.len() >= 2 && visible.iter().any(|k| &k.project == project)
+    })
 }
 
 fn row_project(row: &Row) -> Option<&ProjectId> {
@@ -450,7 +451,13 @@ impl ProjectFlight {
             && self.from_index == current.from_index
     }
 
-    fn apply_move(&self, state: &ViewState, mode: Mode, rows: &[Row], target_index: usize) -> Result<bool, String> {
+    fn apply_move(
+        &self,
+        state: &ViewState,
+        mode: Mode,
+        rows: &[Row],
+        target_index: usize,
+    ) -> Result<bool, String> {
         if target_index == self.from_index || target_index >= self.visible.len() {
             return Ok(false);
         }
@@ -465,7 +472,9 @@ impl ProjectFlight {
         } else {
             self.visible.get(target_index).cloned()
         };
-        use crate::runtime::workspace::controller::order::{Grouping, MoveProject, ProjectListView};
+        use crate::runtime::workspace::controller::order::{
+            Grouping, MoveProject, ProjectListView,
+        };
         let store = state.presentation.get().ok_or("Order store unavailable")?;
         let visible_ids = self
             .visible
@@ -507,10 +516,13 @@ impl Targets {
         let Some(service) = captured.service else {
             return;
         };
-        let key = (service, captured.request, captured.target, captured.occurrence);
-        self.row_elements
-            .borrow_mut()
-            .insert(key.clone(), element);
+        let key = (
+            service,
+            captured.request,
+            captured.target,
+            captured.occurrence,
+        );
+        self.row_elements.borrow_mut().insert(key.clone(), element);
         let row_elements = self.row_elements.clone();
         cleanup(move || {
             if row_elements.borrow().get(&key) == Some(&element) {
@@ -690,14 +702,12 @@ impl Targets {
             }));
         });
         let drag = self.project_drag.clone();
-        *self.project_drag.settle_clear_task.borrow_mut() = Some(set_timeout(
-            Duration::from_millis(320),
-            move || {
+        *self.project_drag.settle_clear_task.borrow_mut() =
+            Some(set_timeout(Duration::from_millis(320), move || {
                 if drag.settle_sequence.get() == seq {
                     drag.settle.set(None);
                 }
-            },
-        ));
+            }));
     }
 
     fn schedule_drop_settle(
@@ -745,14 +755,12 @@ impl Targets {
                 settle_siblings: false,
             }));
             let clear_drag = drag.clone();
-            *drag.settle_clear_task.borrow_mut() = Some(set_timeout(
-                Duration::from_millis(320),
-                move || {
+            *drag.settle_clear_task.borrow_mut() =
+                Some(set_timeout(Duration::from_millis(320), move || {
                     if clear_drag.settle_sequence.get() == seq {
                         clear_drag.settle.set(None);
                     }
-                },
-            ));
+                }));
         }));
     }
 
@@ -942,7 +950,11 @@ impl Targets {
             project_indices: geom.project_indices.clone(),
         };
         batch(|| {
-            if self.project_drag.displacement.with_untracked(|d| d.as_ref() != Some(&next)) {
+            if self
+                .project_drag
+                .displacement
+                .with_untracked(|d| d.as_ref() != Some(&next))
+            {
                 self.project_drag.displacement.set(Some(next));
             }
             self.project_drag.drag_delta.set(delta_y);
@@ -980,12 +992,8 @@ impl Targets {
         );
         match flight.apply_move(state, mode, rows, target_index) {
             Ok(true) => {
-                let target_top = new_slot_top(
-                    flight.from_index,
-                    target_index,
-                    &geom.tops,
-                    &geom.strides,
-                );
+                let target_top =
+                    new_slot_top(flight.from_index, target_index, &geom.tops, &geom.strides);
                 let start_offset = (geom.tops[flight.from_index] + clamped_dy) - target_top;
                 self.schedule_drop_settle(
                     flight.service,

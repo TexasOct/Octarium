@@ -226,12 +226,16 @@ impl Layout {
                 MessageId::ShellResizeInspector,
             ),
         };
+        // A compact drawer has no user width to keep: it is an overlay or a
+        // full screen, so its grip stays inert instead of rewriting desktop
+        // widths from a phone-shaped window.
+        let compact = self.compact;
         resize_grip(
             side,
             resize,
             width,
             limits,
-            computed(move || blocked.get() || state.navigation_blocked()),
+            computed(move || blocked.get() || state.navigation_blocked() || compact.get()),
             move || copy.with(|i18n| i18n.borrow_mut().tr(label, &[])),
         )
     }
@@ -280,6 +284,13 @@ impl Layout {
                 visible.get()
             }
         })
+    }
+    /// A compact detail replaces the conversation instead of sitting beside it.
+    /// The titlebar turns its navigation toggle into Back while this holds.
+    pub(crate) fn compact_detail(&self) -> Memo<bool> {
+        let compact = self.compact;
+        let open = self.inspector_open();
+        computed(move || compact.get() && open.get())
     }
     fn save_auxiliary(
         &self,

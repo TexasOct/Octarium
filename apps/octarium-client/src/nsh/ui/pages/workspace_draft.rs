@@ -1,7 +1,7 @@
 //! Standalone pre-workspace draft page. It edits the full local payload through
 //! the one window-owned `LocalWindow`; it creates no workspace, session,
 //! controller, terminal or send authority merely by being visible.
-use std::{cell::RefCell, path::PathBuf, rc::Rc, time::Duration};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use nsh_core::prelude::*;
 use octarium_api::{
@@ -19,8 +19,8 @@ use octarium_ui_sessions::composer::{
     local_draft::LocalDraftEditor,
     view::{
         ComposerOptions, ComposerPickerKind, ComposerPickerOption, ComposerPickerSearch,
-        DraftAttachment, DraftComposerPanel, composer_column, composer_picker,
-        composer_pill_picker, draft_panel_with_ref,
+        DraftAttachment, DraftComposerPanel, composer_column, composer_pill_picker,
+        draft_panel_with_ref, settings_picker,
     },
 };
 use octarium_ui_theme::style::{self, ModernStyled, space, typography};

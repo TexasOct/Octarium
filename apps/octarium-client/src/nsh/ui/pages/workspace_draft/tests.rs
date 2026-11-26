@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use octarium_api::{snapshots::SettingsSnapshot, workspace::drafts::WorkspaceDraftAgent};
 
 use super::*;
@@ -33,10 +35,42 @@ fn retarget_drops_the_previous_project_settings_but_keeps_the_agent() {
 }
 
 #[test]
-fn image_attachments_require_a_base64_data_url() {
-    assert!(image_attachment("data:image/png;base64,AQID", "pasted").is_some());
-    assert!(image_attachment("data:image/png;base64,", "pasted").is_none());
-    assert!(image_attachment("https://example.test/a.png", "pasted").is_none());
+fn draft_catalog_uses_the_exact_model_name_and_its_own_thinking_levels() {
+    use octarium_api::{
+        commands::{ModelChoice, ThinkingChoice},
+        snapshots::{ModelOption, ProjectAgentSettings},
+    };
+
+    let backend = BackendId::parse("backend-a").unwrap();
+    let target = saved_target(std::path::Path::new("/saved/root"), &backend);
+    let model = |provider, name, level: &str| ModelOption {
+        identity: ModelChoice::new(provider, "saved-model"),
+        name,
+        reasoning: true,
+        context_window: None,
+        levels: vec![ThinkingChoice(level.into())],
+        supports_image_input: false,
+    };
+    let settings = SettingsSnapshot {
+        models: vec![
+            model("another-provider", "Other model".into(), "low"),
+            model("saved-provider", "Catalog display name".into(), "high"),
+        ],
+        levels: vec![ThinkingChoice("low".into())],
+        ..SettingsSnapshot::default()
+    };
+    let levels = thinking_levels(&settings, Some(&target));
+    assert_eq!(levels, [ThinkingChoice("high".into())]);
+    assert_eq!(levels[0].display_label(), "High");
+    let discovery = Discovery::Ready(Rc::new(ProjectAgentSettings::new(
+        Vec::new(),
+        "saved-agent",
+        settings,
+    )));
+    assert_eq!(
+        model_value(&discovery, Some(&target)).as_deref(),
+        Some("Catalog display name")
+    );
 }
 
 #[test]
