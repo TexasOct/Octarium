@@ -230,6 +230,11 @@ pub struct KeyboardRelease {
     pub give_back: Rc<dyn Fn()>,
 }
 
+/// Resigns a native AppKit editor's `firstResponder` onto the surface when a
+/// non-overlay field gains focus, without restoring back to that editor later.
+#[derive(Clone)]
+pub struct KeyboardYield(pub Rc<dyn Fn()>);
+
 /// Whether a give-back may run now: no other cover is still open.
 fn nothing_else_covers(occlusion: Option<Occlusion>) -> bool {
     !occlusion.is_some_and(Occlusion::blocked)
