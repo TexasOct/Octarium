@@ -1,6 +1,7 @@
 [workspace]
 default-members = ["apps/octarium-client", "apps/octarium-daemon", "apps/octarium-supervisor"]
 members         = ["apps/*", "crates/*", "ui/*", "agents/*"]
+exclude         = ["patches/nsh-platform-gpui"]
 resolver        = "3"
 
 [workspace.package]
@@ -47,6 +48,7 @@ octarium-ui-theme     = { path = "ui/theme" }
 # Agent adapter
 octarium-acp            = { path = "agents/acp" }
 octarium-agent-protocol = { path = "agents/protocol" }
+octarium-claude         = { path = "agents/claude" }
 octarium-codex          = { path = "agents/codex" }
 octarium-pi             = { path = "agents/pi" }
 
@@ -67,7 +69,7 @@ nsh-base = { version = "0.7.1", default-features = false, features = ["editor"] 
 nsh-core = "0.7.1"
 nsh-platform-gpui = { version = "0.7.1", default-features = false }
 nsh-platform-macos = { version = "0.7.1", default-features = false }
-portable-pty = "=0.9.0"
+rust-pty = "=0.6.1"
 quinn = { version = "=0.11.12", default-features = false, features = [
     "runtime-tokio",
     "rustls-ring",
@@ -130,3 +132,6 @@ debug         = false
 inherits      = "release"
 lto           = "fat"
 strip         = "symbols"
+
+[patch.crates-io]
+nsh-platform-gpui = { path = "patches/nsh-platform-gpui" }
