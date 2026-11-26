@@ -31,6 +31,17 @@ pub fn app_components(components: &nsh_platform_macos::Components) {
     nsh::register_components(components);
 }
 
+/// The UI set an NSH host imports as `octarium-client/native`.
+///
+/// The app draws its own Rust root ([`App`]) and ships no TSX screens, so the
+/// set is empty: its native components travel through [`app_components`] on
+/// the platform `Components` registry instead. The entry exists so
+/// `nsh`'s generated workspace (`nsh.json` `"rust"`) has the root entry it
+/// calls.
+#[cfg(target_os = "macos")]
+#[nsh_core::prelude::native_module("octarium-client/native")]
+pub fn native(_registry: &mut nsh_core::element::Registry) {}
+
 // The legacy GPUI client shell and its reference sources have been removed;
 // Git history retains them. Earlier `nsh-neutral-surfaces` snapshot provenance
 // lives under `.archive/nsh-reference-cleanup/`.
