@@ -22,7 +22,7 @@
   --shadow-up:0 -14px 32px rgba(0,0,0,.48),0 -2px 8px rgba(0,0,0,.24);
   --shadow-right:16px 0 38px rgba(0,0,0,.5);
   --backdrop:rgba(8,10,12,.56);
-  --h1:#9bbfe0; --h2:#c6a6e6; --h3:#e0b25a;
+  --h1:#9bbfe0; --h2:#c6a6e6; --h3:#e0b25a; --h4:#8fd1c3;
 }
 :root[data-theme="light"] {
   color-scheme: light;
@@ -39,7 +39,7 @@
   --shadow-up:0 -12px 28px rgba(20,24,28,.14),0 -2px 6px rgba(20,24,28,.06);
   --shadow-right:14px 0 32px rgba(20,24,28,.16);
   --backdrop:rgba(20,24,28,.28);
-  --h1:#2f6fae; --h2:#7a4fb0; --h3:#9a6a00;
+  --h1:#2f6fae; --h2:#7a4fb0; --h3:#9a6a00; --h4:#157f6b;
 }
 :root {
   --font-ui:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Helvetica Neue",system-ui,sans-serif;
@@ -55,6 +55,9 @@ code,pre,.mono{font-family:var(--font-mono)}
 .ico.brand{stroke:none}
 .hdot{width:7px;height:7px;border-radius:50%;background:var(--hc,var(--quiet));flex:none;display:inline-block}
 .hdot.offline{background:transparent;box-shadow:inset 0 0 0 1.5px var(--hc,var(--quiet))}
+.hdot.reconnecting{background:transparent;box-shadow:inset 0 0 0 1.6px var(--hc,var(--accent));animation:hpulse 1.2s ease-in-out infinite}
+.hdot.danger{background:transparent;box-shadow:inset 0 0 0 1.6px var(--danger)}
+@keyframes hpulse{50%{opacity:.35}}
 
 /* ---------- Page chrome ---------- */
 .ph{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:10px 18px;border-bottom:1px solid var(--soft-border);background:var(--chrome);position:sticky;top:0;z-index:50}
@@ -299,7 +302,7 @@ code,pre,.mono{font-family:var(--font-mono)}
 .d-modal .searchbox{margin:0 16px}
 .d-modal .list{padding:0 12px 14px}
 .d-toast{bottom:22px}
-.d-notes{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.d-notes{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}
 .stream{min-height:0;overscroll-behavior:contain;scroll-behavior:auto}
 .d-stream{display:flex;flex-direction:column;gap:12px}
 .u-bubble,.a-prose{user-select:text;-webkit-user-select:text;overflow-wrap:anywhere}
@@ -392,6 +395,76 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
 @media(max-width:1040px){.dock-layout{flex-direction:row!important}}
 .tool-steps{display:grid;gap:3px;margin-top:5px}.tool-steps>span{display:flex;align-items:center;gap:5px}.tool-steps .ico{width:12px;height:12px;color:var(--success)}
 .git-diff span{color:var(--danger)}.git-diff b{color:var(--success);font-weight:inherit}
+.pm-item:disabled,.mbtn:disabled,.pill:disabled,.send:disabled,.inspect-actions button:disabled{opacity:.45;cursor:not-allowed}
+.composer.is-offline{background:var(--inset);border-color:var(--soft-border)}
+.offtag.reconnecting{color:var(--accent)}
+.pm-q.warn{color:var(--warning)}.pm-q.retry{color:var(--accent)}
+.host-guard{margin:0 10px 6px;padding:7px 10px;border-radius:10px;background:var(--inset);border:1px solid var(--soft-border);display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
+.host-guard strong{color:var(--text);font-weight:600}
+.host-guard>.ico{width:15px;height:15px;color:var(--warning);flex:none}
+.host-guard>span:not(.spin){min-width:0;flex:1;overflow-wrap:anywhere}
+.d-page .host-guard{max-width:760px;width:calc(100% - 48px);margin:0 auto 6px}
+.guard-btn{height:26px;padding:0 9px;border-radius:7px;background:var(--selection);border:1px solid var(--selection-border);color:var(--text);font-size:11.5px;white-space:nowrap;flex:none}
+.guard-btn:hover{border-color:var(--accent)}
+#d-modal-hosts .d-modal{width:min(680px,calc(100% - 24px));max-height:min(640px,calc(100% - 24px))}
+#d-modal-hosts .grp-h [data-hosts-retry-all]{display:none}
+.hcards{display:grid;gap:8px}
+.hcard{background:var(--inset);border:1px solid var(--soft-border);border-radius:12px;padding:11px 12px;display:grid;gap:7px}
+.hcard.focus-host{border-color:var(--selection-border);box-shadow:0 0 0 1px var(--selection-border)}
+.hcard-top{display:flex;align-items:center;gap:7px 8px;flex-wrap:wrap}
+.hcard-title{display:inline-flex;align-items:center;gap:7px;min-width:0;flex:1 1 180px}
+.hcard-title strong{font-size:13.3px;color:var(--text);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hbadge{font:500 10.5px/1 var(--font-mono);padding:3px 6px;border-radius:5px;background:var(--pane);color:var(--muted);white-space:nowrap;flex:none}
+.hbadge.ok{background:var(--success-surface);color:var(--success)}
+.hbadge.warn{background:var(--warning-surface);color:var(--warning)}
+.hbadge.retry{background:var(--selection);color:var(--accent)}
+.hbadge.err{background:var(--danger-surface);color:var(--danger)}
+.hcard-acts{display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap;margin-left:auto}
+.hbtn{height:27px;padding:0 9px;border-radius:7px;background:var(--pane);border:1px solid var(--soft-border);font-size:11.8px;color:var(--body);display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.hbtn .ico{width:13px;height:13px}
+.hbtn:hover:not(:disabled){background:var(--hover);border-color:var(--border)}
+.hbtn:disabled{opacity:.45;cursor:not-allowed}
+.hbtn.pri{background:var(--selection);border-color:var(--selection-border);color:var(--text)}
+.hbtn.pri:hover:not(:disabled){border-color:var(--accent)}
+.hbtn.accent{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:500}
+.hbtn.accent:hover:not(:disabled){background:var(--accent-hover)}
+.hbtn.danger{background:var(--danger-surface);border-color:var(--danger);color:var(--danger)}
+.hcard-meta{display:flex;flex-wrap:wrap;gap:3px 10px;font:400 10.8px/1.45 var(--font-mono);color:var(--quiet);font-variant-numeric:tabular-nums}
+.hcard-meta span{overflow-wrap:anywhere}
+.hretry{padding:8px 10px;border-radius:9px;background:var(--pane);border:1px solid var(--soft-border);display:grid;gap:4px;font-size:11.8px;color:var(--body)}
+.hretry.warn{border-left:2.5px solid var(--warning)}
+.hretry.danger{background:var(--danger-surface);border-color:var(--danger);color:var(--text)}
+.hretry small{font:400 10.8px/1.45 var(--font-mono);color:var(--quiet)}
+.hretry.danger small{color:var(--body)}
+.retry-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.retry-head strong{color:var(--accent);font-weight:600;font-family:var(--font-mono);font-variant-numeric:tabular-nums}
+.retry-steps{display:inline-flex;gap:3px;align-items:center;flex:none}
+.retry-steps i{width:11px;height:4px;border-radius:2px;background:var(--soft-border);display:inline-block}
+.retry-steps i.used{background:var(--warning)}
+.retry-steps i.cur{background:var(--accent);animation:hpulse .9s ease-in-out infinite}
+.hconfirm{padding:9px 10px;border-radius:9px;background:var(--danger-surface);border:1px solid var(--danger);display:grid;gap:7px;font-size:12px;color:var(--text)}
+.hconfirm p{font-size:11.3px;color:var(--body);line-height:1.45}
+.hform-card{margin:12px 12px 2px;padding:12px;border-radius:12px;background:var(--inset);border:1px solid var(--selection-border);display:grid;gap:10px}
+.hform-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.hform-head strong{font-size:13px;color:var(--text)}
+.hform-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:8px}
+.hfield{display:grid;gap:4px;font-size:11.5px;color:var(--muted)}
+.hfield input{height:32px;padding:0 9px;border-radius:8px;border:1px solid var(--input-border);background:var(--pane);color:var(--text);font:12.2px var(--font-mono);width:100%}
+.hcolors{display:inline-flex;gap:6px;align-items:center}
+.hcolor-opt{width:26px;height:26px;border-radius:7px;border:1px solid var(--soft-border);background:var(--pane);display:grid;place-items:center}
+.hcolor-opt[aria-pressed="true"]{border-color:var(--accent);background:var(--selection)}
+.hform-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.htoggle{width:38px;height:22px;border-radius:999px;background:var(--raised);border:1px solid var(--border);padding:2px;display:inline-flex;align-items:center;flex:none;transition:background .16s}
+.htoggle i{width:16px;height:16px;border-radius:50%;background:var(--muted);transition:transform .16s,background .16s}
+.htoggle[aria-checked="true"]{background:var(--accent);border-color:var(--accent)}
+.htoggle[aria-checked="true"] i{transform:translateX(16px);background:var(--on-accent)}
+#phone .hcard-acts{margin-left:0}
+.policy-row{flex-wrap:wrap;gap:8px 10px}
+.policy-row .grow{flex:1 1 190px}
+.policy-caps{display:inline-flex;gap:4px;flex-wrap:wrap}
+.policy-caps button{height:25px;padding:0 8px;border-radius:6px;background:var(--pane);border:1px solid var(--soft-border);font:500 11px/1 var(--font-mono);color:var(--muted)}
+.policy-caps button[aria-pressed="true"]{background:var(--selection);border-color:var(--selection-border);color:var(--text)}
+.policy-caps button:disabled{opacity:.4;cursor:not-allowed}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -464,6 +537,7 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
   <symbol id="i-settings" viewBox="0 0 24 24"><path d="M20 7h-9M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></symbol>
   <symbol id="i-wifi-off" viewBox="0 0 24 24"><path d="M12 20h.01M8.5 16.4a5 5 0 0 1 7 0M5 12.9a10 10 0 0 1 5.2-2.7M19 12.9a10 10 0 0 0-2-1.5M2 8.8a15 15 0 0 1 4.2-2.6M22 8.8A15 15 0 0 0 11.7 5M3 3l18 18"/></symbol>
   <symbol id="i-qr" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><path d="M14 14h2v2M20 14v.01M14 20h2M18 17v3h2"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3"/></symbol>
 </svg>
 
 <header class="ph">
@@ -497,6 +571,9 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
       <span class="kicker">工作空间 / 主机</span>
       <button class="rail-btn" data-rail="drawer">打开工作空间抽屉<small>Left → Right</small></button>
       <button class="rail-btn" data-rail="hostmenu">打开主机筛选菜单</button>
+      <button class="rail-btn" data-rail="hosts">主机管理与重连策略<small>Push →</small></button>
+      <button class="rail-btn" data-rail="sim-drop">模拟远端断线与退避重连<small>State</small></button>
+      <button class="rail-btn" data-rail="sim-auth">模拟指纹冲突（禁止自动重连）<small>Guard</small></button>
       <button class="rail-btn" data-rail="archive">统一归档页（按主机过滤）<small>Push →</small></button>
       <button class="rail-btn" data-rail="settings">设置 › 主机 / 归档<small>Push →</small></button>
     </div>
@@ -531,6 +608,7 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
         <div class="stream" id="m-stream"></div>
 
         <div class="queue" data-queue hidden></div>
+        <div class="host-guard" data-host-guard hidden></div>
         <form class="composer" data-composer="chat">
           <div class="attachment-tray" hidden></div>
           <textarea rows="1" aria-label="消息" placeholder="发消息给 Pi…"></textarea>
@@ -561,6 +639,20 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
           <div class="mtitle left"><div class="t1">设置</div></div>
         </header>
         <div class="list" style="padding:0" data-settings></div>
+      </div>
+
+      <!-- Screen: host management -->
+      <div class="screen" data-screen="hosts">
+        <header class="mtop">
+          <button class="mbtn" type="button" data-m-back aria-label="返回"><svg class="ico"><use href="#i-chevron-left"/></svg></button>
+          <div class="mtitle left"><div class="t1">主机管理</div><div class="t2" data-bind="hosts-sub">2 台在线 · 1 台离线</div></div>
+          <button class="hbtn pri" style="margin-right:4px" type="button" data-hosts-add><svg class="ico"><use href="#i-plus"/></svg>添加</button>
+        </header>
+        <div class="list" style="padding:0 0 20px">
+          <div data-hosts-form></div>
+          <div data-hosts-cards></div>
+          <div data-hosts-policy></div>
+        </div>
       </div>
 
       <div class="screen" data-screen="inspect">
@@ -641,8 +733,9 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
       <table>
         <tr><td>合并规则</td><td>同一项目（仓库身份）跨主机合并到一个分组；分组右侧显示涉及主机色点<span class="tag">新增</span></td></tr>
         <tr><td>主机标识</td><td>每行保留主机、分支、Worktree 和 Agent，同名工作区仍是两条。</td></tr>
-        <tr><td>离线主机</td><td>保留可见，不能打开新会话或恢复归档。</td></tr>
-        <tr><td>主机按钮</td><td>列表筛选不切换当前对话。主机设置可查看各主机的状态和项目。</td></tr>
+        <tr><td>离线主机</td><td>保留只读可见与缓存历史，禁用发送与新建，引导前往主机管理。</td></tr>
+        <tr><td>主机按钮</td><td>仅作列表筛选与状态指示；所有重连逻辑统一收口至「主机管理」。</td></tr>
+        <tr><td>主机管理</td><td>配对/编辑/移除守护进程；展示退避进度、立即重连、停止重试与重连上限<span class="tag">新增</span></td></tr>
         <tr><td>归档</td><td>独立页，汇总所有主机；顶部主机芯片过滤 + 搜索；离线主机条目不可恢复</td></tr>
         <tr><td>入口</td><td>抽屉底部 “归档” 按钮 · 设置 › 工作空间 › 归档；替代旧的底部折叠</td></tr>
       </table>
@@ -693,6 +786,7 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
             <div class="d-stream" id="d-stream"></div>
           </div>
           <div class="queue" data-queue hidden></div>
+          <div class="host-guard" data-host-guard hidden></div>
           <form class="composer d-composer" data-composer="dchat">
             <div class="attachment-tray" hidden></div>
             <textarea rows="1" aria-label="消息" placeholder="发消息给 Pi…"></textarea>
@@ -754,6 +848,22 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
         <div class="list" style="padding:0 0 16px" data-settings></div>
       </div>
     </div>
+    <div class="d-modal-wrap" id="d-modal-hosts" hidden>
+      <div class="d-modal" role="dialog" aria-modal="true" aria-label="主机管理">
+        <div class="d-modal-h">
+          <svg class="ico"><use href="#i-server"/></svg>
+          <h3>主机管理 <span class="tm" data-bind="hosts-sub">2 台在线 · 1 台离线</span></h3>
+          <button class="hbtn" type="button" data-hosts-retry-all hidden><svg class="ico"><use href="#i-refresh"/></svg>全部重连</button>
+          <button class="hbtn pri" type="button" data-hosts-add><svg class="ico"><use href="#i-plus"/></svg>添加主机</button>
+          <button class="mbtn" type="button" data-d-close aria-label="关闭"><svg class="ico"><use href="#i-close"/></svg></button>
+        </div>
+        <div class="list" style="padding:0 4px 16px">
+          <div data-hosts-form></div>
+          <div data-hosts-cards></div>
+          <div data-hosts-policy></div>
+        </div>
+      </div>
+    </div>
     <div class="toast d-toast" data-toast-el role="status"><span></span></div>
   </div>
 
@@ -771,8 +881,13 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
   <div class="d-notes">
     <div class="spec"><h3>侧栏（多主机）</h3><table>
       <tr><td>列表</td><td>与移动端同一数据模型：项目分组 → 跨主机工作区，行内主机色点 + 主机名</td></tr>
-      <tr><td>主机按钮</td><td>筛选列表或进入主机设置，不改变当前对话的发送目标。</td></tr>
+      <tr><td>主机按钮</td><td>筛选列表或直达「主机管理」，不改变当前对话发送目标，也不堆叠重试按钮。</td></tr>
       <tr><td>页脚</td><td>只保留 “归档” 与 “设置” 两个按钮；Daemon Archives 折叠抽屉移除</td></tr>
+    </table></div>
+    <div class="spec"><h3>主机管理与重连策略</h3><table>
+      <tr><td>重试收口</td><td>退避进度（<code>N/8</code>）、倒计时、立即重连、停止重试与自动重连上限全部集中在主机管理<span class="tag">新增</span></td></tr>
+      <tr><td>安全边界</td><td>重连仅恢复链路与观察租约，不重放结果未知的写操作；身份指纹变更禁止自动重连</td></tr>
+      <tr><td>生命周期</td><td>支持配对码或地址添加、在线探测、编辑与仅本地移除配置（不清理远端资源）</td></tr>
     </table></div>
     <div class="spec"><h3>归档弹窗</h3><table>
       <tr><td>范围</td><td>默认所有主机，主机芯片单选过滤；搜索匹配标题 / 项目 / 分支</td></tr>
@@ -792,10 +907,17 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
-  const HOSTS = [
-    { id: 'mini', name: 'mini-texas', kind: '本机', status: 'online', color: 'var(--h1)' },
-    { id: 'studio', name: 'studio-linux', kind: '远程', status: 'online', color: 'var(--h2)' },
-    { id: 'build', name: 'build-box', kind: '远程', status: 'offline', color: 'var(--h3)' },
+  const HOST_COLORS = [
+    { v: 'var(--h1)', label: '海蓝' },
+    { v: 'var(--h2)', label: '鸢尾紫' },
+    { v: 'var(--h3)', label: '琥珀金' },
+    { v: 'var(--h4)', label: '青碧' },
+  ];
+  const RETRY_CFG = { auto: true, maxAttempts: 8 };
+  let HOSTS = [
+    { id: 'mini', name: 'mini-texas', kind: '本机', managed: true, endpoint: 'unix://~/Library/Application Support/Octarium/daemon.sock', fingerprint: 'bk_9f3a…c210', version: 'v0.4.2', latency: '1 ms', lastSeen: '当前在线', status: 'online', color: 'var(--h1)', attempt: 0, maxAttempts: 8, nextIn: 0, phase: '', error: '', notice: '' },
+    { id: 'studio', name: 'studio-linux', kind: '远程', managed: false, endpoint: 'octarium://100.84.12.9:9470', fingerprint: 'bk_4d81…e09a', version: 'v0.4.2', latency: '18 ms', lastSeen: '当前在线', status: 'online', color: 'var(--h2)', attempt: 0, maxAttempts: 8, nextIn: 0, phase: '', error: '', notice: '' },
+    { id: 'build', name: 'build-box', kind: '远程', managed: false, endpoint: 'octarium://build-box.internal:9470', fingerprint: 'bk_82c0…441e', version: 'v0.4.1', latency: '—', lastSeen: '昨天 19:40', status: 'exhausted', color: 'var(--h3)', attempt: 8, exhaustedMax: 8, maxAttempts: 8, nextIn: 0, phase: '', error: '远端拒绝连接 (ECONNREFUSED)', notice: '' },
   ];
   const PROJECTS = { mini: ['minipi-ui', 'octarium-docs'], studio: ['minipi-ui', 'gpu-bench'], build: ['release-infra'] };
   const BRAND = { 'pi': '#brand-pi', 'claude-code': '#brand-claude-code', 'codex': '#brand-codex', 'opencode': '#brand-opencode' };
@@ -843,8 +965,22 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
   const collapsedProjects = new Set();
 
   const host = id => HOSTS.find(h => h.id === id);
-  const online = id => host(id).status === 'online';
-  const dot = id => `<span class="hdot ${online(id) ? '' : 'offline'}" style="--hc:${host(id).color}"></span>`;
+  const online = id => ['online', 'suspect'].includes(host(id)?.status);
+  function dot(id) {
+    const h = host(id);
+    if (!h) return '<span class="hdot offline"></span>';
+    const cls = h.status === 'reconnecting' ? 'reconnecting' : h.status === 'auth_failed' ? 'danger' : online(id) ? '' : 'offline';
+    return `<span class="hdot ${cls}" style="--hc:${h.color}"></span>`;
+  }
+  function hostStatusLabel(h) {
+    if (!h) return '未知';
+    if (h.status === 'online') return '在线';
+    if (h.status === 'suspect') return '响应缓慢';
+    if (h.status === 'reconnecting') return `重连中 ${h.attempt}/${h.maxAttempts || RETRY_CFG.maxAttempts}`;
+    if (h.status === 'exhausted') return '离线 · 重试已停';
+    if (h.status === 'auth_failed') return '身份待验证';
+    return '离线';
+  }
   const ico = (id, cls = '') => `<svg class="ico ${cls}"><use href="${id}"/></svg>`;
   const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const scopeOf = el => el.closest('.phone') ? 'm' : 'd';
@@ -867,21 +1003,24 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
     }).join('');
   }
   function rowHtml(w) {
-    const h = host(w.host), off = !online(w.host), key = wsKey(w);
+    const h = host(w.host), off = !online(w.host), re = h?.status === 'reconnecting', key = wsKey(w);
     const meta = (icon,label,value,cls='') => `<span class="mi ${cls}" title="${label}：${esc(value)}" ${cls === 'hchip' ? `style="--hc:${h.color}"` : ''}>${ico(icon)}<span>${esc(value)}</span></span>`;
     return `<div class="ws-entry"><button class="ws-row ${key === activeWs ? 'sel' : ''} ${off ? 'off' : ''}" aria-current="${key === activeWs}" type="button" data-ws="${key}">
-      <span class="ws-top"><span class="st ${off ? 'offline' : w.state}"></span><span class="ws-t" title="${esc(w.title)}">${esc(w.title)}</span>${off ? '<span class="offtag">离线</span>' : ''}
+      <span class="ws-top"><span class="st ${off ? 'offline' : w.state}"></span><span class="ws-t" title="${esc(w.title)}">${esc(w.title)}</span>${off ? `<span class="offtag ${re ? 'reconnecting' : ''}">${re ? '重连中' : '离线'}</span>` : ''}
         <span class="ws-agents">${[...new Set(w.agents)].map(a => `<span title="${AGENT[a]}" aria-label="${AGENT[a]}">${ico(BRAND[a], 'brand')}</span>`).join('')}</span></span>
       <span class="ws-meta">${meta('#i-branch','分支',w.branch)}${navMode === 'status' ? meta('#i-folder','项目',w.project) : ''}${meta('#i-server','主机',h.name,'hchip')}${meta('#i-worktree','Worktree',w.wt || '项目目录','wt')}</span></button>
       <button class="mbtn ws-action" type="button" data-workspace-more="${key}" aria-label="工作区操作：${esc(w.title)}" aria-expanded="false">${ico('#i-dots')}</button></div>`;
   }
   function hostMenuHtml() {
     const ck = on => on ? `<svg class="ico pm-ck"><use href="#i-check"/></svg>` : '<span class="pm-ck"></span>';
+    const abnormal = HOSTS.filter(h => !online(h.id));
+    const retryCount = abnormal.filter(h => h.status === 'reconnecting').length;
+    const summary = abnormal.length ? `<span class="pm-q ${retryCount ? 'retry' : 'warn'}">${retryCount ? `${retryCount} 重连中` : `${abnormal.length} 离线`}</span>` : `<span class="pm-q">${HOSTS.length} 台</span>`;
     return `<div class="pm-sec">显示主机</div>
       <button class="pm-item" type="button" data-hf="all">${ico('#i-server')}<span class="pm-l">全部主机<small>合并 ${HOSTS.length} 台已配对主机</small></span><span class="pm-q">${WS.length}</span>${ck(hostFilter === 'all')}</button>
-      ${HOSTS.map(h => `<button class="pm-item" type="button" data-hf="${h.id}">${dot(h.id)}<span class="pm-l">${h.name}<small>${h.kind} · ${h.status === 'online' ? '在线' : '离线'}</small></span><span class="pm-q">${WS.filter(w => w.host === h.id).length}</span>${ck(hostFilter === h.id)}</button>`).join('')}
+      ${HOSTS.map(h => `<button class="pm-item" type="button" data-hf="${h.id}">${dot(h.id)}<span class="pm-l">${esc(h.name)}<small>${h.kind} · ${hostStatusLabel(h)}</small></span><span class="pm-q">${WS.filter(w => w.host === h.id).length}</span>${ck(hostFilter === h.id)}</button>`).join('')}
       <div class="pm-sep"></div>
-      <button class="pm-item" type="button" data-act="host-settings">${ico('#i-settings')}<span class="pm-l">管理主机</span></button>`;
+      <button class="pm-item" type="button" data-act="host-settings">${ico('#i-settings')}<span class="pm-l">管理主机<small>连接状态、重连与配对</small></span>${summary}</button>`;
   }
   function archVisible() {
     const q = archQuery.trim().toLowerCase();
@@ -900,20 +1039,151 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
       const rows = vis.filter(a => a.group === g);
       if (!rows.length) return '';
       return `<div class="grp-h">${g}</div>` + rows.map(a => {
-        const off = !online(a.host);
+        const h = host(a.host), off = !online(a.host), re = h?.status === 'reconnecting';
         return `<div class="ar-row"><div class="ar-main"><div class="ar-t">${esc(a.title)}</div>
-          <div class="ar-m"><span class="hchip">${dot(a.host)}${host(a.host).name}</span><span>${a.project}</span><span class="mi">${ico('#i-branch')}${a.branch}</span><span class="mi">${ico('#i-worktree')}${a.wt || '项目目录'}</span><span class="ws-agents">${a.agents.map(id => `<span title="${AGENT[id]}">${ico(BRAND[id], 'brand')}</span>`).join('')}</span><span>${a.ago}</span></div></div>
-          <button class="restore" type="button" data-restore="${a.id}" ${off ? 'disabled title="主机离线"' : ''}>${ico(off ? '#i-wifi-off' : '#i-undo')}${off ? '离线' : '恢复'}</button></div>`;
+          <div class="ar-m"><span class="hchip">${dot(a.host)}${esc(h.name)}</span><span>${a.project}</span><span class="mi">${ico('#i-branch')}${a.branch}</span><span class="mi">${ico('#i-worktree')}${a.wt || '项目目录'}</span><span class="ws-agents">${a.agents.map(id => `<span title="${AGENT[id]}">${ico(BRAND[id], 'brand')}</span>`).join('')}</span><span>${a.ago}</span></div></div>
+          <button class="restore" type="button" data-restore="${a.id}" ${off ? `disabled title="${re ? '主机重连中' : '主机离线，请前往主机管理重连'}"` : ''}>${ico(off ? '#i-wifi-off' : '#i-undo')}${re ? '重连中' : off ? '离线' : '恢复'}</button></div>`;
       }).join('');
     }).join('');
   }
   function settingsHtml() {
     return `<div class="set-sec"><div class="grp-h">主机</div><div class="set-card">
-        ${HOSTS.map(h => `<div class="set-row">${dot(h.id)}<span class="grow">${h.name}<small>${h.kind} · ${online(h.id) ? '在线' : '离线'} · ${PROJECTS[h.id].join('、')}</small></span></div>`).join('')}</div></div>
+        ${HOSTS.map(h => `<button class="set-row" type="button" data-open-hosts="${h.id}">${dot(h.id)}<span class="grow">${esc(h.name)}<small>${h.kind} · ${hostStatusLabel(h)} · ${(PROJECTS[h.id] || []).join('、') || '暂无项目'}</small></span><span class="val">${online(h.id) ? h.latency : '查看'}</span>${ico('#i-chevron-right')}</button>`).join('')}
+        <button class="set-row add" type="button" data-open-hosts>${ico('#i-server')}<span class="grow">管理主机与重连策略<small>配对守护进程、手动重连与退避上限设置</small></span>${ico('#i-chevron-right')}</button></div></div>
       <div class="set-sec"><div class="grp-h">工作空间</div><div class="set-card">
         <button class="set-row" type="button" data-open-archive>${ico('#i-archive')}<span class="grow">归档</span><span class="val">${ARCH.length}</span>${ico('#i-chevron-right')}</button></div></div>
       <div class="set-sec"><div class="grp-h">外观</div><div class="set-card">
         <button class="set-row" type="button" data-toggle-theme>${ico('#i-sun')}<span class="grow">主题</span><span class="val">${document.documentElement.dataset.theme === 'dark' ? '深色' : '浅色'}</span>${ico('#i-chevron-right')}</button></div></div>`;
+  }
+
+  /* ---------------- Host management & centralized retry ---------------- */
+  let hostForm = null, confirmRemoveHost = null, highlightHost = null, nextHostSeq = 1;
+  function hostsSummaryText() {
+    const on = HOSTS.filter(h => online(h.id)).length;
+    const re = HOSTS.filter(h => h.status === 'reconnecting').length;
+    const off = HOSTS.length - on - re;
+    const parts = [`${on} 台在线`];
+    if (re) parts.push(`${re} 台重连中`);
+    if (off) parts.push(`${off} 台离线`);
+    return parts.join(' · ');
+  }
+  function hostBadgeHtml(h) {
+    if (h.status === 'online') return `<span class="hbadge ok">${h.kind} · 在线</span>`;
+    if (h.status === 'suspect') return `<span class="hbadge warn">${h.kind} · 响应缓慢</span>`;
+    if (h.status === 'reconnecting') return `<span class="hbadge retry">重连中 ${h.attempt}/${h.maxAttempts || RETRY_CFG.maxAttempts}</span>`;
+    if (h.status === 'exhausted') return `<span class="hbadge warn">离线 · 重试已达上限</span>`;
+    if (h.status === 'auth_failed') return `<span class="hbadge err">身份校验失败</span>`;
+    return `<span class="hbadge">${h.kind} · 离线</span>`;
+  }
+  function retryStepsHtml(used, total, activeIdx) {
+    return `<span class="retry-steps" aria-hidden="true">${Array.from({length: total}, (_, i) => {
+      const n = i + 1;
+      const cls = n === activeIdx ? 'cur' : n <= used ? 'used' : '';
+      return `<i class="${cls}"></i>`;
+    }).join('')}</span>`;
+  }
+  function hostRetryHtml(h) {
+    if (h.checking) {
+      return `<div class="hretry"><div class="retry-head"><span style="display:inline-flex;align-items:center;gap:6px"><span class="spin" aria-hidden="true"></span>正在检测控制通道往返延迟并校对工作区目录…</span></div></div>`;
+    }
+    if (h.status === 'online') {
+      return h.notice ? `<div class="hretry"><div class="retry-head"><span style="color:var(--success)">${ico('#i-check')} ${esc(h.notice)}</span><button type="button" class="cbtn" data-host-act="dismiss-notice" data-host-id="${h.id}" aria-label="关闭提示">${ico('#i-close')}</button></div></div>` : '';
+    }
+    if (h.status === 'reconnecting') {
+      const max = h.maxAttempts || RETRY_CFG.maxAttempts;
+      const head = h.phase === 'dialing'
+        ? `<span style="display:inline-flex;align-items:center;gap:6px"><span class="spin" aria-hidden="true"></span>正在握手连接（第 ${h.attempt}/${max} 次尝试）…</span>`
+        : `<span>第 ${h.attempt} 次未响应（${esc(h.error)}）· <strong data-host-countdown="${h.id}">${h.nextIn} 秒后进行第 ${h.attempt + 1}/${max} 次重试</strong></span>`;
+      return `<div class="hretry"><div class="retry-head">${head}${retryStepsHtml(h.phase === 'dialing' ? h.attempt - 1 : h.attempt, max, h.phase === 'dialing' ? h.attempt : -1)}</div><small>重连仅恢复链路与工作区观察租约，不会自动重放结果未知的已提交操作。</small></div>`;
+    }
+    if (h.status === 'exhausted') {
+      const max = h.exhaustedMax || h.maxAttempts || RETRY_CFG.maxAttempts;
+      return `<div class="hretry warn"><div class="retry-head"><span>连续 ${max} 次自动重连失败：${esc(h.error)}</span>${retryStepsHtml(max, max, -1)}</div><small>后台重试已停止，不再轮询离线主机。确认远端 octarium-daemon 运行后，点击「立即重连」恢复连接。</small></div>`;
+    }
+    if (h.status === 'auth_failed') {
+      return `<div class="hretry danger"><div class="retry-head"><span>${ico('#i-alert')} 远端身份指纹变更，已拦截连接并禁用自动重连</span></div><small>${esc(h.error)}。若确认远端重建过密钥或数据目录，请核实后点击「信任并重连」。</small></div>`;
+    }
+    return `<div class="hretry"><div class="retry-head"><span>${esc(h.error || '当前处于离线状态')} · 后台自动重连未运行</span></div><small>该主机下的工作区与归档在本地保持只读可见；可随时点击「立即重连」恢复。</small></div>`;
+  }
+  function hostCardHtml(h) {
+    const wsCnt = WS.filter(w => w.host === h.id).length, arCnt = ARCH.filter(a => a.host === h.id).length;
+    const projs = PROJECTS[h.id] || [];
+    let acts = '';
+    if (h.status === 'reconnecting') {
+      acts = `<button type="button" class="hbtn pri" data-host-act="retry-now" data-host-id="${h.id}" ${h.phase === 'dialing' ? 'disabled' : ''}>${ico('#i-refresh')}立即重试</button><button type="button" class="hbtn" data-host-act="stop-retry" data-host-id="${h.id}">停止重试</button>`;
+    } else if (h.status === 'auth_failed') {
+      acts = `<button type="button" class="hbtn pri" data-host-act="reverify" data-host-id="${h.id}">${ico('#i-check')}信任并重连</button><button type="button" class="hbtn" data-host-act="edit" data-host-id="${h.id}">编辑</button><button type="button" class="hbtn" data-host-act="remove" data-host-id="${h.id}">移除</button>`;
+    } else if (!online(h.id)) {
+      acts = `<button type="button" class="hbtn pri" data-host-act="retry" data-host-id="${h.id}">${ico('#i-refresh')}立即重连</button>${h.managed ? '' : `<button type="button" class="hbtn" data-host-act="edit" data-host-id="${h.id}">编辑</button><button type="button" class="hbtn" data-host-act="remove" data-host-id="${h.id}">移除</button>`}`;
+    } else {
+      acts = `<button type="button" class="hbtn" data-host-act="check" data-host-id="${h.id}" ${h.checking ? 'disabled' : ''}>检测</button>${h.managed ? '' : `<button type="button" class="hbtn" data-host-act="disconnect" data-host-id="${h.id}">模拟断线</button><button type="button" class="hbtn" data-host-act="edit" data-host-id="${h.id}">编辑</button><button type="button" class="hbtn" data-host-act="remove" data-host-id="${h.id}">移除</button>`}`;
+    }
+    const confirm = confirmRemoveHost === h.id ? `<div class="hconfirm" role="alert"><div><strong>从本客户端移除「${esc(h.name)}」？</strong><p>仅删除本地保存的连接配置（本地列表将不再显示其 ${wsCnt} 个工作区与 ${arCnt} 个归档），不会停止远端守护进程，也不会删除远端项目、Worktree 或会话记录。</p></div><div class="hcard-acts"><button type="button" class="hbtn" data-host-act="cancel-remove" data-host-id="${h.id}">保留主机</button><button type="button" class="hbtn danger" data-host-act="confirm-remove" data-host-id="${h.id}">${ico('#i-trash')}移除主机配置</button></div></div>` : '';
+    return `<article class="hcard ${highlightHost === h.id ? 'focus-host' : ''}" data-host-card="${h.id}">
+      <div class="hcard-top"><div class="hcard-title">${h.status === 'reconnecting' && h.phase === 'dialing' ? '<span class="spin" aria-hidden="true"></span>' : dot(h.id)}<strong>${esc(h.name)}</strong>${hostBadgeHtml(h)}</div><div class="hcard-acts">${acts}</div></div>
+      <div class="hcard-meta"><span>${esc(h.endpoint)}</span><span>指纹 ${esc(h.fingerprint)} · ${esc(h.version)}</span><span>${online(h.id) ? `延迟 ${esc(h.latency)}` : `上次在线 ${esc(h.lastSeen)}`}</span><span>项目 ${projs.length ? esc(projs.join('、')) : '无'} · ${wsCnt} 活跃 · ${arCnt} 归档</span></div>
+      ${hostRetryHtml(h)}${confirm}</article>`;
+  }
+  function hostsFormHtml() {
+    if (!hostForm) return '';
+    const isAdd = hostForm.mode === 'add', byCode = isAdd && hostForm.pairMode === 'code';
+    return `<form class="hform-card" data-host-form>
+      <div class="hform-head">
+        <strong>${isAdd ? '配对添加远程主机' : `编辑主机 · ${esc(host(hostForm.id)?.name || '')}`}</strong>
+        ${isAdd ? `<div class="seg" role="group" aria-label="连接方式">
+          <button type="button" data-form-mode="code" aria-pressed="${byCode}">配对码连接</button>
+          <button type="button" data-form-mode="url" aria-pressed="${!byCode}">直连地址</button>
+        </div>` : ''}
+      </div>
+      ${isAdd ? `<small class="inspect-note">${byCode ? '在远端运行 octarium-daemon pair 获取地址与一次性配对码，握手时自动绑定主机指纹。' : '直接填写可达的 octarium:// 或 quic:// 守护进程地址（适用于局域网或 Tailnet 开发环境）。'}</small>` : ''}
+      <div class="hform-grid">
+        <label class="hfield"><span>Daemon 地址</span><input data-hfield="endpoint" required placeholder="${byCode ? 'quic://devbox.tailnet:9470' : 'octarium://192.168.1.48:9470'}" value="${esc(hostForm.endpoint)}"></label>
+        ${byCode ? `<label class="hfield"><span>一次性配对码</span><input data-hfield="pairCode" placeholder="OCTA-7429-K9M2" value="${esc(hostForm.pairCode)}"></label>` : ''}
+        <label class="hfield"><span>${byCode ? '显示名称（可选）' : '显示名称'}</span><input data-hfield="name" ${byCode ? '' : 'required'} maxlength="40" placeholder="例如 devbox-ubuntu" value="${esc(hostForm.name)}"></label>
+      </div>
+      <div class="hform-foot">
+        <div class="hcolors" role="group" aria-label="主机标识色"><span class="inspect-note">标识色</span>${HOST_COLORS.map(c => `<button type="button" class="hcolor-opt" data-form-color="${c.v}" aria-pressed="${hostForm.color === c.v}" aria-label="${c.label}" title="${c.label}"><span class="hdot" style="--hc:${c.v}"></span></button>`).join('')}${isAdd ? `<button type="button" class="hbtn" data-form-sample>${ico('#i-qr')}填入示例</button>` : ''}</div>
+        <div class="hcard-acts">
+          <button type="button" class="hbtn" data-form-cancel>取消</button>
+          <button type="button" class="hbtn" data-form-probe-btn ${hostForm.probing ? 'disabled' : ''}>${hostForm.probing ? '握手中…' : '测试连接'}</button>
+          <button type="submit" class="hbtn accent">${isAdd ? '配对并连接' : '保存更改'}</button>
+        </div>
+      </div>
+      <div class="inspect-note" data-hform-msg role="status" style="color:${hostForm.error ? 'var(--danger)' : 'var(--success)'}">${esc(hostForm.error || hostForm.probeOk || '')}</div>
+    </form>`;
+  }
+  function hostsPolicyHtml() {
+    return `<div class="set-sec"><div class="grp-h">连接与重连策略</div><div class="set-card">
+      <div class="set-row"><span class="grow">断线后自动重连<small>网络波动或休眠恢复后按指数退避（0.5s → 30s）自动重连；身份冲突或主动停止时不自动重试</small></span>
+        <button type="button" class="htoggle" role="switch" data-policy-auto aria-checked="${RETRY_CFG.auto}" aria-label="断线后自动重连"><i></i></button></div>
+      <div class="set-row policy-row"><span class="grow">最大自动重试次数<small>达到上限后转入离线静默，避免后台持续唤醒远端主机</small></span>
+        <div class="policy-caps" role="group" aria-label="最大自动重试次数">${[5, 8, 12].map(n => `<button type="button" data-policy-cap="${n}" aria-pressed="${RETRY_CFG.maxAttempts === n}" ${RETRY_CFG.auto ? '' : 'disabled'}>${n} 次</button>`).join('')}</div></div>
+      <div class="set-row"><span class="grow"><small>所有主机的重连进度、错误原因与手动重试均集中在本页，侧栏与会话区仅展示只读状态提示。</small></span></div>
+    </div></div>`;
+  }
+  function renderHostsForm() {
+    $$('[data-hosts-form]').forEach(el => el.innerHTML = hostsFormHtml());
+    $$('[data-hosts-add]').forEach(el => el.hidden = hostForm?.mode === 'add');
+  }
+  function renderHostsCards() {
+    const active = document.activeElement?.closest('[data-hosts-cards] [data-host-act]');
+    const focusInfo = active ? { id: active.dataset.hostId, act: active.dataset.hostAct, scope: scopeOf(active) } : null;
+    $$('[data-bind="hosts-sub"]').forEach(el => el.textContent = hostsSummaryText());
+    const canRetryAll = HOSTS.some(h => h.status === 'offline' || h.status === 'exhausted');
+    $$('[data-hosts-retry-all]').forEach(el => el.hidden = !canRetryAll);
+    const html = `<div class="set-sec"><div class="grp-h" style="display:flex;align-items:center;justify-content:space-between"><span>已配对守护进程 (${HOSTS.length})</span>${canRetryAll ? '<button type="button" class="cbtn" style="color:var(--accent)" data-hosts-retry-all>全部重连</button>' : ''}</div><div class="hcards">${HOSTS.map(hostCardHtml).join('')}</div></div>`;
+    $$('[data-hosts-cards]').forEach(el => el.innerHTML = html);
+    if (focusInfo) {
+      const next = $(`[data-hosts-cards] [data-host-id="${CSS.escape(focusInfo.id)}"][data-host-act="${CSS.escape(focusInfo.act)}"]:not(:disabled)`, root(focusInfo.scope))
+        || $(`[data-hosts-cards] [data-host-card="${CSS.escape(focusInfo.id)}"] .hbtn:not(:disabled)`, root(focusInfo.scope));
+      next?.focus({preventScroll:true});
+    }
+  }
+  function renderHostsPolicy() {
+    $$('[data-hosts-policy]').forEach(el => el.innerHTML = hostsPolicyHtml());
+  }
+  function renderHostsAll() {
+    renderHostsForm(); renderHostsCards(); renderHostsPolicy();
   }
   const slug = t => (t.replace(/\s+/g, '-').replace(/[^\w\u4e00-\u9fa5-]/g, '').slice(0, 14) || 'new');
   function paramsHtml() {
@@ -926,8 +1196,8 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
   }
 
   const PICK = {
-    host: { title: '主机', opts: () => HOSTS.map(h => ({ v: h.id, l: h.name, s: `${h.kind} · ${h.status === 'online' ? '在线' : '离线'}`, dis: h.status !== 'online', dot: h.id })) },
-    project: { title: '项目', opts: () => PROJECTS[CFG.draft.host].map(p => ({ v: p, l: p, s: `${host(CFG.draft.host).name}:~/Workspace/${p}` })) },
+    host: { title: '主机', opts: () => HOSTS.map(h => ({ v: h.id, l: h.name, s: `${h.kind} · ${hostStatusLabel(h)}${online(h.id) ? '' : ' · 在主机管理中重连'}`, dis: !online(h.id), dot: h.id })) },
+    project: { title: '项目', opts: () => (PROJECTS[CFG.draft.host] || []).map(p => ({ v: p, l: p, s: `${host(CFG.draft.host).name}:~/Workspace/${p}` })) },
     base: { title: '基线分支', opts: () => branches().map(v => ({ v, l: v })) },
     wt: { title: '工作目录', opts: () => [{ v: 'new', l: '新建 Worktree', s: '独立于项目目录' }, { v: 'dir', l: '直接使用项目目录', s: '不创建独立 Worktree' }] },
     agent: { title: '初始 Agent', opts: () => Object.keys(AGENT).map(a => ({ v: a, l: AGENT[a], brand: a })) },
@@ -954,12 +1224,16 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
     $$('[data-bind="arch-count"]').forEach(e => e.textContent = ARCH.length);
     $$('[data-bind="arch-sub"]').forEach(e => e.textContent = archiveSubtitle());
     $$('[data-settings]').forEach(e => e.innerHTML = settingsHtml());
+    renderHostsCards();
+    renderHostsPolicy();
     $$('[data-params]').forEach(e => e.innerHTML = paramsHtml());
-    const d = CFG.draft;
-    $$('[data-bind="draft-hero"]').forEach(e => e.textContent = `在 ${host(d.host).name} · ${d.project} 上开始`);
-    $$('[data-bind="draft-note"]').forEach(e => e.textContent = d.wt === 'new'
+    const d = CFG.draft, dh = host(d.host);
+    $$('[data-bind="draft-hero"]').forEach(e => e.textContent = `在 ${dh.name} · ${d.project} 上开始`);
+    $$('[data-bind="draft-note"]').forEach(e => e.textContent = !online(d.host)
+      ? `${dh.name} 当前${hostStatusLabel(dh)}，请切换在线主机或在「主机管理」恢复连接`
+      : d.wt === 'new'
       ? `将从 ${d.base} 创建 worktree wt/<标题> 与分支 ws/<标题>`
-      : `直接在 ${host(d.host).name}:~/Workspace/${d.project}（${d.base}）上工作`);
+      : `直接在 ${dh.name}:~/Workspace/${d.project}（${d.base}）上工作`);
     $$('[data-bind="draft-agent-icon"] use').forEach(e => e.setAttribute('href', BRAND[d.agent]));
     $$('[data-cfg]').forEach(e => { const [c, k] = e.dataset.cfg.split('.'); e.textContent = (c === 'draft' ? d : room().cfg)[k]; });
     const w = current();
@@ -970,8 +1244,8 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
       $$('[data-bind="chat-agent"] use').forEach(e => e.setAttribute('href', tabIcon(selectedTab())));
       renderDockTabs(w);
       renderSplit();
-      $$('[data-composer="chat"] textarea,[data-composer="dchat"] textarea').forEach(e => e.placeholder = `发消息给 ${AGENT[currentAgent()]}…`);
       $('[data-session-more]').disabled = !selectedTab();
+      syncHostGuard();
       updateContext();
     }
   }
@@ -1091,6 +1365,11 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
     {text:'别忘了对话时的时间显示和复制按钮显示等设计。', time:yesterday(23,12), reply:{
       paragraphs:['用户消息显示发送时间；复制只作用于当前消息。助手回复和代码块各有自己的复制按钮。'], started:Date.now()-19000,
       activity:{time:yesterday(23,12,20), label:'检查时间与复制', duration:'0.8s', detail:'核对发送时间、活动用时和复制内容的边界。'} }},
+  ]}], ['build:w5:opencode', {cfg:defaultConfig('opencode'), prompt:'', turns:[
+    {text:'检查 macOS 公证流水线的 staple 产物校验记录。', time:yesterday(19,28), reply:{
+      paragraphs:['已核对最近一次签名与公证记录：DMG 与 app bundle 均已通过 notarytool 校验并写入票据。','当前主机离线时，本地仍保留这段历史会话供只读查阅；重连逻辑收口在「主机管理」中。'],
+      duration:'14s',
+      activity:{time:yesterday(19,28,12), label:'读取公证日志', duration:'0.9s', detail:'核对 release-infra 仓库下的公证脚本与缓存输出。'} }},
   ]}]]);
   function room() {
     if (!rooms.has(roomKey())) rooms.set(roomKey(), {cfg:defaultConfig(currentAgent()), prompt:'', turns:[]});
@@ -1103,7 +1382,8 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
   }
   const option = (icon, label, attrs) => `<button class="pm-item" type="button" ${attrs}>${ico(icon)}<span>${label}</span></button>`;
   function addTabHtml() {
-    return `<div class="pm-sec">新建标签</div>${Object.keys(AGENT).map(id => option(BRAND[id],AGENT[id],`data-new-tab="${id}"`)).join('')}${option('#i-terminal','新建终端','data-new-tab="terminal"')}`;
+    const dis = current() && !online(current().host) ? 'disabled' : '';
+    return `<div class="pm-sec">新建标签</div>${Object.keys(AGENT).map(id => option(BRAND[id],AGENT[id],`data-new-tab="${id}" ${dis}`)).join('')}${option('#i-terminal','新建终端',`data-new-tab="terminal" ${dis}`)}`;
   }
   function openTabMenu(anchor, t) {
     if (!t) return;
@@ -1145,7 +1425,8 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
     $('[data-side-toggle]').setAttribute('aria-expanded',String(dSidebar));
     $('#win [data-inspect]').setAttribute('aria-expanded',String(show));
     $('#win [data-inspect]').disabled = desktopPage !== 'chat';
-    const heading = modalStack.at(-1)?.name === 'settings' ? '设置' : desktopPage === 'newws' ? '新建工作区' : null;
+    const topModal = modalStack.at(-1)?.name;
+    const heading = topModal === 'hosts' ? '主机管理' : topModal === 'settings' ? '设置' : desktopPage === 'newws' ? '新建工作区' : null;
     $('.win-context [data-bind="ws-project"]').nextElementSibling.hidden = Boolean(heading);
     $('.win-context [data-bind="ws-project"]').hidden = Boolean(heading);
     $('.win-context [data-bind="ws-title"]').textContent = heading || current()?.title || '工作空间';
@@ -1154,8 +1435,10 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
   function inspectorHtml() {
     const w = current();
     if (!w) return '<div class="empty">未选择工作区</div>';
+    const off = !online(w.host), h = host(w.host);
     const v = workspaceView();
     const tabs = [['files','文件','#i-file'],['agents','子代理','#i-bot'],['git','Git','#i-branch']].map(([id,label,icon]) => `<button class="inspect-tab" type="button" data-inspect-tab="${id}" aria-pressed="${inspectorTab === id}">${ico(icon)}${label}</button>`).join('');
+    const offNote = off ? `<p class="inspect-note" style="padding:4px 6px">${esc(h.name)} ${hostStatusLabel(h)} · 显示缓存快照</p>` : '';
     let body = '';
     if (inspectorTab === 'files') {
       const entries = new Map([...Object.keys(v.files).map(p=>[p,false]), ...[...v.folders].map(p=>[p,true])]);
@@ -1171,14 +1454,15 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
           return `<button class="inspect-row" style="padding-left:${6+depth*13}px" type="button" ${dir ? `data-folder="${esc(p)}" aria-expanded="${open}"` : `data-file="${esc(p)}"`}>${ico(dir ? '#i-folder' : '#i-file')}<span>${esc(name)}</span>${dir ? ico(open ? '#i-chevron-down' : '#i-chevron-right') : ''}</button>${dir && open ? tree(p,depth+1) : ''}`;
         }).join('');
       }
-      body = `<div class="inspect-toolbar"><button type="button" data-file-sort aria-label="按名称排序 ${v.descending ? '降序' : '升序'}">名称 ${v.descending ? '↓' : '↑'}</button>${iconButton('#i-plus','新建文件','data-file-new="file"')}${iconButton('#i-folder','新建文件夹','data-file-new="folder"')}${iconButton('#i-eye','显示隐藏文件',`data-file-hidden aria-pressed="${v.showHidden}"`)}${iconButton('#i-refresh','刷新文件列表','data-file-refresh')}</div><div class="inspect-body">${tree() || '<div class="empty">目录为空</div>'}</div>`;
+      const dis = off ? 'disabled' : '';
+      body = `<div class="inspect-toolbar"><button type="button" data-file-sort aria-label="按名称排序 ${v.descending ? '降序' : '升序'}">名称 ${v.descending ? '↓' : '↑'}</button>${iconButton('#i-plus','新建文件',`data-file-new="file" ${dis}`)}${iconButton('#i-folder','新建文件夹',`data-file-new="folder" ${dis}`)}${iconButton('#i-eye','显示隐藏文件',`data-file-hidden aria-pressed="${v.showHidden}"`)}${iconButton('#i-refresh','刷新文件列表',`data-file-refresh ${dis}`)}</div><div class="inspect-body">${offNote}${tree() || '<div class="empty">目录为空</div>'}</div>`;
     } else if (inspectorTab === 'agents') {
       const r = selectedTab()?.agent ? room() : null;
       const items = roomKey() === 'mini:w1:pi' ? [{name:'侧栏检查', status:'已完成', task:'核对工作区分组和主机筛选。', result:'筛选只改变列表，不改变当前会话；同名工作区仍保留各自身份。'}, {name:'窄屏核查', status:'运行中', task:'检查 320 px 宽度的抽屉和输入区。', result:'等待结果。'}] : [];
       const detail = items[r?.child];
-      body = `<div class="inspect-body">${detail ? `<div class="inspect-card"><button class="inspect-row" type="button" data-child="back">${ico('#i-chevron-left')}返回子代理</button><strong>${detail.name} · ${detail.status}</strong><p>${detail.task}</p><pre>${detail.result}</pre></div>` : items.map((item,i)=>`<button type="button" class="inspect-row" data-child="${i}">${ico('#i-bot')}<span>${item.name} · ${item.status}</span></button>`).join('') || '<div class="empty">当前会话没有子代理</div>'}</div>`;
+      body = `<div class="inspect-body">${offNote}${detail ? `<div class="inspect-card"><button class="inspect-row" type="button" data-child="back">${ico('#i-chevron-left')}返回子代理</button><strong>${detail.name} · ${detail.status}</strong><p>${detail.task}</p><pre>${detail.result}</pre></div>` : items.map((item,i)=>`<button type="button" class="inspect-row" data-child="${i}">${ico('#i-bot')}<span>${item.name} · ${item.status}</span></button>`).join('') || '<div class="empty">当前会话没有子代理</div>'}</div>`;
     } else {
-      body = `<div class="inspect-body"><dl class="detail-list"><dt>分支</dt><dd>${esc(w.branch)}</dd><dt>主机</dt><dd>${esc(host(w.host).name)}</dd><dt>Worktree</dt><dd>${esc(w.wt || '项目目录')}</dd></dl><div class="pm-sep"></div><div class="pm-sec">工作区更改</div><button type="button" class="inspect-row" data-git-diff="README.md">${ico('#i-file')}<span>M · README.md</span></button><p class="inspect-note">只读 Git 状态</p></div>`;
+      body = `<div class="inspect-body">${offNote}<dl class="detail-list"><dt>分支</dt><dd>${esc(w.branch)}</dd><dt>主机</dt><dd>${esc(h.name)} (${hostStatusLabel(h)})</dd><dt>Worktree</dt><dd>${esc(w.wt || '项目目录')}</dd></dl><div class="pm-sep"></div><div class="pm-sec">工作区更改</div><button type="button" class="inspect-row" data-git-diff="README.md">${ico('#i-file')}<span>M · README.md</span></button><p class="inspect-note">只读 Git 状态</p></div>`;
     }
     return `<div class="inspect-tabs" aria-label="辅助面板视图">${tabs}</div>${body}`;
   }
@@ -1196,7 +1480,8 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
       $$('[data-file-editor]').forEach(el=>el.innerHTML = `<div class="inspect-card"><strong>${esc(path)} · Git 差异</strong><pre class="git-diff"><span>- 旧版预览未区分主机筛选和会话目标。</span>\n<b>+ 主机筛选只影响列表，不切换当前会话。</b></pre><small class="inspect-note">只读示例</small></div>`);
       return;
     }
-    $$('[data-file-editor]').forEach(el=>el.innerHTML = `<div class="inspect-card"><strong>${esc(path)}</strong>${confirmExit ? '<div role="alert">有未保存的更改。</div><div class="inspect-actions"><button type="button" data-edit-file="stay">继续编辑</button><button type="button" data-edit-file="discard">放弃更改</button></div>' : editing ? `<textarea data-editor-input aria-label="文件内容">${esc(text)}</textarea><div class="inspect-actions"><button type="button" data-edit-file="save">保存</button><button type="button" data-edit-file="cancel">取消</button></div>` : `<div class="inspect-actions"><button type="button" data-edit-file="edit">编辑</button>${path.endsWith('.md') ? `<button type="button" data-edit-file="preview">${preview ? '源码' : '预览'}</button>` : ''}</div>${preview ? `<div class="markdown-preview">${text.split(/\n\n+/).map(p=>p.startsWith('# ') ? `<h3>${esc(p.slice(2))}</h3>` : `<p>${esc(p)}</p>`).join('')}</div>` : `<pre>${esc(text)}</pre>`}`}</div>`);
+    const canEdit = current() ? online(current().host) : true;
+    $$('[data-file-editor]').forEach(el=>el.innerHTML = `<div class="inspect-card"><strong>${esc(path)}</strong>${confirmExit ? '<div role="alert">有未保存的更改。</div><div class="inspect-actions"><button type="button" data-edit-file="stay">继续编辑</button><button type="button" data-edit-file="discard">放弃更改</button></div>' : editing ? `<textarea data-editor-input aria-label="文件内容">${esc(text)}</textarea><div class="inspect-actions"><button type="button" data-edit-file="save">保存</button><button type="button" data-edit-file="cancel">取消</button></div>` : `<div class="inspect-actions"><button type="button" data-edit-file="edit" ${canEdit ? '' : 'disabled title="主机离线，无法编辑"'}>编辑</button>${path.endsWith('.md') ? `<button type="button" data-edit-file="preview">${preview ? '源码' : '预览'}</button>` : ''}</div>${preview ? `<div class="markdown-preview">${text.split(/\n\n+/).map(p=>p.startsWith('# ') ? `<h3>${esc(p.slice(2))}</h3>` : `<p>${esc(p)}</p>`).join('')}</div>` : `<pre>${esc(text)}</pre>`}`}</div>`);
   }
   function openFile(s,path,diff = false) {
     const files = workspaceView().files;
@@ -1313,11 +1598,230 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
     const next = queueOf(owner).shift();
     addTurn(next.text,next.attachment,owner,next.target);
   }
+  function syncHostGuard() {
+    const w = current(), h = w && host(w.host), off = Boolean(w && !online(w.host));
+    const hasChatTab = Boolean(selectedTab()?.agent);
+    $$('[data-host-guard]').forEach(el => {
+      el.hidden = !off;
+      if (!off) { el.innerHTML = ''; return; }
+      const lead = h?.status === 'reconnecting'
+        ? `<span class="spin" aria-hidden="true"></span><span><strong>${esc(h.name)}</strong> 连接中断，正在后台自动重连（第 ${h.attempt}/${h.maxAttempts || RETRY_CFG.maxAttempts} 次）</span>`
+        : h?.status === 'auth_failed'
+        ? `${ico('#i-alert')}<span><strong>${esc(h.name)}</strong> 身份校验未通过，已暂停连接与自动重连</span>`
+        : `${ico('#i-wifi-off')}<span><strong>${esc(h?.name || '主机')}</strong> 当前离线，仅可查看已缓存历史</span>`;
+      el.innerHTML = `${lead}<button type="button" class="guard-btn" data-open-hosts="${esc(w.host)}">前往主机管理</button>`;
+    });
+    $$('[data-composer="chat"],[data-composer="dchat"]').forEach(f => {
+      f.classList.toggle('is-offline', off);
+      const area = $('textarea', f);
+      area.disabled = off || !hasChatTab;
+      area.placeholder = off ? `${h?.name || '主机'} 离线，请在主机管理中恢复连接…` : `发消息给 ${AGENT[currentAgent()]}…`;
+      $$('button', f).forEach(b => { if (!b.hasAttribute('data-stop')) b.disabled = off || !hasChatTab; });
+    });
+    const addBtn = $('[data-add-tab]');
+    if (addBtn) addBtn.disabled = off;
+  }
+  const activeScope = () => $('#view-desktop').hidden ? 'm' : 'd';
+  const backoffSeconds = attempt => [2, 3, 5, 8, 12, 18, 24, 30][Math.min(7, Math.max(0, attempt - 1))];
+  function clearHostTimers(h) {
+    if (h?.dialTimer) { clearTimeout(h.dialTimer); h.dialTimer = null; }
+  }
+  function refreshAfterHostChange() {
+    renderAll(); renderInspector(); renderQueue(); syncEditors();
+    if (editor && !editor.diff) renderFile();
+  }
+  function startReconnect(h, s = activeScope(), opts = {}) {
+    if (!h) return;
+    if (h.status === 'auth_failed' && !opts.reverified) {
+      toast(s, `${h.name} 需先确认新指纹后才能重连`); return;
+    }
+    clearHostTimers(h);
+    h.maxAttempts = RETRY_CFG.maxAttempts;
+    h.attempt = opts.nextAttempt || 1;
+    h.targetSuccessAttempt = opts.targetSuccessAttempt ?? (opts.immediateSuccess ? h.attempt : 2);
+    if (opts.reverified) h.fingerprint = 'bk_09fa…118c';
+    h.status = 'reconnecting';
+    h.phase = 'dialing';
+    h.nextIn = 0;
+    h.notice = '';
+    refreshAfterHostChange();
+    h.dialTimer = setTimeout(() => {
+      h.dialTimer = null;
+      if (h.status !== 'reconnecting') return;
+      if (h.attempt >= h.targetSuccessAttempt) {
+        h.status = 'online';
+        h.phase = '';
+        h.attempt = 0;
+        h.error = '';
+        h.latency = h.managed ? '1 ms' : `${16 + (h.name.length % 9)} ms`;
+        h.lastSeen = '当前在线';
+        h.notice = '已恢复连接并重新订阅工作区观察状态';
+        refreshAfterHostChange();
+        toast(s, `${h.name} 已恢复连接`);
+      } else if (h.attempt >= h.maxAttempts) {
+        h.status = 'exhausted';
+        h.exhaustedMax = h.maxAttempts;
+        h.phase = '';
+        h.error = h.error || '连接超时 (ETIMEDOUT)';
+        refreshAfterHostChange();
+        toast(s, `${h.name} 自动重连已达上限 (${h.maxAttempts} 次)`);
+      } else {
+        h.phase = 'waiting';
+        h.error = h.error || '连接超时 (ETIMEDOUT)';
+        h.nextIn = backoffSeconds(h.attempt);
+        refreshAfterHostChange();
+      }
+    }, 800);
+  }
+  function stopReconnect(h, s = activeScope()) {
+    if (!h) return;
+    clearHostTimers(h);
+    const max = h.maxAttempts || RETRY_CFG.maxAttempts;
+    h.status = 'offline';
+    h.phase = '';
+    h.nextIn = 0;
+    h.error = `已在第 ${h.attempt}/${max} 次手动停止自动重连`;
+    refreshAfterHostChange();
+    toast(s, `已停止 ${h.name} 的自动重连`);
+  }
+  function disconnectHost(h, s = activeScope(), mode = 'drop') {
+    if (!h || h.managed) return;
+    clearHostTimers(h);
+    h.lastSeen = '刚刚';
+    h.notice = '';
+    if (mode === 'auth') {
+      h.status = 'auth_failed';
+      h.attempt = 0;
+      h.phase = '';
+      h.error = `收到远端指纹 bk_09fa…118c，与原绑定 ${h.fingerprint} 不一致`;
+      refreshAfterHostChange();
+      toast(s, `${h.name} 指纹校验失败，已禁止自动重连`);
+    } else if (RETRY_CFG.auto) {
+      h.error = '连接意外断开 (EOF)';
+      startReconnect(h, s, { nextAttempt: 1, targetSuccessAttempt: 3 });
+      toast(s, `${h.name} 连接中断，已在主机管理启动退避重连`);
+    } else {
+      h.status = 'offline';
+      h.attempt = 0;
+      h.phase = '';
+      h.error = '连接已断开（断线自动重连已关闭）';
+      refreshAfterHostChange();
+      toast(s, `${h.name} 已离线，可在主机管理手动重连`);
+    }
+  }
+  function checkHost(h, s = activeScope()) {
+    if (!h || h.checking) return;
+    h.checking = true;
+    h.notice = '';
+    renderHostsCards();
+    setTimeout(() => {
+      h.checking = false;
+      if (online(h.id)) {
+        h.latency = h.managed ? '1 ms' : `${13 + Math.floor(Math.random() * 10)} ms`;
+        h.notice = `检测正常 · 往返延迟 ${h.latency} · 工作区目录与会话租约一致`;
+        renderHostsCards(); renderAll();
+        toast(s, `${h.name} 连接正常 (${h.latency})`);
+      } else renderHostsCards();
+    }, 520);
+  }
+  function openHosts(s, targetId = null) {
+    closePopup();
+    highlightHost = targetId || null;
+    confirmRemoveHost = null;
+    renderHostsAll();
+    if (s === 'm') mGo('hosts'); else dModal('hosts');
+    if (targetId) {
+      const card = $(`[data-host-card="${CSS.escape(targetId)}"]`, root(s));
+      const list = card?.closest('.list');
+      if (card && list) {
+        const top = card.offsetTop - list.offsetTop, bottom = top + card.offsetHeight;
+        if (top < list.scrollTop + 8) list.scrollTop = Math.max(0, top - 12);
+        else if (bottom > list.scrollTop + list.clientHeight - 8) list.scrollTop = bottom - list.clientHeight + 12;
+      }
+      $('.hbtn:not(:disabled)', card)?.focus({preventScroll:true});
+    }
+  }
+  function deriveHostName(endpoint) {
+    const cleaned = endpoint.trim().replace(/^[a-z0-9+.-]+:\/\//i, '').split(/[/:]/)[0] || '';
+    return cleaned.split('.')[0] || `remote-${nextHostSeq}`;
+  }
+  function submitHostForm(s) {
+    if (!hostForm) return;
+    const endpoint = hostForm.endpoint.trim();
+    const byCode = hostForm.mode === 'add' && hostForm.pairMode === 'code';
+    if (!endpoint) { hostForm.error = '请填写 Daemon 连接地址'; renderHostsForm(); $('[data-hfield="endpoint"]', root(s))?.focus(); return; }
+    if (byCode && !hostForm.pairCode.trim()) { hostForm.error = '请填写远端生成的一次性配对码'; renderHostsForm(); $('[data-hfield="pairCode"]', root(s))?.focus(); return; }
+    const name = hostForm.name.trim() || deriveHostName(endpoint);
+    if (HOSTS.some(h => h.id !== hostForm.id && h.name.toLowerCase() === name.toLowerCase())) {
+      hostForm.error = '同名主机已存在，请使用其他显示名称'; renderHostsForm(); $('[data-hfield="name"]', root(s))?.focus(); return;
+    }
+    if (hostForm.mode === 'edit') {
+      const h = host(hostForm.id);
+      if (h) {
+        const changed = h.endpoint !== endpoint;
+        h.name = name; h.endpoint = endpoint; h.color = hostForm.color;
+        if (changed) h.notice = '连接地址已更新';
+      }
+      highlightHost = hostForm.id;
+      hostForm = null;
+      renderHostsAll(); refreshAfterHostChange();
+      toast(s, `已保存 ${name}`);
+      return;
+    }
+    const id = `remote-${nextHostSeq++}`;
+    const fp = `bk_${(1000 + nextHostSeq * 371).toString(16).slice(0,4)}…a${nextHostSeq}0f`;
+    HOSTS.push({ id, name, kind: '远程', managed: false, endpoint, fingerprint: fp, version: 'v0.4.2', latency: '21 ms', lastSeen: '当前在线', status: 'online', color: hostForm.color, attempt: 0, maxAttempts: RETRY_CFG.maxAttempts, nextIn: 0, phase: '', error: '', notice: '配对成功 · 已绑定主机指纹并同步工作区目录' });
+    PROJECTS[id] = ['minipi-ui', 'infra-scripts'];
+    WS.push({ id: `w-sync-${nextHostSeq}`, title: '远端环境巡检', project: 'minipi-ui', host: id, branch: 'main', wt: '', state: 'quiet', agents: ['pi'], when: '刚刚' });
+    highlightHost = id;
+    hostForm = null;
+    renderHostsAll(); refreshAfterHostChange();
+    toast(s, `已配对并连接 ${name}`);
+  }
+  function removeHost(id, s) {
+    const h = host(id);
+    if (!h || h.managed) return;
+    clearHostTimers(h);
+    HOSTS = HOSTS.filter(x => x.id !== id);
+    delete PROJECTS[id];
+    WS = WS.filter(w => w.host !== id);
+    ARCH = ARCH.filter(a => a.host !== id);
+    if (hostFilter === id) hostFilter = 'all';
+    if (archFilter === id) archFilter = 'all';
+    if (CFG.draft.host === id) {
+      const nextHost = HOSTS.find(x => online(x.id)) || HOSTS[0];
+      CFG.draft.host = nextHost.id;
+      CFG.draft.project = PROJECTS[nextHost.id][0];
+      CFG.draft.base = branches()[0];
+    }
+    if (!current() && WS.length) {
+      const nextWs = WS.find(x => online(x.host)) || WS[0];
+      activeWs = wsKey(nextWs);
+    }
+    confirmRemoveHost = null;
+    if (highlightHost === id) highlightHost = null;
+    renderHostsAll(); visibleTranscript('keep');
+    toast(s, `已移除 ${h.name} 的本地连接配置`);
+  }
+
   setInterval(() => {
     $$('[data-elapsed]').forEach(el => {
       const row = el.closest('[data-turn]');
       const reply = room().turns[+row.dataset.turn]?.reply;
       if (reply?.started) el.textContent = pending(reply);
+    });
+    HOSTS.forEach(h => {
+      if (h.status === 'reconnecting' && h.phase === 'waiting') {
+        h.nextIn = Math.max(0, h.nextIn - 1);
+        if (h.nextIn <= 0) {
+          startReconnect(h, activeScope(), { nextAttempt: h.attempt + 1, targetSuccessAttempt: h.targetSuccessAttempt });
+        } else {
+          const max = h.maxAttempts || RETRY_CFG.maxAttempts;
+          $$(`[data-host-countdown="${h.id}"]`).forEach(el => {
+            el.textContent = `${h.nextIn} 秒后进行第 ${h.attempt + 1}/${max} 次重试`;
+          });
+        }
+      }
     });
   }, 1000);
   const sendTarget = () => `${host(current().host).name} / ${current().project} · ${AGENT[currentAgent()]}`;
@@ -1395,10 +1899,19 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
     toast(s, `已在 ${host(w.host).name} 模拟创建工作区`);
   }
   document.addEventListener('submit', e => {
+    const hform = e.target.closest('[data-host-form]');
+    if (hform) {
+      e.preventDefault();
+      submitHostForm(scopeOf(hform));
+      return;
+    }
     const form = e.target.closest('[data-composer]');
     if (!form) return;
     e.preventDefault();
     const text = $('textarea', form).value.trim(), s = scopeOf(form);
+    if (!isDraft(form) && current() && !online(current().host)) {
+      toast(s, `${host(current().host).name} 离线，请前往主机管理恢复连接`); return;
+    }
     if (!text) { toast(s, '请先输入消息'); $('textarea', form).focus(); return; }
     if (isDraft(form)) createWorkspace(text, s);
     else if (selectedTab()?.agent) {
@@ -1410,6 +1923,14 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
     }
   });
   document.addEventListener('input', ({target}) => {
+    if (target.matches('[data-hfield]') && hostForm) {
+      const key = target.dataset.hfield;
+      hostForm[key] = target.value;
+      hostForm.error = ''; hostForm.probeOk = '';
+      $$(`[data-hfield="${key}"]`).forEach(i => { if (i !== target) i.value = target.value; });
+      $$('[data-hform-msg]').forEach(el => el.textContent = '');
+      return;
+    }
     if (target.matches('[data-composer] textarea')) {
       editorState(target.form).prompt = target.value;
       syncEditors();
@@ -1518,6 +2039,13 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
         const b = $('[data-hostmenu-btn]',phone);
         if (key === 'hostmenu') openPopup('m','hostmenu',b);
         else b.focus({preventScroll:true});
+      } else if (key === 'hosts') openHosts('m', 'build');
+      else if (key === 'sim-drop') {
+        const target = HOSTS.find(h => !h.managed && online(h.id)) || host('studio');
+        if (target) { disconnectHost(target, 'm', 'drop'); openHosts('m', target.id); }
+      } else if (key === 'sim-auth') {
+        const target = host('studio') || HOSTS.find(h => !h.managed);
+        if (target) { disconnectHost(target, 'm', 'auth'); openHosts('m', target.id); }
       } else if (['archive','settings','newws'].includes(key)) mGo(key);
       else if (key === 'reveal') {
         const b = $('#m-stream [data-copy="message"]'); b?.focus({preventScroll:true}); b?.scrollIntoView({block:'nearest'});
@@ -1567,14 +2095,108 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
       else confirmPopup(s,anchor,`将「${esc(w.title)}」归档到 ${esc(host(w.host).name)}？`,()=>archiveWorkspace(w,s));
       return;
     }
-    if (q('[data-act="host-settings"]')) { closePopup(true); if (s === 'm') mGo('settings'); else dModal('settings'); return; }
+    if (q('[data-act="host-settings"]')) { openHosts(s); return; }
+    if ((el = q('[data-open-hosts]'))) { openHosts(s, el.dataset.openHosts || null); return; }
+    if (q('[data-hosts-add]')) {
+      confirmRemoveHost = null;
+      hostForm = { mode: 'add', pairMode: 'code', id: '', name: '', endpoint: '', pairCode: '', color: HOST_COLORS[HOSTS.length % HOST_COLORS.length].v, probing: false, probeOk: '', error: '' };
+      renderHostsForm();
+      $('[data-hfield="endpoint"]', root(s))?.focus();
+      return;
+    }
+    if (q('[data-hosts-retry-all]')) {
+      const targets = HOSTS.filter(h => h.status === 'offline' || h.status === 'exhausted');
+      targets.forEach((h, idx) => startReconnect(h, s, { nextAttempt: 1, targetSuccessAttempt: idx === 0 ? 2 : 1 }));
+      return;
+    }
+    if ((el = q('[data-form-mode]')) && hostForm) {
+      hostForm.pairMode = el.dataset.formMode;
+      hostForm.error = ''; hostForm.probeOk = '';
+      renderHostsForm();
+      $('[data-hfield="endpoint"]', root(s))?.focus();
+      return;
+    }
+    if ((el = q('[data-form-color]')) && hostForm) {
+      hostForm.color = el.dataset.formColor;
+      renderHostsForm();
+      $(`[data-form-color="${CSS.escape(hostForm.color)}"]`, root(s))?.focus({preventScroll:true});
+      return;
+    }
+    if (q('[data-form-sample]') && hostForm) {
+      const n = HOSTS.length + 1;
+      hostForm.endpoint = hostForm.pairMode === 'code' ? `quic://devbox-${n}.tailnet:9470` : `octarium://192.168.1.${40 + n}:9470`;
+      hostForm.pairCode = hostForm.pairMode === 'code' ? 'OCTA-7429-K9M2' : '';
+      hostForm.name = `devbox-${n}`;
+      hostForm.error = ''; hostForm.probeOk = '';
+      renderHostsForm();
+      $('[data-form-probe-btn]', root(s))?.focus({preventScroll:true});
+      return;
+    }
+    if (q('[data-form-probe-btn]') && hostForm) {
+      if (!hostForm.endpoint.trim()) { hostForm.error = '请先输入 Daemon 地址再测试连接'; renderHostsForm(); $('[data-hfield="endpoint"]', root(s))?.focus(); return; }
+      if (hostForm.mode === 'add' && hostForm.pairMode === 'code' && !hostForm.pairCode.trim()) { hostForm.error = '请先填写一次性配对码'; renderHostsForm(); $('[data-hfield="pairCode"]', root(s))?.focus(); return; }
+      hostForm.probing = true; hostForm.error = ''; hostForm.probeOk = '';
+      renderHostsForm();
+      setTimeout(() => {
+        if (!hostForm) return;
+        hostForm.probing = false;
+        hostForm.probeOk = '握手成功 · 远端守护进程 v0.4.2 · 指纹已就绪 · 发现 2 个项目';
+        renderHostsForm();
+      }, 480);
+      return;
+    }
+    if (q('[data-form-cancel]')) {
+      hostForm = null; renderHostsForm();
+      $('[data-hosts-add]', root(s))?.focus({preventScroll:true});
+      return;
+    }
+    if (q('[data-policy-auto]')) {
+      RETRY_CFG.auto = !RETRY_CFG.auto;
+      renderHostsPolicy();
+      $('[data-policy-auto]', root(s))?.focus({preventScroll:true});
+      toast(s, RETRY_CFG.auto ? '已开启断线自动重连' : '已关闭断线自动重连（仅保留手动重连）');
+      return;
+    }
+    if ((el = q('[data-policy-cap]'))) {
+      RETRY_CFG.maxAttempts = Number(el.dataset.policyCap);
+      HOSTS.forEach(h => { if (h.status === 'reconnecting') h.maxAttempts = RETRY_CFG.maxAttempts; });
+      renderHostsPolicy(); renderHostsCards();
+      $(`[data-policy-cap="${RETRY_CFG.maxAttempts}"]`, root(s))?.focus({preventScroll:true});
+      return;
+    }
+    if ((el = q('[data-host-act]'))) {
+      const act = el.dataset.hostAct, h = host(el.dataset.hostId);
+      if (!h) return;
+      highlightHost = h.id;
+      if (act === 'retry') startReconnect(h, s, { nextAttempt: 1, targetSuccessAttempt: 2 });
+      else if (act === 'retry-now') startReconnect(h, s, { nextAttempt: h.attempt + 1, immediateSuccess: true });
+      else if (act === 'stop-retry') stopReconnect(h, s);
+      else if (act === 'reverify') startReconnect(h, s, { nextAttempt: 1, immediateSuccess: true, reverified: true });
+      else if (act === 'check') checkHost(h, s);
+      else if (act === 'disconnect') disconnectHost(h, s, 'drop');
+      else if (act === 'dismiss-notice') { h.notice = ''; renderHostsCards(); }
+      else if (act === 'edit' && !h.managed) {
+        confirmRemoveHost = null;
+        hostForm = { mode: 'edit', pairMode: 'url', id: h.id, name: h.name, endpoint: h.endpoint, pairCode: '', color: h.color, probing: false, probeOk: '', error: '' };
+        renderHostsForm(); renderHostsCards();
+        $('[data-hfield="name"]', root(s))?.focus();
+      } else if (act === 'remove' && !h.managed) {
+        hostForm = null; confirmRemoveHost = h.id;
+        renderHostsForm(); renderHostsCards();
+        $(`[data-host-card="${CSS.escape(h.id)}"] [data-host-act="cancel-remove"]`, root(s))?.focus({preventScroll:true});
+      } else if (act === 'cancel-remove') {
+        confirmRemoveHost = null; renderHostsCards();
+        $(`[data-host-card="${CSS.escape(h.id)}"] [data-host-act="remove"]`, root(s))?.focus({preventScroll:true});
+      } else if (act === 'confirm-remove') removeHost(h.id, s);
+      return;
+    }
     if ((el = q('[data-ws]'))) {
       const w = WS.find(x => wsKey(x) === el.dataset.ws);
-      if (!online(w.host)) { toast(s, `${host(w.host).name} 离线，无法打开会话`); return; }
       const changed = wsKey(w) !== activeWs;
       activeWs = wsKey(w);
       if (s === 'm') mChat(); else dPage('chat');
       if (changed) visibleTranscript('start');
+      else syncHostGuard();
       return;
     }
     if ((el = q('[data-details]'))) { openPopup(s,'details',el,detailsHtml()); return; }
@@ -1651,7 +2273,8 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
     if (q('[data-d-close]') || t.classList.contains('d-modal-wrap')) { closeModal(); return; }
     if ((el = q('[data-pick]'))) {
       const {pick:key, ctx} = el.dataset;
-      const html = `<div class="pm-sec">${PICK[key].title}</div>${pickOptsHtml(key,ctx)}`;
+      const extra = key === 'host' ? `<div class="pm-sep"></div><button class="pm-item" type="button" data-act="host-settings">${ico('#i-server')}<span class="pm-l">管理主机…<small>重连离线主机或添加新守护进程</small></span></button>` : '';
+      const html = `<div class="pm-sec">${PICK[key].title}</div>${pickOptsHtml(key,ctx)}${extra}`;
       openPopup(s,'pick',el,html,Boolean(el.closest('.composer')));
       return;
     }
@@ -1692,6 +2315,9 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
     }
     if (e.key !== 'Escape') return;
     if (popup) closePopup(true);
+    else if ((hostForm || confirmRemoveHost) && ((modalStack.at(-1)?.name === 'hosts' && !$('#view-desktop').hidden) || (stack.at(-1) === 'hosts' && !$('#view-mobile').hidden))) {
+      hostForm = null; confirmRemoveHost = null; renderHostsForm(); renderHostsCards();
+    }
     else if (!$('#view-desktop').hidden && modalStack.length) closeModal();
     else if (!$('#view-mobile').hidden && drawer) { drawer = false; syncMobile(); $('[data-m-open]',phone).focus(); }
     else if (!$('#view-mobile').hidden && stack.length > 1) mBack();
@@ -1747,7 +2373,13 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
     $('.send',f).before(stop);
   });
   $('[data-bind="send-key"]').textContent = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ Enter' : 'Ctrl Enter';
+  if (params.get('ws') && WS.some(w => wsKey(w) === params.get('ws'))) activeWs = params.get('ws');
+  renderHostsAll();
   syncMobile(); visibleTranscript('start');
+  if (params.get('sim') === 'drop') disconnectHost(host('studio'), activeScope(), 'drop');
+  if (params.get('sim') === 'auth') disconnectHost(host('studio'), activeScope(), 'auth');
+  if (params.get('modal') === 'hosts' || params.get('hosts') === '1') openHosts(activeScope(), params.get('host') || 'build');
+  if (params.get('addhost') === '1') $('[data-hosts-add]', root(activeScope()))?.click();
   const example = rooms.get('mini:w1:pi');
   setTimeout(() => finish(example.turns[1].reply, example), 8000);
 })();
