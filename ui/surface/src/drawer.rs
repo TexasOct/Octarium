@@ -20,6 +20,8 @@ pub struct OptionItem {
 pub struct Drawer {
     pub open: Memo<bool>,
     pub overlay: Memo<bool>,
+    /// Overlay without side-panel chrome: a compact detail screen.
+    pub full: Memo<bool>,
     pub width: Memo<f32>,
     pub blocked: Memo<bool>,
     pub segments: Vec<OptionItem>,
@@ -34,6 +36,7 @@ impl Drawer {
         let Self {
             open,
             overlay,
+            full,
             width,
             blocked,
             segments,
@@ -65,7 +68,13 @@ impl Drawer {
             })
             .min_h(px(0.0))
             .bg(style::color(ColorRole::Pane))
-            .border_l(move || px(if open.get() { dimension::BORDER } else { 0.0 }))
+            .border_l(move || {
+                px(if open.get() && !full.get() {
+                    dimension::BORDER
+                } else {
+                    0.0
+                })
+            })
             .border_color(style::color(ColorRole::SoftBorder))
             .overflow_hidden()
             .opacity(move || if open.get() { 1.0_f32 } else { 0.0_f32 })
@@ -86,10 +95,12 @@ impl Drawer {
                         .z_index(2)
                         .bg(style::color(ColorRole::Inset))
                         .border_color(style::color(ColorRole::InputBorder))
-                        .rounded_l(px(shape::PANE))
-                        .shadow_md()
                         .translate_x(move || px(if open.get() { 0.0 } else { width.get() }))
                 },
+            )
+            .style_when(
+                move || overlay.get() && !full.get(),
+                |s| s.rounded_l(px(shape::PANE)).shadow_md(),
             )
             .style_when(
                 move || overlay.get() && !reduce_motion(),
@@ -105,7 +116,7 @@ impl Drawer {
                     .gap(px(dimension::SEGMENTED_GROUP_GAP))
                     .border_b(px(dimension::BORDER))
                     .border_color(style::color(ColorRole::SoftBorder))
-                    .child(when(move || overlay.get() && has_close, {
+                    .child(when(move || overlay.get() && has_close && !full.get(), {
                         let on_close = on_close.clone();
                         move || {
                             let close = on_close.clone();

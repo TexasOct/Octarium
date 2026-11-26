@@ -27,6 +27,28 @@ pub fn splitter(
     label: impl Fn() -> String + 'static,
     resize: impl Fn(f32) + 'static,
 ) -> impl IntoElement {
+    build_splitter(axis, layout, blocked, label, resize, false)
+}
+
+/// The same interactive grip with a one-point resting divider.
+pub fn hairline_splitter(
+    axis: Axis,
+    layout: Memo<SplitterLayout>,
+    blocked: Memo<bool>,
+    label: impl Fn() -> String + 'static,
+    resize: impl Fn(f32) + 'static,
+) -> impl IntoElement {
+    build_splitter(axis, layout, blocked, label, resize, true)
+}
+
+fn build_splitter(
+    axis: Axis,
+    layout: Memo<SplitterLayout>,
+    blocked: Memo<bool>,
+    label: impl Fn() -> String + 'static,
+    resize: impl Fn(f32) + 'static,
+    hairline: bool,
+) -> impl IntoElement {
     let gesture = signal(Gesture::default());
     let resize = Rc::new(resize);
     let drag_resize = resize.clone();
@@ -96,7 +118,49 @@ pub fn splitter(
         .top(move || px(layout.get().bounds[1]))
         .w(move || px(layout.get().bounds[2]))
         .h(move || px(layout.get().bounds[3]))
-        .bg(style::color(ColorRole::SoftBorder))
+        .style_when(
+            move || !hairline,
+            |s| s.bg(style::color(ColorRole::SoftBorder)),
+        )
+        .child(when(
+            move || hairline,
+            move || {
+                let extent = move || layout.get().bounds;
+                let horizontal = axis == Axis::Vertical;
+                view()
+                    .absolute()
+                    .left(move || {
+                        px(if horizontal {
+                            0.0
+                        } else {
+                            (extent()[2] - dimension::BORDER).max(0.0) / 2.0
+                        })
+                    })
+                    .top(move || {
+                        px(if horizontal {
+                            (extent()[3] - dimension::BORDER).max(0.0) / 2.0
+                        } else {
+                            0.0
+                        })
+                    })
+                    .w(move || {
+                        px(if horizontal {
+                            extent()[2]
+                        } else {
+                            dimension::BORDER
+                        })
+                    })
+                    .h(move || {
+                        px(if horizontal {
+                            dimension::BORDER
+                        } else {
+                            extent()[3]
+                        })
+                    })
+                    .pointer_events(nsh_core::PointerEvents::None)
+                    .bg(style::color(ColorRole::SoftBorder))
+            },
+        ))
         .z_index(4)
         .focusable(true)
         .disabled(move || blocked.get())
