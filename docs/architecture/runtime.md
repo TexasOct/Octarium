@@ -19,7 +19,8 @@ supervisor 之间、客户端与 daemon 之间是两套独立通道，业务请�
 
 ```
 octarium-ui
-  → nsh::run()                       选择平台 host
+  → 编译期选择平台 host（`appkit` 默认 / `gpui`）
+  → nsh::run() / nsh::run_gpui()     启动所选 host
   → 载入客户端偏好（只读，本地即可）
   → 注册 daemon profile（离线注册不授予任何进程管理权）
   → 连接：本地 profile 按需拉起 supervisor，等 daemon 就绪
@@ -28,8 +29,9 @@ octarium-ui
   → 渲染 NSH App
 ```
 
-- `octarium-ui` 是默认入口；`octarium-ui-gpui` 在同一 NSH App 上使用 GPUI Fast host。
-  两者共享 `apps/octarium-client/src/nsh/`，不共享滚回旧工具包的路径。
+- `octarium-ui` 是唯一入口，host 在编译期由 feature 选定：默认 `appkit`，`gpui` 走 GPUI Fast host
+  （`--no-default-features --features gpui`）。两者共享 `apps/octarium-client/src/nsh/`，
+  不共享滚回旧工具包的路径。
 - 客户端偏好与草稿直接读本地 store（`client-state-v4.json`），不依赖 daemon 身份或
   工作区注册表。
 - daemon 注册是**离线**的：写在客户端目录的 `daemon-profiles-v1.json`（带锁与字节上限）。

@@ -1,20 +1,21 @@
 [package]
-default-run       = "octarium-ui"
+default-run       = "octarium"
 edition.workspace = true
 name              = "octarium-client"
 version.workspace = true
 
+# Host features pick the one `src/main.rs` entry: `appkit` = NSH macOS host
+# (default), `gpui` = GPUI Fast host. `gpui` wins when both are enabled so the
+# workspace `--all-features` gate still builds; select a single host with
+# `--no-default-features --features gpui`.
 [features]
-default       = ["scroll-memory"]
-scroll-memory = []
+default = ["appkit"]
+appkit  = []
+gpui    = []
 
 [[bin]]
-name = "octarium-ui"
+name = "octarium"
 path = "src/main.rs"
-
-[[bin]]
-name = "octarium-ui-gpui"
-path = "src/gpui_main.rs"
 
 [dependencies]
 getrandom.workspace  = true

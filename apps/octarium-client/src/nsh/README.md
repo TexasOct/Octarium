@@ -16,8 +16,7 @@ NSH 是当前唯一的 UI 实现。本目录承载 App、窗口、页面与原�
 | `ui/dock/` | Dock 与抽屉视图 |
 | `ui/hosts/` | 特性视图的宿主装配 |
 | `ui/notifications/` | 通知 |
-| `gpui.rs` | GPUI Fast host 适配（macOS 默认） |
-| `diagnostics.rs` | 运行时诊断输出 |
+| `gpui.rs` | GPUI Fast host 适配（`gpui` feature 入口） |
 
 ## 边界
 
@@ -34,8 +33,8 @@ NSH 是当前唯一的 UI 实现。本目录承载 App、窗口、页面与原�
 ## 运行
 
 ```sh
-cargo run --locked --bin octarium-ui        # 默认 NSH
-cargo run --locked --bin octarium-ui-gpui   # GPUI Fast host
+cargo run --locked --bin octarium-ui                                                      # 默认 NSH（AppKit）
+cargo run --locked --bin octarium-ui --no-default-features --features gpui                # GPUI Fast host
 ```
 
 ## 验证
