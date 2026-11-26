@@ -74,6 +74,11 @@ impl Fixture {
 
     fn event(&self, code: u16, flags: Flags, repeat: bool) -> Retained<NSEvent> {
         let text = NSString::from_str(match code {
+            115 => "\u{f729}",
+            116 => "\u{f72c}",
+            117 => "\u{f728}",
+            119 => "\u{f72b}",
+            121 => "\u{f72d}",
             123 => "\u{f702}",
             124 => "\u{f703}",
             125 => "\u{f701}",
@@ -134,6 +139,9 @@ pub(super) fn run() {
         }
     }
     f.arrow(123, Flags::empty(), true, b"\x1b[D");
+    f.arrow(117, Flags::empty(), false, b"\x1b[3~");
+    f.arrow(115, Flags::empty(), false, b"\x1b[H");
+    f.arrow(119, Flags::empty(), false, b"\x1b[F");
     f.arrow(124, Flags::Shift, false, b"\x1b[1;2C");
     f.arrow(125, Flags::Option, false, b"\x1b[1;3B");
     f.arrow(126, Flags::Control, false, b"\x1b[1;5A");

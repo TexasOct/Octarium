@@ -3,6 +3,7 @@ mod composer_updates;
 mod detail_visibility;
 mod draft_navigation;
 mod settings_navigation;
+mod terminal_grid;
 use nsh_core::{Points, element::Root};
 use octarium_domain::settings::locale::SupportedLocale;
 use octarium_ui_settings::view::panel::SettingsPanel;

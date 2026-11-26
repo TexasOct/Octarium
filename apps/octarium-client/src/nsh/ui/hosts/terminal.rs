@@ -161,14 +161,12 @@ pub(crate) fn retained(
                     )
                 }))
                 .with_focus(octarium_ui_terminal::view::TerminalFocus {
-                    register: Rc::new(move |element| {
+                    register: Rc::new(move |focus| {
                         register.register_content_focus(
                             workspace.clone(),
                             PaneItem::Terminal(request),
                             crate::nsh::window::FocusTarget::Terminal,
-                            Rc::new(move || {
-                                element.command("restoreFocus", serde_json::Value::Null)
-                            }),
+                            focus,
                         )
                     }),
                     focused: Rc::new(move || {

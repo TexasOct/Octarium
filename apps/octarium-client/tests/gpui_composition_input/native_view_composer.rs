@@ -8,9 +8,11 @@ use nsh_platform_gpui::{
 };
 use nsh_platform_macos::{
     NativeComponent as AppKitComponent,
-    objc2::rc::Retained,
-    objc2_app_kit::{NSResponder, NSScrollView, NSTextInputClient, NSTextView},
-    objc2_foundation::NSPoint,
+    objc2::{msg_send, rc::Retained, runtime::AnyObject},
+    objc2_app_kit::{
+        NSEventModifierFlags, NSResponder, NSScrollView, NSTextInputClient, NSTextView,
+    },
+    objc2_foundation::{NSPoint, NSRange, NSString},
 };
 use octarium_domain::session::DraftMode;
 use octarium_ui_sessions::composer::{
@@ -20,7 +22,9 @@ use octarium_ui_sessions::composer::{
 };
 use serde_json::Value;
 
-use super::nsh_probe::{appkit_click_at_window_point, appkit_ime, appkit_key};
+use super::nsh_probe::{
+    appkit_click_at_window_point, appkit_ime, appkit_key, appkit_key_equivalent, appkit_mark,
+};
 
 struct Composer {
     // Drop the native attachment before releasing the retained editor.
@@ -96,9 +100,15 @@ impl Component for Fixture {
                 .h(px(120.))
                 .rounded(px(12.))
                 .overflow_hidden()
-                .child(native(macos::NAME).w_full().h_full().prop("proposal", || {
-                    serde_json::to_value(draft_binding().proposal().unwrap()).unwrap()
-                })),
+                .child(
+                    native(macos::NAME)
+                        .w_full()
+                        .h_full()
+                        .prop("proposal", || {
+                            serde_json::to_value(draft_binding().proposal().unwrap()).unwrap()
+                        })
+                        .prop("sendShortcut", || "cmd-enter".to_string()),
+                ),
         )
     }
 }
@@ -107,6 +117,7 @@ impl Component for Fixture {
 struct Observed {
     view: Option<Retained<NSTextView>>,
     events: Vec<EditorEvent>,
+    sends: usize,
 }
 
 fn components(observed: Rc<RefCell<Observed>>) -> Components {
@@ -120,6 +131,9 @@ fn components(observed: Rc<RefCell<Observed>>) -> Components {
                     out.borrow_mut()
                         .events
                         .push(serde_json::from_value(value.clone()).unwrap());
+                }
+                if name == "send" {
+                    out.borrow_mut().sends += 1;
                 }
                 context.emit(name, value);
             });
@@ -158,7 +172,17 @@ fn type_into(editor: &NSTextView) {
         .firstResponder()
         .is_some_and(|r| std::ptr::eq(&*r, responder))
     {
-        eprintln!("Composer click did not reach the NativeView editor");
+        let described = window.firstResponder().map(|r| {
+            // SAFETY: the responder is a live NSObject on this thread.
+            let text: Retained<NSString> = unsafe { msg_send![&*r, description] };
+            text.to_string()
+        });
+        eprintln!(
+            "Composer click did not reach the NativeView editor: responder={described:?} point={location:?} window={:?} key={} active={}",
+            window.windowNumber(),
+            window.isKeyWindow(),
+            window.isMainWindow(),
+        );
         std::process::exit(1);
     }
     appkit_key(&window, "x", 7);
@@ -166,6 +190,65 @@ fn type_into(editor: &NSTextView) {
     appkit_ime(&window, "ni", "你");
     assert_eq!(editor.string().to_string(), "draftx你");
     assert!(!editor.hasMarkedText());
+}
+
+/// The shortcuts a native editor owns, sent as real AppKit key equivalents:
+/// the window's routing answers before the menu or `keyDown:` see them.
+fn shortcuts(editor: &NSTextView, observed: &Rc<RefCell<Observed>>) {
+    let window = editor.window().expect("mounted Composer");
+    // Cmd+A selects the draft instead of falling through to GPUI's text.
+    appkit_key_equivalent(&window, "a", 0, NSEventModifierFlags::empty());
+    let all = editor.string().length();
+    assert_eq!(
+        editor.selectedRange(),
+        NSRange::new(0, all),
+        "Cmd+A must select the composer's own text"
+    );
+    let end = NSRange::new(all, 0);
+    editor.setSelectedRange(end);
+    // Cmd+Enter sends through the editor's own shortcut, never a newline.
+    appkit_key_equivalent(&window, "\r", 36, NSEventModifierFlags::empty());
+    assert_eq!(observed.borrow().sends, 1, "Cmd+Enter must send the draft");
+    assert_eq!(editor.string().to_string(), "draftx你");
+    // An active input method keeps the shortcut: sending would commit the
+    // marked text as typed (raw pinyin), never the chosen characters.
+    appkit_mark(&window, "ni");
+    assert!(editor.hasMarkedText(), "composition must be active");
+    appkit_key_equivalent(&window, "\r", 36, NSEventModifierFlags::empty());
+    assert!(
+        editor.hasMarkedText(),
+        "Cmd+Enter must not end the composition"
+    );
+    assert_eq!(
+        observed.borrow().sends,
+        1,
+        "Cmd+Enter must not send a pending composition"
+    );
+    appkit_ime(&window, "ni", "你");
+    assert!(!editor.hasMarkedText());
+    assert_eq!(editor.string().to_string(), "draftx你你");
+    let end = NSRange::new(editor.string().length(), 0);
+    editor.setSelectedRange(end);
+    appkit_key_equivalent(&window, "\r", 36, NSEventModifierFlags::empty());
+    assert_eq!(
+        observed.borrow().sends,
+        2,
+        "Cmd+Enter sends once the composition is committed"
+    );
+    assert_eq!(editor.string().to_string(), "draftx你你");
+    // Cmd+A ends the composition and selects all: it must not swallow the
+    // marked text as raw letters either, but it does commit it as typed, so
+    // the draft keeps what the editor showed.
+    appkit_mark(&window, "hao");
+    assert!(editor.hasMarkedText());
+    appkit_key_equivalent(&window, "a", 0, NSEventModifierFlags::empty());
+    assert!(!editor.hasMarkedText(), "Cmd+A must end the composition");
+    assert_eq!(editor.string().to_string(), "draftx你你hao");
+    assert_eq!(
+        editor.selectedRange(),
+        NSRange::new(0, editor.string().length()),
+        "Cmd+A after a composition selects all"
+    );
 }
 
 fn check_events(events: &[EditorEvent]) {
@@ -247,7 +330,8 @@ pub(super) fn run() {
             assert!(win.isKeyWindow(), "probe window is not key");
             type_into(&editor);
             check_events(&observed.borrow().events);
-            println!("Composer NativeView: draft adoption, click, typing and IME commit passed");
+            shortcuts(&editor, &observed);
+            println!("Composer NativeView: draft adoption, click, typing, IME commit and shortcuts passed");
             window
                 .update(cx, |_, window, cx| {
                     window.remove_window();

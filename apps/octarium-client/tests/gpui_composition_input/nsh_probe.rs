@@ -378,6 +378,19 @@ pub(super) fn appkit_click_at_window_point(win: &NSWindow, location: NSPoint) {
     }
 }
 pub(super) fn appkit_key(win: &NSWindow, text: &str, code: u16) {
+    appkit_key_with(win, text, code, NSEventModifierFlags::empty());
+}
+/// A modified key press through `NSApplication.sendEvent`, so AppKit decides
+/// between the window's key equivalent, the main menu's and `keyDown:`.
+pub(super) fn appkit_key_equivalent(
+    win: &NSWindow,
+    text: &str,
+    code: u16,
+    flags: NSEventModifierFlags,
+) {
+    appkit_key_with(win, text, code, flags | NSEventModifierFlags::Command);
+}
+pub(super) fn appkit_key_with(win: &NSWindow, text: &str, code: u16, flags: NSEventModifierFlags) {
     let mtm = MainThreadMarker::new().unwrap();
     let app = NSApplication::sharedApplication(mtm);
     let s = NSString::from_str(text);
@@ -385,7 +398,7 @@ pub(super) fn appkit_key(win: &NSWindow, text: &str, code: u16) {
         let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
             kind,
             NSPoint::ZERO,
-            NSEventModifierFlags::empty(),
+            flags,
             0.0,
             win.windowNumber(),
             None,
@@ -396,6 +409,24 @@ pub(super) fn appkit_key(win: &NSWindow, text: &str, code: u16) {
         )
         .unwrap();
         app.sendEvent(&event);
+    }
+}
+/// Marks composition text without committing it, as an input method does while
+/// the user is still choosing the character.
+pub(super) fn appkit_mark(win: &NSWindow, marked: &str) {
+    let Some(responder) = win.firstResponder() else {
+        return;
+    };
+    let marked = NSString::from_str(marked);
+    let none = NSRange::new(NSNotFound as usize, 0);
+    // SAFETY: the first responder either implements NSTextInputClient or ignores it.
+    unsafe {
+        let _: () = msg_send![
+            &*responder,
+            setMarkedText: &*marked,
+            selectedRange: NSRange::new(marked.len(), 0),
+            replacementRange: none
+        ];
     }
 }
 /// What an input method does: it sends composed text to the window's first
