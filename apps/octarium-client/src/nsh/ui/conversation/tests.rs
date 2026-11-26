@@ -9,7 +9,9 @@ use octarium_ui_message::{
     presentation::Presentation,
     rows::{self, TranscriptRow},
 };
-use octarium_ui_sessions::transcript::{ReadingSource, transcript};
+use octarium_ui_sessions::transcript::{
+    HistoryTrigger, ReadingSource, transcript, transcript_with_handoff_autofill,
+};
 
 use super::*;
 
@@ -366,7 +368,6 @@ fn LiveAfterPreview() -> impl IntoElement {
                 )),
                 inset: computed(|| 0.0),
                 copy: copy.read_only(),
-                probe: None,
             },
             Some(ViewportAnchor { row, intra: 0.0 }),
             history_feedback,
@@ -426,20 +427,45 @@ fn paging_rows(namespace: u64) -> [Vec<TranscriptRow>; 3] {
 
 #[component]
 fn PagingReading() -> impl IntoElement {
-    paging_fixture(false, false)
+    paging_fixture(false, false, false, None)
 }
 
 #[component]
 fn ShortPagingReading() -> impl IntoElement {
-    paging_fixture(true, false)
+    paging_fixture(true, false, false, None)
 }
 
 #[component]
 fn FollowingReading() -> impl IntoElement {
-    paging_fixture(false, true)
+    paging_fixture(false, true, false, None)
 }
 
-fn paging_fixture(short: bool, following: bool) -> impl IntoElement {
+#[component]
+fn AutofillReading() -> impl IntoElement {
+    paging_fixture(true, true, true, None)
+}
+
+thread_local! {
+    static RESUME_COUNT: Cell<usize> = const { Cell::new(0) };
+}
+
+#[component]
+fn ScrollToTailReading() -> impl IntoElement {
+    use octarium_ui_message::navigation::Navigation;
+
+    let navigation = MessageNavigation::new(computed(|| None), computed(|| None), |action| {
+        assert!(matches!(action, Navigation::Follow(true)));
+        RESUME_COUNT.with(|count| count.set(count.get() + 1));
+    });
+    paging_fixture(false, false, true, Some(navigation))
+}
+
+fn paging_fixture(
+    short: bool,
+    following: bool,
+    autofill: bool,
+    navigation: Option<MessageNavigation>,
+) -> impl IntoElement {
     let captured = source("paging");
     let transcript_source = captured.clone();
     let [original, appended, prepended] = paging_rows(rows::next_namespace());
@@ -457,63 +483,70 @@ fn paging_fixture(short: bool, following: bool) -> impl IntoElement {
         ))),
         SignalEquals::Never,
     );
-    view()
-        .flex_col()
-        .w_full()
-        .h_full()
-        .child(transcript(
-            captured.clone(),
-            TranscriptContext {
-                active: None,
-                source: computed(move || Some(transcript_source.clone())),
-                rows: computed(move || published.get()),
-                reading,
-                paging: Some(HistoryPaging {
-                    status: computed(move || {
-                        let revision = cache_revision.get();
-                        Some(HistoryReadStatus {
-                            load: HistoryLoad::Idle,
-                            stale: false,
-                            cache_revision: revision,
-                            reader_revision: 1,
-                                pages: 0,
-                        })
-                    }),
-                    has_earlier: computed(|| true),
-                    detached: computed(|| false),
-                    request_generation: computed(|| 1),
-                    request: Rc::new(|generation| {
-                        assert_eq!(generation, 1);
-                        PAGING_REQUESTS.with(|requests| requests.set(requests.get() + 1));
-                        Ok(())
-                    }),
-                }),
-                message_navigation: None,
-                inset: computed(|| 0.0),
-                copy: copy.read_only(),
-                probe: None,
-            },
+    let context = TranscriptContext {
+        active: None,
+        source: computed(move || Some(transcript_source.clone())),
+        rows: computed(move || published.get()),
+        reading,
+        paging: Some(HistoryPaging {
+            status: computed(move || {
+                let revision = cache_revision.get();
+                Some(HistoryReadStatus {
+                    load: HistoryLoad::Idle,
+                    stale: false,
+                    cache_revision: revision,
+                    reader_revision: 1,
+                    pages: u64::from(autofill && revision > 1),
+                })
+            }),
+            has_earlier: computed(|| true),
+            detached: computed(|| false),
+            request_generation: computed(|| 1),
+            request: Rc::new(move |generation, trigger| {
+                assert_eq!(generation, 1);
+                if autofill {
+                    assert_eq!(trigger, HistoryTrigger::ViewportFill);
+                } else {
+                    assert_eq!(trigger, HistoryTrigger::Reader);
+                }
+                PAGING_REQUESTS.with(|requests| requests.set(requests.get() + 1));
+                Ok(())
+            }),
+        }),
+        message_navigation: navigation,
+        inset: computed(|| 0.0),
+        copy: copy.read_only(),
+    };
+    let pane = view().flex_col().w_full().h_full();
+    let pane = if autofill {
+        pane.child(transcript_with_handoff_autofill(
+            captured,
+            context,
+            None,
             history_feedback,
         ))
-        .child(
-            view()
-                .optional_label(Some("Append paging tail".into()))
-                .on_press(move || {
-                    published.set(appended.clone());
-                }),
-        )
-        .child(
-            view()
-                .optional_label(Some("Publish older page".into()))
-                .on_press(move || {
-                    published.set(if short {
-                        prepended[OLDER_ROWS - 1..OLDER_ROWS + 1].to_vec()
-                    } else {
-                        prepended.clone()
-                    });
-                    cache_revision.set(2);
-                }),
-        )
+    } else {
+        pane.child(transcript(captured, context, history_feedback))
+    };
+    pane.child(
+        view()
+            .optional_label(Some("Append paging tail".into()))
+            .on_press(move || {
+                published.set(appended.clone());
+            }),
+    )
+    .child(
+        view()
+            .optional_label(Some("Publish older page".into()))
+            .on_press(move || {
+                published.set(if short {
+                    prepended[OLDER_ROWS - 1..OLDER_ROWS + 1].to_vec()
+                } else {
+                    prepended.clone()
+                });
+                cache_revision.set(2);
+            }),
+    )
 }
 
 #[test]
@@ -891,6 +924,28 @@ fn top_arrival_keeps_position_whatever_the_reader_does_while_loading() {
 }
 
 #[test]
+fn short_following_transcript_fills_without_repeating_on_publication() {
+    use nsh_core::element::Root;
+
+    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+
+    PAGING_REQUESTS.with(|requests| requests.set(0));
+    let mut app = MenuHarness::new(&Root::new::<AutofillReading>(|| ()), 900., 700.);
+    app.settle();
+    assert_eq!(PAGING_REQUESTS.with(Cell::get), 1);
+
+    for label in ["Publish older page", "Append paging tail"] {
+        assert!(app.core.component_event(
+            app.labels[label],
+            nsh_core::EventKind::Press,
+            &nsh_core::EventPayload::None,
+        ));
+        app.settle();
+        assert_eq!(PAGING_REQUESTS.with(Cell::get), 1, "after {label}");
+    }
+}
+
+#[test]
 fn short_transcript_loads_once_per_upward_wheel_burst() {
     use nsh_core::element::Root;
 
@@ -939,6 +994,65 @@ fn short_transcript_loads_once_per_upward_wheel_burst() {
         2,
         "a fresh upward gesture must work at offset zero"
     );
+}
+
+#[test]
+fn scrolling_to_bottom_resumes_follow_once_without_requesting_history() {
+    use nsh_core::element::Root;
+
+    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+
+    RESUME_COUNT.with(|count| count.set(0));
+    PAGING_REQUESTS.with(|count| count.set(0));
+    let mut app = MenuHarness::new(&Root::new::<ScrollToTailReading>(|| ()), 900., 500.);
+    let scroll = *app.vertical_scrolls.iter().next().unwrap();
+    let (_, content, viewport, _) = app.core.scroll_listener(scroll).unwrap();
+    let bottom = content.height.0 - viewport.height.0;
+    assert!(bottom > 100.);
+    report_scroll(&mut app, scroll, 0.);
+    report_scroll(&mut app, scroll, bottom - 16.);
+    assert_eq!(RESUME_COUNT.with(Cell::get), 0);
+    report_scroll(&mut app, scroll, bottom);
+    report_scroll(&mut app, scroll, bottom);
+    assert_eq!(RESUME_COUNT.with(Cell::get), 1);
+    assert_eq!(PAGING_REQUESTS.with(Cell::get), 0);
+}
+
+#[test]
+fn bottom_gesture_keeps_the_measured_transcript_extent() {
+    use nsh_core::element::Root;
+
+    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+
+    RESUME_COUNT.with(|count| count.set(0));
+    PAGING_REQUESTS.with(|count| count.set(0));
+    let mut app = MenuHarness::new(&Root::new::<ScrollToTailReading>(|| ()), 900., 500.);
+    let scroll = *app.vertical_scrolls.iter().next().unwrap();
+    let geometry = |app: &MenuHarness| {
+        let (_, content, viewport, _) = app.core.scroll_listener(scroll).unwrap();
+        (content.height.0, viewport.height.0)
+    };
+    // Warm the last cells so this measures touch-bottom behavior, not the
+    // normal substitution of newly visible cells' estimates with measurements.
+    let (content, viewport) = geometry(&app);
+    report_scroll(&mut app, scroll, content - viewport - 40.);
+    let before = geometry(&app);
+    report_scroll(&mut app, scroll, before.0 - before.1 - 16.);
+    assert_eq!(geometry(&app), before);
+
+    app.enable_scroll_physics(scroll);
+    app.begin_trackpad_scroll(scroll);
+    app.move_trackpad_scroll(scroll, 16.);
+    assert_eq!(geometry(&app), before, "at bottom");
+    app.move_trackpad_scroll(scroll, 120.);
+    assert_eq!(geometry(&app), before, "while scrolling past the bottom");
+    app.end_trackpad_scroll(scroll, 0.);
+    for _ in 0..64 {
+        app.advance_scroll_frame(scroll);
+        assert_eq!(geometry(&app), before, "after releasing the gesture");
+    }
+    assert!((app.scroll_offsets[&scroll].y.0 - (before.0 - before.1)).abs() < 1.);
+    assert_eq!(PAGING_REQUESTS.with(Cell::get), 0);
 }
 
 #[test]
@@ -1053,13 +1167,13 @@ fn SlidingNewerReading() -> impl IntoElement {
                             stale: false,
                             cache_revision: revision,
                             reader_revision: 1,
-                                pages: 0,
+                            pages: 0,
                         })
                     }),
                     has_earlier: computed(|| true),
                     detached: computed(move || detached.get()),
                     request_generation: computed(|| 1),
-                    request: Rc::new(|_| {
+                    request: Rc::new(|_, _| {
                         PAGING_REQUESTS.with(|requests| requests.set(requests.get() + 1));
                         Ok(())
                     }),
@@ -1067,7 +1181,6 @@ fn SlidingNewerReading() -> impl IntoElement {
                 message_navigation: None,
                 inset: computed(|| 0.0),
                 copy: copy.read_only(),
-                probe: None,
             },
             history_feedback,
         ))
@@ -1159,13 +1272,13 @@ fn tab_switch_at_top_keeps_pre_fetch_row_across_large_prepend() {
                                         stale: false,
                                         cache_revision: cache_revision.get(),
                                         reader_revision: 1,
-                                pages: 0,
+                                        pages: 0,
                                     })
                                 }),
                                 has_earlier: computed(|| true),
                                 detached: computed(|| false),
                                 request_generation: computed(|| 1),
-                                request: Rc::new(|_| {
+                                request: Rc::new(|_, _| {
                                     PAGING_REQUESTS.with(|r| r.set(r.get() + 1));
                                     Ok(())
                                 }),
@@ -1173,7 +1286,6 @@ fn tab_switch_at_top_keeps_pre_fetch_row_across_large_prepend() {
                             message_navigation: Some(nav),
                             inset: computed(|| 0.0),
                             copy: copy.read_only(),
-                            probe: None,
                         },
                         history_feedback,
                     )),
@@ -1326,7 +1438,7 @@ fn tab_switch_without_saved_anchor_at_top_keeps_pre_fetch_row_and_does_not_jump_
                         has_earlier: computed(|| true),
                         detached: computed(|| false),
                         request_generation: computed(|| 1),
-                        request: Rc::new(|_| {
+                        request: Rc::new(|_, _| {
                             PAGING_REQUESTS.with(|r| r.set(r.get() + 1));
                             Ok(())
                         }),
@@ -1334,7 +1446,6 @@ fn tab_switch_without_saved_anchor_at_top_keeps_pre_fetch_row_and_does_not_jump_
                     message_navigation: Some(nav),
                     inset: computed(|| 0.0),
                     copy: copy.read_only(),
-                    probe: None,
                 },
                 history_feedback,
             ))
@@ -1682,7 +1793,7 @@ fn continuous_upward_scroll_across_pages_rearms_prefetch_and_keeps_top_position(
                         has_earlier: computed(move || cache_revision.get() < 3),
                         detached: computed(|| false),
                         request_generation: computed(|| 1),
-                        request: Rc::new(|_| {
+                        request: Rc::new(|_, _| {
                             PAGING_REQUESTS.with(|r| r.set(r.get() + 1));
                             Ok(())
                         }),
@@ -1690,7 +1801,6 @@ fn continuous_upward_scroll_across_pages_rearms_prefetch_and_keeps_top_position(
                     message_navigation: None,
                     inset: computed(|| 0.0),
                     copy: copy.read_only(),
-                    probe: None,
                 },
                 history_feedback,
             ))
@@ -1831,7 +1941,7 @@ fn earlier_pages_stop_old_glide_without_interrupting_an_active_drag() {
                         has_earlier: computed(move || cache_revision.get() < 3),
                         detached: computed(|| false),
                         request_generation: computed(|| 1),
-                        request: Rc::new(|_| {
+                        request: Rc::new(|_, _| {
                             PAGING_REQUESTS.with(|r| r.set(r.get() + 1));
                             Ok(())
                         }),
@@ -1839,7 +1949,6 @@ fn earlier_pages_stop_old_glide_without_interrupting_an_active_drag() {
                     message_navigation: None,
                     inset: computed(|| 0.0),
                     copy: copy.read_only(),
-                    probe: None,
                 },
                 history_feedback,
             ))

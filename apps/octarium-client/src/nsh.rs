@@ -1,8 +1,6 @@
 #[cfg(target_os = "macos")]
 mod app;
 #[cfg(target_os = "macos")]
-mod diagnostics;
-#[cfg(target_os = "macos")]
 mod gpui;
 #[cfg(any(target_os = "macos", test))]
 mod launch;
@@ -19,7 +17,7 @@ pub(crate) use ui::shell::sidebar::assert_background_activity_row;
 #[cfg(target_os = "macos")]
 pub(crate) fn register_components(components: &nsh_platform_macos::Components) {
     octarium_ui_sessions::composer::macos::register(components);
-    octarium_ui_terminal::view::register(components);
+    octarium_ui_terminal::view::register_over_workspace(components);
 }
 
 #[cfg(target_os = "macos")]
@@ -114,7 +112,61 @@ fn finish_preferences() {
 
 #[cfg(target_os = "macos")]
 pub fn run() -> std::process::ExitCode {
-    gpui::run()
+    use std::process::Termination;
+
+    use nsh_platform_macos as platform;
+
+    let (socket, registered) = match launch::parse(std::env::args_os().skip(1)) {
+        Ok(launch::Launch::Help) => {
+            println!("{}\n{}", launch::help(), launch::DAEMON_HELP);
+            return std::process::ExitCode::SUCCESS;
+        }
+        Ok(launch::Launch::Daemons(command)) => return launch::daemons::run(command),
+        Ok(launch::Launch::Registered(id)) => match launch::registered_profile(&id) {
+            Ok(profile) => (None, Some(profile)),
+            Err(error) => {
+                eprintln!("{error}");
+                return std::process::ExitCode::FAILURE;
+            }
+        },
+        Ok(launch::Launch::Normal { socket }) => (socket, None),
+        Err(error) => {
+            eprintln!("{error}");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
+    let logging = crate::logging::begin(
+        if socket.is_some() || registered.is_some() {
+            crate::logging::LaunchMode::Attach
+        } else {
+            crate::logging::LaunchMode::Managed
+        },
+        crate::logging::Host::AppKit,
+    );
+    let profile = registered.unwrap_or_else(|| match socket {
+        Some(path) => octarium_daemon_manager::LocalProfile::attach(path),
+        None => crate::managed_profile_from_environment(),
+    });
+    assert!(
+        PROFILE.set(profile).is_ok(),
+        "startup profile initialized once"
+    );
+    prepare_presentation_store();
+    platform::set_components(register_components);
+    let started = std::time::Instant::now();
+    let code = platform::run_app(
+        platform::AppSource::Rust(
+            platform::Root::of::<App>().tokens(octarium_ui_theme::style::tokens()),
+        ),
+        platform::AppOptions {
+            title: "Octarium".into(),
+            size: (1180, 780),
+            ..Default::default()
+        },
+    )
+    .report();
+    finish_preferences();
+    crate::logging::finish(logging, started.elapsed(), code)
 }
 
 /// Run the NSH app using the GPUI Fast host.

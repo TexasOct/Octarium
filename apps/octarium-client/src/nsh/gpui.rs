@@ -6,9 +6,10 @@ use nsh_platform_gpui::{AppOptions, AppSource, Components, Root};
 
 mod native;
 use self::native::FocusGate;
+pub(super) mod presentation;
+
 #[cfg(test)]
 mod placement_tests;
-pub(super) mod presentation;
 #[cfg(test)]
 mod tests;
 
@@ -63,46 +64,27 @@ fn components(focus_gate: native::FocusGate) -> Components {
 }
 
 pub(super) fn run() -> ExitCode {
-    let (socket, registered) =
-        match super::launch::parse(std::env::args_os().skip(1), cfg!(feature = "scroll-memory")) {
-            Ok(super::launch::Launch::Help) => {
-                println!(
-                    "{}\n{}",
-                    super::launch::help(cfg!(feature = "scroll-memory")),
-                    super::launch::DAEMON_HELP
-                );
-                return ExitCode::SUCCESS;
-            }
-            Ok(super::launch::Launch::Daemons(command)) => {
-                return super::launch::daemons::run(command);
-            }
-            Ok(super::launch::Launch::Registered(id)) => {
-                match super::launch::registered_profile(&id) {
-                    Ok(profile) => (None, Some(profile)),
-                    Err(error) => {
-                        eprintln!("{error}");
-                        return ExitCode::FAILURE;
-                    }
-                }
-            }
-            Ok(super::launch::Launch::Normal { socket }) => (socket, None),
-            Ok(super::launch::Launch::ScrollMemory(options)) => {
-                #[cfg(feature = "scroll-memory")]
-                return super::diagnostics::scroll_memory::run(
-                    options,
-                    super::diagnostics::scroll_memory::Host::Gpui,
-                );
-                #[cfg(not(feature = "scroll-memory"))]
-                {
-                    let _ = options;
-                    unreachable!("parser rejects diagnostics without the scroll-memory feature");
-                }
-            }
+    let (socket, registered) = match super::launch::parse(std::env::args_os().skip(1)) {
+        Ok(super::launch::Launch::Help) => {
+            println!("{}\n{}", super::launch::help(), super::launch::DAEMON_HELP);
+            return ExitCode::SUCCESS;
+        }
+        Ok(super::launch::Launch::Daemons(command)) => {
+            return super::launch::daemons::run(command);
+        }
+        Ok(super::launch::Launch::Registered(id)) => match super::launch::registered_profile(&id) {
+            Ok(profile) => (None, Some(profile)),
             Err(error) => {
                 eprintln!("{error}");
                 return ExitCode::FAILURE;
             }
-        };
+        },
+        Ok(super::launch::Launch::Normal { socket }) => (socket, None),
+        Err(error) => {
+            eprintln!("{error}");
+            return ExitCode::FAILURE;
+        }
+    };
     let logging = crate::logging::begin(
         if socket.is_some() || registered.is_some() {
             crate::logging::LaunchMode::Attach

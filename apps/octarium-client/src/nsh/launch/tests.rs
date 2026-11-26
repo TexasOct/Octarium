@@ -1,33 +1,28 @@
 use std::{ffi::OsString, path::PathBuf};
 
-use super::{Launch, ScrollMemoryOptions, help, parse};
+use super::{Launch, help, parse};
 
-fn plan(arguments: &[&str], enabled: bool) -> Result<Launch, String> {
-    parse(arguments.iter().map(OsString::from), enabled)
+fn plan(arguments: &[&str]) -> Result<Launch, String> {
+    parse(arguments.iter().map(OsString::from))
 }
 
 #[test]
 fn normal_startup_and_attach_only_socket_plans() {
-    for enabled in [false, true] {
-        assert_eq!(plan(&[], enabled), Ok(Launch::Normal { socket: None }));
-        assert_eq!(
-            plan(&["--socket", "relative socket.sock"], enabled),
-            Ok(Launch::Normal {
-                socket: Some(PathBuf::from("relative socket.sock")),
-            })
-        );
-        // A socket path is an opaque OS argument, even if it resembles a flag.
-        assert_eq!(
-            plan(&["--socket", "--help"], enabled),
-            Ok(Launch::Normal {
-                socket: Some(PathBuf::from("--help")),
-            })
-        );
-        assert_eq!(
-            plan(&["--socket"], enabled).unwrap_err(),
-            "--socket requires a path"
-        );
-    }
+    assert_eq!(plan(&[]), Ok(Launch::Normal { socket: None }));
+    assert_eq!(
+        plan(&["--socket", "relative socket.sock"]),
+        Ok(Launch::Normal {
+            socket: Some(PathBuf::from("relative socket.sock")),
+        })
+    );
+    // A socket path is an opaque OS argument, even if it resembles a flag.
+    assert_eq!(
+        plan(&["--socket", "--help"]),
+        Ok(Launch::Normal {
+            socket: Some(PathBuf::from("--help")),
+        })
+    );
+    assert_eq!(plan(&["--socket"]).unwrap_err(), "--socket requires a path");
 }
 
 #[cfg(unix)]
@@ -36,7 +31,7 @@ fn socket_preserves_non_utf8_path() {
     use std::os::unix::ffi::OsStringExt;
     let path = OsString::from_vec(b"/tmp/socket-\xff".to_vec());
     assert_eq!(
-        parse([OsString::from("--socket"), path.clone()], true),
+        parse([OsString::from("--socket"), path.clone()]),
         Ok(Launch::Normal {
             socket: Some(PathBuf::from(path)),
         })
@@ -45,12 +40,9 @@ fn socket_preserves_non_utf8_path() {
 
 #[test]
 fn daemon_registration_plans_never_fall_back_to_managed_startup() {
-    assert!(matches!(
-        plan(&["daemons", "list"], false),
-        Ok(Launch::Daemons(_))
-    ));
+    assert!(matches!(plan(&["daemons", "list"]), Ok(Launch::Daemons(_))));
     assert_eq!(
-        plan(&["--daemon", "local"], false),
+        plan(&["--daemon", "local"]),
         Ok(Launch::Registered(
             crate::daemon::ProfileId::parse("local").unwrap()
         ))
@@ -59,195 +51,76 @@ fn daemon_registration_plans_never_fall_back_to_managed_startup() {
         vec!["--daemon"],
         vec!["--daemon", "../bad"],
         vec!["--daemon", "a", "--socket", "/tmp/a.sock"],
-        vec!["--scroll-memory", "--daemon", "a"],
         vec!["--daemon", "a", "--daemon", "b"],
         vec!["daemons", "check"],
     ] {
-        assert!(plan(&arguments, true).is_err());
-    }
-}
-
-#[test]
-fn diagnostic_defaults_and_inclusive_bounds() {
-    assert_eq!(
-        plan(&["--scroll-memory"], true),
-        Ok(Launch::ScrollMemory(ScrollMemoryOptions {
-            messages: 1000,
-            cycles: 30,
-        }))
-    );
-    for (messages, cycles) in [(1, 1), (5000, 30)] {
-        assert_eq!(
-            plan(
-                &[
-                    "--messages",
-                    &messages.to_string(),
-                    "--scroll-memory",
-                    "--cycles",
-                    &cycles.to_string(),
-                ],
-                true,
-            ),
-            Ok(Launch::ScrollMemory(ScrollMemoryOptions {
-                messages,
-                cycles,
-            }))
-        );
-    }
-}
-
-#[test]
-fn feature_disabled_rejects_diagnostic_instead_of_normal_startup() {
-    for arguments in [
-        vec!["--scroll-memory"],
-        vec!["--scroll-memory", "--messages", "1"],
-        vec!["--socket", "unused.sock", "--scroll-memory"],
-    ] {
-        assert_eq!(
-            plan(&arguments, false).unwrap_err(),
-            "--scroll-memory requires a build with --features scroll-memory"
-        );
-    }
-    assert_eq!(
-        plan(&["--scroll-memory"], cfg!(feature = "scroll-memory")).is_ok(),
-        cfg!(feature = "scroll-memory")
-    );
-}
-
-#[test]
-fn diagnostic_socket_conflict_is_order_independent() {
-    for arguments in [
-        vec!["--scroll-memory", "--socket", "unused.sock"],
-        vec!["--socket", "unused.sock", "--scroll-memory"],
-    ] {
-        assert_eq!(
-            plan(&arguments, true).unwrap_err(),
-            "--scroll-memory cannot be combined with --socket"
-        );
-    }
-}
-
-#[test]
-fn diagnostic_counts_require_explicit_mode() {
-    for enabled in [false, true] {
-        for arguments in [
-            vec!["--messages", "1"],
-            vec!["--cycles", "1"],
-            vec!["--socket", "unused.sock", "--messages", "1"],
-        ] {
-            assert_eq!(
-                plan(&arguments, enabled).unwrap_err(),
-                "--messages and --cycles require --scroll-memory"
-            );
-        }
+        assert!(plan(&arguments).is_err());
     }
 }
 
 #[test]
 fn duplicates_unknown_flags_and_positional_arguments_are_rejected() {
-    for (arguments, flag) in [
-        (
-            vec!["--scroll-memory", "--scroll-memory"],
-            "--scroll-memory",
-        ),
-        (vec!["--socket", "a", "--socket", "b"], "--socket"),
-        (
-            vec!["--scroll-memory", "--messages", "1", "--messages", "2"],
-            "--messages",
-        ),
-        (
-            vec!["--scroll-memory", "--cycles", "1", "--cycles", "2"],
-            "--cycles",
-        ),
-    ] {
-        assert_eq!(
-            plan(&arguments, true).unwrap_err(),
-            format!("Duplicate argument: {flag}")
-        );
-    }
-    for argument in ["--unknown", "--messages=1", "--cycles=1", "1"] {
-        assert!(
-            plan(&["--scroll-memory", argument], true)
-                .unwrap_err()
-                .starts_with("Unknown argument:")
-        );
-    }
-}
-
-#[test]
-fn counts_reject_missing_zero_oversized_overflow_and_malformed_values() {
-    for (flag, maximum) in [("--messages", 5000), ("--cycles", 30)] {
-        let expected = format!("{flag} requires an integer in 1..={maximum}");
-        assert_eq!(
-            plan(&["--scroll-memory", flag], true).unwrap_err(),
-            expected
-        );
-        for value in [
-            "0",
-            &((maximum + 1).to_string()),
-            "999999999999999999999999999999999999999999",
-            "-1",
-            "+1",
-            "1.0",
-            " 1",
-            "",
-            "--help",
-        ] {
-            assert_eq!(
-                plan(&["--scroll-memory", flag, value], true).unwrap_err(),
-                expected,
-                "{flag} {value:?}"
-            );
-        }
-    }
-}
-
-#[test]
-fn help_is_safe_in_default_and_diagnostic_builds() {
-    for enabled in [false, true] {
-        for arguments in [
-            vec!["--help"],
-            vec!["-h"],
-            vec!["--help", "--scroll-memory"],
-        ] {
-            assert_eq!(plan(&arguments, enabled), Ok(Launch::Help));
-        }
-        assert!(help(enabled).contains("--socket PATH"));
-        assert!(help(enabled).contains("--scroll-memory"));
-    }
-    assert!(help(false).contains("--features scroll-memory"));
-    assert!(help(true).contains("messages default: 1000; cycles default: 30"));
-}
-
-#[test]
-fn gpui_diagnostic_dispatch_precedes_profile_and_native_components() {
-    let source = include_str!("../gpui.rs");
-    let run = source.split("pub(super) fn run() ->").nth(1).unwrap();
-    assert!(run.contains(r#"cfg!(feature = "scroll-memory")"#));
-    let parse = run.find("super::launch::parse(").unwrap();
-    let diagnostic = run
-        .find("return super::diagnostics::scroll_memory::run(")
-        .unwrap();
-    let profile = run
-        .find("crate::managed_profile_from_environment()")
-        .unwrap();
-    let publish_profile = run.find("super::PROFILE.set(profile)").unwrap();
-    let components = run.find("let components = components(").unwrap();
-    assert!(
-        parse < diagnostic
-            && diagnostic < profile
-            && profile < publish_profile
-            && publish_profile < components
+    assert_eq!(
+        plan(&["--socket", "a", "--socket", "b"]).unwrap_err(),
+        "Duplicate argument: --socket"
     );
-    assert!(run.find("Launch::Help").unwrap() < profile);
-    assert!(run.find("Err(error)").unwrap() < profile);
+    assert_eq!(
+        plan(&["--daemon", "a", "--daemon", "b"]).unwrap_err(),
+        "Duplicate argument: --daemon"
+    );
+    for argument in [
+        "--unknown",
+        "--messages=1",
+        "--cycles=1",
+        "--scroll-memory",
+        "1",
+    ] {
+        assert!(
+            plan(&[argument])
+                .unwrap_err()
+                .starts_with("Unknown argument:"),
+            "{argument}"
+        );
+    }
 }
 
 #[test]
-fn diagnostic_dispatch_precedes_production_profile_and_native_registration() {
+fn help_is_safe_for_both_flag_spellings() {
+    for arguments in [vec!["--help"], vec!["-h"], vec!["--help", "--socket"]] {
+        assert_eq!(plan(&arguments), Ok(Launch::Help));
+    }
+    assert!(help().contains("--socket PATH"));
+    assert!(!help().contains("--scroll-memory"));
+}
+
+#[test]
+fn argument_validation_precedes_profile_and_native_startup() {
     // Source wiring guard, without touching the environment or the global PROFILE.
-    let source = include_str!("../../nsh.rs");
-    let run = source.split("pub fn run() ->").nth(1).unwrap();
-    let body = run.split('}').next().unwrap();
-    assert!(body.contains("gpui::run()"));
+    for (name, source) in [
+        ("nsh.rs", include_str!("../../nsh.rs")),
+        ("gpui.rs", include_str!("../gpui.rs")),
+    ] {
+        let run = source
+            .split("fn run() ->")
+            .nth(1)
+            .unwrap_or_else(|| panic!("{name} exposes one run entry"));
+        let parse = run
+            .find("launch::parse(")
+            .unwrap_or_else(|| panic!("{name} parses arguments"));
+        let help = run
+            .find("Launch::Help")
+            .unwrap_or_else(|| panic!("{name} answers help"));
+        let profile = run
+            .find("managed_profile_from_environment()")
+            .unwrap_or_else(|| panic!("{name} resolves a profile after parsing"));
+        let publish = run
+            .find("PROFILE.set(profile)")
+            .unwrap_or_else(|| panic!("{name} publishes the profile once"));
+        assert!(parse < profile, "{name}: parsing must precede the profile");
+        assert!(help < profile, "{name}: help must exit before the profile");
+        assert!(
+            profile < publish,
+            "{name}: the profile must be published after resolution"
+        );
+    }
 }

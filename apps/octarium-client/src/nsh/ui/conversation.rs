@@ -222,7 +222,7 @@ pub(crate) fn conversation_reading(
         request_generation,
         // A history request carries its dispatch generation: the worker must
         // not enqueue a demand admitted under an older publication.
-        request: std::rc::Rc::new(move |generation: u64| {
+        request: std::rc::Rc::new(move |generation, trigger| {
             let Some(source) = history_key
                 .get_untracked()
                 .filter(|_| reading_active.get_untracked())
@@ -234,7 +234,7 @@ pub(crate) fn conversation_reading(
                 Some(status) if !status.stale && status.pages > 0 => crate::HistoryDemand::Older,
                 _ => crate::HistoryDemand::Tail,
             };
-            history_request.request_history(&source, demand, generation)
+            history_request.request_history(&source, demand, generation, trigger)
         }),
     };
     let registering = state.clone();
@@ -314,17 +314,14 @@ pub(crate) fn conversation_reading(
                 as crate::nsh::window::LinkFeedback
         });
     let transcript_navigation = message_navigation.clone();
-    let stage_ref = element_ref();
-    let flight = flight::SendFlight::new(
-        stage_ref.clone(),
-        transcript_ref,
-        hosts,
-        session_key,
-        reading_active,
-    );
-    provide_context(flight.host);
+    let flight = state.send_flight;
+    // Each retained reading observes its own composer once, not per commit.
+    let reading_key = session_key.get_untracked();
+    if reading_key.is_some_and(|key| state.flight_observed.borrow_mut().insert(key)) {
+        flight::observe(flight, hosts, session_key, reading_active);
+    }
+    provide_context(flight);
     let root = view()
-        .element_ref(&stage_ref)
         .relative()
         .flex_col()
         .flex_1()
@@ -533,7 +530,6 @@ pub(crate) fn conversation_reading(
                             message_navigation: Some(transcript_navigation.clone()),
                             inset,
                             copy,
-                            probe: None,
                         },
                         handoff,
                         history_feedback,
@@ -583,7 +579,6 @@ pub(crate) fn conversation_reading(
             };
             let visible_host = host.clone();
             let card_ref = element_ref();
-            flight.register_card(host.id.key.clone(), card_ref.clone());
             provide_context(ComposerCardRef(card_ref));
             view()
                 .flex_none()
@@ -621,5 +616,4 @@ pub(crate) fn conversation_reading(
                 ))
         },
     ))
-    .child(flight.overlay_view())
 }
