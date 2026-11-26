@@ -415,3 +415,122 @@ fn compact_details_take_the_window_and_return_through_the_titlebar() {
         assert!(!wide_layout.compact_detail().get());
     });
 }
+
+#[component]
+fn CompactEditorFixture() -> impl IntoElement {
+    use nsh_core::prelude::*;
+    use octarium_domain::workspace::{WorkspaceFileId, WorkspaceId};
+
+    let (state, layout) = fixture(500.0);
+    let workspace = octarium_api::WorkspaceKey {
+        backend: octarium_api::BackendId::parse("list-tests").unwrap(),
+        workspace: WorkspaceId::parse("workspace").unwrap(),
+    };
+    let session = octarium_api::SessionKey {
+        workspace: workspace.clone(),
+        session: octarium_domain::SessionId::new("session"),
+    };
+    let file = WorkspaceFileId::new("src/main.rs").unwrap();
+    state.model.update(|m| m.selected = Some(workspace));
+    state.active().selected.set(Some(session.clone()));
+    crate::nsh::window::pane::projection::Pane::new(&state.active())
+        .open(crate::nsh::window::pane::item::PaneItem::Session(session));
+
+    let detail = layout.compact_detail();
+    let editor = layout.compact_editor();
+    let from_inspector = layout.editor_from_inspector;
+    let tools_layout = layout.clone();
+    let tools_state = state.clone();
+    let close_layout = layout.clone();
+    let close_state = state.clone();
+    let open_file_state = state.clone();
+    let back_layout = layout.clone();
+    let back_state = state.clone();
+    view()
+        .optional_label(move || {
+            Some(
+                format!(
+                    "detail:{} editor:{} from_inspector:{}",
+                    detail.get(),
+                    editor.get(),
+                    from_inspector.get()
+                )
+                .into(),
+            )
+        })
+        .child(
+            nsh_base::button()
+                .accessibility_label("Open files")
+                .on_press(move || tools_layout.show_auxiliary(&tools_state, AuxiliaryPage::Files)),
+        )
+        .child(
+            nsh_base::button()
+                .accessibility_label("Close files")
+                .on_press(move || close_layout.close_auxiliary(&close_state)),
+        )
+        .child(
+            nsh_base::button()
+                .accessibility_label("Open file")
+                .on_press(move || {
+                    let active = open_file_state.active();
+                    crate::nsh::window::pane::projection::Pane::new(&active)
+                        .open_file(crate::nsh::window::pane::item::PaneItem::File(file.clone()));
+                    open_file_state.file_opened.update(|seq| *seq += 1);
+                }),
+        )
+        .child(
+            nsh_base::button()
+                .accessibility_label("Back from editor")
+                .on_press(move || back_layout.back_from_editor(&back_state)),
+        )
+}
+
+#[test]
+fn compact_editor_tracks_file_navigation_and_returns_to_files_or_session() {
+    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+
+    let mut app =
+        MenuHarness::without_motion(&Root::new::<CompactEditorFixture>(|| ()), 500.0, 900.0);
+    assert!(
+        app.labels
+            .contains_key("detail:false editor:false from_inspector:false")
+    );
+
+    // Open a file from the compact Files details screen.
+    app.press("Open files");
+    assert!(
+        app.labels
+            .contains_key("detail:true editor:false from_inspector:false")
+    );
+    app.press("Open file");
+    assert!(
+        app.labels
+            .contains_key("detail:false editor:true from_inspector:true")
+    );
+
+    // Back returns to the Files details screen and restores the session behind it.
+    app.press("Back from editor");
+    assert!(
+        app.labels
+            .contains_key("detail:true editor:false from_inspector:false")
+    );
+
+    // Close details, then open a file directly from the conversation.
+    app.press("Close files");
+    assert!(
+        app.labels
+            .contains_key("detail:false editor:false from_inspector:false")
+    );
+    app.press("Open file");
+    assert!(
+        app.labels
+            .contains_key("detail:false editor:true from_inspector:false")
+    );
+
+    // Back returns straight to the conversation without reopening details.
+    app.press("Back from editor");
+    assert!(
+        app.labels
+            .contains_key("detail:false editor:false from_inspector:false")
+    );
+}

@@ -99,6 +99,7 @@ impl ViewState {
             selected,
             session_surface,
             file_composing,
+            file_opened: signal(0),
             file_activating: signal(false),
             file_navigation: Rc::default(),
             file_line_jump: signal(None),

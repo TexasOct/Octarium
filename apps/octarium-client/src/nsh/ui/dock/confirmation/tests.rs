@@ -519,6 +519,10 @@ fn TerminalBackgroundFixture(props: TerminalBackgroundProps) -> impl IntoElement
 
 #[test]
 fn retained_terminal_background_opacity_falls_back_and_updates() {
+    // The prop belongs to the native AppKit grid; this mount pins that path.
+    // nextest runs each test in its own process, so the variable is local.
+    // SAFETY: no other thread reads the environment in this test process.
+    unsafe { std::env::set_var("OCTARIUM_TERMINAL_GRID", "native") };
     use octarium_ui_terminal::{
         controller::{TerminalController, TerminalScope},
         view::COMPONENT,

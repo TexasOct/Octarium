@@ -138,6 +138,12 @@ pub(crate) fn titlebar(
     let height = layout.header_height;
     let inspector_open = layout.inspector_open();
     let compact_detail = layout.compact_detail();
+    let compact_editor = layout.compact_editor();
+    let compact_file = layout.compact_file;
+    let editor_from_inspector = layout.editor_from_inspector;
+    let in_detail = computed(move || compact_detail.get() && !settings_open.get());
+    let in_editor = computed(move || compact_editor.get() && !settings_open.get());
+    let compact_subscreen = computed(move || in_detail.get() || in_editor.get());
     let guarded = state.clone();
     let blocked = computed(move || guarded.navigation_blocked());
     let tr = move |id: MessageId| copy.with(|i18n| i18n.borrow_mut().tr(id, &[]));
@@ -149,6 +155,13 @@ pub(crate) fn titlebar(
     let inspector_trigger = layout.inspector_trigger;
     let back_layout = layout.clone();
     let back_state = state.clone();
+    let subscreen_back_label = move || {
+        tr(if in_editor.get() && editor_from_inspector.get() {
+            MessageId::ShellBackToFiles
+        } else {
+            MessageId::ShellBackToSession
+        })
+    };
     // The repository fact lives with the workspace it belongs to, not in each
     // session's header: one title bar, one branch.
     let facts = {
@@ -229,30 +242,31 @@ pub(crate) fn titlebar(
                 .gap(px(dimension::BREADCRUMB_GAP))
                 .child(
                     view()
-                        // A compact detail is a screen: its Back replaces the
-                        // drawer toggle and returns to the conversation.
-                        .style_when(move || !compact_detail.get(), |s| s.hidden())
+                        // A compact detail or file buffer is a screen: its Back
+                        // replaces the drawer toggle and returns to Files or
+                        // the conversation.
+                        .style_when(move || !compact_subscreen.get(), |s| s.hidden())
                         .tooltip(octarium_ui_theme::occlusion::TooltipContent(
-                            text(move || tr(MessageId::ShellBackToSession))
-                                .modern_secondary()
-                                .into_element(),
+                            text(subscreen_back_label).modern_secondary().into_element(),
                         ))
                         .child(
                             style::disclosure_action("chevron-left")
                                 .disabled_style(|s| s.opacity(1.0))
                                 .disabled(move || blocked.get())
-                                .optional_label(move || {
-                                    Some(tr(MessageId::ShellBackToSession).into())
-                                })
+                                .optional_label(move || Some(subscreen_back_label().into()))
                                 .on_press(move || {
-                                    back_layout.close_auxiliary(&back_state);
-                                    inspector_trigger.focus();
+                                    if in_detail.get_untracked() {
+                                        back_layout.close_auxiliary(&back_state);
+                                        inspector_trigger.focus();
+                                    } else if in_editor.get_untracked() {
+                                        back_layout.back_from_editor(&back_state);
+                                    }
                                 }),
                         ),
                 )
                 .child(
                     view()
-                        .style_when(move || compact_detail.get(), |s| s.hidden())
+                        .style_when(move || compact_subscreen.get(), |s| s.hidden())
                         .tooltip(octarium_ui_theme::occlusion::TooltipContent(
                             text(move || {
                                 key_hint(
@@ -318,28 +332,124 @@ pub(crate) fn titlebar(
                         .flex_1()
                         .min_w(px(0.0))
                         .child(
-                            title_label(move || {
-                                if settings_open.get() {
-                                    tr(settings_title.get())
-                                } else if compact_detail.get() {
-                                    tr(MessageId::ShellWorkspaceDetails)
-                                } else {
-                                    workspace.get().map_or_else(
-                                        || tr(MessageId::NavigatorWorkspaces),
-                                        |workspace| workspace.title,
-                                    )
-                                }
-                            })
-                            .modern_type(typography::BREADCRUMB)
-                            .font_weight(weight::EMPHASIS)
-                            .flex_none(),
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .min_w(px(0.0))
+                                .gap(px(dimension::BREADCRUMB_GAP))
+                                .child(
+                                    title_label(move || {
+                                        if settings_open.get() {
+                                            tr(settings_title.get())
+                                        } else if in_detail.get() {
+                                            tr(MessageId::ShellWorkspaceDetails)
+                                        } else if in_editor.get() {
+                                            compact_file
+                                                .get()
+                                                .map(|file| {
+                                                    let path = file.as_path();
+                                                    let name = path
+                                                        .file_name()
+                                                        .map(|n| n.to_string_lossy().into_owned())
+                                                        .unwrap_or_default();
+                                                    if name.is_empty() {
+                                                        path.display().to_string()
+                                                    } else {
+                                                        name
+                                                    }
+                                                })
+                                                .filter(|name| !name.is_empty())
+                                                .unwrap_or_else(|| tr(MessageId::FilePanelHeading))
+                                        } else {
+                                            workspace.get().map_or_else(
+                                                || tr(MessageId::NavigatorWorkspaces),
+                                                |workspace| workspace.title,
+                                            )
+                                        }
+                                    })
+                                    .modern_type(typography::BREADCRUMB)
+                                    .font_weight(weight::EMPHASIS)
+                                    .min_w(px(0.0)),
+                                )
+                                // Repository facts stay next to the workspace
+                                // title instead of drifting toward the actions.
+                                .child(when(
+                                    move || {
+                                        branch().is_some() && !compact.get() && !settings_open.get()
+                                    },
+                                    {
+                                        move || {
+                                            view()
+                                                .flex_row()
+                                                .items_center()
+                                                .flex_none()
+                                                .gap(px(style::space::XXS))
+                                                .child(
+                                                    style::icon("git-branch")
+                                                        .size(px(dimension::FILE_TREE_ICON))
+                                                        .text_color(style::color(ColorRole::Quiet)),
+                                                )
+                                                .child(
+                                                    title_label(move || {
+                                                        branch().unwrap_or_default()
+                                                    })
+                                                    .modern_type(typography::SECONDARY)
+                                                    .text_color(style::color(ColorRole::Quiet))
+                                                    .flex_none(),
+                                                )
+                                        }
+                                    },
+                                ))
+                                .child(when(
+                                    move || {
+                                        worktree().is_some()
+                                            && !compact.get()
+                                            && !settings_open.get()
+                                    },
+                                    {
+                                        move || {
+                                            view()
+                                                .flex_row()
+                                                .items_center()
+                                                .flex_none()
+                                                .gap(px(style::space::XXS))
+                                                .child(
+                                                    style::icon("worktree")
+                                                        .size(px(dimension::FILE_TREE_ICON))
+                                                        .text_color(style::color(
+                                                            ColorRole::Accent,
+                                                        )),
+                                                )
+                                                .child(
+                                                    title_label(move || {
+                                                        worktree().unwrap_or_default()
+                                                    })
+                                                    .modern_type(typography::SECONDARY)
+                                                    .text_color(style::color(ColorRole::Quiet))
+                                                    .flex_none(),
+                                                )
+                                        }
+                                    },
+                                )),
                         )
                         .child(
                             title_label(move || {
-                                if compact_detail.get() {
+                                if in_detail.get() {
                                     workspace
                                         .get()
                                         .map_or_else(String::new, |workspace| workspace.title)
+                                } else if in_editor.get() {
+                                    compact_file
+                                        .get()
+                                        .and_then(|file| {
+                                            file.as_path()
+                                                .parent()
+                                                .filter(|parent| !parent.as_os_str().is_empty())
+                                                .map(|parent| parent.display().to_string())
+                                        })
+                                        .filter(|dir| !dir.is_empty())
+                                        .or_else(|| workspace.get().map(|w| w.title))
+                                        .unwrap_or_default()
                                 } else {
                                     session_title.get().unwrap_or_default()
                                 }
@@ -351,60 +461,21 @@ pub(crate) fn titlebar(
                                 move || {
                                     !compact.get()
                                         || settings_open.get()
-                                        || (!compact_detail.get() && session_title.get().is_none())
+                                        || (!compact_subscreen.get()
+                                            && session_title.get().is_none())
                                 },
                                 |s| s.hidden(),
                             ),
                         ),
                 ),
         )
-        .child(when(move || branch().is_some() && !compact.get(), {
-            move || {
-                view()
-                    .flex_row()
-                    .items_center()
-                    .flex_none()
-                    .gap(px(style::space::XXS))
-                    .child(
-                        style::icon("git-branch")
-                            .size(px(dimension::FILE_TREE_ICON))
-                            .text_color(style::color(ColorRole::Quiet)),
-                    )
-                    .child(
-                        title_label(move || branch().unwrap_or_default())
-                            .modern_type(typography::SECONDARY)
-                            .text_color(style::color(ColorRole::Quiet))
-                            .flex_none(),
-                    )
-            }
-        }))
-        .child(when(move || worktree().is_some() && !compact.get(), {
-            move || {
-                view()
-                    .flex_row()
-                    .items_center()
-                    .flex_none()
-                    .gap(px(style::space::XXS))
-                    .child(
-                        style::icon("worktree")
-                            .size(px(dimension::FILE_TREE_ICON))
-                            .text_color(style::color(ColorRole::Accent)),
-                    )
-                    .child(
-                        title_label(move || worktree().unwrap_or_default())
-                            .modern_type(typography::SECONDARY)
-                            .text_color(style::color(ColorRole::Quiet))
-                            .flex_none(),
-                    )
-            }
-        }))
         .child(
             view()
                 .flex_row()
                 .items_center()
                 .gap(px(dimension::TITLE_ACTION_GAP))
                 .px(px(dimension::TITLE_ACTION_INSET))
-                .style_when(move || compact_detail.get(), |s| s.hidden())
+                .style_when(move || compact_subscreen.get(), |s| s.hidden())
                 .child(naming_status(state.clone(), copy))
                 .child(
                     style::icon_action("sun")

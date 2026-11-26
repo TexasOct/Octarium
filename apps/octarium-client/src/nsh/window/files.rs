@@ -339,6 +339,7 @@ impl ViewState {
                                 } else {
                                     nsh_core::prelude::batch(|| {
                                         owner.publish_pane_navigation(plan);
+                                        self.file_opened.update(|seq| *seq += 1);
                                         if let Some(line) = nav.line {
                                             self.file_line_jump.set(Some(DocumentLineJump {
                                                 key: DocumentKey {

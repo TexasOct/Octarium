@@ -89,6 +89,8 @@ pub(crate) struct ViewState {
     /// Presentation pin only; the Pane derives its selected Session from `selected`.
     pub(crate) session_surface: Signal<bool>,
     pub(crate) file_composing: Signal<bool>,
+    /// Incremented whenever a user-initiated file open publishes placement.
+    pub(crate) file_opened: Signal<u64>,
     /// Short actor activation reservation; distinct from composition and close.
     file_activating: Signal<bool>,
     file_navigation: Rc<std::cell::RefCell<Option<files::Navigation>>>,

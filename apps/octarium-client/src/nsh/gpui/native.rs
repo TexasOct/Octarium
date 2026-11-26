@@ -137,11 +137,23 @@ impl Host {
         view.setFrame(parent.bounds());
         parent.addSubview(&view);
         let focus_gate = self.focus_gate.clone();
-        self.keyboard = Some(keyboard::Keyboard::new(view, move |host, event| {
-            if focus_gate.as_ref().is_some_and(FocusGate::blocked) {
-                handoff::recover_after_click(host, event);
-            }
-        }));
+        let key_focus_gate = self.focus_gate.clone();
+        self.keyboard = Some(keyboard::Keyboard::with_key_handler(
+            view,
+            move |host, event| {
+                handoff::on_left_mouse_down(
+                    host,
+                    event,
+                    focus_gate.as_ref().is_some_and(FocusGate::blocked),
+                );
+            },
+            move |host| {
+                handoff::sync_native_responder(
+                    host,
+                    key_focus_gate.as_ref().is_some_and(FocusGate::blocked),
+                );
+            },
+        ));
         self.coverage = Some(coverage::Coverage::new(parent));
         platform.set_visible(false).expect("hide unplaced host");
         self.surface = Some(owned);
@@ -365,6 +377,19 @@ pub(super) fn release_keyboard() {
 #[allow(dead_code)]
 pub(super) fn give_back_keyboard() {
     handoff::give_back_on_main();
+}
+
+/// Permanently moves native `firstResponder` onto the surface when an inline
+/// non-overlay field gains keyboard focus.
+#[allow(dead_code)]
+pub(super) fn yield_keyboard() {
+    handoff::yield_on_main();
+}
+
+/// Repairs the stock Edit menu selectors even before a native component renders.
+#[allow(dead_code)]
+pub(super) fn install_edit_menu() {
+    edit::install_on_main();
 }
 
 impl Drop for Host {

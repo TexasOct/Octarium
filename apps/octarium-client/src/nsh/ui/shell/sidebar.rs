@@ -987,12 +987,10 @@ fn host_menu_pill(
             .flex_shrink(1.0)
             .min_w(px(0.0))
             .h(px(26.0))
-            .px(px(8.0))
+            .px(px(9.0))
             .gap(px(5.0))
             .rounded(px(8.0))
             .bg(style::surface_tint())
-            .border(px(dimension::BORDER))
-            .border_color(style::color(ColorRole::SoftBorder))
             .hover(|s| s.bg(style::hover_surface()))
             .tooltip(presentation::hint(hostname))
             .child(

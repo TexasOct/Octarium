@@ -66,6 +66,7 @@ pub(crate) fn retained(
     state: ViewState,
     projection: Memo<Projection>,
     workspace_visible: Memo<bool>,
+    header_visible: Memo<bool>,
     family: Memo<String>,
     copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
     syntax: Option<SyntaxService>,
@@ -136,12 +137,13 @@ pub(crate) fn retained(
                     None => (),
                 }
             });
-            octarium_ui_surface::dock::retained_tile_body(
+            octarium_ui_surface::dock::retained_tile_body_with_header(
                 &focus,
                 move || {
                     let rect = rect.get().unwrap_or_default();
                     [rect.x, rect.y, rect.width, rect.height]
                 },
+                move || header_visible.get(),
                 move || visible.get(),
             )
             .flex_col()

@@ -33,6 +33,7 @@ pub(in crate::nsh::ui) fn pane_card(
         }
     });
     let layout = layout.for_pane(&state, &pane);
+    let header_hidden = layout.compact_editor();
     let back_layout = layout.clone();
     let back_state = state.clone();
     let back_copy = copy;
@@ -52,6 +53,7 @@ pub(in crate::nsh::ui) fn pane_card(
                 .flex_row()
                 .items_center()
                 .test_id("workspace-pane-header")
+                .style_when(move || header_hidden.get(), |s| s.hidden())
                 .w_full()
                 .flex_none()
                 .pointer_events(move || {

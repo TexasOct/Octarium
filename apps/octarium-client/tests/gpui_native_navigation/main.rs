@@ -1,5 +1,8 @@
 //! Isolated native routing regressions. By default only detached coverage runs.
 #[cfg(target_os = "macos")]
+#[path = "../../src/nsh/gpui/native/edit.rs"]
+mod edit;
+#[cfg(target_os = "macos")]
 #[path = "../../src/nsh/gpui/native/keyboard.rs"]
 mod keyboard;
 

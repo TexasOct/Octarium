@@ -231,10 +231,12 @@ pub(in crate::nsh) fn workspace_tiles(
         )
         .into_element()
     }));
+    let compact_editor = layout.compact_editor();
     dock = dock.child(crate::nsh::ui::hosts::file::retained(
         state.clone(),
         projection,
         workspace_visible,
+        computed(move || !compact_editor.get()),
         file_family,
         copy,
         syntax,

@@ -229,4 +229,120 @@ pub fn run() {
         "later GPUI composition synchronization must preserve the resized visual frame"
     );
     println!("coverage: empty GPUI input bounds retain native visuals and regional AppKit routing");
+    check_detached_keyboard_and_edit_menu();
+}
+
+fn check_detached_keyboard_and_edit_menu() {
+    use std::cell::Cell;
+
+    use nsh_platform_macos::{
+        objc2::{DefinedClass, define_class, sel},
+        objc2_app_kit::{
+            NSBackingStoreType, NSEvent, NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem,
+            NSWindow, NSWindowStyleMask,
+        },
+        objc2_foundation::{NSObjectProtocol, NSString},
+    };
+
+    define_class!(
+        #[unsafe(super(NSView))]
+        #[thread_kind = nsh_platform_macos::objc2::MainThreadOnly]
+        #[ivars = Cell<u16>]
+        #[name = "OctariumDetachedKeyboardProbe"]
+        struct ProbeView;
+        unsafe impl NSObjectProtocol for ProbeView {}
+        impl ProbeView {
+            #[unsafe(method(acceptsFirstResponder))]
+            fn accepts_first_responder(&self) -> bool {
+                true
+            }
+            #[unsafe(method(keyDown:))]
+            fn key_down(&self, event: &NSEvent) {
+                self.ivars().set(event.keyCode());
+            }
+        }
+    );
+
+    let mtm = MainThreadMarker::new().expect("coverage harness runs on main thread");
+    let window = unsafe {
+        NSWindow::initWithContentRect_styleMask_backing_defer(
+            NSWindow::alloc(mtm),
+            NSRect::new(NSPoint::ZERO, NSSize::new(200.0, 100.0)),
+            NSWindowStyleMask::Borderless,
+            NSBackingStoreType::Buffered,
+            false,
+        )
+    };
+    unsafe { window.setReleasedWhenClosed(false) };
+    let view = ProbeView::alloc(mtm).set_ivars(Cell::new(0));
+    let view: Retained<ProbeView> = unsafe {
+        msg_send![super(view), initWithFrame: NSRect::new(NSPoint::ZERO, NSSize::new(200.0, 100.0))]
+    };
+    window.setContentView(Some(&view));
+    assert!(window.makeFirstResponder(Some(&view)));
+    let host: &NSView = &view;
+    let key_event = |code: u16, ch: &str| {
+        let s = NSString::from_str(ch);
+        NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+            NSEventType::KeyDown,
+            NSPoint::ZERO,
+            NSEventModifierFlags::Function,
+            0.0,
+            window.windowNumber(),
+            None,
+            &s,
+            &s,
+            false,
+            code,
+        )
+        .unwrap()
+    };
+    for (code, ch) in [
+        (115, "\u{f729}"),
+        (116, "\u{f72c}"),
+        (117, "\u{f728}"),
+        (119, "\u{f72b}"),
+        (121, "\u{f72d}"),
+        (123, "\u{f702}"),
+    ] {
+        view.ivars().set(0);
+        assert!(super::keyboard::route(host, &key_event(code, ch)));
+        assert_eq!(view.ivars().get(), code);
+    }
+    assert!(!super::keyboard::route(host, &key_event(51, "\x7f")));
+    assert!(!super::keyboard::route(host, &key_event(0, "a")));
+
+    // Localized stock Edit menu repair.
+    let root = NSMenu::new(mtm);
+    let edit_parent = NSMenuItem::new(mtm);
+    edit_parent.setTitle(&NSString::from_str("编辑"));
+    let edit_menu = NSMenu::new(mtm);
+    let cmd = NSEventModifierFlags::Command;
+    let add = |menu: &NSMenu, title: &str, key: &str, mods: NSEventModifierFlags| {
+        let item = unsafe {
+            NSMenuItem::initWithTitle_action_keyEquivalent(
+                NSMenuItem::alloc(mtm),
+                &NSString::from_str(title),
+                Some(sel!(handleGPUIMenuItem:)),
+                &NSString::from_str(key),
+            )
+        };
+        item.setKeyEquivalentModifierMask(mods);
+        menu.addItem(&item);
+    };
+    add(&edit_menu, "撤销", "z", cmd);
+    add(&edit_menu, "重做", "z", cmd | NSEventModifierFlags::Shift);
+    edit_menu.addItem(&NSMenuItem::separatorItem(mtm));
+    add(&edit_menu, "剪切", "x", cmd);
+    add(&edit_menu, "拷贝", "c", cmd);
+    add(&edit_menu, "粘贴", "v", cmd);
+    add(&edit_menu, "全选", "a", cmd);
+    edit_parent.setSubmenu(Some(&edit_menu));
+    root.addItem(&edit_parent);
+    super::edit::install_in(&root);
+    assert_eq!(edit_menu.itemAtIndex(3).unwrap().action(), Some(sel!(cut:)));
+    assert_eq!(edit_menu.itemAtIndex(4).unwrap().action(), Some(sel!(copy:)));
+    assert_eq!(edit_menu.itemAtIndex(5).unwrap().action(), Some(sel!(paste:)));
+    assert_eq!(edit_menu.itemAtIndex(6).unwrap().action(), Some(sel!(selectAll:)));
+    println!("detached: Forward Delete/navigation routing and localized Edit menu repair passed");
 }

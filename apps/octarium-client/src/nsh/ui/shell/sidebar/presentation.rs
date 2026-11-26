@@ -49,11 +49,10 @@ pub(super) fn view_switcher(mode: Signal<Mode>, copy: Copy) -> impl IntoElement 
         .items_center()
         .h(px(26.0))
         .gap(px(space::XXS))
-        .p(px(space::XXS))
+        // Borderless like the footer actions: fill and hover carry the state.
+        .p(px(space::XXS + dimension::BORDER))
         .rounded(px(8.0))
         .bg(style::surface_tint())
-        .border(px(dimension::BORDER))
-        .border_color(style::color(ColorRole::SoftBorder))
         .child(option(
             Mode::Projects,
             "folder",

@@ -153,16 +153,32 @@ fn CompactDetailFixture() -> impl IntoElement {
     );
     let open_state = state.clone();
     let open_layout = layout.clone();
+    let file_state = state.clone();
     let detail = layout.compact_detail();
+    let editor = layout.compact_editor();
     view()
         .flex_col()
         .w_full()
         .h_full()
-        .optional_label(move || Some(format!("detail:{}", detail.get()).into()))
+        .optional_label(move || {
+            Some(format!("detail:{} editor:{}", detail.get(), editor.get()).into())
+        })
         .child(
             nsh_base::button()
                 .accessibility_label("Open details")
                 .on_press(move || open_layout.show_auxiliary(&open_state, AuxiliaryPage::Files)),
+        )
+        .child(
+            nsh_base::button()
+                .accessibility_label("Open file")
+                .on_press(move || {
+                    let file =
+                        octarium_domain::workspace::WorkspaceFileId::new("src/main.rs").unwrap();
+                    let active = file_state.active();
+                    let pane = crate::nsh::window::pane::projection::Pane::new(&active);
+                    pane.open_file(crate::nsh::window::pane::item::PaneItem::File(file));
+                    file_state.file_opened.update(|seq| *seq += 1);
+                }),
         )
         .child(titlebar(state, layout, settings, copy.read_only()))
 }
@@ -174,15 +190,37 @@ fn compact_detail_swaps_the_drawer_toggle_for_back() {
     CONNECTION.with(|s| *s.borrow_mut() = Some(harness.detach()));
     let mut ui =
         MenuHarness::without_motion(&Root::new::<CompactDetailFixture>(|| ()), 420.0, 700.0);
-    assert!(ui.labels.contains_key("detail:false"));
+    assert!(ui.labels.contains_key("detail:false editor:false"));
     assert!(ui.labels.contains_key("Show sidebar"));
     ui.press("Open details");
-    assert!(ui.labels.contains_key("detail:true"));
+    assert!(ui.labels.contains_key("detail:true editor:false"));
     assert!(ui.labels.contains_key("Back to conversation"));
     ui.press("Back to conversation");
-    assert!(ui.labels.contains_key("detail:false"));
+    assert!(ui.labels.contains_key("detail:false editor:false"));
     assert!(ui.labels.contains_key("Show sidebar"));
     assert!(ui.labels.contains_key("Show tools panel"));
+}
+
+#[test]
+fn compact_editor_shows_file_name_and_returns_to_files() {
+    let peer = peer(|_| None);
+    let mut harness = Harness::new(peer.control.clone());
+    CONNECTION.with(|s| *s.borrow_mut() = Some(harness.detach()));
+    let mut ui =
+        MenuHarness::without_motion(&Root::new::<CompactDetailFixture>(|| ()), 420.0, 700.0);
+    ui.press("Open details");
+    assert!(ui.labels.contains_key("detail:true editor:false"));
+    ui.press("Open file");
+    assert!(ui.labels.contains_key("detail:false editor:true"));
+    assert!(ui.labels.contains_key("Back to files"));
+    assert!(ui.texts.values().any(|t| t == "main.rs"));
+    assert!(ui.texts.values().any(|t| t == "src"));
+    ui.press("Back to files");
+    assert!(ui.labels.contains_key("detail:true editor:false"));
+    assert!(ui.labels.contains_key("Back to conversation"));
+    ui.press("Back to conversation");
+    assert!(ui.labels.contains_key("detail:false editor:false"));
+    assert!(ui.labels.contains_key("Show sidebar"));
 }
 
 fn ui(h: &mut Harness) -> MenuHarness {
@@ -241,4 +279,96 @@ fn status_action_reopens_the_same_hidden_original_even_after_selection_disappear
     });
     assert!(!ui.inputs.values().next().unwrap().editable);
     assert!(ui.accessibility[&ui.labels["Save"]].state.disabled);
+}
+
+#[component]
+fn BranchFactsFixture() -> impl IntoElement {
+    let state = ViewState::fixture(CONNECTION.with(|s| s.borrow_mut().take().unwrap()));
+    let (mut facts, capture) = model();
+    state.select_workspace(capture.workspace.clone());
+    let request = state.model.with_untracked(|m| m.request);
+    facts.request = request;
+    facts.registry_request = Some(request);
+    facts.selected = Some(capture.workspace.clone());
+    facts.workspace_git.insert(
+        capture.workspace,
+        crate::runtime::snapshot::WorkspaceGitSummary {
+            branch: Some("main".into()),
+            worktree: "/tmp/linked".into(),
+            linked_worktree: true,
+        },
+    );
+    state.model.set(facts.into());
+    let layout = Layout::new(
+        &state,
+        &crate::nsh::window::pane::projection::Pane::new(&state),
+    );
+    let settings =
+        octarium_ui_settings::view::panel::SettingsPanel::new(Err("isolated header".into()));
+    let copy = signal_with(
+        Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
+        SignalEquals::Never,
+    );
+    view()
+        .flex_col()
+        .w_full()
+        .h_full()
+        .child(titlebar(state, layout, settings, copy.read_only()))
+}
+
+#[test]
+fn branch_and_worktree_follow_the_workspace_title_on_the_header_axis() {
+    let peer = peer(|_| None);
+    let mut harness = Harness::new(peer.control.clone());
+    CONNECTION.with(|s| *s.borrow_mut() = Some(harness.detach()));
+    let ui = MenuHarness::without_motion(&Root::new::<BranchFactsFixture>(|| ()), 1180.0, 700.0);
+    let bar = ui.test_ids["shell-titlebar"];
+    let id_of = |text: &str| {
+        *ui.texts
+            .iter()
+            .find(|(_, value)| value.as_str() == text)
+            .map(|(id, _)| id)
+            .unwrap_or_else(|| panic!("missing {text}: {:?}", ui.texts))
+    };
+    let title = id_of("Old name");
+    let branch = id_of("main");
+    let worktree = id_of("linked");
+    let theme = ui.labels["Theme"];
+    let x = |mut id| {
+        let mut x = 0.0;
+        while id != bar {
+            x += ui.frames[&id].origin.x.0;
+            id = ui.parents[&id];
+        }
+        x
+    };
+    let right = |id| x(id) + ui.frames[&id].size.width.0;
+    let center = |mut id| {
+        let mut y = ui.frames[&id].size.height.0 / 2.0;
+        while id != bar {
+            y += ui.frames[&id].origin.y.0;
+            id = ui.parents[&id];
+        }
+        y
+    };
+    let height = ui.frames[&bar].size.height.0;
+    for metadata in [branch, worktree] {
+        assert!(
+            (center(metadata) - height / 2.0).abs() <= 0.6,
+            "repository facts share the title row"
+        );
+        assert!(x(metadata) > right(title), "facts follow the title");
+    }
+    // The measured label follows its branch icon inside the packed group.
+    let packed = dimension::BREADCRUMB_GAP + style::space::XXS + dimension::FILE_TREE_ICON + 1.5;
+    assert!(
+        x(branch) - right(title) <= packed,
+        "the branch group is packed left against the title: gap={} limit={packed}",
+        x(branch) - right(title)
+    );
+    assert!(x(worktree) > x(branch));
+    assert!(
+        right(worktree) < x(theme),
+        "facts stay next to the title instead of drifting into the actions"
+    );
 }

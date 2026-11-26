@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, rc::Rc, time::Duration};
 use nsh_core::prelude::*;
 use octarium_ui_theme::{
     native::{ClipScope, Presentation},
-    occlusion::{CoverageObserver, FocusObserver, KeyboardRelease},
+    occlusion::{CoverageObserver, FocusObserver, KeyboardRelease, KeyboardYield},
 };
 
 #[derive(Clone, Default)]
@@ -105,6 +105,7 @@ impl nsh_core::element::Props for super::native::FocusGate {
 }
 
 pub(in crate::nsh) fn install(focus_gate: super::native::FocusGate) {
+    super::native::install_edit_menu();
     provide_context(FocusObserver(Rc::new(move |blocked| {
         focus_gate.set_blocked(blocked);
     })));
@@ -128,6 +129,7 @@ pub(in crate::nsh) fn install(focus_gate: super::native::FocusGate) {
         take: Rc::new(super::native::release_keyboard),
         give_back: Rc::new(super::native::give_back_keyboard),
     });
+    provide_context(KeyboardYield(Rc::new(super::native::yield_keyboard)));
     provide_context(ClipScope(Rc::new(|element, radius, child| {
         let inherited = use_context::<Clips>().unwrap_or_default();
         let bounds = measured(element);

@@ -53,6 +53,8 @@ pub(crate) struct Layout {
     pub(crate) navigation_overlay_open: Signal<bool>,
     pub(crate) compact_page: Signal<CompactPage>,
     compact_entry_page: Memo<CompactPage>,
+    pub(crate) compact_file: Memo<Option<octarium_domain::workspace::WorkspaceFileId>>,
+    pub(crate) editor_from_inspector: Signal<bool>,
     pub(crate) inspector_overlay: Memo<bool>,
     inspector_overlay_open: Signal<bool>,
     pub(crate) navigation_width: Memo<f32>,
@@ -134,6 +136,30 @@ impl Layout {
                     && !terminal_composing.get()
                     && matches!(selected.get(), Some(PaneItem::Session(_)) | None))
         });
+        let page = state.page;
+        let topology = state.topology;
+        let placements = state.placements;
+        let file_state = state.clone();
+        let compact_file = computed(move || {
+            if page.get() != crate::nsh::window::Page::Workspace {
+                return None;
+            }
+            let workspace = model.with(|m| m.selected.clone())?;
+            let leaf = topology.with(|t| t.active());
+            let owner = file_state.for_leaf(leaf.0);
+            if owner.session_surface.get() {
+                return None;
+            }
+            placements.with(|p| {
+                p.destinations
+                    .get(&(workspace, leaf))
+                    .and_then(|d| match &d.selected {
+                        Some(PaneItem::File(file)) => Some(file.clone()),
+                        _ => None,
+                    })
+            })
+        });
+        let editor_from_inspector = signal(false);
         let layout = Self {
             compact,
             short: computed(move || size.get().1 < breakpoint::SHORT_HEIGHT),
@@ -148,6 +174,8 @@ impl Layout {
             navigation_overlay_open,
             compact_page,
             compact_entry_page,
+            compact_file,
+            editor_from_inspector,
             inspector_overlay,
             inspector_overlay_open,
             navigation_width: computed(move || widths.get().0),
@@ -193,6 +221,25 @@ impl Layout {
         let overlay = layout.clone();
         let lease = octarium_ui_theme::occlusion::Lease::focus_only();
         effect(move || lease.set(overlay.focus_overlay_open()));
+        let file_opened = state.file_opened;
+        let opened_layout = layout.clone();
+        let seen_file_open = std::cell::Cell::new(file_opened.get_untracked());
+        effect(move || {
+            let next = file_opened.get();
+            if next == seen_file_open.get() {
+                return;
+            }
+            seen_file_open.set(next);
+            if opened_layout.compact.get_untracked()
+                && opened_layout.inspector_overlay_open.get_untracked()
+            {
+                opened_layout.editor_from_inspector.set(true);
+                opened_layout.navigation_overlay_open.set(false);
+                opened_layout.inspector_overlay_open.set(false);
+            } else {
+                opened_layout.editor_from_inspector.set(false);
+            }
+        });
         layout
     }
 
@@ -261,10 +308,12 @@ impl Layout {
     }
 
     pub(crate) fn measured(&self, bounds: &Bounds<Points>) {
-        let entering_compact =
-            !self.compact.get_untracked() && project_layout(bounds.size.width.0).compact;
+        let next_compact = project_layout(bounds.size.width.0).compact;
+        let entering_compact = !self.compact.get_untracked() && next_compact;
         self.size.set((bounds.size.width.0, bounds.size.height.0));
-        if entering_compact {
+        if !next_compact {
+            self.editor_from_inspector.set(false);
+        } else if entering_compact {
             // A desktop page has no compact Back-stack state. Project the
             // current selection once on entry, not on every narrow measure.
             let page = self.compact_entry_page.get_untracked();
@@ -291,6 +340,15 @@ impl Layout {
         let compact = self.compact;
         let open = self.inspector_open();
         computed(move || compact.get() && open.get())
+    }
+    /// A compact file buffer replaces the conversation and pane tabs as its
+    /// own screen, with Back returning to Files (or the session).
+    pub(crate) fn compact_editor(&self) -> Memo<bool> {
+        let compact = self.compact;
+        let detail = self.compact_detail();
+        let nav_open = self.navigation_overlay_open;
+        let file = self.compact_file;
+        computed(move || compact.get() && !detail.get() && !nav_open.get() && file.get().is_some())
     }
     fn save_auxiliary(
         &self,
@@ -337,6 +395,7 @@ impl Layout {
             octarium_ui_theme::style::animate_disclosure();
         }
         self.last_auxiliary.set(choice);
+        self.editor_from_inspector.set(false);
         self.navigation_overlay_open.set(false);
         if !self.inspector_overlay.get_untracked() {
             self.docked_visible.set(true)
@@ -354,6 +413,7 @@ impl Layout {
             if !self.inspector_overlay.get_untracked() && !state.first_send_held() {
                 octarium_ui_theme::style::animate_disclosure();
             }
+            self.editor_from_inspector.set(false);
             if self.inspector_overlay.get_untracked() {
                 self.inspector_overlay_open.set(false);
             } else if self.save_auxiliary(state, self.last_auxiliary.get_untracked(), Some(false)) {
@@ -380,6 +440,7 @@ impl Layout {
             octarium_ui_theme::style::animate_disclosure();
         }
         if self.compact.get_untracked() {
+            self.editor_from_inspector.set(false);
             self.inspector_overlay_open.set(false);
             self.navigation_overlay_open.update(|open| *open = !*open);
         } else {
@@ -394,6 +455,7 @@ impl Layout {
             return;
         }
         if self.compact.get_untracked() {
+            self.editor_from_inspector.set(false);
             self.navigation_overlay_open.set(false);
             self.compact_page.set(CompactPage::Session);
         }
@@ -403,10 +465,53 @@ impl Layout {
         if state.navigation_blocked() || !self.compact.get_untracked() {
             return;
         }
+        self.editor_from_inspector.set(false);
         if self.compact_page.get_untracked() == CompactPage::Session {
             self.compact_page.set(CompactPage::Workspaces);
             self.navigation_overlay_open.set(true);
         }
+    }
+    /// Leave the compact editor screen and return to Files (when opened from
+    /// the inspector) or to the underlying session/workspace.
+    pub(crate) fn back_from_editor(&self, state: &ViewState) {
+        if state.navigation_blocked() || !self.compact.get_untracked() {
+            return;
+        }
+        let from_inspector = self.editor_from_inspector.get_untracked();
+        self.editor_from_inspector.set(false);
+        Self::restore_pane_from_file(&state.active());
+        if from_inspector {
+            self.navigation_overlay_open.set(false);
+            self.inspector_overlay_open.set(true);
+        }
+    }
+    fn restore_pane_from_file(leaf: &ViewState) {
+        if leaf.navigation_blocked() || leaf.leaf_close_locked() {
+            return;
+        }
+        let pane = Pane::new(leaf);
+        if let Some(session) = leaf.selected.get_untracked() {
+            pane.select(PaneItem::Session(session));
+            if !leaf.session_surface.get_untracked() {
+                leaf.session_surface.set(true);
+            }
+            return;
+        }
+        let items = pane.items().get_untracked();
+        if let Some(item) = items
+            .iter()
+            .find(|item| matches!(item, PaneItem::Session(_)))
+            .or_else(|| {
+                items
+                    .iter()
+                    .find(|item| matches!(item, PaneItem::Terminal(_)))
+            })
+            .cloned()
+        {
+            pane.select(item);
+            return;
+        }
+        leaf.session_surface.set(true);
     }
 
     /// Install editable-focus Escape only while it has work. A feature decision
