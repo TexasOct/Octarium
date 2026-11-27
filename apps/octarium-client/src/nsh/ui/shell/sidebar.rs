@@ -234,7 +234,8 @@ pub(crate) fn navigation(
         .child(
             view()
                 .px(px(dimension::PROJECT_LIST_INSET_X))
-                .pb(px(8.0))
+                .pt(px(6.0))
+                .pb(px(12.0))
                 .child(
                     style::label_action("plus")
                         .modern_type(typography::WORKSPACE)
@@ -263,8 +264,6 @@ pub(crate) fn navigation(
                         .child(text(move || tr(MessageId::WorkspaceDraftOpen))),
                 ),
         )
-        // The list starts where the drawn border used to: 4pt under the line.
-        .child(view().pb(px(4.0)).child(style::divider(ColorRole::SoftBorder)))
         .child(when(
             move || empty.get(),
             move || {
@@ -1229,7 +1228,6 @@ fn footer(
     view()
         .flex_col()
         .flex_none()
-        .child(style::divider(ColorRole::SoftBorder))
         .child(
             view()
                 .flex_col()
