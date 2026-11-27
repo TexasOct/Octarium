@@ -66,7 +66,7 @@ Octarium 不实现 agent，它通过一个中性端口驱动外部 agent 产品�
 | `octarium-pi` | Pi RPC/JSONL 子进程；拥有协议名、意图适配、原生回执关联、子进程语义、保存格式与 SDK/插件兼容 | 子代理观察的扩展宿主 |
 | `octarium-codex` | 原生 Codex App Server（JSONL、请求关联、thread/turn/item 身份、原生存储引用、子进程生命周期） | 不依赖 Pi 或 GPUI |
 | `octarium-claude` | Claude Code `--print` 子进程的双向 stream-json：初始化握手发布命令与模型，逐块 delta 与会话文件会话历史，`control_request` 承载中断、改名与 `can_use_tool` 授权；子代理由原生 task 帧与每个子会话记录观察，steer 借助宿主 `PreToolUse` 回调在子代理下一个工具边界注入 | `OCTARIUM_CLAUDE_PATH` 覆盖可执行文件；无应答方的授权请求失败关闭；steer 只在注册回调成功且子代理仍有工具边界时可达 |
-| `octarium-acp` | 官方 `agent-client-protocol` SDK（`process` feature）承载 JSON-RPC/stdio，本 crate 显式拥有进程关闭与回收 | 同一 crate 承载两个产品：Codex ACP（`codex-acp` 服务器，`OCTARIUM_CODEX_ACP_PATH` 覆盖）与 Antigravity（`agy acp`，`OCTARIUM_AGY_PATH` 覆盖）；产品描述符只区分原生 locator 命名空间、存储 root 与模型／命令来源 |
+| `octarium-acp` | 官方 `agent-client-protocol` SDK（`process` feature）承载 JSON-RPC/stdio，本 crate 显式拥有进程关闭与回收 | 承载 Antigravity（`agy acp`，`OCTARIUM_AGY_PATH` 覆盖）等 ACP 产品；产品描述符只区分原生 locator 命名空间、存储 root 与模型／命令来源 |
 
 四者都把已接受的更新映射到同一套 `octarium_domain::session::event::SessionEvent`，
 因此会话运行时、投影和 UI 不为产品分支。
@@ -80,7 +80,7 @@ Antigravity 走 `agy` 自带的 ACP 服务：`agy acp` 复用 CLI 已登录凭�
 权限与命令都由会话配置发现；`OCTARIUM_AGY_PATH` 只在需要指定可执行文件时覆盖 `agy`。
 未安装 `agy` 不影响 daemon 注册，只有实际使用该产品时才报告不可用。
 
-ACP 只在 `session/new` 里给出模型与思考级别，因此两个 ACP 产品也提供会话之外的模型目录：
+ACP 只在 `session/new` 里给出模型与思考级别，因此 ACP 产品也提供会话之外的模型目录：
 一次有界探针会话（临时目录，绝不在项目内；agent 声明 `session/delete` 时当场删除）读出
 选项并按注册缓存。探针被拒时目录为空而不让打开失败，接上以后由会话事实填入选择器。
 ACP 只对当前选中的模型公布思考清单，所以探针会对每个公布的模型各切换一次，只记录该模型自己的清单，最后恢复 `session/new` 选中的模型；其他模型的级别从不推断。agent 对 setter 的回执里若没有选项集（有的实现只回空），保留上一份权威快照，等它欠的 `config_option_update` 到达，不会把工具栏清空。启动时的

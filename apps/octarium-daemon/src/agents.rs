@@ -38,9 +38,6 @@ fn registry_with_runtime(runtime: Option<tokio::runtime::Handle>) -> AgentRegist
         ))
         .expect("unique built-in agent");
     registry
-        .register(products::acp::registration_on(runtime.clone()))
-        .expect("unique built-in agent");
-    registry
         .register(products::agy::registration_on(runtime))
         .expect("unique built-in agent");
     registry
@@ -79,12 +76,11 @@ mod tests {
     #[test]
     fn the_daemon_registers_every_built_in_agent() {
         let registry = registry();
-        assert_eq!(registry.len(), 5);
+        assert_eq!(registry.len(), 4);
         for key in [
             octarium_pi::agent::KEY,
             octarium_codex::KEY,
             octarium_claude::KEY,
-            octarium_acp::agent::KEY,
             products::agy::KEY,
         ] {
             let key = AgentKey::new(key);
