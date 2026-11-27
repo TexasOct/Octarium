@@ -27,6 +27,23 @@ pub fn bundled_supervisor() -> std::path::PathBuf {
     local::companion(local::SUPERVISOR)
 }
 
+/// Ask the managed local supervisor to stop its worker and exit, for a quit
+/// that ends the whole app rather than only its window.
+///
+/// Fire-and-forget: the request is written and the caller quits right after, so
+/// a supervisor that is already gone cannot delay it. Attach-only profiles own
+/// no process and are refused instead of silently stopping someone else's.
+pub fn stop_local(profile: &LocalProfile) -> Result<(), ManagementError> {
+    if profile.launch().is_none() {
+        return Err(ManagementError::new(
+            FailureKind::Unsupported,
+            "stop",
+            "attach-only profiles own no process to stop",
+        ));
+    }
+    local::stop(profile).map_err(Into::into)
+}
+
 /// Connect exactly once. Errors distinguish absence from refusal: only absence
 /// permits an authorized local start. Never retry a business mutation here.
 pub trait Connector: Send + Sync {

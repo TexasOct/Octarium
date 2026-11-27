@@ -268,3 +268,28 @@ fn lock_is_stable_exclusive_and_refuses_symlinks() {
     std::os::unix::fs::symlink(&path, &alias).unwrap();
     assert!(DeploymentLock::acquire(&alias).is_err());
 }
+#[test]
+fn stop_local_asks_the_supervisor_and_refuses_attach_only_profiles() {
+    use std::io::Read as _;
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path().canonicalize().unwrap();
+    let data = root.join("data");
+    let launch = LocalLaunch::new("/no/daemon", "/no/supervisor", &data, data.join("sessions"));
+    let profile = LocalProfile::managed(root.join("daemon.sock"), launch);
+    let directory = profile.directory().unwrap();
+    std::fs::create_dir_all(&directory).unwrap();
+    let listener = std::os::unix::net::UnixListener::bind(directory.join("control.sock")).unwrap();
+
+    stop_local(&profile).unwrap();
+    // The request is written, not awaited: the caller quits right after it.
+    let (mut stream, _) = listener.accept().unwrap();
+    let mut request = String::new();
+    stream.read_to_string(&mut request).unwrap();
+    assert_eq!(request, "v1 stop");
+
+    let attach = LocalProfile::attach("/unused");
+    assert_eq!(
+        stop_local(&attach).unwrap_err().kind(),
+        FailureKind::Unsupported
+    );
+}

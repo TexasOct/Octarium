@@ -72,6 +72,18 @@ impl Supervisor {
         }
         Ok(())
     }
+    /// Ends the worker and records it, for the app's full quit.
+    ///
+    /// The worker is killed rather than asked to drain: the quit that asks for
+    /// this has already told the user that the terminals it runs end with it.
+    fn stop(&mut self) -> io::Result<()> {
+        if let Some(mut worker) = self.worker.take() {
+            let _ = worker.child.kill();
+            let _ = worker.child.wait();
+            let _ = worker.drained.recv_timeout(Duration::from_millis(100));
+        }
+        self.publish(RuntimeState::Stopped, Some("stopped by the app".into()))
+    }
     fn ensure(&mut self) -> io::Result<()> {
         self.reconcile()?;
         if self.worker.is_some() {
@@ -263,6 +275,15 @@ pub fn serve_local(directory: &Path, socket: &Path) -> Result<(), ManagementErro
                 {
                     // Version mismatch/unknown requests cannot mutate lifecycle
                     // state or clear a persisted crash-loop guard.
+                    if bytes.as_slice() == b"v1 stop" {
+                        // A full quit from the app: end the worker, record it and
+                        // leave. The reply is a courtesy; the caller has quit.
+                        supervisor.stop()?;
+                        if let Ok(reply) = serde_json::to_vec(&supervisor.snapshot) {
+                            let _ = stream.write_all(&reply);
+                        }
+                        return Ok(());
+                    }
                     let result = match bytes.as_slice() {
                         b"v1 observe" => Ok(()),
                         b"v1 ensure" => supervisor.ensure(),

@@ -248,6 +248,22 @@ pub(crate) fn rpc(profile: &LocalProfile, request: &str) -> io::Result<Managemen
     }
     serde_json::from_slice(&bytes).map_err(io::Error::other)
 }
+/// Ask the managed supervisor to stop its worker and exit.
+///
+/// Written and flushed rather than awaited: the caller is usually the app that
+/// quits right after, and a supervisor that is already gone must not delay that
+/// exit.
+pub(crate) fn stop(profile: &LocalProfile) -> io::Result<()> {
+    let mut stream = UnixStream::connect(
+        profile
+            .directory()
+            .map_err(io::Error::other)?
+            .join("control.sock"),
+    )?;
+    stream.set_write_timeout(Some(Duration::from_secs(2)))?;
+    stream.write_all(b"v1 stop")?;
+    stream.shutdown(std::net::Shutdown::Write)
+}
 pub(crate) fn observe(profile: &LocalProfile) -> Result<ManagementSnapshot, ManagementError> {
     if profile.launch().is_none() {
         return Ok(ManagementSnapshot::new(
