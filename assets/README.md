@@ -2,7 +2,8 @@
 
 - [Tabler UI icons](icons/tabler/README.md): the subset used by the product UI.
 - [Catppuccin file icons](icons/catppuccin/README.md): full upstream pack and associations; Files embeds Latte and Mocha.
-- [Brand marks](icons/brand/README.md): original agent and Octarium artwork.
+- [Brand marks](icons/brand/README.md): Octarium's launcher mark, agent artwork
+  for adapted agents, and display-only marks for the other ACP registry agents.
 - [Syntax](syntax/README.md): bundled grammars, themes, fixtures, and upstream licenses.
 
 UI icons and production syntax resources are embedded at build time. The Linux

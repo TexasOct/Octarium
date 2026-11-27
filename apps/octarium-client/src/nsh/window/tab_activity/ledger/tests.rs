@@ -240,14 +240,23 @@ fn incarnation_replacement_does_not_inherit_unread() {
 fn native_brand_uses_session_agent_not_project_default() {
     let mut snapshot = snapshot();
     snapshot.settings.project_agent = Some("pi".into());
-    for (agent, expected) in [
-        ("pi", Some(TerminalAgentKind::Pi)),
-        ("codex", Some(TerminalAgentKind::Codex)),
-        ("codex-acp", Some(TerminalAgentKind::Codex)),
-        ("future", None),
-    ] {
+    for agent in ["pi", "codex-acp", "agy", "future"] {
         snapshot.settings.agent = Some(agent.into());
-        assert_eq!(NativeTab::from_snapshot(&snapshot).agent, expected);
+        assert_eq!(
+            NativeTab::from_snapshot(&snapshot)
+                .settings_agent
+                .as_deref(),
+            Some(agent),
+            "the tab carries the exact advertised key, not the project default"
+        );
+    }
+    // An ACP-only agent keeps its own mark instead of the generic icon.
+    for (agent, mark) in [("codex-acp", "codex"), ("agy", "antigravity-acp")] {
+        assert_eq!(
+            octarium_ui_theme::brand::agent_mark(agent).map(|mark| mark.key),
+            Some(mark),
+            "{agent} shows its own mark on a session tab"
+        );
     }
 }
 #[test]

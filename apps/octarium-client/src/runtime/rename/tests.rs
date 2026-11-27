@@ -673,7 +673,6 @@ pub(crate) fn session_model() -> (Snapshot, SessionCapture) {
     model.session_tabs.insert(
         key.clone(),
         NativeTab {
-            agent: Some(octarium_api::terminal_agents::TerminalAgentKind::Pi),
             settings_agent: Some("pi".into()),
             ..NativeTab::default()
         },

@@ -83,7 +83,7 @@ pub(in crate::nsh) fn session_tab_presentation(
     key: &SessionKey,
 ) -> (
     String,
-    Option<octarium_api::terminal_agents::TerminalAgentKind>,
+    Option<&'static octarium_ui_theme::brand::AgentMark>,
     bool,
 ) {
     let copy = signal_with(

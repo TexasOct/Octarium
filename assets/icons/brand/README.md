@@ -1,9 +1,15 @@
 # Brand marks
 
-Official product marks identify terminal agents in creation menus and terminal
-controls. They are trademarks of their owners and do not imply endorsement.
-NSH renders these through [`brand.rs`](../../../ui/terminal/src/view/brand.rs) (`view::agent_icon`); do not tint
-the authored Claude or Pi fills into the generic icon color.
+Official product marks identify agents in creation menus and terminal controls.
+They are trademarks of their owners and do not imply endorsement. NSH renders
+them through [`brand.rs`](../../../ui/theme/src/brand.rs) (`agent_mark` for a
+registry or product key, `agent_icon` for an adapted agent); do not tint the
+authored Claude or Pi fills into the generic icon color.
+
+## Adapted agents
+
+These four are drawn by `octarium-ui-theme` and belong to an adapted
+`TerminalAgentKind`, so they also appear on terminal tabs and session marks.
 
 - `claude-code.svg`: Claude starburst, from <https://claude.ai/favicon.svg>.
   Brand color `#D97757` is kept.
@@ -17,6 +23,23 @@ the authored Claude or Pi fills into the generic icon color.
   The official coral, blue and yellow fills are kept.
 
 Agent marks were fetched 2026-11-02, except Pi on 2026-11-03.
+
+## Other ACP agents
+
+Every other file is the icon the [ACP registry](https://agentclientprotocol.com/registry)
+publishes for that agent, byte for byte, fetched 2026-11-27 from
+`https://raw.githubusercontent.com/agentclientprotocol/registry/main/<id>/icon.svg`.
+The file stem is the registry id and is the mark's primary key. These marks are
+display-only: the daemon cannot drive the agent yet, so the client shows its
+artwork but never offers to launch it. Registry icons use `currentColor`
+throughout, so they inherit the surrounding foreground.
+
+- `antigravity-acp.svg` is also the mark for the registered `agy` product.
+- `github-copilot.svg` covers the registry's identical `github-copilot-cli`
+  entry; `kimi.svg` covers its identical `kimi-code` entry.
+- Two registry icons are not bundled: `dirac` and `vtcode` draw their mark with
+  `<text>`, which the canvas vector replay has no fonts for, so those agents fall
+  back to the generic icon instead of an empty box.
 
 - `octarium.svg`: Octarium's launcher mark, installed by
   [the packager](../../../packaging/distribute.py).

@@ -117,12 +117,19 @@ impl Model {
         cached: Option<&'a octarium_store::workspaces::layout::SessionTabLabel>,
     ) -> (
         &'a str,
-        Option<octarium_api::terminal_agents::TerminalAgentKind>,
+        Option<&'static octarium_ui_theme::brand::AgentMark>,
     ) {
         let facts = self.session_tabs.get(key);
         let agent = match facts {
-            Some(facts) if facts.agent.is_some() || !facts.history_loading => facts.agent,
-            _ => cached.and_then(|label| label.agent),
+            Some(facts) if facts.settings_agent.is_some() || !facts.history_loading => facts
+                .settings_agent
+                .as_deref()
+                .and_then(octarium_ui_theme::brand::agent_mark),
+            // The saved label predates the live key and only ever held an adapted
+            // agent, so an unadapted agent has no cold-open mark to recover.
+            _ => cached
+                .and_then(|label| label.agent)
+                .map(octarium_ui_theme::brand::adapted_mark),
         };
         let row = self.sessions.iter().find(|row| &row.key == key);
         let title = row.map(|row| row.title.as_str()).unwrap_or_default();

@@ -1,12 +1,10 @@
 //! Workspace display facts. Registry membership does not grant observation authority.
 use std::{collections::HashMap, path::PathBuf};
 
-use octarium_api::{
-    WorkspaceKey, observe::summary::Activity as MemberActivity, terminal_agents::TerminalAgentKind,
-};
+use octarium_api::{WorkspaceKey, observe::summary::Activity as MemberActivity};
 use octarium_i18n::message::MessageId;
 use octarium_ui_files::git::reader::GitPresence;
-use octarium_ui_theme::style::StatusLight;
+use octarium_ui_theme::{brand::AgentMark, style::StatusLight};
 
 use super::binding::Mode;
 use crate::nsh::window::model::{Model, WorkspaceRow};
@@ -88,7 +86,7 @@ pub(super) struct Summary {
     pub(super) project: Option<String>,
     pub(super) project_title: String,
     pub(super) git: Option<GitFacts>,
-    pub(super) agents: Vec<TerminalAgentKind>,
+    pub(super) agents: Vec<&'static AgentMark>,
     pub(super) status: StatusLight,
 }
 
@@ -97,7 +95,7 @@ impl Summary {
         model: &Model,
         row: &WorkspaceRow,
         git: &HashMap<WorkspaceKey, GitFacts>,
-        agents: &HashMap<WorkspaceKey, Vec<TerminalAgentKind>>,
+        agents: &HashMap<WorkspaceKey, Vec<&'static AgentMark>>,
         mode: Mode,
         valid: bool,
     ) -> Self {

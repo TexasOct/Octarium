@@ -424,6 +424,9 @@ impl ViewState {
                                     let cached =
                                         saved.and_then(|labels| labels.get(&key.session.0));
                                     let (title, agent) = model.session_tab_label(key, cached);
+                                    // The saved label predates the key: it only ever
+                                    // carries an adapted agent, never an ACP-only one.
+                                    let agent = agent.and_then(|mark| mark.adapted);
                                     if let Some(label) = SessionTabLabel::new(title, agent) {
                                         labels.insert(key.session.0.clone(), label);
                                     }

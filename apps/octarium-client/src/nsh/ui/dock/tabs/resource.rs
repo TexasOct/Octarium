@@ -1,8 +1,8 @@
 //! Dock tab contract, shared presentation types, and dispatch by resource.
 use std::collections::HashMap;
 
-use octarium_api::terminal_agents::TerminalAgentKind;
 use octarium_ui_files::view::editor::FileTabLabel;
+use octarium_ui_theme::brand::AgentMark;
 
 use super::*;
 use crate::nsh::window::pane::terminal::Projection;
@@ -22,9 +22,9 @@ pub(super) struct Context<'a> {
 
 #[derive(Clone, PartialEq)]
 pub(super) enum Mark {
-    Session(Option<TerminalAgentKind>),
+    Session(Option<&'static AgentMark>),
     File(String),
-    Terminal(Option<TerminalAgentKind>),
+    Terminal(Option<&'static AgentMark>),
 }
 
 #[derive(Clone, PartialEq)]

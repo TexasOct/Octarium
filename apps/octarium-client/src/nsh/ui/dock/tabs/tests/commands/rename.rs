@@ -23,7 +23,6 @@ fn eligible_ui() -> (Harness, crate::ipc::fixtures::ScriptedControl, MenuHarness
                 model.session_tabs.insert(
                     row.key.clone(),
                     NativeTab {
-                        agent: Some(octarium_api::terminal_agents::TerminalAgentKind::Pi),
                         settings_agent: Some("pi".into()),
                         ..NativeTab::default()
                     },

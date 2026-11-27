@@ -37,7 +37,7 @@ pub(super) fn leading(row: ReadSignal<TabRow>) -> impl IntoElement {
             }
         }))
 }
-fn agent(row: &TabRow) -> Option<octarium_api::terminal_agents::TerminalAgentKind> {
+fn agent(row: &TabRow) -> Option<&'static octarium_ui_theme::brand::AgentMark> {
     match &row.presentation.mark {
         Mark::Session(agent) | Mark::Terminal(agent) => *agent,
         Mark::File(_) => None,
@@ -46,7 +46,7 @@ fn agent(row: &TabRow) -> Option<octarium_api::terminal_agents::TerminalAgentKin
 
 fn brand(row: ReadSignal<TabRow>) -> impl IntoElement {
     dynamic(move || match row.with(agent) {
-        Some(kind) => octarium_ui_terminal::view::agent_icon(kind).into_element(),
+        Some(mark) => octarium_ui_theme::brand::mark_icon(mark).into_element(),
         None => style::icon("message-square").into_element(),
     })
 }

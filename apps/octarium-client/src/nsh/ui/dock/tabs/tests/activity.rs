@@ -51,9 +51,8 @@ fn ActivityFixture() -> impl IntoElement {
             model.session_tabs.insert(
                 key(name),
                 NativeTab {
-                    settings_agent: None,
+                    settings_agent: Some("pi".into()),
                     history_loading: false,
-                    agent: Some(octarium_api::terminal_agents::TerminalAgentKind::Pi),
                     completion: None,
                     unread: false,
                     last_activity: None,
@@ -303,7 +302,7 @@ fn background_completion_is_unread_until_the_window_regains_focus() {
 fn MarksFixture() -> impl IntoElement {
     let make = |terminal: bool, indicator: Indicator| {
         let key = key("marks");
-        let agent = Some(octarium_api::terminal_agents::TerminalAgentKind::Pi);
+        let agent = octarium_ui_theme::brand::agent_mark("pi");
         let row = signal(TabRow {
             item: if terminal {
                 PaneItem::Terminal(7)

@@ -150,7 +150,7 @@ fn cold_restore_requests_only_selected_tabs_until_a_background_tab_is_picked() {
 
 #[test]
 fn cold_restore_projects_background_tab_metadata_without_a_session_row() {
-    use octarium_api::terminal_agents::TerminalAgentKind;
+    use octarium_ui_theme::brand::agent_mark;
 
     use crate::{nsh::ui::dock::tabs::session_tab_presentation, runtime::snapshot::NativeTab};
 
@@ -162,7 +162,7 @@ fn cold_restore_projects_background_tab_metadata_without_a_session_row() {
             model.session_tabs.insert(
                 background.clone(),
                 NativeTab {
-                    agent: Some(TerminalAgentKind::Pi),
+                    settings_agent: Some("pi".into()),
                     ..Default::default()
                 },
             );
@@ -192,7 +192,7 @@ fn cold_restore_projects_background_tab_metadata_without_a_session_row() {
         assert!(cold.session_hosts().is_empty());
         assert_eq!(
             session_tab_presentation(&cold, &background),
-            ("a".into(), Some(TerminalAgentKind::Pi), false)
+            ("a".into(), agent_mark("pi"), false)
         );
         // A partial cold-open publication must not erase the saved title or agent.
         cold.model.update(|model| {
@@ -202,7 +202,7 @@ fn cold_restore_projects_background_tab_metadata_without_a_session_row() {
             model.session_tabs.insert(
                 background.clone(),
                 NativeTab {
-                    agent: None,
+                    settings_agent: None,
                     history_loading: true,
                     ..Default::default()
                 },
@@ -210,7 +210,7 @@ fn cold_restore_projects_background_tab_metadata_without_a_session_row() {
         });
         assert_eq!(
             session_tab_presentation(&cold, &background),
-            ("a".into(), Some(TerminalAgentKind::Pi), true)
+            ("a".into(), agent_mark("pi"), true)
         );
 
         // Once real metadata arrives, it replaces both saved display fields.
@@ -219,14 +219,14 @@ fn cold_restore_projects_background_tab_metadata_without_a_session_row() {
             model.session_tabs.insert(
                 background.clone(),
                 NativeTab {
-                    agent: Some(TerminalAgentKind::Codex),
+                    settings_agent: Some("codex".into()),
                     ..Default::default()
                 },
             );
         });
         assert_eq!(
             session_tab_presentation(&cold, &background),
-            ("New title".into(), Some(TerminalAgentKind::Codex), true)
+            ("New title".into(), agent_mark("codex"), true)
         );
         let refreshed = retained.snapshot(&cold, workspace).unwrap();
         assert_eq!(warm_layout.root, refreshed.root, "only metadata changed");
@@ -237,7 +237,7 @@ fn cold_restore_projects_background_tab_metadata_without_a_session_row() {
         });
         assert_eq!(
             session_tab_presentation(&cold, &background),
-            ("New title".into(), Some(TerminalAgentKind::Codex), false)
+            ("New title".into(), agent_mark("codex"), false)
         );
     });
 }

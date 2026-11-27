@@ -2,7 +2,7 @@
 //! project IDs are retained per Backend; they never escape as registry authority.
 use std::collections::HashMap;
 
-use octarium_api::{BackendId, ServiceId, WorkspaceKey, terminal_agents::TerminalAgentKind};
+use octarium_api::{BackendId, ServiceId, WorkspaceKey};
 use octarium_domain::workspace::ProjectId;
 
 use super::summary::{GitFacts, Summary};
@@ -58,7 +58,7 @@ pub(super) struct Binding {
     backend: Option<BackendId>,
     git_service: Option<ServiceId>,
     git: HashMap<WorkspaceKey, GitFacts>,
-    agents: HashMap<WorkspaceKey, Vec<TerminalAgentKind>>,
+    agents: HashMap<WorkspaceKey, Vec<&'static octarium_ui_theme::brand::AgentMark>>,
     projects: HashMap<ProjectId, ProjectId>,
     next_project: u64,
     navigation: NavigationModel,
@@ -148,17 +148,21 @@ impl Binding {
                 .as_ref()
                 .is_some_and(|service| service.backend == selected_key.backend)
         {
-            let mut kinds = Vec::new();
+            let mut marks: Vec<&'static octarium_ui_theme::brand::AgentMark> = Vec::new();
             for row in &model.sessions {
                 if row.key.workspace == *selected_key
-                    && let Some(kind) = model.session_tabs.get(&row.key).and_then(|tab| tab.agent)
-                    && !kinds.contains(&kind)
+                    && let Some(mark) = model
+                        .session_tabs
+                        .get(&row.key)
+                        .and_then(|tab| tab.settings_agent.as_deref())
+                        .and_then(octarium_ui_theme::brand::agent_mark)
+                    && !marks.contains(&mark)
                 {
-                    kinds.push(kind);
+                    marks.push(mark);
                 }
             }
-            if !kinds.is_empty() {
-                self.agents.insert(selected_key.clone(), kinds);
+            if !marks.is_empty() {
+                self.agents.insert(selected_key.clone(), marks);
             }
         }
         self.agents.retain(|key, _| has_workspace(key));

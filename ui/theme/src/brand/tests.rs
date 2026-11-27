@@ -1,9 +1,9 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 use nsh_core::{
-    ApproxTextEngine, Color, Core, MountItem, Points, Size,
-    canvas::{CanvasOp, Paint},
-    element::Root,
+    ApproxTextEngine, Color, Core, MountItem, NodeId, Points, Size,
+    canvas::{CanvasOp, Drawing, Paint},
+    element::{Component, Root},
 };
 
 use super::*;
@@ -44,38 +44,28 @@ fn ContainedMarksFixture() -> impl IntoElement {
         .child(marks())
 }
 
-#[test]
-fn intrinsic_brand_sizes_do_not_create_a_scroll_range() {
-    let mut core = Core::new(ApproxTextEngine, Size::new(Points(400.0), Points(400.0)));
-    core.mount_root(&Root::new::<ContainedMarksFixture>(|| ()));
-    let mut scroll = None;
-    for _ in 0..8 {
-        core.run_component_tasks();
-        if let Some(batch) = core.commit() {
-            for item in batch.items {
-                if let MountItem::ViewProps { id, props } = item
-                    && props.accessibility.label.as_deref() == Some("Brand list")
-                {
-                    scroll = Some(id);
-                }
-            }
-        }
-    }
-    let (_, content, viewport, _) = core.scroll_listener(scroll.unwrap()).unwrap();
-    assert!(
-        content.width.0 <= viewport.width.0,
-        "{content:?}, {viewport:?}"
-    );
-    assert!(
-        content.height.0 <= viewport.height.0,
-        "{content:?}, {viewport:?}"
-    );
+#[component]
+fn EveryMarkFixture() -> impl IntoElement {
+    every_mark()
 }
 
-#[test]
-fn official_marks_render_vectors_and_preserve_brand_or_inherited_colors() {
+fn every_mark() -> impl IntoElement {
+    view()
+        .flex_col()
+        .children(MARKS.iter().map(|mark| mark_icon(mark).label(mark.key)))
+}
+
+/// A settled fixture: its core, the labels it published and its canvas drawings.
+type Mounted = (
+    Core<ApproxTextEngine>,
+    HashMap<String, NodeId>,
+    HashMap<NodeId, Arc<Drawing>>,
+);
+
+/// Mounts `C` and settles it, then reports the labels and canvas drawings it published.
+fn mounted<C: Component<Props = ()>>() -> Mounted {
     let mut core = Core::new(ApproxTextEngine, Size::new(Points(400.0), Points(400.0)));
-    core.mount_root(&Root::new::<MarksFixture>(|| ()));
+    core.mount_root(&Root::new::<C>(|| ()));
     let mut labels = HashMap::new();
     let mut drawings = HashMap::new();
     for _ in 0..8 {
@@ -96,6 +86,26 @@ fn official_marks_render_vectors_and_preserve_brand_or_inherited_colors() {
             }
         }
     }
+    (core, labels, drawings)
+}
+
+#[test]
+fn intrinsic_brand_sizes_do_not_create_a_scroll_range() {
+    let (core, labels, _) = mounted::<ContainedMarksFixture>();
+    let (_, content, viewport, _) = core.scroll_listener(labels["Brand list"]).unwrap();
+    assert!(
+        content.width.0 <= viewport.width.0,
+        "{content:?}, {viewport:?}"
+    );
+    assert!(
+        content.height.0 <= viewport.height.0,
+        "{content:?}, {viewport:?}"
+    );
+}
+
+#[test]
+fn official_marks_render_vectors_and_preserve_brand_or_inherited_colors() {
+    let (core, labels, drawings) = mounted::<MarksFixture>();
     assert_eq!(labels.len(), 8);
     for ink in [Color(0x202020ff), Color(0xf0f0f0ff)] {
         for (kind, colors) in [
@@ -132,24 +142,97 @@ fn official_marks_render_vectors_and_preserve_brand_or_inherited_colors() {
 }
 
 #[test]
-fn agent_brand_recognizes_registered_native_and_acp_keys_only() {
-    assert_eq!(agent_brand("pi"), Some(TerminalAgentKind::Pi));
-    assert_eq!(agent_brand("codex"), Some(TerminalAgentKind::Codex));
-    assert_eq!(agent_brand("codex-acp"), Some(TerminalAgentKind::Codex));
-    assert_eq!(agent_brand("claude"), Some(TerminalAgentKind::ClaudeCode));
-    assert_eq!(
-        agent_brand("claude-code"),
-        Some(TerminalAgentKind::ClaudeCode)
-    );
-    assert_eq!(
-        agent_brand("claude-acp"),
-        Some(TerminalAgentKind::ClaudeCode)
-    );
-    assert_eq!(agent_brand("opencode"), Some(TerminalAgentKind::OpenCode));
-    assert_eq!(
-        agent_brand("opencode-acp"),
-        Some(TerminalAgentKind::OpenCode)
-    );
-    assert_eq!(agent_brand("fixture"), None);
-    assert_eq!(agent_brand("Codex"), Some(TerminalAgentKind::Codex));
+fn every_bundled_mark_draws_vectors_without_fonts_or_raster_images() {
+    for mark in MARKS {
+        assert!(
+            !mark.markup.contains("<text") && !mark.markup.contains("<image"),
+            "{} must draw without fonts or images: the canvas replay has neither",
+            mark.key
+        );
+    }
+    let (_, labels, drawings) = mounted::<EveryMarkFixture>();
+    for mark in MARKS {
+        let id = labels[mark.key];
+        assert!(
+            !drawings[&id].ops.is_empty(),
+            "{} renders real vector operations",
+            mark.key
+        );
+    }
+}
+
+#[test]
+fn keys_and_aliases_name_exactly_one_mark() {
+    let mut seen = HashMap::new();
+    for mark in MARKS {
+        assert_eq!(mark.key, mark.key.trim().to_ascii_lowercase());
+        for key in std::iter::once(mark.key).chain(mark.aliases.iter().copied()) {
+            if let Some(other) = seen.insert(key, mark.key) {
+                panic!("{key} names both {other} and {}", mark.key);
+            }
+            assert_eq!(agent_mark(key).map(|mark| mark.key), Some(mark.key));
+        }
+    }
+}
+
+#[test]
+fn every_adapted_kind_owns_exactly_one_mark() {
+    for kind in [
+        TerminalAgentKind::ClaudeCode,
+        TerminalAgentKind::Codex,
+        TerminalAgentKind::OpenCode,
+        TerminalAgentKind::Pi,
+    ] {
+        assert_eq!(adapted_mark(kind).adapted, Some(kind));
+        assert_eq!(
+            MARKS
+                .iter()
+                .filter(|mark| mark.adapted == Some(kind))
+                .count(),
+            1,
+            "{kind:?} owns exactly one mark"
+        );
+    }
+}
+
+#[test]
+fn agent_mark_recognizes_registered_native_and_acp_keys_only() {
+    for (key, mark) in [
+        ("pi", "pi"),
+        ("pi-acp", "pi"),
+        ("codex", "codex"),
+        ("codex-acp", "codex"),
+        ("Codex", "codex"),
+        ("claude", "claude-code"),
+        ("claude-code", "claude-code"),
+        ("claude_code", "claude-code"),
+        ("claude-acp", "claude-code"),
+        ("opencode", "opencode"),
+        ("opencode-acp", "opencode"),
+    ] {
+        assert_eq!(agent_mark(key).map(|mark| mark.key), Some(mark), "{key}");
+    }
+    for (key, kind) in [
+        ("pi", TerminalAgentKind::Pi),
+        ("codex-acp", TerminalAgentKind::Codex),
+        ("claude", TerminalAgentKind::ClaudeCode),
+        ("opencode", TerminalAgentKind::OpenCode),
+    ] {
+        assert_eq!(agent_mark(key).and_then(|mark| mark.adapted), Some(kind));
+    }
+    assert_eq!(agent_mark("fixture"), None);
+}
+
+#[test]
+fn unadapted_agents_have_marks_without_becoming_adapted() {
+    // The daemon registers Antigravity as `agy`; its mark is display-only.
+    let antigravity = agent_mark("agy").expect("antigravity mark");
+    assert_eq!(antigravity.key, "antigravity-acp");
+    assert_eq!(agent_mark("antigravity-acp"), Some(antigravity));
+    assert_eq!(antigravity.adapted, None);
+    for key in ["gemini", "cursor", "goose", "qwen", "github-copilot"] {
+        let mark = agent_mark(key).expect("bundled mark");
+        assert_eq!(mark.adapted, None, "{key} is not an adapted agent");
+    }
+    assert_eq!(agent_mark("  Gemini ").map(|mark| mark.key), Some("gemini"));
 }

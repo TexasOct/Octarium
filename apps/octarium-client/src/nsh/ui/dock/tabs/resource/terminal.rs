@@ -22,7 +22,7 @@ impl DockTab for TerminalTab {
                 title: label.title,
                 close_title: label.close_title,
                 accessibility: label.accessibility,
-                mark: Mark::Terminal(label.agent),
+                mark: Mark::Terminal(label.agent.map(octarium_ui_theme::brand::adapted_mark)),
                 dirty: false,
             },
             Menu::Terminal(self.0),

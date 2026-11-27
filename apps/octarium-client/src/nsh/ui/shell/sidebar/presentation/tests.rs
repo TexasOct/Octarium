@@ -232,8 +232,8 @@ fn main_checkout_uses_localized_project_dir_and_renders_agent_icons() {
                     linked_worktree: false,
                 }),
                 agents: vec![
-                    octarium_api::terminal_agents::TerminalAgentKind::Pi,
-                    octarium_api::terminal_agents::TerminalAgentKind::Codex,
+                    octarium_ui_theme::brand::agent_mark("pi").expect("pi mark"),
+                    octarium_ui_theme::brand::agent_mark("codex").expect("codex mark"),
                 ],
                 status: octarium_ui_theme::style::StatusLight::Running,
             }),

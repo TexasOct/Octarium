@@ -187,14 +187,9 @@ pub(super) fn row_content(row: ReadSignal<Row>, project: bool, copy: Copy) -> im
                                             .unwrap_or_default()
                                     })
                                 },
-                                |kind| match kind {
-                                    octarium_api::terminal_agents::TerminalAgentKind::ClaudeCode => 0u8,
-                                    octarium_api::terminal_agents::TerminalAgentKind::Codex => 1u8,
-                                    octarium_api::terminal_agents::TerminalAgentKind::OpenCode => 2u8,
-                                    octarium_api::terminal_agents::TerminalAgentKind::Pi => 3u8,
-                                },
-                                |kind, _| {
-                                    octarium_ui_terminal::view::agent_icon(kind.get_untracked())
+                                |mark| mark.key,
+                                |mark, _| {
+                                    octarium_ui_theme::brand::mark_icon(mark.get_untracked())
                                         .w(px(13.0))
                                         .h(px(13.0))
                                 },
