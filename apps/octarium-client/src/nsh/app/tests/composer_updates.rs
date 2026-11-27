@@ -191,6 +191,41 @@ fn descendants(app: &MenuHarness, root: NodeId) -> HashSet<NodeId> {
 }
 
 #[test]
+fn dock_drop_preview_paints_above_retained_reading() {
+    let app = MenuHarness::new(&Root::new::<ComposerWorkspace>(|| ()), 1600., 1000.);
+    let preview = app.test_ids["dock-drop-preview-layer"];
+    let dock = app.test_ids["workspace-dock-tiles"];
+    let dock_branch = |node| {
+        std::iter::successors(Some(node), |node| app.parents.get(node).copied())
+            .find(|node| app.parents.get(node) == Some(&dock))
+    };
+    let preview_branch = dock_branch(preview).expect("expected preview in the Dock");
+    let reading_branches: Vec<_> = app
+        .vertical_scrolls
+        .iter()
+        .copied()
+        .filter_map(dock_branch)
+        .collect();
+    assert!(
+        !reading_branches.is_empty(),
+        "expected retained reading in the Dock"
+    );
+    let siblings = &app.paint_order[&dock];
+    let paint_index = |node| {
+        siblings
+            .iter()
+            .position(|&sibling| sibling == node)
+            .unwrap()
+    };
+    for branch in reading_branches {
+        assert!(
+            paint_index(preview_branch) > paint_index(branch),
+            "Dock preview must paint after the retained reading"
+        );
+    }
+}
+
+#[test]
 fn send_replaces_native_composer_without_replacing_the_reading_scroll() {
     let mut app = MenuHarness::new(&Root::new::<ComposerWorkspace>(|| ()), 1600., 1000.);
     let reading_scrolls = app.vertical_scrolls.clone();

@@ -216,6 +216,7 @@ pub(in crate::nsh) fn workspace_tiles(
                 && early_header.is_none_or(|header| header.get().is_none()))
     })
     .element_ref(&drag_root)
+    .test_id("workspace-dock-tiles")
     .relative()
     .child(tiles::retained(state.clone(), projection, move |leaf| {
         let pane = Pane::new(&leaf);
@@ -336,21 +337,22 @@ pub(in crate::nsh) fn workspace_tiles(
             .into_element()
         },
     ));
-    dock = dock.child(
-        view()
-            .absolute()
-            .inset_0()
-            .pointer_events(PointerEvents::BoxNone)
-            .style_when(move || !workspace_visible.get(), |s| s.hidden())
-            .child(tiles::handles(state.clone(), projection, gap, copy))
-            .child(crate::nsh::window::drag::overlay(
-                state,
-                drag_root,
-                projection,
-                gap,
-                size.read_only(),
-            )),
-    );
+    // NSH orders siblings, so these layers must be peers of the retained body
+    // slots, not children of an unlayered wrapper.
+    dock = dock
+        .child(
+            view()
+                .absolute()
+                .inset_0()
+                .z_index(2)
+                .pointer_events(PointerEvents::BoxNone)
+                .style_when(move || !workspace_visible.get(), |s| s.hidden())
+                .child(tiles::handles(state.clone(), projection, gap, copy)),
+        )
+        .child(
+            crate::nsh::window::drag::overlay(state, drag_root, projection, gap, size.read_only())
+                .style_when(move || !workspace_visible.get(), |s| s.hidden()),
+        );
     // Measure the available space even with the pane layer hidden. Its first
     // visible frame can then use the final split rectangles and reading hosts.
     view()

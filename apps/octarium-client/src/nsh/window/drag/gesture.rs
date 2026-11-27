@@ -270,7 +270,7 @@ pub(crate) fn overlay(
     projection: Memo<Projection>,
     gap: Memo<f32>,
     size: ReadSignal<(f32, f32)>,
-) -> impl IntoElement {
+) -> nsh_core::element::View {
     *state.dock_drag.surface.borrow_mut() = Some(Surface {
         root,
         projection,
@@ -307,6 +307,7 @@ pub(crate) fn overlay(
         }
     });
     view()
+        .test_id("dock-drop-preview-layer")
         .absolute()
         .inset(px(0.0))
         .z_index(6)
