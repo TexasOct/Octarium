@@ -357,3 +357,36 @@ fn review_facts_keep_one_exact_tool_with_ordinary_disclosure_and_result_state() 
     };
     assert_eq!(info.summary.category, ToolCategory::Generic);
 }
+
+#[test]
+fn execute_tool_call_and_matching_history_result_pair_into_one_row() {
+    let mut call = invocation("Bash");
+    let mut facts = ToolPresentation::default();
+    facts.category = ToolCategory::Execute;
+    facts.command = Some("echo hi".into());
+    facts.preview = "echo hi".into();
+    call.tool_presentations.insert("same".into(), facts.clone());
+
+    let mut result = completion(Some("Bash"), ActivityState::Succeeded);
+    facts.state = Some(ActivityState::Succeeded);
+    result.result_presentation = Some(facts);
+
+    let timeline = [
+        TimelineItem::HistoryMessage(call),
+        TimelineItem::HistoryMessage(result),
+    ];
+    let mut presentation = Presentation::default();
+    presentation.update_read(read(&timeline, &BTreeMap::new()), |_, _| true);
+    assert_eq!(
+        presentation.rows.len(),
+        1,
+        "tool call and matching tool result must merge into one UI message item"
+    );
+    let DisplayBody::Information(info) = &presentation.rows[0].body else {
+        panic!("expected tool information row")
+    };
+    assert_eq!(info.label.as_deref(), Some("Bash"));
+    assert_eq!(info.state, Some(ActivityState::Succeeded));
+    assert!(info.sections.iter().any(|s| s.kind == SectionKind::Input));
+    assert!(info.sections.iter().any(|s| s.kind == SectionKind::Output));
+}

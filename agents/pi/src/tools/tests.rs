@@ -48,6 +48,27 @@ fn source_profile_and_headers_share_vocabulary_and_preserve_unknown_scalars() {
 }
 
 #[test]
+fn execute_preview_leads_with_the_runtime_and_shows_the_instruction() {
+    let facts = presentation(
+        "ctx_execute",
+        &json!({"language":"shell","code":"git log --oneline -5","intent":"recent changes"}),
+        "",
+    );
+    assert_eq!(facts.category, ToolCategory::Execute);
+    assert_eq!(facts.preview, "shell · git log --oneline -5 · recent changes");
+    assert_eq!(facts.execution_sources, ["git log --oneline -5"]);
+    assert!(facts.command.is_none());
+    let facts = presentation(
+        "ctx_execute",
+        &json!({"language":"python","code":"print(1)\nprint(2)"}),
+        "",
+    );
+    assert_eq!(facts.preview, "python · print(1)\nprint(2)");
+    let facts = presentation("bash", &json!({"command":"cargo ck -p octarium-pi"}), "");
+    assert_eq!(facts.preview, "cargo ck -p octarium-pi");
+}
+
+#[test]
 fn public_partial_toolcall_preserves_identity_arguments_and_evolving_facts() {
     let mut state = ConversationState::default();
     let call = |args| json!({"type":"toolCall","id":"native-call","name":"read","arguments":args});

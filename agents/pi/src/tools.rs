@@ -102,7 +102,10 @@ pub(crate) fn presentation(name: &str, arguments: &Value, buffer: &str) -> ToolP
             .map(Into::into);
     }
     let preferred: &[&str] = match category {
-        ToolCategory::Execute => &["command", "language", "intent"],
+        // `command` covers shell tools; `code` covers sandboxed runners such as
+        // `ctx_execute`, whose only instruction is the script itself. Language
+        // names the runtime it runs on, so it leads the collapsed summary.
+        ToolCategory::Execute => &["command", "language", "code", "intent"],
         ToolCategory::Delegate => &["description", "task", "prompt"],
         _ => &[],
     };
