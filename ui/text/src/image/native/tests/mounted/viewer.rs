@@ -143,6 +143,9 @@ fn compact_viewer_uses_full_overlay_zoom_pan_resize_and_portal_focus_restore() {
                     },
                     tilt_x: 0.0,
                     tilt_y: 0.0,
+                    coalesced: Vec::new(),
+                    eraser: false,
+                    barrel: false,
                 },
                 TouchPoint {
                     id: 12,
@@ -163,6 +166,9 @@ fn compact_viewer_uses_full_overlay_zoom_pan_resize_and_portal_focus_restore() {
                     },
                     tilt_x: 0.0,
                     tilt_y: 0.0,
+                    coalesced: Vec::new(),
+                    eraser: false,
+                    barrel: false,
                 },
             ],
         }))
