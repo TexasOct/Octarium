@@ -155,14 +155,21 @@ fn typed_read_state_roundtrips_and_rejects_empty_identity() {
     zero_epoch.source_epoch = 0;
     assert!(zero_epoch.to_api().is_err());
     let mut overlong = key;
-    overlong.entry_id = "é".repeat(257);
+    overlong.entry_id = "é".repeat(api::MAX_ENTRY_ID_UTF16 + 1);
     assert!(overlong.to_api().is_err());
     let mut boundary = read_key();
-    boundary.entry_id = "é".repeat(256);
+    boundary.entry_id = "é".repeat(api::MAX_ENTRY_ID_UTF16);
     assert_eq!(
         boundary.to_api().unwrap().entry_id.encode_utf16().count(),
-        256
+        api::MAX_ENTRY_ID_UTF16
     );
+    let mut composite = read_key();
+    composite.entry_id = format!(
+        "[\"01a2191f-6b10-7e53-8b3b-da5d5a208936\",\"turn_{}\",\"item_{}\",0]",
+        "a".repeat(120),
+        "b".repeat(180)
+    );
+    assert!(composite.to_api().is_ok());
 
     for state in [
         WireSessionReadState::default(),

@@ -28,9 +28,10 @@ pub use permission::{PermissionConsumerRequest, PermissionDecisionOwner};
 pub use queries::{Query, QueryResult};
 pub use requests::{Cancellation, RequestHandle, RequestPoll};
 pub use session::{
-    HISTORY_RETENTION, HistoryRetention, MessageKey, QueueRecoveryConsumer, QueueRecoveryOwner,
-    RecordedHistorySelection, SessionCloseOwner, SessionDelivery, SessionDraft,
+    HISTORY_RETENTION, HistoryRetention, MAX_ENTRY_ID_UTF16, MessageKey, QueueRecoveryConsumer,
+    QueueRecoveryOwner, RecordedHistorySelection, SessionCloseOwner, SessionDelivery, SessionDraft,
     SessionDraftPersistence, SessionHistoryPage, SessionHistoryPreview,
-    SessionHistoryPreviewSource, SessionReadState, UnreadCount, session_delivery,
+    SessionHistoryPreviewSource, SessionReadState, UnreadCount, is_valid_entry_id,
+    session_delivery,
 };
 pub use snapshots::{BackendSnapshot, SnapshotSubscription};

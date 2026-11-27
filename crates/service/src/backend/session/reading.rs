@@ -198,12 +198,15 @@ impl<A: crate::sessions::service::RuntimeAdapter + 'static> LocalBackendWorker<A
             owned.as_deref()
         };
         let latest = branch.and_then(|entries| {
-            entries.last().map(|entry_id| MessageKey {
-                session: source.session.clone(),
-                source_epoch: source.source_epoch,
-                native_session: source.native_session.clone(),
-                entry_id: entry_id.clone(),
-            })
+            entries
+                .last()
+                .filter(|entry_id| octarium_api::is_valid_entry_id(entry_id))
+                .map(|entry_id| MessageKey {
+                    session: source.session.clone(),
+                    source_epoch: source.source_epoch,
+                    native_session: source.native_session.clone(),
+                    entry_id: entry_id.clone(),
+                })
         });
         let read_through = source.read_through.clone();
         let unread = match (&branch, &read_through) {

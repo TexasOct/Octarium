@@ -5,6 +5,16 @@ use serde::{Deserialize, Serialize};
 
 use crate::identity::SessionKey;
 
+/// Upper bound on native entry IDs carried by read cursors and page anchors.
+/// Accommodates composite adapter tuples (such as Codex and ACP) as well as
+/// single-token native IDs.
+pub const MAX_ENTRY_ID_UTF16: usize = 4096;
+
+/// Returns whether `entry_id` fits the shared read-cursor and anchor bound.
+pub fn is_valid_entry_id(entry_id: &str) -> bool {
+    !entry_id.is_empty() && entry_id.encode_utf16().count() <= MAX_ENTRY_ID_UTF16
+}
+
 /// Exact confirmed native-transcript identity of one session entry.
 ///
 /// `source_epoch` is the durable membership epoch that was live when the entry

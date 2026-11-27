@@ -238,7 +238,7 @@ fn invalid_backend_workspace_native_epoch_and_entry_ids_are_rejected() {
     let mut empty_entry = valid.clone();
     empty_entry.entry_id.clear();
     let mut long_entry = valid.clone();
-    long_entry.entry_id = "x".repeat(257);
+    long_entry.entry_id = "x".repeat(octarium_api::MAX_ENTRY_ID_UTF16 + 1);
 
     for (index, invalid) in [
         wrong_backend,

@@ -29,10 +29,11 @@ impl WireMessageKey {
         if self.entry_id.is_empty() {
             return Err(WireBackendError::invalid("message entry id is empty"));
         }
-        if self.entry_id.encode_utf16().count() > 256 {
-            return Err(WireBackendError::invalid(
-                "message entry id exceeds 256 UTF-16 units",
-            ));
+        if self.entry_id.encode_utf16().count() > api::MAX_ENTRY_ID_UTF16 {
+            return Err(WireBackendError::invalid(format!(
+                "message entry id exceeds {} UTF-16 units",
+                api::MAX_ENTRY_ID_UTF16
+            )));
         }
         Ok(api::MessageKey {
             session: self.session.to_api()?,

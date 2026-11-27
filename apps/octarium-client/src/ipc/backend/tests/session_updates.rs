@@ -413,3 +413,36 @@ fn conversation_timeline_append_merges_into_the_cached_session_and_rejects_bad_a
     );
     assert_eq!(cache.cursor.revision, 11);
 }
+
+#[test]
+fn workspace_control_accepts_composite_entry_ids_above_256_utf16_units() {
+    let before = snapshot();
+    let mut cache = backend(before.clone());
+    let mut after = before.clone();
+    let long_id = format!(
+        "[\"01a2191f-6b10-7e53-8b3b-da5d5a208936\",\"turn_{}\",\"item_{}\",0]",
+        "a".repeat(120),
+        "b".repeat(160)
+    );
+    assert!(long_id.encode_utf16().count() > 256);
+    after.read_state.latest = Some(octarium_api::MessageKey {
+        session: after.key.clone(),
+        source_epoch: 1,
+        native_session: SessionId::new("01a2191f-6b10-7e53-8b3b-da5d5a208936"),
+        entry_id: long_id,
+    });
+    after.revision += 1;
+
+    let patch =
+        WireSessionUpdate::between(&before.workspace_control(), &after.workspace_control(), 10)
+            .unwrap();
+    let applied = apply_event(
+        &mut cache,
+        WireSubscriptionEventBody::SessionUpdated {
+            update: Box::new(patch),
+        },
+    )
+    .expect("composite entry_id update must decode cleanly");
+    assert!(applied.is_some());
+    assert_eq!(cache.sessions[0].read_state, after.read_state);
+}
