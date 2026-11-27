@@ -570,6 +570,17 @@ window-confirm-quit-action = 退出
 window-close-workspace-pending = 正在创建工作区或发送首条消息
 window-close-closing-pending = 仍有标签页正在等待关闭完成
 
+window-close-choice-title = 关闭 Octarium 窗口？
+window-close-choice-detail = 隐藏会保留当前面板，可从菜单栏重新打开。退出只会关闭客户端，本地服务继续运行。
+window-close-hide = 隐藏到菜单栏
+window-close-cancel = 取消
+window-quit-client = 退出客户端
+window-tray-open = 打开 Octarium
+window-tray-starting = 正在启动本地服务…
+window-tray-startup-failed = 无法连接服务
+window-tray-worker-unavailable = 客户端无法启动，请退出后重新打开 Octarium。
+window-tray-retry = 重试连接
+
 ## Terminal
 
 terminal-title = 终端

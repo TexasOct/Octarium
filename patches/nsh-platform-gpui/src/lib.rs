@@ -89,7 +89,10 @@ pub use crate::{
         AppOptions, AppSource, AppView, CloseRequest, WindowDisplay, open_app_window, run_app,
         set_ui_sets,
     },
-    chrome::titlebar_options,
+    chrome::{
+        titlebar_options,
+        tray::{TrayHost, TraySelect, install as install_tray_host},
+    },
     image::AssetBase,
     native::{ComponentContext, ComponentFactory, Components, NativeComponent},
 };

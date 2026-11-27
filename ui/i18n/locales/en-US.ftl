@@ -597,6 +597,17 @@ window-confirm-quit-action = Quit
 window-close-workspace-pending = Workspace creation or initial prompt in progress
 window-close-closing-pending = Tab close operation still in progress
 
+window-close-choice-title = Close the Octarium window?
+window-close-choice-detail = Hide the window to keep your panel and reopen it from the menu bar. Quitting closes only the client; the local service keeps running.
+window-close-hide = Hide to Menu Bar
+window-close-cancel = Cancel
+window-quit-client = Quit Client
+window-tray-open = Open Octarium
+window-tray-starting = Starting local service…
+window-tray-startup-failed = Could not connect to the service
+window-tray-worker-unavailable = Client could not start. Quit and reopen Octarium.
+window-tray-retry = Retry Connection
+
 ## Terminal
 
 terminal-title = Terminal

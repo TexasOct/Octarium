@@ -1247,7 +1247,22 @@ fn main_window_options(
 pub fn run_app(source: AppSource, options: AppOptions) -> std::process::ExitCode {
     let ok = Rc::new(std::cell::Cell::new(true));
     let result = ok.clone();
-    gpui_platform::application().run(move |cx| {
+    let application = gpui_platform::application();
+    let root = Rc::new(std::cell::RefCell::new(std::rc::Weak::<
+        crate::surface::Surface,
+    >::new()));
+    let on_reopen = root.clone();
+    application.on_reopen(move |_| {
+        use nsh_core::{EventKind, EventPayload, ROOT_ID, desktop::WindowEvent};
+        if let Some(surface) = on_reopen.borrow().upgrade() {
+            surface.event(
+                ROOT_ID,
+                EventKind::Window,
+                EventPayload::Window(Box::new(WindowEvent::Reopen)),
+            );
+        }
+    });
+    application.run(move |cx| {
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
@@ -1259,7 +1274,13 @@ pub fn run_app(source: AppSource, options: AppOptions) -> std::process::ExitCode
             crate::window::run_in_background(cx);
         }
         crate::window::place_windows(options.display, options.keep_size, cx);
-        match open(source, options, cx) {
+        let opened = open(source, options, cx);
+        if let Ok((handle, _)) = &opened {
+            let _ = handle.update(cx, |view, _, _| {
+                *root.borrow_mut() = Rc::downgrade(view.surface());
+            });
+        }
+        match opened {
             // Shown without activating anything: the window that would have
             // the keyboard.
             Ok((handle, true)) if background => {

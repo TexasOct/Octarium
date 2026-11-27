@@ -14,6 +14,8 @@ use crate::nsh::{
 };
 
 mod bindings;
+#[cfg(target_os = "macos")]
+pub(crate) mod desktop;
 mod feedback;
 mod preferences;
 mod surfaces;
@@ -43,23 +45,27 @@ fn adopt_nsh_runtime() {
     }
 }
 
-/// Declares the desktop main window and NSH 0.7 lifecycle policy around `content`.
+/// Legacy window fixture and fallback for non-macOS hosts.
+#[cfg(any(not(target_os = "macos"), test))]
 pub(super) fn desktop_window<E: IntoElements>(
     content: impl Fn() -> E + 'static,
 ) -> impl IntoElement {
-    // NSH 0.7 uses window model v2 where the app root is an invisible host;
-    // declare the desktop window explicitly and quit when it closes until
-    // nsh-platform-gpui supports Dock reopen.
     nsh_core::element::desktop::set_quit_mode(nsh_core::desktop::QuitMode::LastWindowClosed);
     let open = signal(true);
     nsh_core::element::desktop::on_reopen(move || open.set(true));
+    main_window(open, content).on_open_change(move |event| open.set(event.open))
+}
+
+fn main_window<E: IntoElements>(
+    open: Signal<bool>,
+    content: impl Fn() -> E + 'static,
+) -> nsh_core::element::desktop::Window {
     nsh_core::element::desktop::window()
         .id("main")
         .title("Octarium")
         .attributes(titlebar_attributes(style::dimension::WINDOW_HEADER))
         .default_size(size(px(1180.0), px(780.0)))
         .open(open)
-        .on_open_change(move |event| open.set(event.open))
         .content(content)
 }
 
@@ -69,31 +75,64 @@ pub fn App() -> impl IntoElement {
     octarium_ui_terminal::install_background_runtime(crate::async_runtime::runtime().clone());
     // The development host also mounts this root, without executable Root tokens.
     nsh_core::element::set_tokens(style::tokens());
-    desktop_window(move || {
-        let occlusion = octarium_ui_theme::occlusion::Occlusion::install();
+    #[cfg(target_os = "macos")]
+    let window = {
+        // The invisible app root owns the one connection, even before there is a window.
+        let local_ready = Arc::new(AtomicBool::new(false));
+        let state = ViewState::new(local_ready.clone());
+        let (settings, copy, syntax) = preferences::install(&state, local_ready);
+        let desktop = desktop::Desktop::install(&state, copy);
+        main_window(desktop.open, move || {
+            desktop.bind_window();
+            mount_window(
+                state.clone(),
+                settings.clone(),
+                copy,
+                syntax.clone(),
+                desktop.close_choice().into_element(),
+            )
+        })
+    };
+    #[cfg(not(target_os = "macos"))]
+    let window = desktop_window(move || {
         let local_ready = Arc::new(AtomicBool::new(false));
         let state = ViewState::new(local_ready.clone());
         install_window_close_guard(&state);
-        let pane = Pane::new(&state);
-        let notifications = feedback::install(&state);
-        let layout = Layout::new(&state, &pane);
-        bindings::install_escape(&state, &layout);
         let (settings, copy, syntax) = preferences::install(&state, local_ready);
-        provide_context(octarium_ui_sessions::composer::view::ComposerShortcuts(
-            settings.shortcuts(),
-        ));
-        bindings::install(&state, &layout, &settings, occlusion);
-        let overlays = state.clone();
-        surfaces::mount(state, layout, settings, copy, syntax)
-            .child(crate::nsh::ui::dock::confirmation::close(
-                overlays.clone(),
-                copy,
-            ))
-            .child(crate::nsh::ui::shell::naming::naming(overlays, copy))
-            .child(notifications.host(copy))
-    })
+        mount_window(state, settings, copy, syntax, view().into_element())
+    });
+    window
 }
 
+fn mount_window(
+    state: ViewState,
+    settings: octarium_ui_settings::view::panel::SettingsPanel,
+    copy: Locale,
+    syntax: Option<octarium_ui_syntax::service::SyntaxService>,
+    close_choice: AnyElement,
+) -> impl IntoElement {
+    let occlusion = octarium_ui_theme::occlusion::Occlusion::install();
+    state.observe_tab_foreground();
+    let pane = Pane::new(&state);
+    let notifications = feedback::install(&state);
+    let layout = Layout::new(&state, &pane);
+    bindings::install_escape(&state, &layout);
+    provide_context(octarium_ui_sessions::composer::view::ComposerShortcuts(
+        settings.shortcuts(),
+    ));
+    bindings::install(&state, &layout, &settings, occlusion);
+    let overlays = state.clone();
+    surfaces::mount(state, layout, settings, copy, syntax)
+        .child(crate::nsh::ui::dock::confirmation::close(
+            overlays.clone(),
+            copy,
+        ))
+        .child(crate::nsh::ui::shell::naming::naming(overlays, copy))
+        .child(notifications.host(copy))
+        .child(close_choice)
+}
+
+#[cfg(not(target_os = "macos"))]
 fn install_window_close_guard(state: &ViewState) {
     let native_window = nsh_core::element::desktop::current_window();
     let mut attributes = nsh_core::desktop::WindowAttributes::default();

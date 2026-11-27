@@ -50,6 +50,7 @@
 //! handler instead when it set one ([`crate::AppView::on_close_request`]).
 
 mod menus;
+pub(crate) mod tray;
 
 use std::{
     cell::{Cell, RefCell},
@@ -258,6 +259,8 @@ pub(crate) struct Chrome {
     drag: Cell<Option<(f32, f32)>>,
     /// Asked instead of quitting or closing, when set.
     pub(crate) on_close: RefCell<Option<CloseHandler>>,
+    /// Quitting asks the app first when the app sets a quit request.
+    quit_request: Cell<bool>,
 }
 
 /// The app's name for menu labels (`AppOptions::title`).
@@ -403,7 +406,8 @@ pub(crate) fn command(surface: &Rc<Surface>, command: &DesktopCommand) {
         DesktopCommand::Request(request) => crate::window::main_request(surface, request),
         // The main window is open already.
         DesktopCommand::OpenWindow(_) => {}
-        DesktopCommand::Quit => push(surface, Op::Quit),
+        DesktopCommand::Quit => crate::rt::on_app(|cx| cx.quit()),
+        DesktopCommand::SetQuitOnRequest(quit) => c.quit_request.set(!quit),
         // The backend for embedding: when the app restarts is the embedding
         // app's to decide.
         DesktopCommand::Restart => {}
@@ -433,9 +437,9 @@ pub(crate) fn command(surface: &Rc<Surface>, command: &DesktopCommand) {
             };
             menus::open(surface, menus::Kind::App, items.clone(), anchor, false);
         }
-        // The host app owns the tray and global shortcuts.
-        DesktopCommand::SetTray(_)
-        | DesktopCommand::RegisterGlobalShortcut { .. }
+        DesktopCommand::SetTray(config) => tray::set(surface, config.as_ref()),
+        // Global shortcuts still belong to the embedding app.
+        DesktopCommand::RegisterGlobalShortcut { .. }
         | DesktopCommand::UnregisterGlobalShortcut(_) => {}
         // Commands added later.
         #[allow(unreachable_patterns)]
@@ -499,6 +503,11 @@ pub(crate) fn press_close(surface: &Rc<Surface>, reason: CloseReason) {
 /// about the rest.
 fn choose(surface: &Rc<Surface>, id: u32, role: Option<MenuRole>) {
     match role {
+        Some(MenuRole::Quit) if surface.chrome.quit_request.get() => surface.event(
+            ROOT_ID,
+            EventKind::Window,
+            EventPayload::Window(Box::new(nsh_core::desktop::WindowEvent::QuitRequest)),
+        ),
         Some(MenuRole::Quit) => push(surface, Op::Quit),
         Some(MenuRole::Close) => match crate::window::entered(surface) {
             Some(id) => crate::window::close_press(surface, id, CloseReason::Menu),

@@ -1031,8 +1031,8 @@ fn request(
             lost_key(window.window_handle(), surface.chrome.window(), cx);
         }
         WindowRequest::Focus => {
-            restore(window, cx);
-            focus_window(window, cx);
+            // A hidden window is ordered out: restoring alone would leave it hidden.
+            show_window(window, true, cx);
             if own.is_none() {
                 main_opened(surface, window);
             }

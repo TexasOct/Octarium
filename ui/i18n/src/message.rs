@@ -641,6 +641,16 @@ messages! {
     WindowConfirmQuitAction,
     WindowCloseWorkspacePending,
     WindowCloseClosingPending,
+    WindowCloseChoiceTitle,
+    WindowCloseChoiceDetail,
+    WindowCloseHide,
+    WindowCloseCancel,
+    WindowQuitClient,
+    WindowTrayOpen,
+    WindowTrayStarting,
+    WindowTrayStartupFailed,
+    WindowTrayWorkerUnavailable,
+    WindowTrayRetry,
 
     // Terminal
     TerminalTitle,
