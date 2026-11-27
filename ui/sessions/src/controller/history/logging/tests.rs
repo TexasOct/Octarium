@@ -2107,3 +2107,98 @@ fn a_sliding_publication_appends_instead_of_detaching_the_reader() {
     let (rows, _) = pager.project(&key, &service, &next).unwrap();
     assert_eq!(rows.len(), 3, "the verified window is not shrunk");
 }
+
+#[test]
+fn a_source_without_a_page_port_retires_the_demand_instead_of_a_retry() {
+    let (_root, guard, logger) = test_logger();
+    let (service, key) = identity();
+    let backend = TestBackend::start(&service);
+    let handle: BackendHandle = backend.clone();
+    let mut pager = HistoryPager::default().with_logger(Some(logger.clone()));
+
+    // An ACP-shaped source imports its history through the runtime and binds
+    // no page port, so the page open answers `Unsupported` before any anchor
+    // read. That is a capability answer, not a read the reader can retry.
+    backend.refuse_with(ErrorCode::Unsupported);
+    assert_eq!(
+        request(&mut pager, &handle, &key, &service, 1)
+            .unwrap_err()
+            .code,
+        ErrorCode::Unsupported
+    );
+    let view = pager.view(&key).unwrap();
+    assert!(
+        !view.has_older,
+        "the source cannot page, so no older prefix may be advertised"
+    );
+    assert_eq!(
+        view.error, None,
+        "a source without a page port publishes no retryable failure"
+    );
+    assert!(!view.loading);
+
+    // The reader sits at the first message of a fully imported session: every
+    // later demand, explicit retry included, stays retired without a query.
+    backend.refuse(false);
+    request(&mut pager, &handle, &key, &service, 1).unwrap();
+    assert!(pager.pending().is_empty());
+    assert!(backend.receiver.lock().unwrap().try_recv().is_err());
+    assert!(!pager.view(&key).unwrap().has_older);
+    assert_eq!(pager.view(&key).unwrap().error, None);
+
+    let (json, text) = finish(guard, &logger);
+    assert!(!json.contains("SECRET"));
+    assert!(!text.contains("SECRET"));
+    assert_eq!(
+        records(&json, "ui.history.page.requested").len(),
+        0,
+        "a refused open never admits a query"
+    );
+    let failed = records(&json, "ui.history.page.failed");
+    assert_eq!(failed.len(), 1, "the refusal is still one attempted open");
+    assert_eq!(failed[0]["fields"]["stage"], "request");
+    assert_eq!(failed[0]["fields"]["error_code"], "unsupported");
+}
+
+#[test]
+fn an_unsupported_page_result_retires_the_lane_without_a_failure() {
+    let (_root, guard, logger) = test_logger();
+    let (service, key) = identity();
+    let backend = TestBackend::start(&service);
+    let handle: BackendHandle = backend.clone();
+    let mut pager = HistoryPager::default().with_logger(Some(logger.clone()));
+
+    request(&mut pager, &handle, &key, &service, 1).unwrap();
+    backend.answer(Err(BackendError::new(
+        ErrorCode::Unsupported,
+        "ACP history binds no page port",
+    )));
+    assert!(pager.poll_current(&key, 1));
+
+    let view = pager.view(&key).unwrap();
+    assert!(!view.loading);
+    assert_eq!(view.pages, 0);
+    assert!(!view.has_older);
+    assert_eq!(view.error, None);
+    assert!(matches!(
+        pager.sessions.get(&key).unwrap().read,
+        ReadState::Idle
+    ));
+
+    // A reload of the tail cannot resurrect the retired prefix either.
+    request(&mut pager, &handle, &key, &service, 1).unwrap();
+    assert!(pager.pending().is_empty());
+    assert!(backend.receiver.lock().unwrap().try_recv().is_err());
+
+    let (json, text) = finish(guard, &logger);
+    assert!(!json.contains("SECRET"));
+    assert!(!text.contains("SECRET"));
+    let failed = records(&json, "ui.history.page.failed");
+    assert_eq!(
+        failed.len(),
+        1,
+        "the capability answer is recorded once as a refused open"
+    );
+    assert_eq!(failed[0]["fields"]["stage"], "poll");
+    assert_eq!(failed[0]["fields"]["error_code"], "unsupported");
+}

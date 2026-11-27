@@ -112,6 +112,11 @@ struct PagedSession {
     tail_available: bool,
     tail_anchor: Option<String>,
     stale: bool,
+    /// The source answered `Unsupported` for a history page: it binds no page
+    /// port, so no retry can produce older history. Kept for the lane's
+    /// lifetime so a session that is already at its first message does not
+    /// keep offering a load the source can never serve.
+    pages_unsupported: bool,
     error: Option<BackendError>,
     pages: u64,
     rows: Arc<Vec<TranscriptRow>>,
@@ -157,6 +162,7 @@ impl PagedSession {
             tail_available: false,
             tail_anchor: None,
             stale: false,
+            pages_unsupported: false,
             error: None,
             pages: 0,
             rows: Arc::default(),
@@ -177,6 +183,9 @@ impl PagedSession {
     }
 
     fn has_older(&self) -> bool {
+        if self.pages_unsupported {
+            return false;
+        }
         if self.pages == 0 {
             self.tail_available
         } else {
@@ -310,7 +319,22 @@ impl PagedSession {
         }
         self.next_older = page.next_older;
         self.stale = false;
+        // A served page proves a page port even after an earlier refusal.
+        self.pages_unsupported = false;
         Ok(())
+    }
+
+    /// Record the terminal outcome of one page attempt. `Unsupported` is a
+    /// capability answer rather than a failed read: the source has no page
+    /// port, so retiring the demand is the only outcome a retry could reach.
+    fn record_failure(&mut self, error: BackendError) {
+        self.stale |= error.code == ErrorCode::HistoryResetRequired;
+        if error.code == ErrorCode::Unsupported {
+            self.pages_unsupported = true;
+            self.error = None;
+            return;
+        }
+        self.error = Some(error);
     }
 
     fn clear_measurement(&mut self) {
@@ -470,6 +494,12 @@ impl HistoryPager {
             }
         };
         if session.read.loading() {
+            return Ok(());
+        }
+        // A source that answered `Unsupported` binds no page port. Every later
+        // demand, explicit retry included, would refuse the same way, so stop
+        // asking and leave the reader without an unloadable prefix.
+        if session.pages_unsupported {
             return Ok(());
         }
         match direction {
@@ -713,8 +743,7 @@ impl HistoryPager {
                             "adopt",
                             Some(error.code),
                         );
-                        session.stale |= error.code == ErrorCode::HistoryResetRequired;
-                        session.error = Some(error);
+                        session.record_failure(error);
                         true
                     }
                 }
@@ -732,7 +761,7 @@ impl HistoryPager {
                     "unexpected_result",
                     Some(error.code),
                 );
-                session.error = Some(error);
+                session.record_failure(error);
                 true
             }
             Err(error)
@@ -782,8 +811,7 @@ impl HistoryPager {
                     "poll",
                     Some(error.code),
                 );
-                session.stale |= error.code == ErrorCode::HistoryResetRequired;
-                session.error = Some(error);
+                session.record_failure(error);
                 true
             }
         }
@@ -1060,7 +1088,9 @@ impl HistoryPager {
         let session = self.sessions.get(key)?;
         Some(PagingView {
             pages: session.pages as usize,
-            has_older: session.has_older() || session.stale,
+            // A stale lane usually re-anchors on its next page. A source with
+            // no page port never will, so it advertises no prefix at all.
+            has_older: session.has_older() || (session.stale && !session.pages_unsupported),
             has_newer: false,
             loading: session.read.loading(),
             loading_tail: matches!(
@@ -1553,8 +1583,7 @@ fn admit_page(
         }
         Err(error) => {
             session.read = ReadState::Idle;
-            session.stale |= error.code == ErrorCode::HistoryResetRequired;
-            session.error = Some(error.clone());
+            session.record_failure(error.clone());
             logging::page_failed(
                 logger,
                 &session.service,

@@ -24,6 +24,8 @@ scroll/paging/follow view, and the composer's UI-thread protocol.
   snapshot does not replace those settings; commands still check live authority.
 - Permission responses require an explicit responding interest for the retained session.
 - History feedback distinguishes "still loading" from "no more" from "read failed".
+- A source with no history page port answers `Unsupported`; the lane retires its older
+  prefix instead of publishing a retry the reader can never satisfy.
 - Filling a short viewport does not pause follow. Scrolling to the live tail resumes follow
   and discards pending reads from the old position without dropping loaded pages. Only a
   far jump to the latest from a detached transcript resets the window.

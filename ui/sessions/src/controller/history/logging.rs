@@ -27,6 +27,7 @@ const ERROR_CODES: &[&str] = &[
     "history_reset_required",
     "stale_generation",
     "stale_service",
+    "unsupported",
     "other",
 ];
 
@@ -459,6 +460,9 @@ fn error_code(code: Option<ErrorCode>) -> &'static str {
         Some(ErrorCode::HistoryResetRequired) => "history_reset_required",
         Some(ErrorCode::StaleGeneration) => "stale_generation",
         Some(ErrorCode::StaleService) => "stale_service",
+        // A source without a page port answers `Unsupported`; it is a
+        // capability outcome, not an indistinguishable failure.
+        Some(ErrorCode::Unsupported) => "unsupported",
         Some(_) => "other",
     }
 }
