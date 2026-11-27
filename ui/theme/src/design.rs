@@ -538,6 +538,8 @@ pub mod dimension {
     pub const COMPOSER_ATTACHMENT_TILE: f32 = 64.0;
     /// Sent transcript media: fixed square preview, wrapped by its message.
     pub const TRANSCRIPT_MEDIA_TILE: f32 = 64.0;
+    pub const TRANSCRIPT_MEDIA_POPUP_WIDTH: f32 = 260.0;
+    pub const TRANSCRIPT_MEDIA_POPUP_HEIGHT: f32 = 320.0;
     // Safety budget for real, arbitrarily long backend failures (not a
     // screenshot-specific fixed height). Text remains readable by scrolling.
     pub const COMPOSER_INSET_TOP: f32 = 13.5;

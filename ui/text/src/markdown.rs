@@ -5,6 +5,7 @@ mod anchors;
 mod file_targets;
 mod html_literals;
 mod native;
+mod reading;
 mod references;
 mod streaming;
 mod updates;
@@ -14,6 +15,7 @@ pub use file_targets::{
 };
 pub(crate) use native::activate_target;
 pub use native::{PreparedMarkdown, prepare, prepare_fragment, render, render_shared};
+pub use reading::reading_styles;
 pub use streaming::{StreamingMarkdown, StreamingStats};
 pub use updates::{DocumentUpdates, Update};
 

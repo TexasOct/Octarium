@@ -15,6 +15,7 @@ fn cloning_a_row_or_view_list_does_not_clone_sections_or_descendants() {
                 literal_json: false,
                 markdown_context: None,
                 image: None,
+                file: None,
             }],
         },
     });

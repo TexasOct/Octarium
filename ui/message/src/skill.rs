@@ -3,15 +3,34 @@ use super::presentation::{ProseBlock, prose_blocks};
 use crate::domain::session::message::ContentBlock;
 
 pub(crate) fn user_prose_blocks(blocks: &[ContentBlock], command: Option<&str>) -> Vec<ProseBlock> {
-    let mut projected = prose_blocks(blocks);
-    for block in &mut projected {
-        if block.image.is_none()
-            && let Some(text) = &mut block.text
-        {
-            *text = octarium_domain::display::user_text(text)
-                .into_owned()
-                .into();
-            block.literal_json = serde_json::from_str::<serde_json::Value>(text).is_ok();
+    let mut projected = Vec::new();
+    for block in blocks {
+        if let ContentBlock::Text(text) = block {
+            let frame = octarium_domain::session::prompt::split_prompt_files(text);
+            let caption = frame
+                .as_ref()
+                .map_or(text.as_str(), |(caption, _)| *caption);
+            let caption = octarium_domain::display::user_text(caption);
+            if frame.is_none() || !caption.trim().is_empty() {
+                projected.push(ProseBlock {
+                    literal_json: serde_json::from_str::<serde_json::Value>(&caption).is_ok(),
+                    text: Some(caption.into_owned().into()),
+                    markdown_context: None,
+                    image: None,
+                    file: None,
+                });
+            }
+            if let Some((_, files)) = frame {
+                projected.extend(files.into_iter().map(|file| ProseBlock {
+                    text: Some(file.text.clone()),
+                    literal_json: false,
+                    markdown_context: None,
+                    image: None,
+                    file: Some(file),
+                }));
+            }
+        } else {
+            projected.extend(prose_blocks(std::slice::from_ref(block)));
         }
     }
     if let Some(command) = command {
@@ -19,7 +38,7 @@ pub(crate) fn user_prose_blocks(blocks: &[ContentBlock], command: Option<&str>) 
         // expansion Pi persisted. It never becomes Markdown structure.
         match projected
             .iter_mut()
-            .find(|block| block.image.is_none() && block.text.is_some())
+            .find(|block| block.image.is_none() && block.file.is_none() && block.text.is_some())
         {
             Some(block) => {
                 let body = block.text.as_deref().unwrap_or_default();
@@ -40,6 +59,7 @@ pub(crate) fn user_prose_blocks(blocks: &[ContentBlock], command: Option<&str>) 
                     literal_json: false,
                     text: Some(command.into()),
                     image: None,
+                    file: None,
                 },
             ),
         }

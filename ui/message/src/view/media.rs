@@ -1,56 +1,219 @@
-//! User-only horizontal-first media flow. One flat keyed list avoids reparenting
-//! surviving image owners when a preceding occurrence/prose section disappears.
+//! User attachment strip. Keying by section keeps surviving tiles mounted
+//! when prose or another occurrence is removed.
 use super::*;
 
-pub(super) fn sections(
-    row: ReadSignal<TranscriptRow>,
-    current: Memo<Vec<TranscriptRow>>,
-    style_kind: RowStyle,
-    copy: ViewCopy,
-) -> AnyElement {
+use octarium_i18n::message::UiValue;
+
+const INLINE_LIMIT: usize = 4;
+
+pub(super) fn attachments(row: ReadSignal<TranscriptRow>, copy: ViewCopy) -> AnyElement {
+    let items = computed(move || {
+        row.with(|row| {
+            row.sections
+                .iter()
+                .filter(|s| s.is_attachment())
+                .cloned()
+                .collect::<Vec<_>>()
+        })
+    });
+    let width = signal(None::<f32>);
+    let stacked = move || {
+        items.with(|items| {
+            let count = items.len();
+            count > INLINE_LIMIT
+                || (count > 1
+                    && width.get().is_some_and(|width| {
+                        let required = dimension::TRANSCRIPT_MEDIA_TILE * count as f32
+                            + space::SM * count.saturating_sub(1) as f32;
+                        width + 0.5 < required
+                    }))
+        })
+    };
     view()
         .flex_row()
-        .flex_wrap()
         .items_start()
+        .justify_end()
         .w_full()
         .min_w(px(0.0))
-        .gap(px(0.0))
-        .style_when(
-            move || row.with(|row| row.sections.iter().any(|s| s.image.is_some())),
-            |s| s.gap(px(space::SM)),
+        .gap(px(space::SM))
+        .on_layout(move |bounds: &Bounds<Points>| width.set(Some(bounds.size.width.0)))
+        .child(
+            when(stacked, move || stack(items, copy)).otherwise(move || {
+                each(
+                    move || items.get(),
+                    |section| section.key,
+                    move |section, _| {
+                        when(
+                            move || section.with(|s| s.file.is_some()),
+                            move || file_tile(section, copy),
+                        )
+                        .otherwise(move || image(section, true, copy))
+                    },
+                )
+            }),
+        )
+        .into_element()
+}
+
+fn stack(items: Memo<Vec<Section>>, copy: ViewCopy) -> AnyElement {
+    let trigger = element_ref();
+    let selected = signal(None);
+    let labels = computed(move || image_labels(copy));
+    let count_label = move || {
+        copy.with(|i18n| {
+            i18n.borrow_mut().tr(
+                if items.with(|items| items.iter().any(|item| item.file.is_some())) {
+                    MessageId::SessionAttachmentStack
+                } else {
+                    MessageId::SessionImageStack
+                },
+                &[("count", UiValue::Unsigned(items.with(Vec::len) as u64))],
+            )
+        })
+    };
+    let edge = dimension::TRANSCRIPT_MEDIA_TILE;
+    view()
+        .flex_none()
+        .w(px(edge))
+        .h(px(edge))
+        .child(
+            octarium_ui_theme::occlusion::menu()
+                .align(Align::End)
+                .offset(px(space::XS))
+                .margin(px(space::MD))
+                .popup_style(|s| {
+                    s.modern_menu_card().w(move || {
+                        px(dimension::TRANSCRIPT_MEDIA_POPUP_WIDTH
+                            .min((window().width.0 - 2.0 * space::MD).max(0.0)))
+                    })
+                })
+                .trigger(
+                    nsh_base::button()
+                        .element_ref(&trigger)
+                        .accessibility_label(move || Some(count_label().into()))
+                        .w(px(edge))
+                        .h(px(edge))
+                        .p(px(0.0))
+                        .rounded(px(style::shape::CODE))
+                        .border(px(dimension::BORDER))
+                        .border_color(style::color(ColorRole::SoftBorder))
+                        .bg(style::color(ColorRole::Inset))
+                        .hover(|s| s.bg(style::color(ColorRole::Hover)))
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(space::XS))
+                        .child(style::icon("layers").w(px(space::LG)).h(px(space::LG)))
+                        .child(
+                            text(move || items.with(|items| items.len().to_string()))
+                                .modern_type(typography::SECONDARY),
+                        ),
+                )
+                .child(
+                    scroll()
+                        .w_full()
+                        .min_h(px(0.0))
+                        .max_h(move || {
+                            px(dimension::TRANSCRIPT_MEDIA_POPUP_HEIGHT
+                                .min(window().height.0 * 0.5))
+                        })
+                        .child(view().flex_col().w_full().child(each(
+                            move || items.get(),
+                            attachment_identity,
+                            move |section, _| {
+                                let section = section.get_untracked();
+                                let identity = attachment_identity(&section);
+                                let name = section.label.clone();
+                                let thumbnail = if section.file.is_some() {
+                                    file_icon()
+                                } else {
+                                    let (_, request) = image_request(section);
+                                    image::compact_preview(request, edge, labels)
+                                };
+                                let display_name = move || {
+                                    if name.is_empty() {
+                                        labels.get().preview
+                                    } else {
+                                        name.clone()
+                                    }
+                                };
+                                let label = display_name.clone();
+                                let item = element_ref();
+                                item.on_focus_in(move || {
+                                    item.reveal(
+                                        nsh_core::RevealOptions::default()
+                                            .vertical(nsh_core::ScrollAlignment::Nearest)
+                                            .animated(false),
+                                    )
+                                });
+                                style::picker_option()
+                                    .element_ref(&item)
+                                    .accessibility_label(move || Some(display_name().into()))
+                                    .on_select(move || {
+                                        if items.with_untracked(|items| {
+                                            items
+                                                .iter()
+                                                .any(|item| attachment_identity(item) == identity)
+                                        }) {
+                                            selected.set(Some(identity.clone()));
+                                        }
+                                    })
+                                    .child(
+                                        view()
+                                            .flex_row()
+                                            .w_full()
+                                            .min_w(px(0.0))
+                                            .items_center()
+                                            .gap(px(space::SM))
+                                            .child(
+                                                view()
+                                                    .w(px(edge))
+                                                    .h(px(edge))
+                                                    .flex_none()
+                                                    .bg(style::color(ColorRole::Inset))
+                                                    .rounded(px(style::shape::CODE))
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .child(thumbnail),
+                                            )
+                                            .child(
+                                                text(label)
+                                                    .flex_1()
+                                                    .min_w(px(0.0))
+                                                    .number_of_lines(2u32),
+                                            ),
+                                    )
+                            },
+                        ))),
+                ),
         )
         .child(each(
-            move || row.with(|row| row.sections.clone()),
-            |section| section.key,
+            move || {
+                let Some(identity) = selected.get() else {
+                    return Vec::new();
+                };
+                items.with(|items| {
+                    items
+                        .iter()
+                        .find(|section| attachment_identity(section) == identity)
+                        .cloned()
+                        .into_iter()
+                        .collect::<Vec<_>>()
+                })
+            },
+            attachment_identity,
             move |section, _| {
-                // Full-width prose is a hard wrap boundary on BOTH sides. Thus
-                // only maximal adjacent real image runs share grid rows. No
-                // marker/label/text parsing and no cross-message grouping.
-                view()
-                    .min_w(px(0.0))
-                    .w_full()
-                    .style_when(
-                        move || section.with(|s| s.image.is_some()),
-                        |s| s.w(px(dimension::TRANSCRIPT_MEDIA_TILE)).flex_shrink(0.0),
-                    )
-                    .child(
-                        when(
-                            move || section.with(|s| s.image.is_some()),
-                            move || image(section, true, copy),
-                        )
-                        .otherwise(move || {
-                            section_body(
-                                section,
-                                row,
-                                current,
-                                style_kind,
-                                copy,
-                                computed(|| false),
-                                computed(|| false),
-                                false,
-                            )
-                        }),
-                    )
+                let section = section.get_untracked();
+                let close = move || {
+                    selected.set(None);
+                    trigger.focus();
+                };
+                if let Some(file) = section.file {
+                    file_preview(file, copy, close)
+                } else {
+                    let (key, request) = image_request(section);
+                    image::mount_viewer(format!("{key}-stack-viewer"), request, labels, close)
+                }
             },
         ))
         .into_element()
@@ -68,51 +231,10 @@ pub(super) fn image(section: ReadSignal<Section>, compact: bool, copy: ViewCopy)
                     .collect::<Vec<_>>()
             })
         },
-        |section| {
-            // SectionKey keeps equal duplicate occurrences distinct. Immutable
-            // byte-pointer/MIME/label replacement retires only this request.
-            (
-                section.key,
-                section.image.as_ref().map(|image| {
-                    (
-                        image.shared_bytes().as_ptr() as usize,
-                        image.format().mime_type(),
-                    )
-                }),
-                section.label.clone(),
-            )
-        },
+        image_identity,
         move |payload, _| {
-            let payload = payload.get_untracked();
-            let image = payload.image.as_ref().expect("image branch has payload");
-            let key = format!(
-                "image-{:?}-{:p}",
-                payload.key,
-                image.shared_bytes().as_ptr()
-            );
-            let request = image::ImageRequest::new(
-                image.shared_bytes(),
-                image.format().mime_type(),
-                payload.label,
-            );
-            let labels = move || {
-                copy.with(|i18n| {
-                    let mut i18n = i18n.borrow_mut();
-                    image::ImageLabels {
-                        open: i18n.tr(MessageId::SessionImageOpen, &[]),
-                        preview: i18n.tr(MessageId::SessionImagePreview, &[]),
-                        copy: i18n.tr(MessageId::SessionImageCopy, &[]),
-                        close: i18n.tr(MessageId::SessionImageClose, &[]),
-                        loading: i18n.tr(MessageId::SessionImageLoading, &[]),
-                        unavailable: i18n.tr(MessageId::SessionImageReadFailed, &[]),
-                        zoom_in: i18n.tr(MessageId::SessionImageZoomIn, &[]),
-                        zoom_out: i18n.tr(MessageId::SessionImageZoomOut, &[]),
-                        fit: i18n.tr(MessageId::SessionImageFit, &[]),
-                        actual_size: i18n.tr(MessageId::SessionImageActualSize, &[]),
-                        controls_hint: i18n.tr(MessageId::SessionImageControlsHint, &[]),
-                    }
-                })
-            };
+            let (key, request) = image_request(payload.get_untracked());
+            let labels = move || image_labels(copy);
             if compact {
                 image::mount_compact(key, request, dimension::TRANSCRIPT_MEDIA_TILE, labels)
             } else {
@@ -121,4 +243,215 @@ pub(super) fn image(section: ReadSignal<Section>, compact: bool, copy: ViewCopy)
         },
     )
     .into_element()
+}
+
+fn attachment_identity(section: &Section) -> (ImageIdentity, Option<usize>) {
+    (
+        image_identity(section),
+        section
+            .file
+            .as_ref()
+            .map(|file| file.text.as_ptr() as usize),
+    )
+}
+
+type ImageIdentity = (
+    crate::rows::SectionKey,
+    Option<(usize, &'static str)>,
+    String,
+);
+
+// SectionKey distinguishes equal occurrences; changed bytes, MIME or label
+// retire only this request and cannot leave a stale viewer selectable.
+fn image_identity(section: &Section) -> ImageIdentity {
+    (
+        section.key,
+        section.image.as_ref().map(|image| {
+            (
+                image.shared_bytes().as_ptr() as usize,
+                image.format().mime_type(),
+            )
+        }),
+        section.label.clone(),
+    )
+}
+
+fn image_request(section: Section) -> (String, image::ImageRequest) {
+    let image = section.image.expect("image branch has payload");
+    let key = format!(
+        "image-{:?}-{:p}",
+        section.key,
+        image.shared_bytes().as_ptr()
+    );
+    (
+        key,
+        image::ImageRequest::new(
+            image.shared_bytes(),
+            image.format().mime_type(),
+            section.label,
+        ),
+    )
+}
+
+fn file_icon() -> AnyElement {
+    style::icon("file-text")
+        .w(px(space::LG))
+        .h(px(space::LG))
+        .text_color(style::color(ColorRole::Muted))
+        .into_element()
+}
+
+fn file_title(copy: ViewCopy, name: &str) -> String {
+    copy.with(|i18n| {
+        i18n.borrow_mut().tr(
+            MessageId::SessionFilePreview,
+            &[("name", UiValue::Text(name.to_owned()))],
+        )
+    })
+}
+
+fn file_tile(section: ReadSignal<Section>, copy: ViewCopy) -> AnyElement {
+    each(
+        move || {
+            section.with(|section| {
+                section
+                    .file
+                    .as_ref()
+                    .map(|_| section.clone())
+                    .into_iter()
+                    .collect::<Vec<_>>()
+            })
+        },
+        attachment_identity,
+        move |section, _| {
+            let file = section
+                .get_untracked()
+                .file
+                .expect("file tile has a snapshot");
+            let open = signal(false);
+            let trigger = element_ref();
+            let name = file.name.clone();
+            let title = name.clone();
+            let edge = dimension::TRANSCRIPT_MEDIA_TILE;
+            view()
+                .flex_none()
+                .w(px(edge))
+                .h(px(edge))
+                .child(
+                    nsh_base::button()
+                        .element_ref(&trigger)
+                        .accessibility_label(move || Some(file_title(copy, &title).into()))
+                        .on_press(move || open.set(true))
+                        .w_full()
+                        .h_full()
+                        .p(px(space::XS))
+                        .rounded(px(style::shape::CODE))
+                        .border(px(dimension::BORDER))
+                        .border_color(style::color(ColorRole::SoftBorder))
+                        .bg(style::color(ColorRole::Inset))
+                        .hover(|s| s.bg(style::color(ColorRole::Hover)))
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(space::XS))
+                        .child(file_icon())
+                        .child(
+                            text(name)
+                                .w_full()
+                                .number_of_lines(1u32)
+                                .modern_type(typography::SECONDARY),
+                        ),
+                )
+                .child(when(
+                    move || open.get(),
+                    move || {
+                        file_preview(file.clone(), copy, move || {
+                            open.set(false);
+                            trigger.focus();
+                        })
+                    },
+                ))
+        },
+    )
+    .into_element()
+}
+
+// The filename is a label, never a workspace target. Only view the sent bytes.
+fn file_preview(
+    file: octarium_domain::session::PromptFile,
+    copy: ViewCopy,
+    close: impl Fn() + Clone + 'static,
+) -> AnyElement {
+    octarium_ui_theme::occlusion::modal();
+    let name = file.name.clone();
+    let cancel = close.clone();
+    let dismissed = close.clone();
+    nsh_base::dialog()
+        .test_id("attachment-file-preview")
+        .label(move || file_title(copy, &name))
+        .close_on_escape(true)
+        .close_on_backdrop_press(true)
+        .close_on_swipe(false)
+        .on_cancel(cancel)
+        .on_close(dismissed)
+        .child(
+            view()
+                .modern_menu_card()
+                .flex_col()
+                .gap(px(space::MD))
+                .p(px(space::MD))
+                .w(move || {
+                    px((window().width.0 - 2.0 * space::MD).clamp(0.0, dimension::READING_MAX))
+                })
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(space::SM))
+                        .child(
+                            text(file.name)
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .number_of_lines(1u32)
+                                .modern_type(typography::BODY),
+                        )
+                        .child(nsh_base::button().on_press(close).child(text(move || {
+                            copy.with(|i18n| {
+                                i18n.borrow_mut().tr(MessageId::SessionImageClose, &[])
+                            })
+                        }))),
+                )
+                .child(
+                    scroll()
+                        .w_full()
+                        .min_h(px(0.0))
+                        .max_h(move || px(window().height.0 * 0.65))
+                        .child(
+                            text(SharedString::from(file.text))
+                                .w_full()
+                                .selectable(true)
+                                .modern_type(typography::CODE),
+                        ),
+                ),
+        )
+        .into_element()
+}
+
+fn image_labels(copy: ViewCopy) -> image::ImageLabels {
+    copy.with(|i18n| {
+        let mut i18n = i18n.borrow_mut();
+        image::ImageLabels {
+            open: i18n.tr(MessageId::SessionImageOpen, &[]),
+            preview: i18n.tr(MessageId::SessionImagePreview, &[]),
+            copy: i18n.tr(MessageId::SessionImageCopy, &[]),
+            close: i18n.tr(MessageId::SessionImageClose, &[]),
+            loading: i18n.tr(MessageId::SessionImageLoading, &[]),
+            unavailable: i18n.tr(MessageId::SessionImageReadFailed, &[]),
+            zoom_in: i18n.tr(MessageId::SessionImageZoomIn, &[]),
+            zoom_out: i18n.tr(MessageId::SessionImageZoomOut, &[]),
+            fit: i18n.tr(MessageId::SessionImageFit, &[]),
+            actual_size: i18n.tr(MessageId::SessionImageActualSize, &[]),
+            controls_hint: i18n.tr(MessageId::SessionImageControlsHint, &[]),
+        }
+    })
 }

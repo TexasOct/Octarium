@@ -51,9 +51,26 @@ fn fixture() -> TranscriptRow {
     source
 }
 
+#[derive(Clone, PartialEq, Props)]
+struct MediaProps {
+    count: usize,
+}
+
 #[component]
-fn Media() -> impl IntoElement {
-    let source = signal(fixture());
+fn Media(props: MediaProps, _: Scope<NoEvent>) -> impl IntoElement {
+    let mut source = fixture();
+    let mut remaining = props.count;
+    source.sections.retain(|section| {
+        if section.image.is_none() {
+            return true;
+        }
+        if remaining == 0 {
+            return false;
+        }
+        remaining -= 1;
+        true
+    });
+    let source = signal(source);
     let current = computed(move || vec![source.get()]);
     let copy = signal_with(
         std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
@@ -182,6 +199,27 @@ impl Mounted {
             .unwrap()
             .0
     }
+    fn user_bubble(&self) -> Option<NodeId> {
+        let [_, r, g, b] = octarium_ui_theme::design::color(ColorRole::UserMessage)
+            .light
+            .to_be_bytes();
+        let color = nsh_core::Color::rgba(r, g, b, 255);
+        self.styles
+            .iter()
+            .find_map(|(&id, style)| {
+                (style.background_color == color && style.corner_radius.bottom_right == Some(Points(5.0)))
+                    .then_some(id)
+            })
+    }
+    fn is_inside(&self, mut id: NodeId, ancestor: NodeId) -> bool {
+        while let Some(&parent) = self.parents.get(&id) {
+            if parent == ancestor {
+                return true;
+            }
+            id = parent;
+        }
+        false
+    }
     fn origin(&self, mut id: NodeId) -> (f32, f32) {
         let mut at = (0.0, 0.0);
         while let Some(frame) = self.frames.get(&id) {
@@ -211,94 +249,217 @@ impl Mounted {
         self.collect(core);
     }
 }
-fn mount(width: f32) -> (Core<ApproxTextEngine>, Mounted) {
+fn mount(width: f32, count: usize) -> (Core<ApproxTextEngine>, Mounted) {
     let mut core = Core::new(
         ApproxTextEngine,
         nsh_core::Size::new(Points(width), Points(1800.0)),
     );
     core.set_components(nsh_base::registry());
     core.set_content_culling(false);
-    core.mount_root(&Root::new::<Media>(|| ()));
+    core.mount_root(&Root::new::<Media>(move || MediaProps { count }));
     let mut mounted = Mounted::default();
     mounted.collect(&mut core);
     (core, mounted)
 }
 #[test]
-fn actual_media_wraps_horizontal_first_with_prose_boundaries_and_fixed_loading_tiles() {
-    for width in [180.0, 320.0, 760.0] {
-        let (mut core, mut mounted) = mount(width);
-        let tiles = (1..=5)
-            .map(|i| mounted.media(&format!("media-{i}")))
-            .collect::<Vec<_>>();
-        for &tile in &tiles {
-            let frame = mounted.frames[&tile];
-            assert_eq!((frame.size.width.0, frame.size.height.0), (64.0, 64.0));
-            let at = mounted.origin(tile);
-            assert!(
-                at.0 >= 0.0 && at.0 + 64.0 <= width,
-                "tile {at:?} outside {width}"
-            );
-            assert!(mounted.focusable[&tile]);
-        }
-        if width >= 320.0 {
-            assert_eq!(mounted.origin(tiles[0]).1, mounted.origin(tiles[1]).1);
-            assert!(mounted.origin(tiles[0]).0 < mounted.origin(tiles[1]).0);
-        }
-        if width <= 320.0 {
-            assert!(mounted.origin(tiles[4]).1 > mounted.origin(tiles[0]).1);
-        }
-        let prose = mounted.text("prose interrupts media");
-        assert!(mounted.origin(prose).1 >= mounted.origin(tiles[4]).1 + 64.0);
-        assert!(mounted.origin(mounted.media("media-7")).1 > mounted.origin(prose).1);
+fn small_media_stays_inline_above_the_bubble_and_stacks_when_width_shrinks() {
+    let (mut core, mut mounted) = mount(320.0, 3);
+    let tiles = [1, 2, 3].map(|i| mounted.media(&format!("media-{i}")));
+    let bubble = mounted.user_bubble().expect("text bubble");
+    assert!(mounted.is_inside(mounted.text("prose interrupts media"), bubble));
+    let (bubble_x, bubble_y) = mounted.origin(bubble);
+    let right = bubble_x + mounted.frames[&bubble].size.width.0;
+    let size = dimension::TRANSCRIPT_MEDIA_TILE;
+    let step = size + space::SM;
+    for (column, tile) in tiles.into_iter().enumerate() {
+        let frame = mounted.frames[&tile];
+        assert_eq!((frame.size.width.0, frame.size.height.0), (size, size));
         assert_eq!(
-            mounted.origin(mounted.media("media-7")).0,
-            mounted.origin(tiles[0]).0
+            mounted.origin(tile),
+            (right - size - step * (2 - column) as f32, bubble_y - step)
         );
+        assert!(mounted.focusable[&tile]);
+        assert!(!mounted.is_inside(tile, bubble));
+    }
+    core.set_viewport(nsh_core::Size::new(Points(390.0), Points(1800.0)));
+    mounted.collect(&mut core);
+    assert_eq!(mounted.media("media-2"), tiles[1]);
+    core.set_viewport(nsh_core::Size::new(Points(180.0), Points(1800.0)));
+    mounted.collect(&mut core);
+    let mut events = Vec::new();
+    core.take_events(&mut events);
+    for event in events {
+        match event {
+            nsh_core::element::JsEvent::LayoutListener {
+                host,
+                id,
+                listener,
+                frame,
+            } => {
+                core.component_layout(host, id, &listener, frame);
+            }
+            nsh_core::element::JsEvent::Event(id, kind, payload) => {
+                core.component_event(id, kind, &payload);
+            }
+            _ => {}
+        }
+    }
+    mounted.collect(&mut core);
+    assert!(mounted.focusable[&mounted.labeled("Browse 3 images")]);
+    assert!(!mounted.frames.contains_key(&tiles[1]));
+}
+
+#[test]
+fn attachment_stack_opens_all_occurrences_and_selects_a_viewer() {
+    let (mut core, mut mounted) = mount(760.0, 7);
+    assert!(!mounted.labels.values().any(|label| label == "media-8"));
+    let stack = mounted.labeled("Browse 7 images");
+    let bubble = mounted.user_bubble().unwrap();
+    assert_eq!(
+        mounted.origin(stack).1 + dimension::TRANSCRIPT_MEDIA_TILE + space::SM,
+        mounted.origin(bubble).1
+    );
+    mounted.press(&mut core, "Browse 7 images");
+    for slot in [1, 2, 3, 4, 5, 7, 8] {
+        assert!(mounted.focusable[&mounted.labeled(&format!("media-{slot}"))]);
+    }
+    mounted.press(&mut core, "media-8");
+    assert!(
+        mounted.texts.values().any(|text| text == "media-8"),
+        "last item opens its viewer"
+    );
+}
+
+#[test]
+fn duplicate_removal_boundary_change_and_request_replacement_have_exact_owners() {
+    let (mut core, mut m) = mount(320.0, 7);
+    m.press(&mut core, "Browse 7 images");
+    let first = m.labeled("media-1");
+    let second = m.labeled("media-2");
+    let third = m.labeled("media-3");
+    let seventh = m.labeled("media-7");
+    assert_ne!(first, second);
+    m.press(&mut core, "remove first and boundary");
+    assert!(!m.frames.contains_key(&first));
+    assert_eq!(m.labeled("media-2"), second);
+    assert_eq!(
+        m.labeled("media-7"),
+        seventh,
+        "removing prose must not reparent a surviving image"
+    );
+    m.press(&mut core, "replace second bytes");
+    assert_ne!(m.labeled("media-2"), second);
+    assert!(!m.frames.contains_key(&second));
+    assert_eq!(m.labeled("media-3"), third);
+    m.press(&mut core, "replace third label");
+    assert_ne!(m.labeled("renamed"), third);
+    assert!(!m.frames.contains_key(&third));
+    let fourth = m.labeled("media-4");
+    m.press(&mut core, "replace fourth MIME");
+    assert_ne!(m.labeled("media-4"), fourth);
+    assert!(!m.frames.contains_key(&fourth));
+    assert_eq!(m.labeled("media-7"), seventh);
+}
+
+#[derive(Clone, PartialEq, Props)]
+struct FileAttachmentsProps {
+    caption: String,
+    count: usize,
+}
+
+#[component]
+fn FileAttachments(props: FileAttachmentsProps, _: Scope<NoEvent>) -> impl IntoElement {
+    use octarium_domain::session::{
+        PromptFile, message::ContentBlock, prompt::prompt_delivery_text,
+    };
+
+    let files = (0..props.count)
+        .map(|i| PromptFile {
+            name: format!("notes-{i}.txt"),
+            text: format!("frozen file content {i}").into(),
+        })
+        .collect::<Vec<_>>();
+    let delivery = prompt_delivery_text(&props.caption, &files);
+    let blocks = [
+        ContentBlock::Text(delivery.trim().into()),
+        ContentBlock::Image {
+            mime_type: Some("image/png".into()),
+            data: Some("bm90IGEgcG5n".into()),
+        },
+    ];
+    let mut groups = ActivityGroups::default();
+    groups.rows.push(DisplayRow {
+        sent_at: None,
+        key: DisplayKey(1),
+        sources: Vec::new(),
+        body: DisplayBody::Prose {
+            role: MessageRole::User,
+            blocks: crate::skill::user_prose_blocks(&blocks, None),
+        },
+    });
+    let source = signal(
+        rows::project(2203, &groups, &SessionLocale::new(Default::default()), None).remove(0),
+    );
+    let current = computed(move || vec![source.get()]);
+    let copy = signal_with(
+        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        SignalEquals::Never,
+    );
+    message_row(
+        source.read_only(),
+        signal(HashMap::new()),
+        current,
+        RowStyle::Session,
+        copy.read_only(),
+    )
+}
+
+#[test]
+fn file_snapshots_only_render_after_opening_the_inline_tile_or_mixed_stack() {
+    for (caption, count) in [("read the attachment", 1), ("", 5)] {
+        let mut core = Core::new(
+            ApproxTextEngine,
+            nsh_core::Size::new(Points(760.0), Points(800.0)),
+        );
+        core.set_components(nsh_base::registry());
+        core.set_content_culling(false);
+        core.mount_root(&Root::new::<FileAttachments>(move || {
+            FileAttachmentsProps {
+                caption: caption.into(),
+                count,
+            }
+        }));
+        let mut mounted = Mounted::default();
+        mounted.collect(&mut core);
+        assert_eq!(mounted.user_bubble().is_some(), !caption.is_empty());
+        assert!(!mounted.texts.values().any(
+            |value| value.contains("frozen file content") || value.contains("Octarium v1 JSON")
+        ));
+        if count == 1 {
+            let tile = mounted.labeled("Preview file: notes-0.txt");
+            let bubble = mounted.user_bubble().unwrap();
+            assert!(!mounted.is_inside(tile, bubble));
+            assert_eq!(
+                mounted.origin(tile).1 + dimension::TRANSCRIPT_MEDIA_TILE + space::SM,
+                mounted.origin(bubble).1
+            );
+            mounted.press(&mut core, "Preview file: notes-0.txt");
+        } else {
+            mounted.press(&mut core, "Browse 6 attachments");
+            for i in 0..count {
+                assert!(mounted.focusable[&mounted.labeled(&format!("notes-{i}.txt"))]);
+            }
+            mounted.labeled("Image preview");
+            mounted.press(&mut core, "notes-0.txt");
+        }
+        mounted.text("frozen file content 0");
         assert!(
             !mounted
                 .texts
                 .values()
-                .any(|text| text.starts_with("original media")),
-            "no tall metadata/source cards"
-        );
-        let before = tiles[1];
-        core.set_viewport(nsh_core::Size::new(Points(390.0), Points(1800.0)));
-        mounted.collect(&mut core);
-        assert_eq!(
-            mounted.media("media-2"),
-            before,
-            "resize retains image request owner"
+                .any(|value| value == "frozen file content 1")
         );
     }
-}
-#[test]
-fn duplicate_removal_boundary_change_and_request_replacement_have_exact_owners() {
-    let (mut core, mut m) = mount(320.0);
-    let first = m.media("media-1");
-    let second = m.media("media-2");
-    let third = m.media("media-3");
-    let seventh = m.media("media-7");
-    assert_ne!(first, second);
-    m.press(&mut core, "remove first and boundary");
-    assert!(!m.frames.contains_key(&first));
-    assert_eq!(m.media("media-2"), second);
-    assert_eq!(
-        m.media("media-7"),
-        seventh,
-        "run merging must not reparent surviving image"
-    );
-    m.press(&mut core, "replace second bytes");
-    assert_ne!(m.media("media-2"), second);
-    assert!(!m.frames.contains_key(&second));
-    assert_eq!(m.media("media-3"), third);
-    m.press(&mut core, "replace third label");
-    assert_ne!(m.media("renamed"), third);
-    assert!(!m.frames.contains_key(&third));
-    let fourth = m.media("media-4");
-    m.press(&mut core, "replace fourth MIME");
-    assert_ne!(m.media("media-4"), fourth);
-    assert!(!m.frames.contains_key(&fourth));
-    assert_eq!(m.media("media-7"), seventh);
 }
 
 #[component]
@@ -542,6 +703,11 @@ fn mounted_user_messages_have_one_exact_source_copy_across_sections_media_locale
         }));
         let mut mounted = Mounted::default();
         mounted.collect(&mut core);
+        assert_eq!(
+            mounted.user_bubble().is_some(),
+            prose,
+            "image-only messages have no empty bubble"
+        );
         let expected = fixture()
             .sections
             .iter()

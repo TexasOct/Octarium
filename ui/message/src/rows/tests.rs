@@ -558,6 +558,7 @@ fn prose_boundary_keeps_earlier_work_failure_and_running_state() {
                     literal_json: false,
                     text: Some("unknown commentary".into()),
                     image: None,
+                    file: None,
                     markdown_context: None,
                 }],
             },

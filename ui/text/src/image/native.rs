@@ -169,19 +169,7 @@ pub fn mount_compact(
     let trigger = element_ref();
     let name = request.label().to_owned();
     let viewer_request = request.clone();
-    let thumb = load(request, Resolution::Thumbnail);
-    let native_status = signal(NativeStatus::Loading);
-    let diagnostic = move || {
-        thumb.with(|result| match result {
-            None => labels.get().loading,
-            Some(Err(error)) => format!("{}: {error}", labels.get().unavailable),
-            Some(Ok(_)) => match native_status.get() {
-                NativeStatus::Loading => labels.get().loading,
-                NativeStatus::Ready => String::new(),
-                NativeStatus::Failed(error) => format!("{}: {error}", labels.get().unavailable),
-            },
-        })
-    };
+    let (preview, diagnostic) = compact_thumbnail(request, edge, labels);
     let display_name = computed(move || {
         if name.is_empty() {
             labels.get().preview
@@ -214,45 +202,7 @@ pub fn mount_compact(
                         .into(),
                     )
                 })
-                .child(
-                    view()
-                        .w_full()
-                        .h_full()
-                        .min_w(px(0.0))
-                        .relative()
-                        .items_center()
-                        .justify_center()
-                        .overflow_hidden()
-                        .rounded(move || theme().radius)
-                        .child(dynamic(move || {
-                            thumb.with(|result| match result {
-                                // The button's 1pt border is outside its image
-                                // content; keep Contain inside that exact inset.
-                                Some(Ok(raster)) => {
-                                    native_image(raster, (edge - 2.0).max(0.0), native_status)
-                                }
-                                _ => text(diagnostic())
-                                    .text_sm()
-                                    .number_of_lines(3u32)
-                                    .into_element(),
-                            })
-                        }))
-                        .child(
-                            text(diagnostic)
-                                .absolute()
-                                .w_full()
-                                .text_sm()
-                                .number_of_lines(3u32)
-                                .text_color(move || theme().destructive)
-                                .style_when(
-                                    move || {
-                                        thumb.with(|result| !matches!(result, Some(Ok(_))))
-                                            || matches!(native_status.get(), NativeStatus::Ready)
-                                    },
-                                    |s| s.hidden(),
-                                ),
-                        ),
-                ),
+                .child(preview),
         )
         .child(when(
             move || open.get(),
@@ -270,6 +220,68 @@ pub fn mount_compact(
             },
         ))
         .into_element()
+}
+
+/// Passive thumbnail for a caller that already owns the surrounding button.
+pub fn compact_preview(request: ImageRequest, edge: f32, labels: Memo<ImageLabels>) -> AnyElement {
+    compact_thumbnail(request, edge, labels).0
+}
+
+fn compact_thumbnail(
+    request: ImageRequest,
+    edge: f32,
+    labels: Memo<ImageLabels>,
+) -> (AnyElement, impl Fn() -> String + Copy + 'static) {
+    let thumb = load(request, Resolution::Thumbnail);
+    let native_status = signal(NativeStatus::Loading);
+    let diagnostic = move || {
+        thumb.with(|result| match result {
+            None => labels.get().loading,
+            Some(Err(error)) => format!("{}: {error}", labels.get().unavailable),
+            Some(Ok(_)) => match native_status.get() {
+                NativeStatus::Loading => labels.get().loading,
+                NativeStatus::Ready => String::new(),
+                NativeStatus::Failed(error) => format!("{}: {error}", labels.get().unavailable),
+            },
+        })
+    };
+    let preview = view()
+        .w_full()
+        .h_full()
+        .min_w(px(0.0))
+        .relative()
+        .items_center()
+        .justify_center()
+        .overflow_hidden()
+        .rounded(move || theme().radius)
+        .child(dynamic(move || {
+            thumb.with(|result| match result {
+                // The button's 1pt border is outside its image
+                // content; keep Contain inside that exact inset.
+                Some(Ok(raster)) => native_image(raster, (edge - 2.0).max(0.0), native_status),
+                _ => text(diagnostic())
+                    .text_sm()
+                    .number_of_lines(3u32)
+                    .into_element(),
+            })
+        }))
+        .child(
+            text(diagnostic)
+                .absolute()
+                .w_full()
+                .text_sm()
+                .number_of_lines(3u32)
+                .text_color(move || theme().destructive)
+                .style_when(
+                    move || {
+                        thumb.with(|result| !matches!(result, Some(Ok(_))))
+                            || matches!(native_status.get(), NativeStatus::Ready)
+                    },
+                    |s| s.hidden(),
+                ),
+        )
+        .into_element();
+    (preview, diagnostic)
 }
 
 // Local image controls have one presentation owner, with semantic NSH button

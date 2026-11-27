@@ -20,6 +20,7 @@ fn prose(key: u64, text: &str) -> DisplayRow {
                 literal_json: false,
                 markdown_context: None,
                 image: None,
+                file: None,
             }],
         },
     }

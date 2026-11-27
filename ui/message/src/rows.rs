@@ -74,6 +74,13 @@ pub struct Section {
     pub formatted: Option<Arc<str>>,
     pub markdown_context: Option<Arc<str>>,
     pub image: Option<PreparedImage>,
+    pub file: Option<octarium_domain::session::PromptFile>,
+}
+
+impl Section {
+    pub(crate) fn is_attachment(&self) -> bool {
+        self.image.is_some() || self.file.is_some()
+    }
 }
 
 impl PartialEq for Section {
@@ -86,6 +93,7 @@ impl PartialEq for Section {
             && self.kind == other.kind
             && self.formatted == other.formatted
             && self.markdown_context == other.markdown_context
+            && self.file == other.file
             && match (&self.image, &other.image) {
                 // Native request ownership includes allocation identity, not
                 // byte equality. Otherwise an each item signal suppresses a
@@ -381,7 +389,11 @@ fn native_row(
                             .sources
                             .get(index)
                             .is_some_and(|source| source.timeline_index.is_none()),
-                        label: String::new(),
+                        label: block
+                            .file
+                            .as_ref()
+                            .map(|file| file.name.clone())
+                            .unwrap_or_default(),
                         text: text.clone(),
                         kind: if *role == MessageRole::User {
                             ReadingKind::Plain
@@ -393,6 +405,7 @@ fn native_row(
                         formatted: None,
                         markdown_context: block.markdown_context.clone(),
                         image: block.image.clone(),
+                        file: block.file.clone(),
                     });
                 }
             }
@@ -641,6 +654,7 @@ fn native_content(
         formatted: content.formatted().map(Arc::from),
         markdown_context: None,
         image: content.image.clone(),
+        file: None,
     }
 }
 

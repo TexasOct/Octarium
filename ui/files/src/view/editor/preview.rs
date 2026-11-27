@@ -4,7 +4,7 @@ use nsh_base::{
     text_view::{Block, CodeBlock, Document},
 };
 use nsh_core::prelude::*;
-use octarium_ui_text::{TextDocument, ansi, native};
+use octarium_ui_text::{TextDocument, ansi, markdown, native};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum PreviewKind {
@@ -29,6 +29,7 @@ pub(super) fn preview(
                     Some(request.with(|request| request.prepared_markdown().document().clone()))
                 })
                 .selectable(true)
+                .styles(markdown::reading_styles)
                 // A preview is not a file/URL authorization host. Report without
                 // an activation callback: no URL, path or anchor is dispatched.
                 .links(TextViewLinks::Report)

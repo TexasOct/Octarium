@@ -884,7 +884,6 @@ fn user_message(
             false
         }
     });
-    let bubble_ref = element_ref();
     let settled = signal(!fresh);
     let flying = fresh
         && !reduce_motion()
@@ -907,7 +906,6 @@ fn user_message(
             emerged.set(true);
         });
     }
-    let sections = media::sections(row, current, style_kind, copy);
     let actions = each(
         move || {
             row.with(|row| {
@@ -991,31 +989,67 @@ fn user_message(
         )
         .child(
             view()
-                .element_ref(&bubble_ref)
                 .flex_col()
-                .min_w(px(0.0))
                 .w_full()
-                .px(px(dimension::USER_MESSAGE_INSET_X))
-                .py(px(dimension::USER_MESSAGE_INSET_Y))
-                .bg(style::color(ColorRole::UserMessage))
-                .border(px(dimension::BORDER))
-                .border_color(style::color(ColorRole::UserMessageBorder))
-                .text_color(style::color(ColorRole::Text))
-                .rounded_tl(px(16.0))
-                .rounded_tr(px(16.0))
-                .rounded_bl(px(16.0))
-                .rounded_br(px(5.0))
-                .style_when(
-                    move || style_kind == RowStyle::Session,
-                    |s| {
-                        s.w(auto())
-                            .max_w(nsh_core::geometry::relative(
-                                dimension::USER_MESSAGE_FRACTION,
+                .min_w(px(0.0))
+                .gap(px(space::SM))
+                .child(when(
+                    move || row.with(|row| row.sections.iter().any(Section::is_attachment)),
+                    move || media::attachments(row, copy),
+                ))
+                .child(when(
+                    move || row.with(|row| row.sections.iter().any(|s| !s.is_attachment())),
+                    move || {
+                        view()
+                            .flex_col()
+                            .min_w(px(0.0))
+                            .w_full()
+                            .px(px(dimension::USER_MESSAGE_INSET_X))
+                            .py(px(dimension::USER_MESSAGE_INSET_Y))
+                            .bg(style::color(ColorRole::UserMessage))
+                            .border(px(dimension::BORDER))
+                            .border_color(style::color(ColorRole::UserMessageBorder))
+                            .text_color(style::color(ColorRole::Text))
+                            .rounded_tl(px(16.0))
+                            .rounded_tr(px(16.0))
+                            .rounded_bl(px(16.0))
+                            .rounded_br(px(5.0))
+                            .style_when(
+                                move || style_kind == RowStyle::Session,
+                                |s| {
+                                    s.w(auto())
+                                        .max_w(nsh_core::geometry::relative(
+                                            dimension::USER_MESSAGE_FRACTION,
+                                        ))
+                                        .ml(auto())
+                                },
+                            )
+                            .child(each(
+                                move || {
+                                    row.with(|row| {
+                                        row.sections
+                                            .iter()
+                                            .filter(|s| !s.is_attachment())
+                                            .cloned()
+                                            .collect::<Vec<_>>()
+                                    })
+                                },
+                                |section| section.key,
+                                move |section, _| {
+                                    view().w_full().min_w(px(0.0)).child(section_body(
+                                        section,
+                                        row,
+                                        current,
+                                        style_kind,
+                                        copy,
+                                        computed(|| false),
+                                        computed(|| false),
+                                        false,
+                                    ))
+                                },
                             ))
-                            .ml(auto())
                     },
-                )
-                .child(sections),
+                )),
         )
         .child(
             view()
@@ -1047,11 +1081,12 @@ fn user_message(
         .into_element()
 }
 
-// Capture every exact source occurrence in order, including image source text.
-// One message action replaces per-section duplicate buttons, not source facts.
+// Copy the message text and image source labels, not the separate file snapshots.
+// A file can be selected and copied in its own preview.
 fn user_copy_sources(row: &TranscriptRow) -> Vec<(crate::rows::SectionKey, std::sync::Arc<str>)> {
     row.sections
         .iter()
+        .filter(|section| section.file.is_none())
         .map(|section| (section.key, section.text.clone()))
         .collect()
 }
@@ -1495,7 +1530,6 @@ fn reading_without_copy_actions(
                         if has_file_host {
                             reading::link_files(&mut projected);
                         }
-                        let projected = reading::project(projected);
                         if let Some((fade, streaming, allow_initial)) = fade {
                             fade.borrow_mut().project(
                                 projected,
@@ -1512,9 +1546,6 @@ fn reading_without_copy_actions(
             // Overrides PreparedMarkdown::render's default built-in Copy too,
             // including fenced blocks nested in Markdown lists/quotes.
             .code_block_actions(Vec::new())
-            .render_custom(move |node: &nsh_base::text_view::CustomNode| {
-                reading::render_custom_in_context(node, compact, file_host.clone())
-            })
             .styles(move || reading::styles_in_context(compact.get()))
     })
     .into_element()

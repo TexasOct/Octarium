@@ -38,6 +38,7 @@ fn prose_row(
                 literal_json: false,
                 markdown_context: None,
                 image: None,
+                file: None,
             }],
         },
     });
@@ -91,36 +92,43 @@ fn ansi_code_and_terminal_own_one_native_frame_rich_code_owns_its_own() {
 }
 
 #[test]
-fn modern_reading_projection_preserves_inline_links_anchors_alerts_and_nested_blocks() {
-    use nsh_base::text_view::{Alert, Block};
+fn markdown_file_link_projection_preserves_native_reading_blocks() {
+    use nsh_base::text_view::{Alert, Block, Inline};
     let prepared = octarium_ui_text::markdown::prepare(
         "## Heading [safe](https://example.test)\n\n> quote **strong**\n>\n> ## Nested\n>\n> ```rust\n> let x = 1;\n> ```\n\n> [!NOTE]\n> Keep alert\n\n- item\n\n  > nested quote\n".into(),
     );
-    let original = prepared.document().clone();
-    let projected = reading::project(original.clone());
+    let original = prepared.document();
+    let mut projected = original.clone();
+    reading::link_files(&mut projected);
     assert_eq!(projected.plain_text(), original.plain_text());
+    assert_eq!(projected.blocks[0], original.blocks[0]);
     let Block::Heading {
-        content, anchor, ..
-    } = &original.blocks[0]
+        level: 2,
+        content,
+        anchor: Some(_),
+    } = &projected.blocks[0]
     else {
-        panic!("heading")
-    };
-    let Block::Custom(heading) = &projected.blocks[0] else {
-        panic!("custom heading")
-    };
-    assert_eq!(heading.content, *content);
-    assert_eq!(heading.attributes.get("anchor"), anchor.as_ref());
-    let Block::Custom(quote) = &projected.blocks[1] else {
-        panic!("custom quote")
+        panic!("native heading with anchor")
     };
     assert!(
-        quote
-            .children
+        content.iter().any(
+            |inline| matches!(inline, Inline::Link { url, .. } if url == "https://example.test")
+        )
+    );
+    let Block::Blockquote {
+        children,
+        alert: None,
+    } = &projected.blocks[1]
+    else {
+        panic!("native quote")
+    };
+    assert!(
+        children
             .iter()
-            .any(|block| matches!(block, Block::Custom(node) if node.name == "octarium-modern-h2"))
+            .any(|block| matches!(block, Block::Heading { level: 2, .. }))
     );
     assert!(
-        quote.children.iter().any(
+        children.iter().any(
             |block| matches!(block, Block::CodeBlock(code) if code.code.contains("let x = 1;"))
         )
     );
@@ -135,15 +143,11 @@ fn modern_reading_projection_preserves_inline_links_anchors_alerts_and_nested_bl
         panic!("list")
     };
     assert!(
-        items[0].children.iter().any(
-            |block| matches!(block, Block::Custom(node) if node.name == "octarium-modern-quote")
-        )
+        items[0]
+            .children
+            .iter()
+            .any(|block| matches!(block, Block::Blockquote { alert: None, .. }))
     );
-    let source = include_str!("reading.rs");
-    assert!(source.contains(".selectable(true)"));
-    assert!(source.contains("TextViewLinks::Report"));
-    assert!(source.contains(".code_block_actions(Vec::new())"));
-    assert!(source.contains("render_custom_in_context(node, compact, file_host.clone())"));
 }
 
 #[test]
@@ -232,11 +236,18 @@ fn transcript_copy_has_bilingual_matching_arguments() {
 
 #[component]
 fn ModernStylesProbe() -> impl IntoElement {
-    let styles = reading::modern_styles();
+    let styles = reading::styles_in_context(false);
     assert!(styles.root.is_some());
     assert!(styles.heading1.is_some());
     assert!(styles.heading2.is_some());
     assert!(styles.heading3.is_some());
+    assert!(styles.heading4.is_some());
+    assert!(styles.heading5.is_some());
+    assert!(styles.heading6.is_some());
+    assert!(styles.table_grid.is_some());
+    assert!(styles.table_head.is_some());
+    assert!(styles.table_cell.is_some());
+    assert!(styles.table_header_cell.is_some());
     assert!(styles.code.is_some());
     assert!(styles.code_block.is_some());
     assert!(styles.blockquote.is_some());

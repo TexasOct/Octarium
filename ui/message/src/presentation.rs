@@ -175,6 +175,7 @@ pub struct ProseBlock {
     pub literal_json: bool,
     pub markdown_context: Option<Arc<str>>,
     pub image: Option<content::PreparedImage>,
+    pub file: Option<octarium_domain::session::PromptFile>,
 }
 
 /// Classify prose blocks once, while the row is being projected.
@@ -187,6 +188,7 @@ pub(crate) fn prose_blocks(blocks: &[ContentBlock]) -> Vec<ProseBlock> {
                 literal_json: serde_json::from_str::<serde_json::Value>(text).is_ok(),
                 text: Some(Arc::from(text.as_str())),
                 image: None,
+                file: None,
             },
             ContentBlock::Image { .. } => {
                 let prepared = Content::blocks(std::slice::from_ref(block), false).remove(0);
@@ -195,6 +197,7 @@ pub(crate) fn prose_blocks(blocks: &[ContentBlock]) -> Vec<ProseBlock> {
                     literal_json: false,
                     text: Some(prepared.text),
                     image: prepared.image,
+                    file: None,
                 }
             }
             _ => ProseBlock {
@@ -202,6 +205,7 @@ pub(crate) fn prose_blocks(blocks: &[ContentBlock]) -> Vec<ProseBlock> {
                 literal_json: false,
                 text: None,
                 image: None,
+                file: None,
             },
         })
         .collect()

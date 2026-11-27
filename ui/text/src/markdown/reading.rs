@@ -1,0 +1,112 @@
+//! Shared visual styles for native Markdown; never rewrites the document.
+use nsh_base::text_view::{PartStyle, TextViewStyles};
+use nsh_core::{element::StyleRefinement, prelude::*};
+use octarium_ui_theme::style::{
+    self, ColorRole, ModernStyled, dimension, space, typography, weight,
+};
+
+fn part(style: StyleRefinement) -> Option<PartStyle> {
+    Some(nsh_core::element::Style::from(style).into())
+}
+
+/// Native parts shared by conversation Markdown and file previews.
+pub fn reading_styles() -> TextViewStyles {
+    let base = StyleRefinement::default;
+    TextViewStyles {
+        root: part(
+            base()
+                .w_full()
+                .min_w(px(0.0))
+                .modern_type(typography::BODY)
+                .text_color(style::color(ColorRole::Body))
+                .gap(px(space::MD)),
+        ),
+        heading: part(
+            base()
+                .font_weight(weight::STRONG)
+                .text_color(style::color(ColorRole::Text)),
+        ),
+        heading1: part(
+            base()
+                .modern_type(typography::READING_H1)
+                .letter_spacing(px(typography::READING_H1_TRACKING))
+                .mb(px(space::XXS)),
+        ),
+        heading2: part(
+            base()
+                .modern_type(typography::READING_H2)
+                .letter_spacing(px(typography::READING_H2_TRACKING))
+                .mt(px(space::LG))
+                .mb(px(space::XXS)),
+        ),
+        heading3: part(base().modern_type(typography::READING_H3).mt(px(space::SM))),
+        heading4: part(base().modern_type(typography::BODY).mt(px(space::XS))),
+        heading5: part(base().modern_type(typography::BODY).mt(px(space::XS))),
+        heading6: part(
+            base()
+                .modern_type(typography::BODY)
+                .mt(px(space::XS))
+                .text_color(style::color(ColorRole::Muted)),
+        ),
+        strong: part(
+            base()
+                .font_weight(weight::STRONG)
+                .text_color(style::color(ColorRole::Text)),
+        ),
+        code: part(
+            base()
+                .modern_type(typography::CODE)
+                .bg(style::color(ColorRole::Inset))
+                .px(px(space::XXS))
+                .rounded(px(space::XS)),
+        ),
+        link: part(
+            base()
+                .text_color(style::color(ColorRole::Accent))
+                .underline(),
+        ),
+        blockquote: part(
+            base()
+                .ps(px(space::MD))
+                .text_color(style::color(ColorRole::Muted)),
+        ),
+        // NSH also applies Blockquote to alerts. Preserve the native alert
+        // tint and frame and keep its body at normal contrast.
+        alert: part(
+            base()
+                .ps(px(space::LG))
+                .text_color(style::color(ColorRole::Body)),
+        ),
+        code_block: part(
+            base()
+                .w_full()
+                .min_w(px(0.0))
+                .bg(style::color(ColorRole::Inset))
+                .rounded(px(style::shape::CODE))
+                .border(px(dimension::BORDER))
+                .border_color(style::color(ColorRole::SoftBorder)),
+        ),
+        code_block_scroll: part(base().w_full().min_w(px(0.0))),
+        code_block_code: part(
+            base()
+                .modern_type(typography::CODE)
+                .text_color(style::color(ColorRole::Body))
+                .px(px(space::MD))
+                .py(px(space::SM)),
+        ),
+        // Keep the native column sizing, alignment and horizontal scroller.
+        table: part(base().min_w(px(0.0)).modern_type(typography::BODY)),
+        table_grid: part(base().border_color(style::color(ColorRole::SoftBorder))),
+        table_head: part(base().bg(style::color(ColorRole::Inset))),
+        table_cell: part(base().border_color(style::color(ColorRole::SoftBorder))),
+        table_header_cell: part(
+            base()
+                .modern_type(typography::BODY)
+                .font_weight(weight::STRONG)
+                .text_color(style::color(ColorRole::Text)),
+        ),
+        list_marker: part(base().text_color(style::color(ColorRole::Quiet))),
+        rule: part(base().border_color(style::color(ColorRole::SoftBorder))),
+        ..Default::default()
+    }
+}
