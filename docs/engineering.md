@@ -72,13 +72,13 @@ rustqual . --no-fail --save-baseline rustqual-baseline.json   # 偿还债务后�
 | `dev` | 本地迭代 | 行号级调试信息，依赖调试信息关闭 |
 | `test` | 测试 | 同 dev |
 | `release`（`cargo rel`） | 本地/QA 性能采样 | 薄 LTO、`opt-level="s"`、`debug=1`、packed split debuginfo、不 strip |
-| `dist`（`cargo ship`） | 发行 | fat LTO、单 codegen unit、无调试信息、strip symbols |
+| `dist`（`cargo ship`） | 发行 | `opt-level=3`、fat LTO、单 codegen unit、无调试信息、strip symbols |
 
 macOS 上 `release` 会生成配套 `.dSYM`，采样/LLDB/`atos` 需要把可执行文件与 `.dSYM`
 一起保留，并用 `xcrun dwarfdump --uuid` 核对两侧 UUID。重建不会给已经在跑的进程换符号，
 需要重启再测。
 
-`dist` 只是关掉调试信息与符号，不改变日志详细度或发行策略。
+`dist` 只是关掉调试信息与符号并把优化提到 `-O3`，不改变日志详细度或发行策略。
 
 ## 打包
 

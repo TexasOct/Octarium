@@ -124,11 +124,13 @@ opt-level       = "s"
 split-debuginfo = "packed"
 strip           = "none"
 
-# 发行构建：以小体积为目标（fat LTO + 单 codegen unit，编译较慢）。
-# 显式覆盖 release 的调试/符号设置；cargo ship 和打包脚本沿用无符号策略。
+# 发行构建：性能优先（-O3 + fat LTO + 单 codegen unit，编译最慢）。
+# 显式覆盖 release 的优化/调试/符号设置；cargo ship 和打包脚本沿用无符号策略。
+# -O3 相对 -Os 的实测代价：三件套体积 +19%，.app +18%，.dmg +24%，构建 +69%。
 [profile.dist]
 codegen-units = 1
 debug         = false
 inherits      = "release"
 lto           = "fat"
+opt-level     = 3
 strip         = "symbols"
