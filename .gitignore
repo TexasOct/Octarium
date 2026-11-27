@@ -36,3 +36,4 @@ __pycache__/
 perf/
 bench/
 rustqual-baseline.json
+.archify/
