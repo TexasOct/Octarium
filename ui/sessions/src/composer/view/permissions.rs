@@ -245,16 +245,40 @@ fn permission_row<M: ComposerModel>(
     let status = choices.clone();
     let cancel_gate = choices.clone();
     let cancel = choices.clone();
+    // One card, one primary action: the allow option that spends the least
+    // authority is the accent, every other choice is a quieter sibling.
     view()
         .flex_col()
-        .gap(px(space::SM))
-        .p(px(space::SM))
+        .gap(px(space::XS))
+        .px(px(space::MD))
+        .py(px(space::SM))
         .rounded(px(style::shape::CONTROL))
         .border(px(dimension::BORDER))
-        .border_color(style::color(ColorRole::SoftBorder))
-        .bg(style::color(ColorRole::Composer))
+        .border_color(style::color(ColorRole::Border))
+        .bg(style::color(ColorRole::Inset))
         .min_w(px(0.0))
-        .child(text(move || capture.get().permission.request.title).modern_type(typography::UI))
+        .child(
+            view()
+                .flex_row()
+                .items_start()
+                .gap(px(space::SM))
+                .min_w(px(0.0))
+                .child(
+                    style::icon("wrench")
+                        .w(px(dimension::COMPACT_ICON))
+                        .h(px(dimension::COMPACT_ICON))
+                        .text_color(style::color(ColorRole::Muted))
+                        .accessibility_elements_hidden(true),
+                )
+                .child(
+                    text(move || capture.get().permission.request.title)
+                        .modern_type(typography::UI)
+                        .font_weight(style::weight::MEDIUM)
+                        .text_color(style::color(ColorRole::Text))
+                        .flex_1()
+                        .min_w(px(0.0)),
+                ),
+        )
         .child(
             text(move || {
                 let request = capture.get().permission.request;
@@ -268,55 +292,101 @@ fn permission_row<M: ComposerModel>(
                 )
             })
             .modern_type(typography::SECONDARY)
-            .text_color(style::color(ColorRole::Muted)),
+            .text_color(style::color(ColorRole::Quiet))
+            // Metadata and status hang under the title, past the tool mark, so
+            // the card keeps one left edge instead of three.
+            .pl(px(dimension::COMPACT_ICON + space::SM))
+            .min_w(px(0.0)),
         )
         .child(
             text(move || status.status(&capture.get()))
                 .modern_type(typography::SECONDARY)
-                .text_color(style::color(ColorRole::Muted)),
+                .text_color(style::color(ColorRole::Muted))
+                .pl(px(dimension::COMPACT_ICON + space::SM))
+                .min_w(px(0.0)),
         )
-        .child(choice_button(
-            move || tr(copy, MessageId::SessionCancel, &[]),
-            move || !cancel_gate.enabled(&cancel_gate_original),
-            move || cancel.decide(&cancel_original, PermissionDecision::Cancel),
-        ))
-        .child(each(
-            move || capture.get().permission.request.options,
-            |option| option.id.clone(),
-            move |option, _| {
-                // Capture immutable request bytes and source for this mounted action.
-                let original = capture.get_untracked();
-                let option_id = option.get_untracked().id;
-                let gate_original = original.clone();
-                let gate = choices.clone();
-                let submit = choices.clone();
-                view()
-                    .flex_col()
-                    .gap(px(space::XS))
-                    .child(choice_button(
-                        move || option.get().label,
-                        move || !gate.enabled(&gate_original),
-                        move || {
-                            submit.decide(&original, PermissionDecision::Select(option_id.clone()))
-                        },
-                    ))
-                    .child(
-                        text(move || option.get().id)
-                            .modern_type(typography::SECONDARY)
-                            .text_color(style::color(ColorRole::Muted)),
-                    )
-            },
-        ))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .flex_wrap()
+                .gap(px(space::XS))
+                .pt(px(space::XS))
+                .min_w(px(0.0))
+                .child(
+                    style::quiet_action()
+                        .disabled(move || !cancel_gate.enabled(&cancel_gate_original))
+                        .on_press(move || {
+                            cancel.decide(&cancel_original, PermissionDecision::Cancel)
+                        })
+                        .label(move || tr(copy, MessageId::SessionCancel, &[]))
+                        .child(text(move || tr(copy, MessageId::SessionCancel, &[]))),
+                )
+                .child(each(
+                    move || capture.get().permission.request.options,
+                    |option| option.id.clone(),
+                    move |option, _| {
+                        // Capture immutable request bytes and source for this mounted action.
+                        let original = capture.get_untracked();
+                        let option_id = option.get_untracked().id;
+                        let primary = allows_once(&option.get_untracked());
+                        let gate_original = original.clone();
+                        let gate = choices.clone();
+                        let submit = choices.clone();
+                        let submit_id = option_id.clone();
+                        view().min_w(px(0.0)).child(choice_button(
+                            move || option.get().label,
+                            move || submit_id.clone(),
+                            primary,
+                            move || !gate.enabled(&gate_original),
+                            move || {
+                                submit.decide(
+                                    &original,
+                                    PermissionDecision::Select(option_id.clone()),
+                                )
+                            },
+                        ))
+                    },
+                )),
+        )
+}
+
+/// The plainest way to allow: the accent goes to `AllowOnce` before any
+/// standing grant, so the loudest button never buys the most authority.
+fn allows_once(option: &octarium_domain::session::permission::PermissionOption) -> bool {
+    matches!(
+        option.kind,
+        octarium_domain::session::permission::PermissionOptionKind::AllowOnce
+    )
 }
 
 fn choice_button(
-    label: impl Fn() -> String + 'static,
+    label: impl Fn() -> String + Clone + 'static,
+    id: impl Fn() -> String + Clone + 'static,
+    primary: bool,
     disabled: impl Fn() -> bool + 'static,
     press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    style::action_button()
-        .disabled(disabled)
-        .on_press(press)
-        .min_w(px(0.0))
-        .child(text(label).modern_type(typography::UI))
+    // The option id stays the accessible name of its command; the row itself
+    // shows only the human label.
+    let name = label.clone();
+    let option = id.clone();
+    let accessible = move || format!("{} · {}", name(), option());
+    if primary {
+        style::primary_action()
+            .disabled(disabled)
+            .on_press(press)
+            .label(accessible)
+            .min_w(px(0.0))
+            .child(text(label).modern_type(typography::UI))
+            .into_element()
+    } else {
+        style::action_button()
+            .disabled(disabled)
+            .on_press(press)
+            .accessibility_label(move || Some(accessible().into()))
+            .min_w(px(0.0))
+            .child(text(label).modern_type(typography::UI))
+            .into_element()
+    }
 }
