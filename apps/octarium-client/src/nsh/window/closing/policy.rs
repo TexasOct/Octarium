@@ -93,7 +93,10 @@ pub(crate) enum CloseRequirement {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WindowCloseKind {
     CloseWindow,
+    /// Close the client only: the local service and its terminals keep running.
     QuitApp,
+    /// Quit the client and stop the local service it launched.
+    QuitService,
 }
 
 /// Pending window-level close decision presented by the global confirmation dialog.
@@ -475,6 +478,11 @@ pub(crate) fn assess_window_close(state: &ViewState, kind: WindowCloseKind) -> C
             UiText::message(MessageId::WindowConfirmQuitTitle),
             UiText::message(MessageId::WindowConfirmQuitDetail),
             UiText::message(MessageId::WindowConfirmQuitAction),
+        ),
+        WindowCloseKind::QuitService => (
+            UiText::message(MessageId::WindowConfirmQuitServiceTitle),
+            UiText::message(MessageId::WindowConfirmQuitServiceDetail),
+            UiText::message(MessageId::WindowConfirmQuitServiceAction),
         ),
     };
 

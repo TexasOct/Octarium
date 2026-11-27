@@ -25,6 +25,9 @@ pub(super) struct Desktop {
     pub(super) open: Signal<bool>,
     window: Rc<RefCell<Option<WindowRef>>>,
     choice: Signal<bool>,
+    /// Content of the tray last published. The backend replaces the menu bar
+    /// item on every publish, so a re-run that found nothing new must not.
+    tray: Rc<RefCell<Option<String>>>,
     state: ViewState,
     copy: Locale,
 }
@@ -36,6 +39,7 @@ impl Desktop {
             open: signal(false),
             window: Rc::default(),
             choice: signal(false),
+            tray: Rc::default(),
             state: state.clone(),
             copy,
         };
@@ -73,30 +77,44 @@ impl Desktop {
         let mut copy = copy.borrow_mut();
         let mut tr = |id| copy.tr(id, &[]);
         let mut items = Vec::new();
+        // Every publish replaces the menu bar item, so the content is built
+        // first: a re-run that found nothing new leaves the item alone.
+        let mut signature = String::new();
         if open {
             let show = self.clone();
-            items.push(
-                MenuItem::new(tr(MessageId::WindowTrayOpen)).on_select(move || show.show_window()),
-            );
+            let label = tr(MessageId::WindowTrayOpen);
+            signature.push_str(&label);
+            items.push(MenuItem::new(label).on_select(move || show.show_window()));
         } else {
             let id = match status {
                 Status::WorkerUnavailable => MessageId::WindowTrayWorkerUnavailable,
                 Status::ObservationUnavailable => MessageId::WindowTrayStartupFailed,
                 _ => MessageId::WindowTrayStarting,
             };
-            items.push(MenuItem::new(tr(id)).disabled(true));
+            let label = tr(id);
+            signature.push_str(&label);
+            items.push(MenuItem::new(label).disabled(true));
             if status == Status::ObservationUnavailable {
                 let state = self.state.clone();
-                items.push(
-                    MenuItem::new(tr(MessageId::WindowTrayRetry))
-                        .on_select(move || state.reconnect()),
-                );
+                let label = tr(MessageId::WindowTrayRetry);
+                signature.push_str(&label);
+                items.push(MenuItem::new(label).on_select(move || state.reconnect()));
             }
         }
+        signature.push('\u{1}');
+        items.push(MenuItem::separator());
+        let quit_service = self.clone();
+        let label = tr(MessageId::WindowQuitService);
+        signature.push_str(&label);
+        items.push(MenuItem::new(label).on_select(move || quit_service.request_quit_service()));
         let quit = self.clone();
-        items.push(
-            MenuItem::new(tr(MessageId::WindowQuitClient)).on_select(move || quit.request_quit()),
-        );
+        let label = tr(MessageId::WindowQuitClient);
+        signature.push_str(&label);
+        items.push(MenuItem::new(label).on_select(move || quit.request_quit()));
+        signature.push_str(&format!("{open}|{status:?}"));
+        if !publish_tray(&self.tray, signature) {
+            return;
+        }
         desktop::set_tray(
             desktop::tray()
                 .title([TrayTitleRun::new("Octarium")])
@@ -140,12 +158,47 @@ impl Desktop {
             self.show_window();
         }
     }
+
+    /// Quits the client and stops the local service it launched.
+    ///
+    /// The request is written only after the data-loss guard agrees: a quit that
+    /// ends terminals has to ask the same question as any other close.
+    pub(super) fn request_quit_service(&self) {
+        batch(|| self.choice.set(false));
+        self.state.request_window_close(
+            WindowCloseKind::QuitService,
+            Rc::new(|| {
+                // An attach-only launch owns no process; the profile refuses.
+                let _ = octarium_daemon_manager::stop_local(&crate::nsh::profile());
+                desktop::quit();
+            }),
+            Rc::new(desktop::cancel_quit_request),
+        );
+        // The existing data-loss guard is rendered in the main window.
+        if self.state.window_close.with_untracked(Option::is_some) {
+            self.show_window();
+        }
+    }
 }
 
 /// The GPUI host owns the native menu-bar item.
 #[cfg(feature = "gpui")]
 pub(crate) fn tray_host() -> Rc<dyn nsh_platform_gpui::TrayHost> {
     Rc::new(tray::Host)
+}
+
+/// Records the tray content last published.
+///
+/// The GPUI backend replaces the menu bar item on every publish, so a re-run of
+/// the tray effect that found nothing new must leave the item alone: rebuilding
+/// it is what a reader sees as the icon blinking.
+fn publish_tray(cache: &Rc<RefCell<Option<String>>>, content: String) -> bool {
+    let mut cache = cache.borrow_mut();
+    if cache.as_deref() == Some(content.as_str()) {
+        return false;
+    }
+    *cache = Some(content);
+    true
 }
 
 fn ready(model: &Model) -> bool {
@@ -157,6 +210,15 @@ fn ready(model: &Model) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn identical_tray_content_is_not_published_twice() {
+        let cache = Rc::default();
+        assert!(publish_tray(&cache, "open|Observing".into()));
+        assert!(!publish_tray(&cache, "open|Observing".into()));
+        assert!(publish_tray(&cache, "open|NoWorkspaces".into()));
+        assert!(!publish_tray(&cache, "open|NoWorkspaces".into()));
+    }
 
     #[test]
     fn startup_requires_an_accepted_registry_for_the_current_request() {
