@@ -126,6 +126,91 @@ fn first_send_checks_image_input_for_the_exact_confirmed_provider_and_model() {
 }
 
 #[test]
+fn an_acp_draft_offers_each_models_own_opaque_thinking_levels() {
+    use nsh_core::element::reactive::{Runtime, create_root};
+    use octarium_api::{
+        commands::{ModelChoice, ThinkingChoice},
+        snapshots::{ModelOption, ProjectAgentSettings},
+    };
+
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let (_owner, levels) = create_root(|| {
+        let backend = BackendId::parse("draft-acp").unwrap();
+        let mut target = saved_target(std::path::Path::new("/saved/acp"), &backend);
+        target.agent = WorkspaceDraftAgent::Session {
+            agent: "agy".into(),
+        };
+        target.settings.model = Some(WorkspaceDraftModel {
+            provider: "agy".into(),
+            id: "model-a".into(),
+        });
+        target.settings.thinking = None;
+        let target_signal = signal_with(Some(target), SignalEquals::Never);
+        let model = |id: &str, levels: Vec<&str>| ModelOption {
+            identity: ModelChoice::new("agy", id),
+            name: id.into(),
+            reasoning: true,
+            context_window: None,
+            levels: levels
+                .into_iter()
+                .map(|level| ThinkingChoice(level.into()))
+                .collect(),
+            supports_image_input: false,
+        };
+        // ACP advertises a thinking list per model, with its own opaque values.
+        let settings = SettingsSnapshot {
+            models: vec![
+                model("model-a", vec!["balanced", "deep"]),
+                model("model-b", vec!["quick"]),
+            ],
+            ..SettingsSnapshot::default()
+        };
+        let discovery = signal_with(
+            Discovery::Ready(Rc::new(ProjectAgentSettings::new(
+                Vec::new(),
+                "agy",
+                settings,
+            ))),
+            SignalEquals::Never,
+        );
+        let state = ChoiceState {
+            target: target_signal,
+            save_error: SaveFeedback {
+                revision: signal(0),
+                error: signal(None),
+            },
+            dirty: signal(false),
+        };
+        let first: Vec<_> = thinking_choices(discovery, &state)
+            .iter()
+            .map(|choice| (choice.label.clone(), (choice.enabled)()))
+            .collect();
+        target_signal.update(|target| {
+            target.as_mut().unwrap().settings.model = Some(WorkspaceDraftModel {
+                provider: "agy".into(),
+                id: "model-b".into(),
+            });
+        });
+        let second: Vec<_> = thinking_choices(discovery, &state)
+            .iter()
+            .map(|choice| choice.label.clone())
+            .collect();
+        (first, second)
+    });
+    assert_eq!(
+        levels.0,
+        [("balanced".to_string(), true), ("deep".to_string(), true)],
+        "an advertised opaque level is pickable, not disabled for lacking a canonical name"
+    );
+    assert_eq!(
+        levels.1,
+        ["quick"],
+        "switching model replaces the levels with that model's own list"
+    );
+}
+
+#[test]
 fn first_session_title_is_usable_as_a_workspace_name() {
     assert_eq!(
         first_send::initial_title("  修复终端圆角\n\t并验证  "),

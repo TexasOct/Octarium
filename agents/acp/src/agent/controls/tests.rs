@@ -43,6 +43,26 @@ fn baseline_replays_early_snapshot_then_later_snapshots_replace_every_option() {
 }
 
 #[test]
+fn a_setter_echo_without_options_never_blanks_the_last_snapshot() {
+    let mut controls = Controls::new(super::super::KEY);
+    controls.started(acp::NewSessionResponse::new("session").config_options(options("a", true)));
+    let revision = controls.facts().revision;
+    // Some agents answer `session/set_config_option` without the option set. That
+    // is not evidence the session lost its model or thinking lists.
+    controls.settle(Vec::new());
+    assert_eq!(
+        controls.facts().revision,
+        revision,
+        "keeping the snapshot publishes no new facts"
+    );
+    assert_eq!(controls.model().unwrap().id, "a");
+    assert_eq!(controls.levels().len(), 2);
+    // The authoritative update the agent still owes arrives as an update.
+    controls.replace(Vec::new());
+    assert!(controls.model().is_none());
+}
+
+#[test]
 fn setters_use_advertised_ids_not_categories_labels_or_builtin_thinking_names() {
     let mut controls = Controls::new(super::super::KEY);
     controls.started(acp::NewSessionResponse::new("session").config_options(options("a", true)));

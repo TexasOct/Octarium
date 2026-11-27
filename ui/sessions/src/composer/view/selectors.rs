@@ -8,7 +8,10 @@ use octarium_api::{
     snapshots::{SettingAction, SettingChoice, SettingConnection, SettingControl},
 };
 use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space, typography};
+use octarium_ui_theme::{
+    brand::AgentMark,
+    style::{self, ColorRole, ModernStyled, dimension, space, typography},
+};
 
 use super::{Translations, tr};
 use crate::{
@@ -34,6 +37,7 @@ enum Slot {
     Agent,
     Model,
     Thinking,
+    Options,
 }
 
 impl From<Slot> for ComposerPickerKind {
@@ -42,6 +46,7 @@ impl From<Slot> for ComposerPickerKind {
             Slot::Agent => Self::Agent,
             Slot::Model => Self::Model,
             Slot::Thinking => Self::Thinking,
+            Slot::Options => Self::Options,
         }
     }
 }
@@ -157,9 +162,16 @@ fn selector_rows<M: ComposerModel>(state: Composer<M>, copy: Translations) -> im
                         if let Some(mut control) = row.session_settings.thinking.clone() {
                             control.loading |= loading;
                             slots.push(MenuScope {
-                                target,
+                                target: target.clone(),
                                 control,
                                 slot: Slot::Thinking,
+                            });
+                        }
+                        if let Some(control) = row.session_settings.options.clone() {
+                            slots.push(MenuScope {
+                                target,
+                                control,
+                                slot: Slot::Options,
                             });
                         }
                     }
@@ -171,6 +183,7 @@ fn selector_rows<M: ComposerModel>(state: Composer<M>, copy: Translations) -> im
             Slot::Agent => 0_u8,
             Slot::Model => 1,
             Slot::Thinking => 2,
+            Slot::Options => 3,
         },
         move |scope, _| selector(state.clone(), scope, copy, false),
     )
@@ -269,7 +282,7 @@ fn selector<M: ComposerModel>(
                 .filter(|choice| choice.selected)
                 .find_map(|choice| match &choice.action {
                     SettingAction::Settings(SettingsIntent::SwitchDraftAgent { agent, .. }) => {
-                        octarium_ui_theme::brand::agent_brand(agent)
+                        octarium_ui_theme::brand::agent_mark(agent)
                     }
                     _ => None,
                 })
@@ -284,9 +297,7 @@ fn selector<M: ComposerModel>(
                     dynamic(move || {
                         brand().map_or_else(
                             || view().into_element(),
-                            |kind| {
-                                octarium_ui_theme::brand::composer_agent_mark(kind).into_element()
-                            },
+                            |mark| octarium_ui_theme::brand::composer_mark(mark).into_element(),
                         )
                     })
                     .into_element()
@@ -300,7 +311,22 @@ fn selector<M: ComposerModel>(
         state.picker_search(),
         move || scope.get().control.loading,
         || false,
-        move || scope.get().control.value,
+        move || {
+            scope.with(|scope| {
+                if scope.slot != Slot::Options || !scope.control.value.is_empty() {
+                    return scope.control.value.clone();
+                }
+                let mut selected = scope
+                    .control
+                    .choices
+                    .iter()
+                    .filter(|choice| choice.selected);
+                match (selected.next(), selected.next()) {
+                    (Some(choice), None) => choice.label.clone(),
+                    _ => tr(copy, MessageId::SettingsTitle, &[]),
+                }
+            })
+        },
         move || {
             // Capture this opening's target and source; never retarget a stale row.
             let captured = scope.get();
@@ -399,7 +425,7 @@ fn settings_picker_with_style(
                     MessageId::SessionThinkingSelect,
                     &[("level", UiValue::Text(value()))],
                 ),
-                ComposerPickerKind::Project => value(),
+                ComposerPickerKind::Project | ComposerPickerKind::Options => value(),
             }
         },
         displayed,
@@ -413,6 +439,9 @@ fn settings_picker_with_style(
 pub struct ComposerPickerOption {
     pub id: String,
     pub label: String,
+    /// The agent mark this row identifies; model, thinking and project rows carry
+    /// none and never reserve its room.
+    pub mark: Option<&'static AgentMark>,
     pub description: Option<String>,
     pub tooltip: Option<String>,
     pub aria_label: Option<String>,
@@ -432,6 +461,7 @@ impl ComposerPickerOption {
         Self {
             id: choice.id.clone(),
             label: choice.label.clone(),
+            mark: choice_mark(choice),
             description: choice.description.clone(),
             tooltip: choice.tooltip.clone(),
             aria_label: choice.aria_label.clone(),
@@ -443,10 +473,22 @@ impl ComposerPickerOption {
     }
 }
 
+/// The mark an advertised agent choice carries. Only the agent slot names a
+/// product key; every other choice keeps a bare label.
+fn choice_mark(choice: &SettingChoice) -> Option<&'static AgentMark> {
+    match &choice.action {
+        SettingAction::Settings(SettingsIntent::SwitchDraftAgent { agent, .. }) => {
+            octarium_ui_theme::brand::agent_mark(agent)
+        }
+        _ => None,
+    }
+}
+
 impl PartialEq for ComposerPickerOption {
     fn eq(&self, other: &Self) -> bool {
         self.id == other.id
             && self.label == other.label
+            && self.mark.map(|mark| mark.key) == other.mark.map(|mark| mark.key)
             && self.description == other.description
             && self.tooltip == other.tooltip
             && self.aria_label == other.aria_label
@@ -463,6 +505,7 @@ pub enum ComposerPickerKind {
     Agent,
     Model,
     Thinking,
+    Options,
 }
 
 pub use crate::composer::state::PickerSearch as ComposerPickerSearch;
@@ -577,7 +620,7 @@ fn picker_with_options(
         trigger
     };
     view().min_w(px(0.0)).gap(px(space::XXS)).child(
-        picker_menu(thinking)
+        picker_menu(kind)
             .open(move || Some(open.get() && !loading()))
             .on_open_change(move |event: &nsh_base::MenuEvent| {
                 if let nsh_base::MenuEvent::OpenChange(value, _) = event {
@@ -765,13 +808,19 @@ fn picker_with_options(
                                         let enabled = enabled.clone();
                                         search.register(order, item, move || enabled());
                                     }
-                                    picker_row_ref(selected, item)
+                                    let row = picker_row_ref(selected, item)
                                         .role(Some(AccessibilityRole::MenuItemRadio))
                                         .accessibility_label(aria_label)
                                         .checked(Some(selected))
                                         .disabled(move || !enabled())
                                         .on_select(move || (choice.select)())
-                                        .child(content)
+                                        .child(content);
+                                    // The row reverses its children, so the mark is
+                                    // appended to sit before the text on screen.
+                                    match choice.mark {
+                                        Some(mark) => row.child(row_mark(mark)),
+                                        None => row,
+                                    }
                                 },
                             ))
                         },
@@ -816,17 +865,33 @@ fn picker_with_options(
 /// Agent and Model share the wider picker; Thinking keeps its narrow column.
 /// Height is the content's own: Menu's popup takes its natural height; only the
 /// Agent and Model row lists are capped (see [`picker_list`]).
-fn picker_menu(thinking: impl Fn() -> bool + Copy + 'static) -> nsh_base::MenuElement {
+fn picker_menu(kind: impl Fn() -> ComposerPickerKind + Copy + 'static) -> nsh_base::MenuElement {
     octarium_ui_theme::occlusion::menu().popup_style(move |s| {
         s.modern_menu_card().w(move || {
-            px(if thinking() {
-                dimension::COMPOSER_THINKING_POPUP
-            } else {
-                dimension::COMPOSER_PICKER_POPUP
-            }
-            .min((window().width.0 - dimension::COMPOSER_POPUP_VIEWPORT_INSET).max(0.0)))
+            px(picker_popup_width(kind())
+                .min((window().width.0 - dimension::COMPOSER_POPUP_VIEWPORT_INSET).max(0.0)))
         })
     })
+}
+
+/// Agent rows are short names plus a mark, so they need less room than a model
+/// id with its description; Thinking keeps its own narrow column.
+fn picker_popup_width(kind: ComposerPickerKind) -> f32 {
+    match kind {
+        ComposerPickerKind::Thinking => dimension::COMPOSER_THINKING_POPUP,
+        ComposerPickerKind::Agent => dimension::COMPOSER_AGENT_PICKER_POPUP,
+        ComposerPickerKind::Project | ComposerPickerKind::Model | ComposerPickerKind::Options => {
+            dimension::COMPOSER_PICKER_POPUP
+        }
+    }
+}
+
+/// A row's own agent mark: monochrome artwork follows the row's foreground.
+fn row_mark(mark: &'static AgentMark) -> Svg {
+    octarium_ui_theme::brand::mark_icon(mark)
+        .w(px(dimension::MENU_ICON))
+        .h(px(dimension::MENU_ICON))
+        .text_color(style::color(ColorRole::Body))
 }
 
 /// The popup's content column. Agent and Model cap it to the popup's own room,
@@ -906,6 +971,7 @@ fn submission(scope: &MenuScope, choice: &SettingChoice) -> SettingsSubmission {
                 Slot::Agent => SettingsSlot::Agent,
                 Slot::Model => SettingsSlot::Model,
                 Slot::Thinking => SettingsSlot::Thinking,
+                Slot::Options => SettingsSlot::Options,
             },
             choice: choice.clone(),
         },

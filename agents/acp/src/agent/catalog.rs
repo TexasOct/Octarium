@@ -3,6 +3,7 @@
 use std::{
     collections::{BTreeMap, HashSet},
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -34,7 +35,21 @@ pub struct Catalog {
     /// Missing variables cannot be represented by SDK child overrides. Refuse
     /// authority drift before spawning instead of inheriting a newly set value.
     absent_environment: Vec<&'static str>,
+    /// Session-free model inventory answered by one probe session and shared by
+    /// every clone of this registration.
+    settings: Arc<Mutex<Option<Probed>>>,
 }
+
+/// A catalog answer and when it was read. A success is a property of the
+/// installed agent and stays; a failure is retried after [`PROBE_RETRY`] so an
+/// agent that finishes signing in needs no daemon restart.
+struct Probed {
+    catalog: Result<ModelCatalog, String>,
+    at: std::time::Instant,
+}
+
+const PROBE_RETRY: Duration = Duration::from_secs(60);
+
 impl Catalog {
     pub fn new(product: Product, mut config: AcpAgentConfig) -> Self {
         let mut absent_environment = Vec::new();
@@ -102,6 +117,7 @@ impl Catalog {
             scope,
             process_error,
             absent_environment,
+            settings: Arc::new(Mutex::new(None)),
         }
     }
     /// Native namespace and provenance of the registered product.
@@ -331,8 +347,33 @@ impl AgentCatalog for Catalog {
     ) -> Result<CapturedHistory, AgentCatalogError> {
         Err(AgentCatalogError::Unsupported)
     }
+    /// ACP has no session-free settings RPC: model and thinking options arrive
+    /// with `session/new`. One bounded probe session answers the catalog, and the
+    /// answer is cached for this registration so discovery never spawns twice.
     fn model_catalog(&self, _: &Path) -> Result<ModelCatalog, AgentCatalogError> {
-        Ok(ModelCatalog::default())
+        let cached = self
+            .settings
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .filter(|probed| probed.catalog.is_ok() || probed.at.elapsed() < PROBE_RETRY)
+            .map(|probed| probed.catalog.clone());
+        let catalog = match cached {
+            Some(catalog) => catalog,
+            None => {
+                let answer = probe(self.process_config()?, self.product.key())
+                    .map_err(|error| error.to_string());
+                *self.settings.lock().unwrap_or_else(|e| e.into_inner()) = Some(Probed {
+                    catalog: answer.clone(),
+                    at: std::time::Instant::now(),
+                });
+                answer
+            }
+        };
+        // A probe the agent refused (unauthenticated, no `session/new`, closed
+        // transport) leaves no offline inventory, never a broken opening: the
+        // session still starts and its live facts answer the pickers.
+        Ok(catalog.unwrap_or_default())
     }
     fn retained_history(
         &self,
@@ -345,6 +386,286 @@ impl AgentCatalog for Catalog {
 
 #[cfg(test)]
 mod tests;
+
+/// One bounded probe session, in a throwaway cwd, answers what ACP only
+/// advertises at `session/new`. Never the project: a temporary cwd keeps the
+/// probe out of every workspace listing, and the agent's own `session/delete`
+/// removes it when advertised.
+fn probe(config: AcpAgentConfig, provider: &str) -> Result<ModelCatalog, AgentCatalogError> {
+    let cwd = tempfile::Builder::new()
+        .prefix("octarium-acp-catalog-")
+        .tempdir()
+        .map_err(|e| AgentCatalogError::Io {
+            detail: e.to_string(),
+        })?;
+    let workspace = cwd.path().to_path_buf();
+    let inventory = futures_lite::future::block_on(async move {
+        let (stdin, stdout, mut stderr, child) = acp::AcpAgent::new(config)
+            .spawn_process()
+            .map_err(|e| AgentCatalogError::Io {
+                detail: e.to_string(),
+            })?;
+        let mut process = crate::process::Process::new(child);
+        let driver = acp::Client.builder().connect_with(
+            acp::ByteStreams::new(stdin, stdout),
+            async move |cx| {
+                let initialized = cx
+                    .send_request(
+                        InitializeRequest::new(ProtocolVersion::V1)
+                            // Names the probe for agents and fixtures that log
+                            // clients: it is not a conversation.
+                            .client_info(Implementation::new(
+                                "octarium-settings-probe",
+                                env!("CARGO_PKG_VERSION"),
+                            ))
+                            .client_capabilities(
+                                ClientCapabilities::new().session(
+                                    ClientSessionCapabilities::new().config_options(
+                                        SessionConfigOptionsCapabilities::new()
+                                            .boolean(BooleanConfigOptionCapabilities::new()),
+                                    ),
+                                ),
+                            ),
+                    )
+                    .block_task()
+                    .await?;
+                let response = cx
+                    .send_request(NewSessionRequest::new(workspace))
+                    .block_task()
+                    .await?;
+                // ACP scopes the thinking list to the selected model, so every
+                // model is switched to once and read back. The session is a probe
+                // in a throwaway cwd; its own default model is restored after.
+                let mut levels = Vec::new();
+                if let Some((config_id, models)) = model_select(&response) {
+                    let current = models.current.clone();
+                    for value in models.values.iter().take(MAX_PROBED_MODELS) {
+                        let options = if *value == current {
+                            response.config_options.clone().unwrap_or_default()
+                        } else {
+                            match cx
+                                .send_request(SetSessionConfigOptionRequest::new(
+                                    response.session_id.clone(),
+                                    config_id.clone(),
+                                    SessionConfigOptionValue::value_id(value.clone()),
+                                ))
+                                .block_task()
+                                .await
+                            {
+                                Ok(settled) => settled.config_options,
+                                // A model the agent will not switch to has no known
+                                // thinking list; it never informs another model's.
+                                Err(_) => continue,
+                            }
+                        };
+                        levels.push((value.clone(), thought_levels(&options)));
+                    }
+                    let _ = cx
+                        .send_request(SetSessionConfigOptionRequest::new(
+                            response.session_id.clone(),
+                            config_id,
+                            SessionConfigOptionValue::value_id(current),
+                        ))
+                        .block_task()
+                        .await;
+                }
+                if initialized
+                    .agent_capabilities
+                    .session_capabilities
+                    .delete
+                    .is_some()
+                {
+                    // The probe session is ours alone. A refused deletion is not
+                    // a catalog failure: the inventory is still authoritative.
+                    let _ = cx
+                        .send_request(DeleteSessionRequest::new(response.session_id.clone()))
+                        .block_task()
+                        .await;
+                }
+                Ok(Inventory { response, levels })
+            },
+        );
+        let result = futures_lite::future::race(
+            async {
+                driver.await.map_err(|e| AgentCatalogError::Io {
+                    detail: e.to_string(),
+                })
+            },
+            futures_lite::future::race(
+                async {
+                    let _ =
+                        futures_lite::io::copy(&mut stderr, &mut futures_lite::io::sink()).await;
+                    std::future::pending::<Result<Inventory, AgentCatalogError>>().await
+                },
+                async {
+                    async_io::Timer::after(Duration::from_secs(20)).await;
+                    Err(AgentCatalogError::Io {
+                        detail: "ACP settings probe timed out".into(),
+                    })
+                },
+            ),
+        )
+        .await;
+        process.reap().await.map_err(|e| AgentCatalogError::Io {
+            detail: format!("ACP catalog process wait failed: {e}"),
+        })?;
+        result
+    })?;
+    Ok(catalog_from(provider, &inventory))
+}
+
+/// What one probe session learned: the options `session/new` published and, per
+/// advertised model, the thinking levels the agent scopes to that model.
+struct Inventory {
+    response: NewSessionResponse,
+    levels: Vec<(String, Vec<ThinkingLevel>)>,
+}
+
+/// The model select an agent advertises, flattened out of its groups.
+struct ModelSelect {
+    current: String,
+    values: Vec<String>,
+}
+
+/// Each extra model costs one configuration round trip in the probe. Beyond
+/// this a model's thinking list stays unknown rather than risking the whole
+/// catalog on a slow agent.
+const MAX_PROBED_MODELS: usize = 8;
+
+fn model_select(response: &NewSessionResponse) -> Option<(SessionConfigId, ModelSelect)> {
+    response.config_options.as_ref()?.iter().find_map(|option| {
+        if option.category.as_ref() != Some(&SessionConfigOptionCategory::Model) {
+            return None;
+        }
+        let SessionConfigKind::Select(select) = &option.kind else {
+            return None;
+        };
+        Some((
+            option.id.clone(),
+            ModelSelect {
+                current: select.current_value.to_string(),
+                values: select_choices(select)
+                    .into_iter()
+                    .map(|choice| choice.value.to_string())
+                    .collect(),
+            },
+        ))
+    })
+}
+
+fn select_of(
+    options: &[SessionConfigOption],
+    category: SessionConfigOptionCategory,
+) -> Option<&SessionConfigSelect> {
+    options.iter().find_map(|option| {
+        if option.category.as_ref() != Some(&category) {
+            return None;
+        }
+        match &option.kind {
+            SessionConfigKind::Select(select) => Some(select),
+            _ => None,
+        }
+    })
+}
+
+fn select_choices(select: &SessionConfigSelect) -> Vec<&SessionConfigSelectOption> {
+    match &select.options {
+        SessionConfigSelectOptions::Ungrouped(options) => options.iter().collect(),
+        SessionConfigSelectOptions::Grouped(groups) => {
+            groups.iter().flat_map(|group| &group.options).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn thought_levels(options: &[SessionConfigOption]) -> Vec<ThinkingLevel> {
+    select_of(options, SessionConfigOptionCategory::ThoughtLevel)
+        .map(|select| {
+            select_choices(select)
+                .into_iter()
+                .map(|choice| ThinkingLevel::from(choice.value.to_string()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn catalog_from(provider: &str, inventory: &Inventory) -> ModelCatalog {
+    let response = &inventory.response;
+    let models = response.config_options.as_ref().and_then(|options| {
+        select_of(options, SessionConfigOptionCategory::Model).map(|select| {
+            (
+                select.current_value.to_string(),
+                select_choices(select)
+                    .into_iter()
+                    .map(|choice| AvailableModel {
+                        provider: provider.to_owned(),
+                        id: choice.value.to_string(),
+                        name: choice.name.clone(),
+                        // A model with an advertised thinking list supports it; an
+                        // empty list is the agent saying this one has none.
+                        reasoning: inventory.levels.iter().any(|(value, levels)| {
+                            value == &choice.value.to_string() && !levels.is_empty()
+                        }),
+                        metadata: Default::default(),
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        })
+    });
+    let Some((current, models)) = models else {
+        return ModelCatalog::default();
+    };
+    let current_thinking = select_of(
+        response.config_options.as_deref().unwrap_or_default(),
+        SessionConfigOptionCategory::ThoughtLevel,
+    )
+    .map(|select| ThinkingLevel::from(select.current_value.to_string()));
+    let capabilities = models
+        .iter()
+        .map(|model| {
+            let advertised = inventory
+                .levels
+                .iter()
+                .find(|(value, _)| value == &model.id)
+                .map(|(_, levels)| levels.clone())
+                .unwrap_or_default();
+            // A model that advertises no thinking list is stated as `off`, the
+            // same contract the other adapters use for a model without reasoning:
+            // an empty list with a default outside it describes nothing usable.
+            let (levels, level) = if advertised.is_empty() {
+                (vec![ThinkingLevel::Off], ThinkingLevel::Off)
+            } else {
+                (
+                    advertised.clone(),
+                    current_thinking
+                        .as_ref()
+                        .filter(|level| advertised.contains(level))
+                        .cloned()
+                        .or_else(|| advertised.first().cloned())
+                        .unwrap_or(ThinkingLevel::Off),
+                )
+            };
+            ModelCapabilities {
+                model: model.identity(),
+                levels,
+                default_thinking: level.clone(),
+                continuation_thinking: level,
+                virtual_model: false,
+            }
+        })
+        .collect();
+    ModelCatalog {
+        default: ModelDefaults {
+            thinking: current_thinking,
+            model: models
+                .iter()
+                .find(|model| model.id == current)
+                .map(AvailableModel::identity),
+        },
+        capabilities,
+        models,
+    }
+}
 
 fn list(config: AcpAgentConfig, workspace: PathBuf) -> Result<Vec<SessionInfo>, AgentCatalogError> {
     futures_lite::future::block_on(async move {

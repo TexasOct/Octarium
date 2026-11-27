@@ -48,8 +48,10 @@ impl AgentProfile for Profile {
             .with(Capability::QueueControl)
             .with(Capability::QueueResume)
     }
+    /// The session-free catalog answers models and thinking from one probe
+    /// session, so the composer never asks for a connection first.
     fn settings_discovery(&self) -> SettingsDiscovery {
-        SettingsDiscovery::Session
+        SettingsDiscovery::Offline
     }
 }
 struct Factory(AcpAgentConfig, Catalog, Option<tokio::runtime::Handle>);

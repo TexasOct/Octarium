@@ -177,7 +177,7 @@ pub(in crate::backend) struct ReadJob {
     service: ServiceId,
 }
 /// Longest anchor accepted; oversized legacy hints are ignored.
-const ANCHOR_LIMIT: usize = 128;
+const ANCHOR_LIMIT: usize = octarium_api::MAX_ENTRY_ID_UTF16;
 fn refusal(code: ErrorCode, message: &'static str) -> BackendError {
     BackendError::new(code, message)
 }

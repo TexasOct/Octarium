@@ -17,7 +17,8 @@ owning process shutdown and reaping.
 | `process.rs` | owned child/process-group termination and child wait |
 | `history.rs` | history mapping |
 | `storage.rs` | native storage references |
-| `agent/runtime.rs` | per-session connection, load/history and installed run state |
+| `agent/runtime.rs` | per-session connection, load/history, launch selection and installed run state |
+| `agent/catalog.rs` | saved-session discovery and the session-free model catalog |
 | `agent/product.rs` | product key, native store and captured process authority |
 | `agent.rs` | the neutral port implementation |
 
@@ -38,6 +39,22 @@ owning process shutdown and reaping.
 - A slow handshake is prepared outside the runtime writer lock
   (`prepare_start`/`install_start`); only installation is serialized with other
   sessions.
+- ACP names model and thinking options only in `session/new`, so the
+  session-free catalog is one bounded probe session in a throwaway directory
+  (never the project; removed through `session/delete` when the agent advertises
+  it). Its answer is cached for the registration; a refused probe leaves an
+  empty catalog instead of failing an opening, and the live facts answer the
+  pickers once the session starts. ACP scopes the thinking list to the selected
+  model, so the probe switches to each advertised model once, records only that
+  model's own list, and restores the model `session/new` chose; another model's
+  levels are never inferred.
+- A setter answer without an option set (some agents echo none) keeps the last
+  authoritative snapshot instead of blanking the toolbar; the
+  `config_option_update` the agent owes still lands through the update path.
+- A launch selection is applied to the connected session through
+  `session/set_config_option` (model, then the thinking list that switch
+  returned) before the first turn, and a choice the agent does not advertise is
+  refused with an advisory instead of forcing a value.
 - A real-server control is evidence for one version pair, not acceptance for the
   current UI.
 

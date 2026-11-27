@@ -115,6 +115,121 @@ fn picker_rows_grow_with_the_window_and_stop_at_the_popup_cap() {
 }
 
 #[component]
+fn MarkedAgentRowFixture() -> impl IntoElement {
+    let mark = octarium_ui_theme::brand::agent_mark("codex-acp").expect("codex mark");
+    view()
+        .w(px(picker_popup_width(ComposerPickerKind::Agent)))
+        .child(
+            // Mirrors the production row: content first, mark last, because the
+            // row reverses its children so the check mark keeps the outer edge.
+            picker_row(true)
+                .role(Some(AccessibilityRole::MenuItemRadio))
+                .accessibility_label("agent row")
+                .child(
+                    view()
+                        .label("agent content")
+                        .flex_col()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .child(
+                            text("Codex ACP（实验）")
+                                .truncate()
+                                .modern_type(typography::PICKER_OPTION),
+                        ),
+                )
+                .child(row_mark(mark)),
+        )
+}
+
+#[test]
+fn an_agent_row_marks_its_product_before_the_text() {
+    let width = picker_popup_width(ComposerPickerKind::Agent);
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(width), Points(500.0)),
+    );
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<MarkedAgentRowFixture>(|| ()));
+    let mut frames = HashMap::new();
+    let mut labels = HashMap::new();
+    let mut drawing = None;
+    for item in core.commit().unwrap().items {
+        match item {
+            MountItem::ViewProps { id, props } => {
+                if let Some(label) = props.accessibility.label {
+                    labels.insert(label.to_string(), id);
+                }
+            }
+            MountItem::Frame { id, frame } => {
+                frames.insert(id, frame);
+            }
+            MountItem::Canvas { id, .. } => drawing = Some(id),
+            _ => {}
+        }
+    }
+    let mark = frames[&drawing.expect("the row draws its agent mark")];
+    let content = frames[&labels["agent content"]];
+    let row = frames[&labels["agent row"]];
+    assert_eq!(mark.size.width.0, dimension::MENU_ICON);
+    assert_eq!(mark.size.height.0, dimension::MENU_ICON);
+    assert!(
+        mark.origin.x.0 < content.origin.x.0,
+        "the mark leads the label: {mark:?}, {content:?}"
+    );
+    assert!(
+        mark.origin.x.0 >= 0.0 && content.origin.x.0 + content.size.width.0 <= row.size.width.0
+    );
+}
+
+#[test]
+fn agent_choices_carry_their_brand_mark_and_others_do_not() {
+    let agent = SettingChoice::new(
+        "session-agent-option-codex-acp",
+        "Codex ACP（实验）",
+        SettingAction::Settings(SettingsIntent::SwitchDraftAgent {
+            incarnation: 1,
+            membership_epoch: 1,
+            agent: "codex-acp".into(),
+        }),
+    );
+    assert_eq!(
+        ComposerPickerOption::setting(&agent, || true, || {})
+            .mark
+            .map(|mark| mark.key),
+        Some("codex")
+    );
+    let model = SettingChoice::new(
+        "model-a",
+        "Model A",
+        SettingAction::Settings(SettingsIntent::Model(
+            octarium_api::commands::ModelChoice::new("codex", "model-a"),
+        )),
+    );
+    assert_eq!(
+        ComposerPickerOption::setting(&model, || true, || {}).mark,
+        None
+    );
+}
+
+#[test]
+fn the_agent_menu_is_a_third_narrower_than_the_model_menu() {
+    let wide = dimension::COMPOSER_PICKER_POPUP;
+    assert!((dimension::COMPOSER_AGENT_PICKER_POPUP - wide * 2.0 / 3.0).abs() < 1.0);
+    assert_eq!(
+        picker_popup_width(ComposerPickerKind::Agent),
+        dimension::COMPOSER_AGENT_PICKER_POPUP
+    );
+    assert_eq!(
+        picker_popup_width(ComposerPickerKind::Model),
+        dimension::COMPOSER_PICKER_POPUP
+    );
+    assert_eq!(
+        picker_popup_width(ComposerPickerKind::Thinking),
+        dimension::COMPOSER_THINKING_POPUP
+    );
+}
+
+#[component]
 fn KeyboardMenuFixture() -> impl IntoElement {
     let count = CHOICE_COUNT.get();
     let chosen = signal(None::<usize>);
@@ -122,7 +237,7 @@ fn KeyboardMenuFixture() -> impl IntoElement {
     // rows sit in their own scroll region inside Menu's popup.
     view()
         .child(
-            picker_menu(|| false)
+            picker_menu(|| ComposerPickerKind::Agent)
                 .trigger(
                     style::menu_trigger()
                         .label("open keyboard choices")

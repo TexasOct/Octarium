@@ -5,6 +5,8 @@ mod history;
 mod installed_config;
 #[path = "backend_registration/queue.rs"]
 mod queue;
+#[path = "backend_registration/settings.rs"]
+mod settings;
 use std::time::{Duration, Instant};
 
 #[path = "support/registration.rs"]

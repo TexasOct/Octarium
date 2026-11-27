@@ -35,6 +35,7 @@ fn DraftPickerFixture() -> impl IntoElement {
             vec![ComposerPickerOption {
                 id: "draft-option".into(),
                 label: "Draft option".into(),
+                mark: None,
                 description: None,
                 tooltip: None,
                 aria_label: Some("Draft option".into()),

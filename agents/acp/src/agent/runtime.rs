@@ -56,6 +56,11 @@ struct Run {
     receipt: u64,
     controls: super::controls::Controls,
     configuration: Option<(u64, Receipt, SessionOperation)>,
+    /// Model/thinking the launch asked for, applied after `session/new` answered
+    /// them: ACP names no such option before that reply, so they cannot ride it.
+    launch: VecDeque<LaunchStep>,
+    /// The launch configuration command ACP has not answered yet (one at a time).
+    launch_configuration: Option<u64>,
     mode_confirmation: Option<(u64, u64)>,
     permissions: Vec<octarium_domain::session::permission::PermissionRequest>,
     decisions: std::collections::HashMap<u64, Receipt>,
@@ -73,7 +78,27 @@ pub(super) struct PreparedAcp {
     pub(super) native: NativeSessionIdentity,
     pub(super) stream: AcpStream,
     pub(super) producer: ObservationProducer,
+    pub(super) selection: Selection,
 }
+
+/// One launch selection to apply to the connected session, in ACP's order: the
+/// thinking list belongs to the model that answered `session/new`.
+enum LaunchStep {
+    Model(ModelIdentity),
+    Thinking(ThinkingLevel),
+}
+/// ACP's order: the thinking list belongs to the model `session/new` selected.
+fn launch_steps(selection: &Selection) -> VecDeque<LaunchStep> {
+    let mut steps = VecDeque::new();
+    if let Some(model) = &selection.model {
+        steps.push_back(LaunchStep::Model(model.clone()));
+    }
+    if let Some(level) = &selection.thinking {
+        steps.push_back(LaunchStep::Thinking(level.clone()));
+    }
+    steps
+}
+
 impl Run {
     fn emit(&mut self, kind: AgentEvent) {
         assert!(
@@ -87,6 +112,56 @@ impl Run {
             kind,
         });
     }
+    /// Apply the launch selection now that `session/new` named the options. One
+    /// configuration command at a time: ACP holds custody until it answers.
+    fn advance_launch(&mut self) {
+        while self.launch_configuration.is_none() {
+            let Some(step) = self.launch.pop_front() else {
+                return;
+            };
+            let command = match step {
+                LaunchStep::Model(model) => self.controls.model_change(&model),
+                LaunchStep::Thinking(level) => self.controls.thinking_change(&level),
+            };
+            let Some((id, value)) = command else {
+                // The agent does not advertise this choice: keep the one it has
+                // rather than force a value the session never offered.
+                self.launch.clear();
+                self.launch_refused("the agent does not advertise this choice");
+                return;
+            };
+            match self.stream.set_config_option(id, value) {
+                Ok(issued) => self.launch_configuration = Some(issued),
+                Err(error) => {
+                    self.launch.clear();
+                    self.launch_refused(&error.to_string());
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Adopt one authoritative configuration snapshot and publish its selection.
+    fn adopt_configuration(&mut self, options: Vec<acp::SessionConfigOption>) {
+        let revision = self.controls.facts().revision;
+        self.controls.settle(options);
+        if revision != self.controls.facts().revision {
+            let retired = self.stream.invalidate_usage();
+            if let SessionEvent::UsageUpdated(usage) = &retired {
+                self.history_usage = Some(usage.clone());
+            }
+            self.emit(AgentEvent::Session(retired));
+        }
+        self.emit(AgentEvent::SelectionChanged(Box::new(self.selection())));
+    }
+
+    fn launch_refused(&mut self, detail: &str) {
+        self.emit(AgentEvent::Diagnostic(AgentDiagnostic::Advisory {
+            code: "acp_launch_selection_refused".into(),
+            detail: format!("Launch model/thinking was not applied: {detail}"),
+        }));
+    }
+
     fn retain_history_entry(&mut self, entry: SessionEntry, imported: bool) {
         if self.history_failed {
             return;
@@ -165,6 +240,7 @@ impl Run {
                     self.controls.started(*response);
                     self.emit(AgentEvent::SelectionChanged(Box::new(self.selection())));
                     self.publish_queue_state();
+                    self.advance_launch();
                 }
                 StreamEvent::Source(Event::Update(update)) => {
                     let revision = self.controls.facts().revision;
@@ -189,6 +265,22 @@ impl Run {
                     }
                 }
                 StreamEvent::Source(Event::ConfigurationFinished { id, result }) => {
+                    if self.launch_configuration == Some(id) {
+                        self.launch_configuration = None;
+                        match result {
+                            Ok(response) => self.adopt_configuration(response.config_options),
+                            Err(error) => {
+                                self.launch.clear();
+                                let detail = match error {
+                                    ConfigurationError::Rejected { message, .. }
+                                    | ConfigurationError::Unknown { message } => message,
+                                };
+                                self.launch_refused(&detail);
+                            }
+                        }
+                        self.advance_launch();
+                        continue;
+                    }
                     let Some((expected, _, _)) = &self.configuration else {
                         continue;
                     };
@@ -199,16 +291,7 @@ impl Run {
                         self.configuration.take().expect("matched configuration");
                     match result {
                         Ok(response) => {
-                            let revision = self.controls.facts().revision;
-                            self.controls.replace(response.config_options);
-                            if revision != self.controls.facts().revision {
-                                let retired = self.stream.invalidate_usage();
-                                if let SessionEvent::UsageUpdated(usage) = &retired {
-                                    self.history_usage = Some(usage.clone());
-                                }
-                                self.emit(AgentEvent::Session(retired));
-                            }
-                            self.emit(AgentEvent::SelectionChanged(Box::new(self.selection())));
+                            self.adopt_configuration(response.config_options);
                             let payload = if operation == SessionOperation::SetModel {
                                 ResponsePayload::Model(self.controls.model().ok_or_else(|| {
                                     "Agent omitted effective model after configuration".into()
@@ -656,9 +739,11 @@ impl SessionHost {
                 detail: "An existing ACP conversation requires its exact native locator".into(),
             });
         }
-        if !request.selection.is_empty() || request.selection.preceding_model_change.is_some() {
-            return Err(AgentStartError::Unavailable { reason: "ACP discovers model/thinking options after connection; offline launch selections cannot be applied".into(), hint: None });
-        }
+        // ACP names model and thinking options only in `session/new`, so a launch
+        // selection is applied to the connected session before its first turn
+        // instead of being refused. Transcript markers stay the adapter's own
+        // recorded selection and never reach the agent as a launch choice.
+        let selection = Selection::from(&request.selection);
         let mut producer = ObservationProducer::default();
         if let Some((local, context)) = &self.identity
             && local == &request.session
@@ -709,6 +794,7 @@ impl SessionHost {
             native,
             stream,
             producer,
+            selection,
         })
     }
 
@@ -753,6 +839,7 @@ impl SessionHost {
             native,
             mut stream,
             producer,
+            selection,
             ..
         } = prepared;
         stream.set_event_ready_wake(self.wake.clone());
@@ -794,6 +881,8 @@ impl SessionHost {
             receipt: 0,
             controls: super::controls::Controls::new(self.catalog.product_key()),
             configuration: None,
+            launch: launch_steps(&selection),
+            launch_configuration: None,
             mode_confirmation: None,
             permissions: Vec::new(),
             decisions: std::collections::HashMap::new(),

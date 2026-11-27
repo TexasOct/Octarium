@@ -132,9 +132,9 @@ impl AgentDirectory {
             .cloned()
             .unwrap_or_else(|| self.legacy.clone()))
     }
-    /// Prepare a slow start without the runtime host's writer lock. Only agents
-    /// whose settings require a live session participate; every other agent
-    /// keeps the synchronous `start` path.
+    /// Prepare a slow start without the runtime host's writer lock. An adapter
+    /// participates by answering with a prepared payload (ACP's handshake is the
+    /// slow one); every other adapter keeps the synchronous `start` path.
     pub fn prepare_start(
         &self,
         request: &AgentLaunchRequest,
@@ -142,9 +142,6 @@ impl AgentDirectory {
     ) -> Option<Result<PreparedStart, AgentStartError>> {
         let key = self.candidate_key(&request.session, None).ok()?;
         let registration = self.registry.registration(&key).ok()?;
-        if registration.profile.settings_discovery() != SettingsDiscovery::Session {
-            return None;
-        }
         let mut host = registration.factory.host();
         host.set_permission_consumer(preparation.permission_consumer.clone());
         host.set_event_ready_wake(preparation.event_ready_wake.clone());

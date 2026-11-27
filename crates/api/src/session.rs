@@ -18,4 +18,6 @@ pub use history_preview::{
 pub use history_retention::{HISTORY_RETENTION, HistoryRetention};
 pub use input::{SessionDelivery, session_delivery};
 pub use queue_recovery::{QueueRecoveryConsumer, QueueRecoveryOwner};
-pub use reading::{MessageKey, SessionReadState, UnreadCount};
+pub use reading::{
+    MAX_ENTRY_ID_UTF16, MessageKey, SessionReadState, UnreadCount, is_valid_entry_id,
+};

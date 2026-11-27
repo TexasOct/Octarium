@@ -122,3 +122,46 @@ fn a_product_without_a_relocation_variable_derives_its_store_from_home() {
     assert!(!config.environment().contains_key("CODEX_HOME"));
     assert_eq!(config.environment()["HOME"], home.to_str().unwrap());
 }
+
+#[test]
+fn a_model_without_an_advertised_thinking_list_is_stated_as_off() {
+    // Antigravity lists Claude and observer models beside its Gemini models, and
+    // only some of them carry a `thought_level` option. A model without one is
+    // `off`, never an empty list with a default outside it.
+    let inventory = Inventory {
+        response: serde_json::from_value(serde_json::json!({
+            "sessionId": "probe",
+            "configOptions": [{
+                "id": "opaque-model", "name": "Model", "category": "model", "type": "select",
+                "currentValue": "sonnet",
+                "options": [
+                    {"value": "sonnet", "name": "Sonnet"},
+                    {"value": "gemini", "name": "Gemini"}
+                ]
+            }]
+        }))
+        .unwrap(),
+        levels: vec![("gemini".into(), vec![ThinkingLevel::from("high")])],
+    };
+    let catalog = catalog_from("agy", &inventory);
+    let sonnet = ModelIdentity::new("agy", "sonnet");
+    let capability = catalog.capabilities_of(&sonnet).expect("sonnet entry");
+    assert_eq!(capability.levels, [ThinkingLevel::Off]);
+    assert_eq!(capability.default_thinking, ThinkingLevel::Off);
+    assert_eq!(capability.continuation_thinking, ThinkingLevel::Off);
+    assert!(!catalog.model(&sonnet).unwrap().reasoning);
+    let gemini = ModelIdentity::new("agy", "gemini");
+    let capability = catalog.capabilities_of(&gemini).expect("gemini entry");
+    assert_eq!(capability.levels, [ThinkingLevel::from("high")]);
+    assert_eq!(capability.default_thinking, ThinkingLevel::from("high"));
+    assert!(catalog.model(&gemini).unwrap().reasoning);
+    assert_eq!(
+        catalog
+            .default
+            .model
+            .as_ref()
+            .map(|model| model.id.as_str()),
+        Some("sonnet")
+    );
+    assert_eq!(catalog.default.thinking, None);
+}

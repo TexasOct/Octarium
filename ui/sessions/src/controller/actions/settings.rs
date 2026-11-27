@@ -13,6 +13,7 @@ pub enum SettingsSlot {
     Agent,
     Model,
     Thinking,
+    Options,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SettingsInput {
@@ -49,6 +50,7 @@ pub struct SettingsView {
     pub agent: Option<SettingControl>,
     pub model: Option<SettingControl>,
     pub thinking: Option<SettingControl>,
+    pub options: Option<SettingControl>,
     pub connect: Option<SettingConnection>,
     pub enabled: bool,
     pub agent_switch_pending: bool,
@@ -60,6 +62,7 @@ impl SettingsView {
             SettingsSlot::Agent => self.agent.as_ref(),
             SettingsSlot::Model => self.model.as_ref(),
             SettingsSlot::Thinking => self.thinking.as_ref(),
+            SettingsSlot::Options => self.options.as_ref(),
         }
     }
     pub fn advertised(&self, input: &SettingsInput) -> bool {
@@ -104,6 +107,7 @@ fn legal(slot: SettingsSlot, action: &SettingAction, target: &AgentTarget) -> bo
             (slot, change),
             (SettingsSlot::Model, SettingsChange::Model(_))
                 | (SettingsSlot::Thinking, SettingsChange::Thinking(_))
+                | (SettingsSlot::Options, SettingsChange::Option(_))
         ),
         SettingAction::EnsureRuntime { session } => session == &target.session,
         _ => false,
@@ -114,6 +118,7 @@ struct Original {
     handle: RequestHandle<CommandResult>,
     terminal: bool,
     applied: bool,
+    refused: bool,
     switch_epoch: Option<u64>,
     switch_refused: bool,
     status: String,
@@ -174,7 +179,9 @@ impl SessionSettings {
         let enabled = target.is_some()
             && !snapshot.transition_prepared
             && !agent_switch_pending
-            && original.is_none_or(|original| original.applied || original.switch_refused);
+            && original.is_none_or(|original| {
+                original.applied || original.refused || original.switch_refused
+            });
         let status = original.map_or("", |original| original.status.as_str());
         let controls = &snapshot.settings.controls;
         if let Some(cached) = cached
@@ -185,6 +192,7 @@ impl SessionSettings {
             && cached.agent == controls.agent
             && cached.model == controls.model
             && cached.thinking == controls.thinking
+            && cached.options == controls.options
             && cached.connect == controls.connect
         {
             return None;
@@ -196,6 +204,7 @@ impl SessionSettings {
             agent: controls.agent.clone(),
             model: controls.model.clone(),
             thinking: controls.thinking.clone(),
+            options: controls.options.clone(),
             connect: controls.connect.clone(),
             status: status.to_owned(),
         })
@@ -216,7 +225,7 @@ impl SessionSettings {
         );
         self.originals.retain(|original| {
             original.intent.target.session != snapshot.key
-                || !(original.applied || original.switch_refused)
+                || !(original.applied || original.refused || original.switch_refused)
                 || view.agent_switch_pending
         });
         if self.originals.len() >= 64
@@ -244,6 +253,7 @@ impl SessionSettings {
             handle,
             terminal: false,
             applied: false,
+            refused: false,
             switch_epoch: None,
             switch_refused: false,
             // The advertised rows already carry the pending state; the composer
@@ -288,6 +298,21 @@ impl SessionSettings {
                 || (correlated
                     && matches!(original.intent.input.action(), SettingAction::Settings(_))
                     && matches!(&result, Ok(CommandResult::Applied { .. })));
+            if correlated
+                && let Err(error) = &result
+                && matches!(
+                    error.code,
+                    ErrorCode::Rejected
+                        | ErrorCode::Unsupported
+                        | ErrorCode::Conflict
+                        | ErrorCode::NotOpen
+                        | ErrorCode::Busy
+                        | ErrorCode::Starting
+                        | ErrorCode::ReadFailed
+                )
+            {
+                original.refused = true;
+            }
             if correlated && original.intent.input.switches_agent() {
                 match &result {
                     Ok(CommandResult::Applied { revision }) => {

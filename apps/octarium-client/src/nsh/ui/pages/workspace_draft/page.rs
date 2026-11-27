@@ -195,6 +195,7 @@ pub(crate) fn page(
                 ComposerPickerOption {
                     id: row.id.as_path().to_string_lossy().into_owned(),
                     label: row.title.clone(),
+                    mark: None,
                     description: None,
                     tooltip: None,
                     aria_label: None,
@@ -296,7 +297,7 @@ pub(crate) fn page(
     let agent_kind = computed(move || {
         target_view
             .get()
-            .and_then(|target| draft_agent_icon_kind(&target.agent))
+            .and_then(|target| draft_agent_mark(&target.agent))
     });
 
     let motion = state.clone();
@@ -467,10 +468,10 @@ pub(crate) fn page(
                             move || agent_kind.get().is_some(),
                             move || {
                                 dynamic(move || {
-                                    let Some(kind) = agent_kind.get() else {
+                                    let Some(mark) = agent_kind.get() else {
                                         return view().into_element();
                                     };
-                                    octarium_ui_theme::brand::composer_agent_mark(kind).into_element()
+                                    octarium_ui_theme::brand::composer_mark(mark).into_element()
                                 })
                                 .into_element()
                             },
@@ -583,12 +584,14 @@ fn draft_pill() -> View {
         .overflow_hidden()
 }
 
-fn draft_agent_icon_kind(
+fn draft_agent_mark(
     agent: &octarium_api::workspace::drafts::WorkspaceDraftAgent,
-) -> Option<octarium_api::terminal_agents::TerminalAgentKind> {
+) -> Option<&'static octarium_ui_theme::brand::AgentMark> {
     use octarium_api::workspace::drafts::WorkspaceDraftAgent;
     match agent {
-        WorkspaceDraftAgent::Terminal { product } => Some(*product),
-        WorkspaceDraftAgent::Session { agent } => octarium_ui_theme::brand::agent_brand(agent),
+        WorkspaceDraftAgent::Terminal { product } => {
+            Some(octarium_ui_theme::brand::adapted_mark(*product))
+        }
+        WorkspaceDraftAgent::Session { agent } => octarium_ui_theme::brand::agent_mark(agent),
     }
 }

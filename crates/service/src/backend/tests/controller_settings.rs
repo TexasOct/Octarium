@@ -1563,3 +1563,77 @@ fn registered_provider_failure_allows_model_change_before_agent_settled() {
     assert_eq!(runtime.start_calls, 1);
     assert!(runtime.stop_calls.is_empty());
 }
+
+#[test]
+fn an_offline_model_is_selectable_whatever_levels_its_catalog_entry_names() {
+    let mut h = harness();
+    let key = h.session_key("s");
+    h.worker.open_session(key.clone()).unwrap();
+    let sonnet = decode_model(model("sonnet")).unwrap();
+    let opus = decode_model(model("opus")).unwrap();
+    {
+        let resource = h.worker.state.sessions.get_mut(&key.session).unwrap();
+        resource.settings.catalog_loaded = true;
+        resource.settings.models = vec![sonnet.clone(), opus.clone()];
+        resource.settings.local_capabilities = vec![
+            // An ACP agent that advertises no thinking list for this model.
+            octarium_agent_protocol::ModelCapabilities {
+                model: sonnet.identity(),
+                levels: Vec::new(),
+                default_thinking: ThinkingLevel::Off,
+                continuation_thinking: ThinkingLevel::Off,
+                virtual_model: false,
+            },
+            // An ACP agent that names its levels opaquely.
+            octarium_agent_protocol::ModelCapabilities {
+                model: opus.identity(),
+                levels: vec![ThinkingLevel::Off, ThinkingLevel::from("none")],
+                default_thinking: ThinkingLevel::from("none"),
+                continuation_thinking: ThinkingLevel::from("none"),
+                virtual_model: false,
+            },
+        ];
+    }
+    intent(
+        &mut h,
+        &key,
+        SettingsIntent::Model(ModelChoice {
+            provider: "p".into(),
+            id: "sonnet".into(),
+        }),
+    );
+    {
+        let settings = &h.worker.state.sessions.sessions[&key.session].settings;
+        assert!(settings.failure.is_none(), "{:?}", settings.failure);
+        let local = settings.local.as_ref().expect("offline selection");
+        assert_eq!(local.model.as_ref().map(|m| m.id.as_str()), Some("sonnet"));
+        assert!(local.thinking_level.is_none());
+        assert!(settings.levels.is_empty());
+    }
+    intent(
+        &mut h,
+        &key,
+        SettingsIntent::Model(ModelChoice {
+            provider: "p".into(),
+            id: "opus".into(),
+        }),
+    );
+    {
+        let settings = &h.worker.state.sessions.sessions[&key.session].settings;
+        assert!(settings.failure.is_none(), "{:?}", settings.failure);
+        assert_eq!(
+            settings
+                .local
+                .as_ref()
+                .and_then(|selection| selection.thinking_level.as_ref())
+                .map(ThinkingLevel::as_str),
+            Some("none"),
+            "the catalog's own default level is applied"
+        );
+        assert_eq!(settings.levels.len(), 2);
+    }
+    // A level the catalog never listed for this model stays refused.
+    intent(&mut h, &key, thinking(ThinkingLevel::High));
+    let settings = &h.worker.state.sessions.sessions[&key.session].settings;
+    assert!(settings.failure.is_some(), "an unlisted level is refused");
+}

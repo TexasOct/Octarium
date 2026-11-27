@@ -682,8 +682,7 @@ fn validate_session_read_cursor(
         || cursor.session.workspace.backend != state.backend_id
         || !epoch_valid
         || !binding_valid
-        || cursor.entry_id.is_empty()
-        || cursor.entry_id.encode_utf16().count() > 256
+        || !octarium_api::is_valid_entry_id(&cursor.entry_id)
     {
         return Err(BackendStateError::InvalidSessionReadCursor);
     }

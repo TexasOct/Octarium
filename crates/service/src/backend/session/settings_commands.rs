@@ -367,19 +367,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     .iter()
                     .find(|c| c.model == identity);
                 match (model, capability) {
-                    (Some(model), _) if !thinking_supported => {
-                        settings.local = Some(octarium_agent_protocol::SessionSelection {
-                            session_id: session.session.0.clone(),
-                            model: Some(model),
-                            thinking_level: None,
-                            ..Default::default()
-                        });
-                        settings.levels.clear();
-                        settings.levels_model = None;
-                        Ok(())
-                    }
+                    // The catalog owns the level vocabulary: a default it lists is
+                    // selectable even when the agent names levels opaquely (ACP).
                     (Some(model), Some(capability))
-                        if capability.default_thinking.is_known()
+                        if thinking_supported
+                            && !capability.levels.is_empty()
                             && capability.levels.contains(&capability.default_thinking) =>
                     {
                         settings.local = Some(octarium_agent_protocol::SessionSelection {
@@ -395,19 +387,32 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         settings.sync_local_levels();
                         Ok(())
                     }
-                    _ => Err("Model capabilities are unavailable"),
+                    // A known model is always selectable. A catalog that names no
+                    // usable default level for it (ACP scopes levels to the model
+                    // it has selected, and states `off` for models with none)
+                    // chooses the model alone; the agent reports the level it
+                    // actually applies once the session is live.
+                    (Some(model), _) => {
+                        settings.local = Some(octarium_agent_protocol::SessionSelection {
+                            session_id: session.session.0.clone(),
+                            model: Some(model),
+                            thinking_level: None,
+                            ..Default::default()
+                        });
+                        settings.levels.clear();
+                        settings.levels_model = None;
+                        Ok(())
+                    }
+                    (None, _) => Err("Model is not in the offline catalog"),
                 }
             }
             SettingsIntent::Thinking(ThinkingChoice(level)) => {
                 let level = octarium_agent_protocol::ThinkingLevel::from(level);
                 let model = settings.local.as_ref().and_then(|s| s.model.as_ref());
-                if level.is_known()
-                    && settings.levels.contains(&level)
+                // The catalog is the authority for what this model offers; ACP
+                // names its levels opaquely, so a canonical name is not required.
+                if settings.levels.contains(&level)
                     && model.is_some_and(|m| Some(m.identity()) == settings.levels_model)
-                    && settings.local_capabilities.iter().any(|c| {
-                        Some(&c.model) == settings.levels_model.as_ref()
-                            && c.levels.contains(&level)
-                    })
                 {
                     settings
                         .local

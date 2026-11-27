@@ -60,6 +60,7 @@ pub(super) fn agent_choices(
             ComposerPickerOption {
                 id: key.clone(),
                 label: option.name.clone(),
+                mark: octarium_ui_theme::brand::agent_mark(&option.key),
                 description: if available {
                     None
                 } else {
@@ -172,6 +173,11 @@ pub(super) fn thinking_choices(
     let selected = target
         .as_ref()
         .and_then(|target| target.settings.thinking.as_deref());
+    // ACP levels are opaque product values; the selected model's own reasoning
+    // declaration is what makes them pickable, not a canonical level name.
+    let reasoning = selected_model(target.as_ref())
+        .and_then(|model| settings.settings.model_option(&model))
+        .is_some_and(|option| option.reasoning);
     thinking_levels(&settings.settings, target.as_ref())
         .iter()
         .map(|level| {
@@ -180,7 +186,7 @@ pub(super) fn thinking_choices(
                 level.display_label(),
                 SettingAction::Settings(SettingsIntent::Thinking(level.clone())),
             );
-            choice.enabled = level.known_label().is_some();
+            choice.enabled = reasoning || level.known_label().is_some();
             choice.selected = selected == Some(level.0.as_str());
             let value = level.0.clone();
             let select = apply(state, discovery, settings.clone(), move |target| {

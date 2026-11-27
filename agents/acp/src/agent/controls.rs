@@ -107,6 +107,25 @@ impl Controls {
         self.command_error.as_deref()
     }
 
+    /// Adopt a setter's answer. The response is specified to carry the full
+    /// option set; an agent that echoes none has not said the session lost its
+    /// options, so the last snapshot stands until the update it owes arrives.
+    pub(super) fn settle(&mut self, options: Vec<acp::SessionConfigOption>) {
+        let had_options = self
+            .response
+            .as_ref()
+            .and_then(|response| response.config_options.as_ref())
+            .is_some_and(|options| !options.is_empty())
+            || self
+                .early
+                .as_ref()
+                .is_some_and(|options| !options.is_empty());
+        if options.is_empty() && had_options {
+            return;
+        }
+        self.replace(options);
+    }
+
     pub(super) fn replace(&mut self, options: Vec<acp::SessionConfigOption>) {
         if let Some(response) = &mut self.response {
             if response.config_options.as_ref() == Some(&options) {

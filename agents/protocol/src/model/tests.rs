@@ -77,3 +77,42 @@ fn unavailable_registered_virtual_model_keeps_identity_without_forcing_fallback_
     recorded.thinking = Some(ThinkingLevel::High);
     assert_eq!(select(&recorded).thinking_level, Some(ThinkingLevel::High));
 }
+
+#[test]
+fn selection_matches_resolved_model_metadata_when_exact_id_is_an_alias() {
+    let data: ModelCatalog = serde_json::from_value(json!({
+        "models":[{
+            "provider":"claude",
+            "id":"default",
+            "name":"Default",
+            "reasoning":true,
+            "resolvedModel":"claude-sonnet-4-5"
+        }],
+        "capabilities":[{
+            "model":{"provider":"claude","modelId":"default"},
+            "levels":["low","medium","high"],
+            "defaultThinking":"medium",
+            "continuationThinking":"medium",
+            "isVirtual":true
+        }],
+        "default":{"model":{"provider":"claude","modelId":"default"},"thinking":"medium"}
+    }))
+    .unwrap();
+    let recorded = RecordedSelection {
+        model: Some(ModelIdentity::new("claude", "claude-sonnet-4-5")),
+        has_messages: true,
+        ..Default::default()
+    };
+    let selected = ModelCatalog::selection(
+        &data.models,
+        &data.capabilities,
+        &data.default,
+        Some(&recorded),
+        "s",
+    );
+    assert_eq!(
+        selected.model.as_ref().map(AvailableModel::identity),
+        Some(ModelIdentity::new("claude", "default"))
+    );
+    assert_eq!(selected.thinking_level, Some(ThinkingLevel::Medium));
+}

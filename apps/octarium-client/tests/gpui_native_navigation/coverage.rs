@@ -341,8 +341,17 @@ fn check_detached_keyboard_and_edit_menu() {
     root.addItem(&edit_parent);
     super::edit::install_in(&root);
     assert_eq!(edit_menu.itemAtIndex(3).unwrap().action(), Some(sel!(cut:)));
-    assert_eq!(edit_menu.itemAtIndex(4).unwrap().action(), Some(sel!(copy:)));
-    assert_eq!(edit_menu.itemAtIndex(5).unwrap().action(), Some(sel!(paste:)));
-    assert_eq!(edit_menu.itemAtIndex(6).unwrap().action(), Some(sel!(selectAll:)));
+    assert_eq!(
+        edit_menu.itemAtIndex(4).unwrap().action(),
+        Some(sel!(copy:))
+    );
+    assert_eq!(
+        edit_menu.itemAtIndex(5).unwrap().action(),
+        Some(sel!(paste:))
+    );
+    assert_eq!(
+        edit_menu.itemAtIndex(6).unwrap().action(),
+        Some(sel!(selectAll:))
+    );
     println!("detached: Forward Delete/navigation routing and localized Edit menu repair passed");
 }

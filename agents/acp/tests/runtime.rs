@@ -601,7 +601,7 @@ fn configuration_refusal_and_uncertain_effect_are_not_equivalent() {
 }
 
 #[test]
-fn invalid_native_locator_and_unconfirmed_selection_are_refused_before_launching() {
+fn invalid_native_locator_is_refused_before_launching() {
     let directory = tempfile::tempdir().unwrap();
     let mut host = agent::registration(AcpAgentConfig::new("nonexistent-acp-test-command"))
         .factory
@@ -614,15 +614,138 @@ fn invalid_native_locator_and_unconfirmed_selection_are_refused_before_launching
         ),
         Err(AgentStartError::InvalidResume { .. })
     ));
+    assert_eq!(host.status(&local), AgentStatus::NotRunning);
+}
+
+#[test]
+fn session_free_catalog_reads_what_acp_only_names_at_session_new() {
+    let project = tempfile::tempdir().unwrap();
+    let catalog = agent::registration(config("config-settings"))
+        .catalog
+        .unwrap();
+    let first = catalog.model_catalog(project.path()).unwrap();
+    assert_eq!(
+        first
+            .models
+            .iter()
+            .map(|model| model.id.as_str())
+            .collect::<Vec<_>>(),
+        ["model-a", "model-b"],
+        "the probe reads the option list the agent publishes at session/new"
+    );
+    assert!(
+        first
+            .models
+            .iter()
+            .all(|model| model.provider == agent::KEY),
+        "every model keeps the product's own namespace"
+    );
+    // ACP scopes thinking levels to the selected model, so the probe switches to
+    // each advertised model and records only that model's own list.
+    let levels = |model: &str| {
+        first
+            .capabilities
+            .iter()
+            .find(|capability| capability.model.id == model)
+            .map(|capability| {
+                capability
+                    .levels
+                    .iter()
+                    .map(ThinkingLevel::as_str)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    };
+    assert_eq!(levels("model-a"), ["balanced", "deep"]);
+    assert_eq!(levels("model-b"), ["quick"]);
+    assert!(
+        first.models.iter().all(|model| model.reasoning),
+        "a model with an advertised list declares reasoning"
+    );
+    assert_eq!(
+        first.default.model.as_ref().map(|m| m.id.as_str()),
+        Some("model-b")
+    );
+    assert_eq!(
+        first.default.thinking.as_ref().map(ThinkingLevel::as_str),
+        Some("quick")
+    );
+    assert_eq!(catalog.model_catalog(project.path()).unwrap(), first);
+    assert_eq!(
+        std::fs::read_dir(project.path()).unwrap().count(),
+        0,
+        "the probe session runs in its own directory, never in the project"
+    );
+}
+
+#[test]
+fn launch_selection_applies_after_session_new_and_before_the_first_turn() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut host = agent::registration(config("config-settings"))
+        .factory
+        .host();
+    let local = SessionId::new("local-acp-selection");
+    let (tx, rx) = mpsc::channel();
+    host.set_event_ready_wake(Some(Arc::new(move || {
+        let _ = tx.send(());
+    })));
     let selection = RecordedSelection {
-        model: Some(ModelIdentity::new("codex", "unconfirmed")),
+        model: Some(ModelIdentity::new(agent::KEY, "model-a")),
+        thinking: Some(ThinkingLevel::from("deep")),
         ..RecordedSelection::default()
     };
-    assert!(matches!(
-        host.start(
-            AgentLaunchRequest::new(local.clone(), directory.path()).with_selection(selection)
-        ),
-        Err(AgentStartError::Unavailable { .. })
-    ));
-    assert_eq!(host.status(&local), AgentStatus::NotRunning);
+    host.start(AgentLaunchRequest::new(local.clone(), directory.path()).with_selection(selection))
+        .expect("a reviewed selection is applied, not refused");
+    let events = pump(host.as_mut(), &rx, |events| {
+        events.iter().any(|event| {
+            matches!(&event.kind, AgentEvent::SelectionChanged(selection)
+                if selection.model.as_ref().is_some_and(|model| model.id == "model-a")
+                    && selection.thinking_level.as_ref().is_some_and(|level| level.as_str() == "deep"))
+        })
+    });
+    assert!(
+        !events.iter().any(|event| matches!(&event.kind, AgentEvent::Diagnostic(AgentDiagnostic::Advisory { code, .. }) if code == "acp_launch_selection_refused")),
+        "an advertised choice is never refused: {events:?}"
+    );
+    let receipt = host
+        .send(
+            &local,
+            SessionIntent::Prompt {
+                text: "fixture prompt".into(),
+                images: vec![],
+                delivery: PromptDelivery::Now,
+            },
+        )
+        .unwrap();
+    let settled = pump(host.as_mut(), &rx, |events| {
+        events.iter().any(|event| {
+            matches!(&event.kind, AgentEvent::Response(response) if response.id.as_deref() == Some(receipt.as_str()))
+        })
+    });
+    assert!(response_for(&settled, &receipt).success);
+}
+
+#[test]
+fn unadvertised_launch_selection_keeps_the_agents_own_choice() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut host = agent::registration(config("complete")).factory.host();
+    let local = SessionId::new("local-acp-unadvertised");
+    let (tx, rx) = mpsc::channel();
+    host.set_event_ready_wake(Some(Arc::new(move || {
+        let _ = tx.send(());
+    })));
+    let selection = RecordedSelection {
+        model: Some(ModelIdentity::new(agent::KEY, "unadvertised")),
+        ..RecordedSelection::default()
+    };
+    host.start(AgentLaunchRequest::new(local.clone(), directory.path()).with_selection(selection))
+        .unwrap();
+    let events = pump(host.as_mut(), &rx, |events| {
+        events.iter().any(|event| matches!(&event.kind, AgentEvent::Diagnostic(AgentDiagnostic::Advisory { code, .. }) if code == "acp_launch_selection_refused"))
+    });
+    assert!(
+        !events.iter().any(|event| matches!(&event.kind, AgentEvent::SelectionChanged(selection) if selection.model.is_some())),
+        "the agent keeps the choice it actually advertises"
+    );
+    assert!(matches!(host.status(&local), AgentStatus::Running { .. }));
 }

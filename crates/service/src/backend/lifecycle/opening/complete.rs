@@ -333,6 +333,18 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                     (batch, HistoryApplyMode::Full, selection, None)
                                 }
                             };
+                            let is_claude = self
+                                .state
+                                .services
+                                .runtime
+                                .session_profile(&key.session)
+                                .is_some_and(|profile| profile.identity().key.as_str() == "claude");
+                            let resource = self
+                                .state
+                                .sessions
+                                .sessions
+                                .get_mut(&key.session)
+                                .expect("resource");
                             for entry in &batch.entries {
                                 if let crate::domain::session::history::SessionEntryKind::Message(
                                     message,
@@ -363,12 +375,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                 && resource.settings.catalog_error.is_none()
                                 && let Some(default) = &resource.settings.local_default
                             {
-                                resource.settings.local = Some(OfflineSettings::selection(
+                                resource.settings.local = Some(offline_local_selection(
                                     &resource.settings.models,
                                     &resource.settings.local_capabilities,
                                     default,
                                     resource.settings.recorded.as_ref(),
                                     &key.session.0,
+                                    is_claude,
                                 ));
                                 resource.settings.sync_local_levels();
                             }
@@ -468,6 +481,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     let history_failed = self.state.sessions.opening.sessions[&key.session]
                         .history_error
                         .is_some();
+                    let is_claude = self
+                        .state
+                        .services
+                        .runtime
+                        .session_profile(&key.session)
+                        .is_some_and(|profile| profile.identity().key.as_str() == "claude");
                     let resource = self
                         .state
                         .sessions
@@ -481,12 +500,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                 && !history_pending
                                 && !history_failed
                             {
-                                resource.settings.local = Some(OfflineSettings::selection(
+                                resource.settings.local = Some(offline_local_selection(
                                     &data.models,
                                     &data.capabilities,
                                     &data.default,
                                     resource.settings.recorded.as_ref(),
                                     &key.session.0,
+                                    is_claude,
                                 ));
                             }
                             resource.settings.models = data.models;
@@ -591,20 +611,6 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     }
 
     fn check_opening_selection(&mut self, key: &SessionKey) {
-        // Session-discovered choices are opaque until attachment. An empty
-        // offline catalog cannot invalidate cached display values or authorize
-        // replaying them into a different native conversation.
-        if self
-            .state
-            .services
-            .runtime
-            .session_profile(&key.session)
-            .is_some_and(|profile| {
-                profile.settings_discovery() == octarium_agent_protocol::SettingsDiscovery::Session
-            })
-        {
-            return;
-        }
         let opening = &self.state.sessions.opening.sessions[&key.session];
         let resource = self
             .state
@@ -612,11 +618,15 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .sessions
             .get_mut(&key.session)
             .expect("resource");
+        // Choices a product discovers only after attachment are opaque until then,
+        // and a catalog that lists no models is no evidence either: neither may
+        // invalidate a recorded model or replay it into another conversation.
         if opening.history_loading
             || opening.history_error.is_some()
             || resource.settings.catalog_loading
             || resource.settings.catalog_error.is_some()
             || !resource.settings.catalog_loaded
+            || resource.settings.models.is_empty()
         {
             return;
         }
@@ -654,5 +664,25 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 "Selected model is unavailable; select an available model",
             );
         }
+    }
+}
+
+/// Resolves offline local settings from the catalog and recorded selection.
+/// Claude Code transcripts record resolved model IDs while its offline catalog
+/// advertises selectable aliases, so an unmatched saved model falls back to
+/// the catalog default rather than blocking session delivery.
+fn offline_local_selection(
+    models: &[octarium_agent_protocol::AvailableModel],
+    capabilities: &[octarium_agent_protocol::ModelCapabilities],
+    default: &octarium_agent_protocol::ModelDefaults,
+    recorded: Option<&octarium_agent_protocol::RecordedSelection>,
+    session: &str,
+    fallback_to_default: bool,
+) -> octarium_agent_protocol::SessionSelection {
+    let selection = OfflineSettings::selection(models, capabilities, default, recorded, session);
+    if selection.model.is_none() && fallback_to_default {
+        OfflineSettings::selection(models, capabilities, default, None, session)
+    } else {
+        selection
     }
 }

@@ -198,6 +198,14 @@ impl ModelCatalog {
         let model = models
             .iter()
             .find(|m| Some(&m.identity()) == identity)
+            .or_else(|| {
+                let target = identity?;
+                models.iter().find(|m| {
+                    m.provider == target.provider
+                        && m.metadata.get("resolvedModel").and_then(Value::as_str)
+                            == Some(target.id.as_str())
+                })
+            })
             .cloned();
         let capability = model
             .as_ref()

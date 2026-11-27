@@ -229,13 +229,21 @@ pub fn project_settings_controls(
         ));
     }
     if let Some(facts) = facts.filter(|facts| !facts.options.is_empty()) {
-        let choices = facts
+        // One toolbar control carries the agent's own selects: the mode and any
+        // further select options it advertises. Booleans need a dedicated toggle
+        // whose labels the client localizes, so they stay out of this list.
+        let selects: Vec<&octarium_domain::session::settings::SessionOption> = facts
             .options
+            .iter()
+            .filter(|option| {
+                option.kind == octarium_domain::session::settings::SessionOptionKind::Select
+            })
+            .collect();
+        let choices: Vec<SettingChoice> = selects
             .iter()
             .flat_map(|option| {
                 let action = &action;
-                let duplicate = facts
-                    .options
+                let duplicate = selects
                     .iter()
                     .filter(|other| other.label == option.label)
                     .count()
@@ -274,11 +282,29 @@ pub fn project_settings_controls(
                 })
             })
             .collect();
-        controls.options = Some(SettingControl::new(
-            String::new(),
-            ready && settings.confirmed_lease.is_some(),
-            choices,
-        ));
+        // The trigger names the mode when one is advertised, else the first
+        // select: an empty trigger would read as a control with no value.
+        let primary = selects
+            .iter()
+            .find(|option| option.category.as_deref() == Some("mode"))
+            .or_else(|| selects.first());
+        let value = primary
+            .and_then(|option| {
+                option
+                    .choices
+                    .iter()
+                    .find(|choice| choice.value == option.current)
+                    .map(|choice| choice.label.clone())
+                    .or_else(|| Some(option.current.clone()))
+            })
+            .unwrap_or_default();
+        if !choices.is_empty() {
+            controls.options = Some(SettingControl::new(
+                value,
+                ready && settings.confirmed_lease.is_some(),
+                choices,
+            ));
+        }
     }
     if !settings.session_settings_required {
         controls.refresh = Some(SettingsIntent::Refresh);
