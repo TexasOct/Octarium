@@ -315,6 +315,10 @@ impl State {
         } else {
             return false;
         };
+        self.completion_key(key)
+    }
+
+    fn completion_key(&self, key: CompletionKey) -> bool {
         if self.applying.get()
             || self.view.hasMarkedText()
             || self.pending.borrow().is_some()
@@ -376,20 +380,42 @@ impl State {
         true
     }
 
-    fn send_key_down(&self, event: &NSEvent) -> bool {
-        if self.occluded.get()
-            || self.view.isHiddenOrHasHiddenAncestor()
-            || !self.view.window().is_some_and(|window| {
+    fn owns_keyboard_focus(&self) -> bool {
+        !self.occluded.get()
+            && !self.view.isHiddenOrHasHiddenAncestor()
+            && self.view.window().is_some_and(|window| {
                 window
                     .firstResponder()
                     .is_some_and(|responder| std::ptr::eq(&*responder, &*self.view as &NSResponder))
             })
-            || !self
-                .send_shortcut
+    }
+
+    fn send_key_down(&self, event: &NSEvent) -> bool {
+        if !self.owns_keyboard_focus() {
+            return false;
+        }
+        let shortcut = self
+            .send_shortcut
+            .borrow()
+            .as_deref()
+            .is_some_and(|stroke| matches_stroke(stroke, event));
+        // A fully typed /compact is ready to submit, not another completion
+        // insertion. Handle plain Return before AppKit's completion delegate.
+        let compact_return = matches!(event.keyCode(), 36 | 76)
+            && !event.modifierFlags().intersects(
+                NSEventModifierFlags::Command
+                    | NSEventModifierFlags::Control
+                    | NSEventModifierFlags::Option
+                    | NSEventModifierFlags::Shift,
+            )
+            && !self.view.hasMarkedText()
+            && self
+                .adopted
                 .borrow()
-                .as_deref()
-                .is_some_and(|stroke| matches_stroke(stroke, event))
-        {
+                .as_ref()
+                .is_some_and(|proposal| proposal.source.key.is_some())
+            && crate::compact_instructions(&self.view.string().to_string()) == Some(None);
+        if !shortcut && !compact_return {
             return false;
         }
         if event.isARepeat()
@@ -650,6 +676,32 @@ impl State {
     }
 }
 
+/// Let the focused composer claim plain Tab before the host moves focus.
+/// A missing or stale completion claim leaves the event to normal dispatch.
+pub fn accept_completion_tab(responder: &NSResponder, event: &NSEvent) -> bool {
+    if event.keyCode() != 48
+        || event.modifierFlags().intersects(
+            NSEventModifierFlags::Command
+                | NSEventModifierFlags::Control
+                | NSEventModifierFlags::Option
+                | NSEventModifierFlags::Shift,
+        )
+    {
+        return false;
+    }
+    let Some(view) = responder.downcast_ref::<ComposerText>() else {
+        return false;
+    };
+    let state = view
+        .ivars()
+        .borrow()
+        .as_ref()
+        .and_then(std::rc::Weak::upgrade);
+    state.is_some_and(|state| {
+        state.owns_keyboard_focus() && state.completion_key(CompletionKey::Accept)
+    })
+}
+
 define_class!(
     #[unsafe(super(NSTextView))]
     #[thread_kind = MainThreadOnly]
@@ -668,7 +720,9 @@ define_class!(
         #[unsafe(method(keyDown:))]
         fn key_down(&self, event: &NSEvent) {
             let state = self.ivars().borrow().as_ref().and_then(std::rc::Weak::upgrade);
-            if !state.is_some_and(|state| state.send_key_down(event)) {
+            if !state.is_some_and(|state| state.send_key_down(event))
+                && !accept_completion_tab(self, event)
+            {
                 unsafe { let _: () = msg_send![super(self), keyDown: event]; }
             }
         }

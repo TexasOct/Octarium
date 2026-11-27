@@ -141,16 +141,6 @@ impl SendIntent {
         }
         Ok(())
     }
-    fn compact_instructions(&self) -> Option<Option<&str>> {
-        let input = self.text.trim_start().strip_prefix('/')?;
-        let end = input.find(char::is_whitespace).unwrap_or(input.len());
-        if &input[..end] != crate::COMPACT_COMMAND {
-            return None;
-        }
-        let instructions = input[end..].trim();
-        Some((!instructions.is_empty()).then_some(instructions))
-    }
-
     fn compact_command(
         &self,
         snapshot: &SessionSnapshot,
@@ -852,7 +842,7 @@ impl Composers {
         let view = self.view(snapshot, Some(&service));
         intent.validate(snapshot, &service, &view)?;
         let state = self.states.get_mut(&intent.key).expect("validated draft");
-        let command = if let Some(instructions) = intent.compact_instructions() {
+        let command = if let Some(instructions) = crate::compact_instructions(&intent.text) {
             match intent.compact_command(snapshot, instructions) {
                 Ok(command) => command,
                 Err(message) => {

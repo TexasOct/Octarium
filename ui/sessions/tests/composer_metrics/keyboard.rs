@@ -4,7 +4,15 @@ use nsh_platform_macos::{
     objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType},
     objc2_foundation::{NSPoint, NSRange, NSString},
 };
-use octarium_ui_sessions::composer::protocol::{EditorEvent, EventKind, Selection};
+use octarium_api::{BackendId, SessionKey, WorkspaceKey};
+use octarium_domain::{SessionId, session::DraftMode, workspace::WorkspaceId};
+use octarium_ui_sessions::composer::{
+    binding::{Proposal, Source},
+    protocol::{
+        CompletionEvent, CompletionKey, CompletionPolicy, EditorEvent, EditorRequest,
+        EditorSnapshot, EventKind, Selection,
+    },
+};
 
 use super::Fixture;
 
@@ -88,8 +96,121 @@ fn send_shortcut(mtm: MainThreadMarker) {
     assert_eq!(sends(), 1);
 }
 
+fn compact_return(mtm: MainThreadMarker) {
+    let mut f = Fixture::new(mtm);
+    f.width(400.0);
+    let mut proposal = Proposal {
+        request: EditorRequest {
+            request_id: 1,
+            text: "/compact".into(),
+            selection: Some(Selection { anchor: 8, head: 8 }),
+            editable: true,
+            ..Default::default()
+        },
+        source: Source {
+            key: Some(SessionKey {
+                workspace: WorkspaceKey {
+                    backend: BackendId::parse("compact-return").unwrap(),
+                    workspace: WorkspaceId::new(),
+                },
+                session: SessionId::new("compact-return"),
+            }),
+            slot: DraftMode::Prompt,
+            binding: 7,
+            restoration: 1,
+        },
+        authority_request: 9,
+        observed_context: None,
+        predecessor: None,
+    };
+    f.host
+        .set_prop("proposal", Some(&serde_json::to_value(&proposal).unwrap()));
+    assert!(f._window.makeFirstResponder(Some(&f.view)));
+    let policy = CompletionPolicy {
+        menu: 1,
+        request: proposal.request.request_id,
+        source: proposal.source.clone(),
+        snapshot: EditorSnapshot {
+            text: proposal.request.text.clone(),
+            selection: proposal.request.selection.unwrap(),
+            editable: true,
+        },
+    };
+    f.host
+        .set_prop("completion", Some(&serde_json::to_value(policy).unwrap()));
+
+    let none = NSEventModifierFlags::empty();
+    key_down(&f, "\r", 36, none, false);
+    key_down(&f, "\r", 36, none, true);
+    let events = f.events.borrow();
+    let sends: Vec<_> = events.iter().filter(|(name, _)| name == "send").collect();
+    assert_eq!(sends.len(), 1);
+    assert!(!events.iter().any(|(name, _)| name == "completion"));
+    let send: EditorEvent = serde_json::from_value(sends[0].1.clone()).unwrap();
+    assert_eq!(send.request_id, Some(1));
+    assert_eq!(send.current.text, "/compact");
+    // Keep the text until the owner presents the receipt-backed draft clear.
+    assert_eq!(f.view.string().to_string(), "/compact");
+    drop(events);
+    proposal.predecessor = Some((1, send.current));
+    proposal.request.request_id = 2;
+    proposal.request.text.clear();
+    proposal.request.selection = Some(Selection::default());
+    f.host
+        .set_prop("proposal", Some(&serde_json::to_value(&proposal).unwrap()));
+    assert_eq!(f.view.string().to_string(), "");
+}
+
+fn slash_completion_tab(mtm: MainThreadMarker) {
+    let mut f = Fixture::new(mtm);
+    f.width(400.0);
+    f.propose(1, "/co", Selection { anchor: 3, head: 3 });
+    assert!(f._window.makeFirstResponder(Some(&f.view)));
+    let adopted: EditorEvent = f
+        .events
+        .borrow()
+        .iter()
+        .filter(|(name, _)| name == "editor")
+        .map(|(_, data)| serde_json::from_value::<EditorEvent>(data.clone()).unwrap())
+        .find(|event| event.kind == EventKind::Adopted)
+        .unwrap();
+    let policy = CompletionPolicy {
+        menu: 1,
+        request: adopted.request_id.unwrap(),
+        source: adopted.source.unwrap(),
+        snapshot: adopted.current,
+    };
+    f.host
+        .set_prop("completion", Some(&serde_json::to_value(&policy).unwrap()));
+
+    key_down(&f, "\t", 48, NSEventModifierFlags::empty(), false);
+    let events = f.events.borrow();
+    let mut completions = events.iter().filter(|(name, _)| name == "completion");
+    let (_, data) = completions
+        .next()
+        .expect("Tab accepts the slash suggestion");
+    assert_eq!(
+        serde_json::from_value::<CompletionEvent>(data.clone()).unwrap(),
+        CompletionEvent {
+            key: CompletionKey::Accept,
+            policy
+        },
+    );
+    assert!(completions.next().is_none());
+    assert!(!events.iter().any(|(name, _)| name == "send"));
+    assert_eq!(f.view.string().to_string(), "/co");
+    assert!(f._window.firstResponder().is_some_and(|r| {
+        std::ptr::eq(
+            &*r,
+            &*f.view as &nsh_platform_macos::objc2_app_kit::NSResponder,
+        )
+    }));
+}
+
 pub(super) fn run(mtm: MainThreadMarker) {
     send_shortcut(mtm);
+    compact_return(mtm);
+    slash_completion_tab(mtm);
     let mut f = Fixture::new(mtm);
     f.width(400.0);
     f.propose(

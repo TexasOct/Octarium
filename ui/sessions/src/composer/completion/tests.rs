@@ -139,6 +139,58 @@ fn only_failed_or_uncertain_discoveries_surface_a_warning() {
 }
 
 #[test]
+fn deleting_slash_reopens_a_dismissed_menu_without_rediscovering() {
+    let (mut binding, mut completion, mut scope, view) = menu();
+    let mut changed = event(&binding.proposal().unwrap());
+    changed.kind = EventKind::Changed;
+    changed.current = adopted("/").2;
+    binding.receive(&changed);
+    scope.snapshot = changed.current;
+    assert!(!completion.sync(Some(scope.clone()), &view));
+    let policy = completion.policy(&binding).unwrap();
+    completion.key(&CompletionEvent {
+        key: CompletionKey::Dismiss,
+        policy: policy.clone(),
+    });
+    assert!(!completion.sync(Some(scope.clone()), &view));
+    assert!(completion.rows().is_empty());
+
+    let mut empty = scope.clone();
+    empty.snapshot.text.clear();
+    empty.snapshot.selection = Selection::default();
+    assert!(!completion.sync(Some(empty), &view));
+    assert!(completion.rows().is_empty());
+
+    assert!(!completion.sync(Some(scope), &view));
+    assert_eq!(completion.rows().len(), 3);
+    assert_ne!(completion.policy(&binding).unwrap().menu, policy.menu);
+}
+
+#[test]
+fn retyping_slash_retries_only_a_discovery_that_failed_local_admission() {
+    let (_, mut completion, mut slash, mut view) = menu();
+    slash.snapshot = adopted("/").2;
+    let mut empty = slash.clone();
+    empty.snapshot.text.clear();
+    empty.snapshot.selection = Selection::default();
+    view.inventory = None;
+    view.state = DiscoveryState::Idle;
+
+    assert!(completion.sync(Some(slash.clone()), &view));
+    let first = completion.discovery().unwrap().1.submission;
+    completion.refuse_admission("Mailbox full".into());
+    assert!(!completion.sync(Some(slash.clone()), &view));
+    assert!(!completion.sync(Some(empty.clone()), &view));
+    assert!(completion.sync(Some(slash.clone()), &view));
+    let second = completion.discovery().unwrap().1.submission;
+    assert!(second > first);
+
+    assert!(!completion.sync(Some(empty), &view));
+    assert!(!completion.sync(Some(slash), &view));
+    assert_eq!(completion.discovery().unwrap().1.submission, second);
+}
+
+#[test]
 fn unchanged_catalog_reuses_filtered_rows_and_selection_without_rediscovery() {
     let (binding, mut completion, scope, view) = menu();
     let policy = completion.policy(&binding).unwrap();

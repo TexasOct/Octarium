@@ -157,7 +157,12 @@ impl Completion {
     pub fn refuse_admission(&mut self, error: String) {
         self.warning.clone_from(&error);
         self.refusal = Some(error);
-        self.discovery = None;
+        // A local refusal never reached the worker. Leave admitted discoveries
+        // deduplicated, but allow a fresh slash query to try this one again.
+        if let Some((request, target, _)) = self.discovery.take() {
+            self.attempted
+                .retain(|(owner, attempted)| *owner != request || attempted != &target);
+        }
     }
 
     /// Coordination (pending edits/acks) blocks acceptance without hiding rows.
@@ -217,6 +222,17 @@ impl Completion {
         if changed {
             self.menu = self.menu.saturating_add(1);
             self.selected = 0;
+        }
+        if self.scope != scope {
+            self.dismissed = None;
+        }
+        let discovery_owner = |scope: Option<&Scope>| {
+            scope.and_then(|scope| scope.target.clone().map(|target| (scope.request, target)))
+        };
+        if query.is_none()
+            || (self.refusal.is_some()
+                && discovery_owner(self.scope.as_ref()) != discovery_owner(scope.as_ref()))
+        {
             self.refusal = None;
         }
         self.scope = scope;
@@ -288,7 +304,11 @@ impl Completion {
         if original_unsettled {
             return false;
         }
-        if view.state == DiscoveryState::Idle && view.enabled && !self.blocked {
+        if view.state == DiscoveryState::Idle
+            && view.enabled
+            && !self.blocked
+            && self.refusal.is_none()
+        {
             let target = target.clone();
             if !self.attempted.contains(&(scope.request, target.clone())) {
                 let Some(submission) = self.sequence.checked_add(1) else {

@@ -62,10 +62,10 @@ const fn is_native_navigation_key(code: u16) -> bool {
 }
 
 pub(super) fn route(host: &NSView, event: &NSEvent) -> bool {
-    // Only navigation / function-delete keys: menu equivalents (notably Command-V)
-    // and printable input retain their normal AppKit dispatch. Forward the original
-    // event, including repeat/modifiers, so TextKit/IME owns movement and deletion.
-    if !is_native_navigation_key(event.keyCode()) || host.isHiddenOrHasHiddenAncestor() {
+    // Only navigation / function-delete keys and Composer completion Tab are
+    // eligible; printable input and menu equivalents retain normal dispatch.
+    let navigation = is_native_navigation_key(event.keyCode());
+    if (!navigation && event.keyCode() != 48) || host.isHiddenOrHasHiddenAncestor() {
         return false;
     }
     let Some(mtm) = MainThreadMarker::new() else {
@@ -88,6 +88,11 @@ pub(super) fn route(host: &NSView, event: &NSEvent) -> bool {
     };
     if !view.isDescendantOf(host) {
         return false;
+    }
+    if !navigation {
+        // GPUI normally uses Tab for focus traversal. Only consume it when the
+        // focused Composer owns a current slash completion.
+        return octarium_ui_sessions::composer::macos::accept_completion_tab(&responder, event);
     }
     // NSApplication normally offers function keys to performKeyEquivalent:
     // first. GPUIView can consume them via its own NSTextInputContext, even
