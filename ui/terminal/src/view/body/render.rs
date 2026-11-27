@@ -120,7 +120,15 @@ pub fn terminal_body(
                     .as_ref()
                     .map(|focus| focus.content_focused.clone()),
             });
-            grid.view()
+            // Inset the measured grid, image layer, and pointer overlay together.
+            view()
+                .flex_col()
+                .flex_1()
+                .min_w(px(0.0))
+                .min_h(px(0.0))
+                .p(px(super::super::presentation::GRID_INSET))
+                .child(grid.view())
+                .into_element()
         }
         Some(worker) => {
             let alive = observed.alive.clone();

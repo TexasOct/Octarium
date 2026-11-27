@@ -1,9 +1,11 @@
-//! Pure presentation decisions shared by native paint, hit-testing and IME.
+//! Terminal styling and geometry shared by the grid renderers.
 use alacritty_terminal::vte::ansi::Rgb;
 use octarium_ui_theme::design::{self, ColorRole};
 use serde::{Deserialize, Serialize};
 
 use crate::palette;
+
+pub(super) const GRID_INSET: f32 = design::space::SM;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -51,7 +53,7 @@ pub(super) struct Geometry {
 }
 impl Geometry {
     pub(super) fn new(x: f64, y: f64, width: f64, height: f64) -> Self {
-        let inset = f64::from(design::space::MD);
+        let inset = f64::from(GRID_INSET);
         Self {
             x: x + inset,
             y: y + inset,
@@ -156,22 +158,22 @@ mod tests {
     }
     #[test]
     fn inset_geometry_agrees_with_mouse_and_captured_drag() {
-        let geometry = Geometry::new(5.0, 7.0, 129.0, 119.0);
+        let geometry = Geometry::new(5.0, 7.0, 121.0, 111.0);
         assert_eq!(geometry.size(10.0, 20.0), (4, 10));
         assert_eq!(
-            geometry.cell((17.0, 19.0), (10.0, 20.0), (4, 10), false),
+            geometry.cell((13.0, 15.0), (10.0, 20.0), (4, 10), false),
             Some((0, 0))
         );
         assert_eq!(
-            geometry.cell((16.9, 19.0), (10.0, 20.0), (4, 10), false),
+            geometry.cell((12.9, 15.0), (10.0, 20.0), (4, 10), false),
             None
         );
         assert_eq!(
-            geometry.cell((117.0, 19.0), (10.0, 20.0), (4, 10), false),
+            geometry.cell((113.0, 15.0), (10.0, 20.0), (4, 10), false),
             None
         );
         assert_eq!(
-            geometry.cell((30.0, 99.0), (10.0, 20.0), (4, 10), false),
+            geometry.cell((30.0, 95.0), (10.0, 20.0), (4, 10), false),
             None
         );
         assert_eq!(
