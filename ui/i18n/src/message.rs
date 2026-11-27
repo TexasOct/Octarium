@@ -550,6 +550,8 @@ messages! {
     ComposerPermissionMetadata,
     ComposerPermissionResponse,
     ComposerPermissionQueued,
+    ComposerPermissionExpand,
+    ComposerPermissionCollapse,
     ComposerPermissionSequenceExhausted,
     ComposerRetryConnection,
     ComposerWaitingConnection,

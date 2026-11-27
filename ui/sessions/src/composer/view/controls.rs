@@ -1,4 +1,5 @@
-//! One bounded, independently scrolling shelf outside the native editor/actions.
+//! The shelf above the native editor and actions: control and permission rows
+//! that size themselves, so nothing here is hidden behind a scroll area.
 use nsh_core::prelude::*;
 use octarium_ui_theme::style::space;
 
@@ -7,8 +8,6 @@ use crate::composer::state::{Composer, ComposerModel};
 
 pub(super) fn controls<M: ComposerModel>(
     state: Composer<M>,
-    available_height: Signal<f32>,
-    short: Memo<bool>,
     copy: Translations,
 ) -> impl IntoElement {
     let current = state.current();
@@ -37,14 +36,12 @@ pub(super) fn controls<M: ComposerModel>(
             })],
         )
     });
-    octarium_ui_theme::style::quiet_scroll()
+    view()
+        .flex_col()
         .flex_none()
         .min_w(px(0.0))
         .min_h(px(0.0))
         .w_full()
-        .max_h(move || {
-            px((available_height.get() * 0.20).min(if short.get() { 80.0 } else { 160.0 }))
-        })
         .style_when(
             move || {
                 current.get().is_none_or(|row| {

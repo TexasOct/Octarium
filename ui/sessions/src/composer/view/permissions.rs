@@ -245,6 +245,11 @@ fn permission_row<M: ComposerModel>(
     let status = choices.clone();
     let cancel_gate = choices.clone();
     let cancel = choices.clone();
+    // A long command is folded to one line until the reader asks for all of
+    // it: the card never grows into a scroll area of its own.
+    let expanded = signal(false);
+    let title = move || capture.get().permission.request.title;
+    let long = computed(move || folds(&title()));
     // One card, one primary action: the allow option that spends the least
     // authority is the accent, every other choice is a quieter sibling.
     view()
@@ -271,32 +276,47 @@ fn permission_row<M: ComposerModel>(
                         .accessibility_elements_hidden(true),
                 )
                 .child(
-                    text(move || capture.get().permission.request.title)
+                    text(title)
                         .modern_type(typography::UI)
                         .font_weight(style::weight::MEDIUM)
                         .text_color(style::color(ColorRole::Text))
                         .flex_1()
-                        .min_w(px(0.0)),
+                        .min_w(px(0.0))
+                        .style_when(move || long.get() && !expanded.get(), |s| s.truncate()),
                 ),
         )
         .child(
-            text(move || {
-                let request = capture.get().permission.request;
-                tr(
-                    copy,
-                    MessageId::ComposerPermissionMetadata,
-                    &[
-                        ("name", UiValue::Text(request.tool)),
-                        ("id", UiValue::Text(request.id)),
-                    ],
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(space::XS))
+                .pl(px(dimension::COMPACT_ICON + space::SM))
+                .min_w(px(0.0))
+                .child(
+                    text(move || {
+                        let request = capture.get().permission.request;
+                        tr(
+                            copy,
+                            MessageId::ComposerPermissionMetadata,
+                            &[
+                                ("name", UiValue::Text(request.tool)),
+                                ("id", UiValue::Text(request.id)),
+                            ],
+                        )
+                    })
+                    .modern_type(typography::SECONDARY)
+                    .text_color(style::color(ColorRole::Quiet))
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .truncate(),
                 )
-            })
-            .modern_type(typography::SECONDARY)
-            .text_color(style::color(ColorRole::Quiet))
-            // Metadata and status hang under the title, past the tool mark, so
-            // the card keeps one left edge instead of three.
-            .pl(px(dimension::COMPACT_ICON + space::SM))
-            .min_w(px(0.0)),
+                // Metadata and status hang under the title, past the tool mark,
+                // so the card keeps one left edge instead of three. A folded
+                // command offers its own expand command on that same line.
+                .child(when(
+                    move || long.get(),
+                    move || fold_toggle(expanded, copy).into_element(),
+                )),
         )
         .child(
             text(move || status.status(&capture.get()))
@@ -351,6 +371,49 @@ fn permission_row<M: ComposerModel>(
         )
 }
 
+/// Fold or unfold the command line of one request. Its label names the exact
+/// action, so the toggle is never just an icon.
+fn fold_toggle(expanded: Signal<bool>, copy: Translations) -> impl IntoElement {
+    view()
+        .flex_row()
+        .items_center()
+        .min_w(px(0.0))
+        .child(when(
+            move || expanded.get(),
+            move || {
+                style::compact_label_action("chevron-up")
+                    .accessibility_label(move || {
+                        Some(tr(copy, MessageId::ComposerPermissionCollapse, &[]).into())
+                    })
+                    .on_press(move || expanded.set(false))
+                    .child(text(move || {
+                        tr(copy, MessageId::ComposerPermissionCollapse, &[])
+                    }))
+            },
+        ))
+        .child(when(
+            move || !expanded.get(),
+            move || {
+                style::compact_label_action("chevron-down")
+                    .accessibility_label(move || {
+                        Some(tr(copy, MessageId::ComposerPermissionExpand, &[]).into())
+                    })
+                    .on_press(move || expanded.set(true))
+                    .child(text(move || {
+                        tr(copy, MessageId::ComposerPermissionExpand, &[])
+                    }))
+            },
+        ))
+}
+
+/// A title this long could not sit on one line beside the tool mark, so it
+/// starts folded: the card shows one line plus its own expand command instead
+/// of becoming a scroll area inside the composer.
+fn folds(title: &str) -> bool {
+    const ONE_LINE_CHARS: usize = 72;
+    title.chars().count() > ONE_LINE_CHARS || title.contains('\n')
+}
+
 /// The plainest way to allow: the accent goes to `AllowOnce` before any
 /// standing grant, so the loudest button never buys the most authority.
 fn allows_once(option: &octarium_domain::session::permission::PermissionOption) -> bool {
@@ -389,4 +452,12 @@ fn choice_button(
             .child(text(label).modern_type(typography::UI))
             .into_element()
     }
+}
+
+#[test]
+fn long_commands_fold_instead_of_scrolling() {
+    assert!(!folds("git status"));
+    assert!(!folds(&"y".repeat(72)));
+    assert!(folds(&"y".repeat(73)));
+    assert!(folds("git status -u &&\necho done"));
 }

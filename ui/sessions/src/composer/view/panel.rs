@@ -22,7 +22,7 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
     copy: ReadSignal<std::rc::Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
     options: super::ComposerOptions,
 ) -> impl IntoElement {
-    let controls = super::controls::controls(state.clone(), available_height, short, copy);
+    let controls = super::controls::controls(state.clone(), copy);
     let settings = super::selectors::toolbar(state.clone(), copy);
     let context_meter = super::context_meter::meter(state.current(), copy);
     // Independent content-sized hit regions: Agent stays left; Jump stays on
