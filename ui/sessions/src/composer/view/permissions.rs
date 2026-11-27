@@ -239,28 +239,26 @@ fn permission_row<M: ComposerModel>(
     choices: Choices<M>,
 ) -> impl IntoElement {
     let copy = choices.copy;
-    let original = capture.get_untracked();
-    let cancel_original = original.clone();
-    let cancel_gate_original = original.clone();
     let status = choices.clone();
-    let cancel_gate = choices.clone();
-    let cancel = choices.clone();
     // A long command is folded to one line until the reader asks for all of
     // it: the card never grows into a scroll area of its own.
     let expanded = signal(false);
     let title = move || capture.get().permission.request.title;
     let long = computed(move || folds(&title()));
-    // One card, one primary action: the allow option that spends the least
-    // authority is the accent, every other choice is a quieter sibling.
+    // The request is the composer's own surface family: same fill, border,
+    // corner, inner inset and type roles, so a decision reads as part of the
+    // input shelf instead of a separate debug panel. One card, one primary
+    // action: the allow option that spends the least authority is the accent
+    // and the remaining choices sit quieter on the right of the action row.
     view()
         .flex_col()
-        .gap(px(space::XS))
-        .px(px(space::MD))
-        .py(px(space::SM))
-        .rounded(px(style::shape::CONTROL))
+        .gap(px(dimension::COMPOSER_TOOLBAR_GAP))
+        .px(px(dimension::COMPOSER_INSET_X))
+        .py(px(space::MD))
+        .rounded(px(style::shape::CARD))
         .border(px(dimension::BORDER))
-        .border_color(style::color(ColorRole::Border))
-        .bg(style::color(ColorRole::Inset))
+        .border_color(style::color(ColorRole::ComposerBorder))
+        .bg(style::color(ColorRole::Composer))
         .min_w(px(0.0))
         .child(
             view()
@@ -269,15 +267,22 @@ fn permission_row<M: ComposerModel>(
                 .gap(px(space::SM))
                 .min_w(px(0.0))
                 .child(
-                    style::icon("wrench")
-                        .w(px(dimension::COMPACT_ICON))
-                        .h(px(dimension::COMPACT_ICON))
-                        .text_color(style::color(ColorRole::Muted))
-                        .accessibility_elements_hidden(true),
+                    // The mark centers on the title's first line, like the
+                    // leading icon of a composer chip.
+                    view()
+                        .h(px(typography::COMPOSER.line_height))
+                        .items_center()
+                        .child(
+                            style::icon("wrench")
+                                .w(px(dimension::COMPACT_ICON))
+                                .h(px(dimension::COMPACT_ICON))
+                                .text_color(style::color(ColorRole::Muted))
+                                .accessibility_elements_hidden(true),
+                        ),
                 )
                 .child(
                     text(title)
-                        .modern_type(typography::UI)
+                        .modern_type(typography::COMPOSER)
                         .font_weight(style::weight::MEDIUM)
                         .text_color(style::color(ColorRole::Text))
                         .flex_1()
@@ -304,7 +309,7 @@ fn permission_row<M: ComposerModel>(
                             ],
                         )
                     })
-                    .modern_type(typography::SECONDARY)
+                    .modern_type(typography::COMPOSER_PICKER)
                     .text_color(style::color(ColorRole::Quiet))
                     .flex_1()
                     .min_w(px(0.0))
@@ -320,7 +325,7 @@ fn permission_row<M: ComposerModel>(
         )
         .child(
             text(move || status.status(&capture.get()))
-                .modern_type(typography::SECONDARY)
+                .modern_type(typography::COMPOSER_PICKER)
                 .text_color(style::color(ColorRole::Muted))
                 .pl(px(dimension::COMPACT_ICON + space::SM))
                 .min_w(px(0.0)),
@@ -329,19 +334,11 @@ fn permission_row<M: ComposerModel>(
             view()
                 .flex_row()
                 .items_center()
+                .justify_end()
                 .flex_wrap()
-                .gap(px(space::XS))
-                .pt(px(space::XS))
+                .gap(px(dimension::COMPOSER_TOOLBAR_GAP))
+                .pt(px(dimension::COMPOSER_TOOLBAR_INSET_TOP))
                 .min_w(px(0.0))
-                .child(
-                    style::quiet_action()
-                        .disabled(move || !cancel_gate.enabled(&cancel_gate_original))
-                        .on_press(move || {
-                            cancel.decide(&cancel_original, PermissionDecision::Cancel)
-                        })
-                        .label(move || tr(copy, MessageId::SessionCancel, &[]))
-                        .child(text(move || tr(copy, MessageId::SessionCancel, &[]))),
-                )
                 .child(each(
                     move || capture.get().permission.request.options,
                     |option| option.id.clone(),
@@ -423,6 +420,15 @@ fn allows_once(option: &octarium_domain::session::permission::PermissionOption) 
     )
 }
 
+/// The composer chip frame shared by every choice in one request.
+fn chip<E: ModernStyled>(frame: E) -> E {
+    frame
+        .min_h(px(dimension::COMPOSER_ACTION))
+        .rounded(px(style::shape::COMPOSER_CONTROL))
+        .px(px(space::MD))
+        .min_w(px(0.0))
+}
+
 fn choice_button(
     label: impl Fn() -> String + Clone + 'static,
     id: impl Fn() -> String + Clone + 'static,
@@ -435,21 +441,28 @@ fn choice_button(
     let name = label.clone();
     let option = id.clone();
     let accessible = move || format!("{} · {}", name(), option());
+    // A choice takes the composer chip's geometry — the same height, corner,
+    // inner inset and type as the model/thinking pickers — so the decision is
+    // not a second button language inside one surface.
+    let ink = typography::COMPOSER_PICKER;
     if primary {
-        style::primary_action()
+        chip(style::primary_action())
             .disabled(disabled)
             .on_press(press)
             .label(accessible)
-            .min_w(px(0.0))
-            .child(text(label).modern_type(typography::UI))
+            .child(
+                text(label)
+                    .modern_type(ink)
+                    .font_weight(style::weight::MEDIUM),
+            )
             .into_element()
     } else {
-        style::action_button()
+        chip(style::action_button())
+            .text_color(style::color(ColorRole::Muted))
             .disabled(disabled)
             .on_press(press)
             .accessibility_label(move || Some(accessible().into()))
-            .min_w(px(0.0))
-            .child(text(label).modern_type(typography::UI))
+            .child(text(label).modern_type(ink))
             .into_element()
     }
 }

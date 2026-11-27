@@ -452,6 +452,13 @@ pub mod typography {
 
 pub mod dimension {
     pub const BORDER: f32 = 1.0;
+    /// The native window buttons' visible diameter. Every titlebar element
+    /// centres on the axis their inset defines.
+    pub const WINDOW_CONTROL: f32 = 14.0;
+    /// How far a region divider tapers out at either end. A border that stops
+    /// on a pixel edge reads as the edge of a card; the taper lets the same
+    /// hairline dissolve into the region it separates.
+    pub const DIVIDER_TAPER: f32 = 18.0;
     pub const FOCUS_RING: f32 = 2.0;
     /// Height of a standard control (button, field, row action).
     pub const CONTROL_HEIGHT: f32 = 32.0;
@@ -462,7 +469,10 @@ pub mod dimension {
     /// A product icon paired with secondary typography in a dense toolbar.
     pub const COMPACT_ICON: f32 = 12.0;
     pub const EMPTY_STATE_ICON: f32 = 24.0;
-    pub const WINDOW_HEADER: f32 = 41.0;
+    /// Room the titlebar's icon buttons keep above and below them inside the
+    /// bar. The bar is their height plus twice this padding.
+    pub const TITLEBAR_ACTION_PADDING: f32 = 9.0;
+    pub const WINDOW_HEADER: f32 = CONTROL_HEIGHT + TITLEBAR_ACTION_PADDING * 2.0;
     pub const WINDOW_HEADER_COMPACT: f32 = 48.0;
     pub const PANE_HEADER: f32 = 38.0;
     pub const CARD_GAP: f32 = 6.0;
@@ -754,6 +764,11 @@ pub mod dimension {
         } else {
             15.0
         }
+    }
+
+    /// Where the native window buttons sit in the titlebar.
+    pub fn window_control_inset(header_height: f32) -> f32 {
+        ((header_height - WINDOW_CONTROL) / 2.0).max(0.0)
     }
 }
 

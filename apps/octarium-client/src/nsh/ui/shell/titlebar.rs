@@ -65,10 +65,9 @@ pub(crate) fn titlebar_attributes(height: f32) -> WindowAttributes {
     #[cfg(target_os = "macos")]
     {
         const TRAFFIC_LIGHT_LEFT: f32 = 9.0;
-        const TRAFFIC_LIGHT_HEIGHT: f32 = 14.0;
         title_bar.controls_offset = Some(nsh_core::geometry::point(
             px(TRAFFIC_LIGHT_LEFT),
-            px((height - TRAFFIC_LIGHT_HEIGHT) / 2.0),
+            px(dimension::window_control_inset(height)),
         ));
     }
     let mut attributes = WindowAttributes::default();
@@ -80,7 +79,7 @@ pub(crate) fn titlebar_attributes(height: f32) -> WindowAttributes {
 #[test]
 fn custom_titlebar_centers_native_controls_at_both_shell_heights() {
     for (height, mac_y) in [
-        (dimension::WINDOW_HEADER, 13.5),
+        (dimension::WINDOW_HEADER, 18.0),
         (dimension::WINDOW_HEADER_COMPACT, 17.0),
     ] {
         let attributes = titlebar_attributes(height);

@@ -537,6 +537,43 @@ fn tree_guides(depth: usize, step: f32) -> View {
         }))
 }
 
+/// A region boundary that dissolves into the surface at both ends.
+///
+/// A full-bleed `border_b`/`border_t` draws one uniform line, so it ends on a
+/// pixel edge and reads like the edge of a card rather than a boundary between
+/// two regions. This keeps the same 1px hairline in the middle and tapers it
+/// out: the ends stay transparent while still changing, so nothing looks drawn
+/// on top of the surface behind them.
+pub fn divider(role: ColorRole) -> View {
+    let clear = color(role).opacity(0.0);
+    let solid = color(role);
+    let taper = px(dimension::DIVIDER_TAPER);
+    view()
+        .flex_row()
+        .w_full()
+        .flex_none()
+        .h(px(dimension::BORDER))
+        .child(
+            view()
+                .w(taper)
+                .h_full()
+                .flex_none()
+                .bg_linear_to_r()
+                .gradient_from(clear)
+                .gradient_to(solid),
+        )
+        .child(view().flex_1().min_w(px(0.0)).h_full().bg(solid))
+        .child(
+            view()
+                .w(taper)
+                .h_full()
+                .flex_none()
+                .bg_linear_to_r()
+                .gradient_from(solid)
+                .gradient_to(clear),
+        )
+}
+
 /// Agent inventory command root: Hover and Selection follow the clean sidebar row palette.
 pub fn agent_row() -> View {
     row()

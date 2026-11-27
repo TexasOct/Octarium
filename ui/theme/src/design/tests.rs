@@ -115,8 +115,17 @@ fn wide_geometry_matches_the_preview_clamps() {
 
 #[test]
 fn modern_geometry_and_compatibility_names_are_explicit() {
-    assert_eq!(dimension::WINDOW_HEADER, 41.0);
+    assert_eq!(dimension::WINDOW_HEADER, 50.0);
     assert_eq!(dimension::WINDOW_HEADER_COMPACT, 48.0);
+    assert_eq!(
+        dimension::WINDOW_HEADER,
+        dimension::CONTROL_HEIGHT + dimension::TITLEBAR_ACTION_PADDING * 2.0,
+    );
+    // The native window buttons keep their own box line.
+    assert_eq!(
+        dimension::window_control_inset(dimension::WINDOW_HEADER),
+        (dimension::WINDOW_HEADER - dimension::WINDOW_CONTROL) / 2.0,
+    );
     assert_eq!(dimension::PANE_HEADER, 38.0);
     assert_eq!(dimension::CARD_GAP, 6.0);
     assert_eq!(dimension::READING, 780.0);

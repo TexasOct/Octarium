@@ -235,9 +235,6 @@ pub(crate) fn navigation(
             view()
                 .px(px(dimension::PROJECT_LIST_INSET_X))
                 .pb(px(8.0))
-                .mb(px(4.0))
-                .border_b(px(dimension::BORDER))
-                .border_color(style::color(ColorRole::SoftBorder))
                 .child(
                     style::label_action("plus")
                         .modern_type(typography::WORKSPACE)
@@ -266,6 +263,8 @@ pub(crate) fn navigation(
                         .child(text(move || tr(MessageId::WorkspaceDraftOpen))),
                 ),
         )
+        // The list starts where the drawn border used to: 4pt under the line.
+        .child(view().pb(px(4.0)).child(style::divider(ColorRole::SoftBorder)))
         .child(when(
             move || empty.get(),
             move || {
@@ -1230,33 +1229,38 @@ fn footer(
     view()
         .flex_col()
         .flex_none()
-        .gap(px(dimension::SIDEBAR_FOOTER_INSET_Y))
-        .border_t(px(dimension::BORDER))
-        .border_color(style::color(ColorRole::SoftBorder))
-        .px(px(dimension::SIDEBAR_FOOTER_INSET_X))
-        .py(px(dimension::SIDEBAR_FOOTER_INSET_Y))
-        .child(when(
-            move || {
-                model.with(|m| {
-                    !matches!(
-                        m.status,
-                        crate::nsh::window::model::Status::Observing
-                            | crate::nsh::window::model::Status::OpeningWorkspace
-                    )
-                })
-            },
-            move || {
-                view().px(px(dimension::SIDEBAR_ROW_INSET_X)).child(
-                    text(move || {
-                        let status = model.with(|model| model.status.text(model.sessions.len()));
-                        copy.with(|i18n| i18n.borrow_mut().render(&status))
-                    })
-                    .modern_type(typography::SIDEBAR_FOOTER)
-                    .text_color(style::color(ColorRole::Quiet)),
-                )
-            },
-        ))
-        .child(archive_manager)
+        .child(style::divider(ColorRole::SoftBorder))
+        .child(
+            view()
+                .flex_col()
+                .flex_none()
+                .gap(px(dimension::SIDEBAR_FOOTER_INSET_Y))
+                .px(px(dimension::SIDEBAR_FOOTER_INSET_X))
+                .py(px(dimension::SIDEBAR_FOOTER_INSET_Y))
+                .child(when(
+                    move || {
+                        model.with(|m| {
+                            !matches!(
+                                m.status,
+                                crate::nsh::window::model::Status::Observing
+                                    | crate::nsh::window::model::Status::OpeningWorkspace
+                            )
+                        })
+                    },
+                    move || {
+                        view().px(px(dimension::SIDEBAR_ROW_INSET_X)).child(
+                            text(move || {
+                                let status =
+                                    model.with(|model| model.status.text(model.sessions.len()));
+                                copy.with(|i18n| i18n.borrow_mut().render(&status))
+                            })
+                            .modern_type(typography::SIDEBAR_FOOTER)
+                            .text_color(style::color(ColorRole::Quiet)),
+                        )
+                    },
+                ))
+                .child(archive_manager),
+        )
 }
 
 fn label(row: &Row, copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>) -> String {

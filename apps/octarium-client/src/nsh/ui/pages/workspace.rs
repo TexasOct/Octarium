@@ -88,10 +88,12 @@ pub(in crate::nsh) fn workspace_visible(
 pub(in crate::nsh) fn workspace_area(layout: &Layout, visible: Memo<bool>) -> View {
     let gap = layout.gap;
     let navigation_visible = layout.navigation_visible;
+    // No top inset: the frame starts where the titlebar ends, so the band below
+    // the header actions matches the band above them and the header reads as one
+    // centred row.
     octarium_ui_surface::window::retained_page(move || !visible.get())
         .relative()
         .flex_row()
-        .pt(move || px(gap.get()))
         .pb(move || px(gap.get()))
         .pr(move || px(gap.get()))
         .pl(move || {
