@@ -29,9 +29,9 @@ octarium-ui
   → 渲染 NSH App
 ```
 
-- `octarium-ui` 是唯一入口，host 在编译期由 feature 选定：默认 `appkit`，`gpui` 走 GPUI Fast host
-  （`--no-default-features --features gpui`）。两者共享 `apps/octarium-client/src/nsh/`，
-  不共享滚回旧工具包的路径。
+- `octarium` 是唯一入口，host 在编译期由 feature 选定：默认 `appkit`，`gpui` 走 GPUI Fast host
+  （打包用它：`--no-default-features --features gpui`）。两者共享 `apps/octarium-client/src/nsh/`，
+  不共享滚回旧工具包的路径。GPUI host 的菜单栏、退出请求与 reopen 由 app 侧与上游的通用接缝组成。
 - 客户端偏好与草稿直接读本地 store（`client-state-v4.json`），不依赖 daemon 身份或
   工作区注册表。
 - daemon 注册是**离线**的：写在客户端目录的 `daemon-profiles-v1.json`（带锁与字节上限）。
@@ -51,6 +51,22 @@ octarium-ui
 
 daemon 与客户端必须从同一套路径推导出同一个 socket，不能有一方信任世界可写的共享
 目录。`octarium-bootstrap` 拥有这套推导，`octarium-paths` 只做纯路径计算。
+
+## 安装与启动解析
+
+生产布局把 `octarium`、`octarium-daemon`、`octarium-supervisor` 放在同一个目录
+（macOS `Octarium.app/Contents/MacOS`，Linux `usr/lib/octarium-ui`）。这三个二进制是包的
+一部分，不是用户配置：
+
+- 客户端每次启动按 `current_exe()` 的兄弟文件解析 supervisor 与 daemon，没有环境变量
+  能改变启动哪一个二进制。
+- supervisor 同样按自己的 `current_exe()` 解析 daemon。
+- 部署目录（`<data>/manager/local`）只保存进程状态、日志尾巴和 store 绑定
+  （`backend.json`）。端点、可执行体与环境快照都不落盘，所以整棵 `~/.octarium` 复制到
+  另一台主机后仍能启动。
+- 启动环境每次重新捕获：`PATH` 取「环境 `PATH` ⊕ `octarium-paths` 推导的安装目录
+  （Homebrew、`~/.local/bin`、npm/pnpm/bun/volta/asdf/mise/nvm 等）⊕ 登录 shell 的
+  `PATH`」。Finder 启动只继承 launchd 的最小 `PATH`，Node 与 Pi 必须靠这层发现才可见。
 
 ## daemon 启动
 

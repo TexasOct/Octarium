@@ -77,21 +77,6 @@ impl Supervisor {
         if self.worker.is_some() {
             return Ok(());
         }
-        if self.snapshot.runtime() == RuntimeState::CrashLoop {
-            return Ok(());
-        }
-        // Never adopt or signal an orphan/external process. The actual daemon
-        // store lock arbitrates the remaining bind/start race.
-        match std::os::unix::net::UnixStream::connect(&self.config.socket) {
-            Ok(_) => {
-                return self.publish(
-                    RuntimeState::Unknown,
-                    Some("endpoint already exists; process remains externally owned".into()),
-                );
-            }
-            Err(error) if local::absent(&error) => {}
-            Err(error) => return Err(error),
-        }
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(io::Error::other)?
@@ -103,13 +88,40 @@ impl Supervisor {
         {
             self.attempts.pop_front();
         }
-        // Persisted crash-loop state survives supervisor restart. Resetting the
-        // budget requires an explicit future recovery plan, not reconnect spam.
-        if self.snapshot.runtime() == RuntimeState::CrashLoop || self.attempts.len() >= MAX_STARTS {
+        // The budget is a sliding window, not a permanent verdict: once every
+        // recorded start has aged out, one more attempt is allowed. Without a
+        // release, one failed start — an uninstalled or relocated bundle, a
+        // killed daemon — would block every later launch of every later
+        // version, with no in-product way back.
+        let blocked = self.attempts.len() >= MAX_STARTS;
+        // Never adopt or signal an orphan/external process. The actual daemon
+        // store lock arbitrates the remaining bind/start race.
+        match std::os::unix::net::UnixStream::connect(&self.config.socket) {
+            Ok(_) => {
+                // The verdict belongs to the budget, not to whatever answers on
+                // the endpoint: a foreign daemon must not clear it either.
+                if blocked {
+                    return Ok(());
+                }
+                return self.publish(
+                    RuntimeState::Unknown,
+                    Some("endpoint already exists; process remains externally owned".into()),
+                );
+            }
+            Err(error) if local::absent(&error) => {}
+            Err(error) => return Err(error),
+        }
+        if blocked {
             return self.publish(
                 RuntimeState::CrashLoop,
                 Some("three starts failed within 60s; automatic startup is blocked".into()),
             );
+        }
+        if self.snapshot.runtime() == RuntimeState::CrashLoop {
+            self.publish(
+                RuntimeState::Stopped,
+                Some("restart budget restored; the next start is allowed".into()),
+            )?;
         }
         self.attempts.push_back(now);
         // Durable before spawn, so a supervisor crash cannot reset the budget.
@@ -177,10 +189,18 @@ impl Supervisor {
 /// Host entrypoint, deliberately independent of business wire/schema. Local
 /// owner-only files and socket authorize same-user lifecycle inspection/start.
 /// This does not install a login service or promise logout/reboot persistence.
-pub fn serve_local(directory: &Path) -> Result<(), ManagementError> {
+///
+/// Everything the supervisor needs arrives from the caller that spawned it: the
+/// private directory and the business endpoint on the command line, the storage
+/// roots and search path in the environment. Nothing is read back from a
+/// persisted document, so the same user tree keeps working on another host.
+pub fn serve_local(directory: &Path, socket: &Path) -> Result<(), ManagementError> {
     local::ensure_private_directory(directory)?;
     let _lock = DeploymentLock::acquire(&directory.join("supervisor.lock"))?;
-    let config: Config = local::read_json(&directory.join("deployment.json"))?;
+    let config = Config {
+        socket: socket.to_path_buf(),
+        launch: local::runtime_launch(),
+    };
     let path = directory.join("control.sock");
     if let Ok(metadata) = fs::symlink_metadata(&path) {
         // Do not remove arbitrary files, symlinks, live sockets or another UID.

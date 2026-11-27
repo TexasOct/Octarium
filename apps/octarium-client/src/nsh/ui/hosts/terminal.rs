@@ -161,14 +161,17 @@ pub(crate) fn retained(
                     )
                 }))
                 .with_focus(octarium_ui_terminal::view::TerminalFocus {
-                    register: Rc::new(move |focus| {
-                        register.register_content_focus(
-                            workspace.clone(),
-                            PaneItem::Terminal(request),
-                            crate::nsh::window::FocusTarget::Terminal,
-                            focus,
-                        )
-                    }),
+                    register: {
+                        let workspace = workspace.clone();
+                        Rc::new(move |focus| {
+                            register.register_content_focus(
+                                workspace.clone(),
+                                PaneItem::Terminal(request),
+                                crate::nsh::window::FocusTarget::Terminal,
+                                focus,
+                            )
+                        })
+                    },
                     focused: Rc::new(move || {
                         observe.observe_content_focus(
                             &observed_workspace,
@@ -176,6 +179,22 @@ pub(crate) fn retained(
                             crate::nsh::window::FocusTarget::Terminal,
                         )
                     }),
+                    is_focused: {
+                        let state = state.clone();
+                        let workspace = workspace.clone();
+                        Rc::new(move || {
+                            state.focused_content.with(|focused| {
+                                focused.as_ref().is_some_and(|(current, focus)| {
+                                    current == &workspace
+                                        && focus.target == crate::nsh::window::FocusTarget::Terminal
+                                })
+                            })
+                        })
+                    },
+                    content_focused: {
+                        let state = state.clone();
+                        Rc::new(move || state.focused_content.with(|focused| focused.is_some()))
+                    },
                 })
                 .with_composing(pin)
                 .with_external_confirmation()

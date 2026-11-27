@@ -5102,6 +5102,7 @@ dependencies = [
 name = "octarium-bootstrap"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "octarium-paths",
 ]
 
@@ -5223,6 +5224,8 @@ name = "octarium-daemon-manager"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "octarium-bootstrap",
+ "octarium-paths",
  "serde",
  "serde_json",
  "tempfile",
@@ -5316,6 +5319,7 @@ dependencies = [
  "octarium-agent-protocol",
  "octarium-domain",
  "octarium-logging",
+ "octarium-paths",
  "serde",
  "serde_json",
  "tempfile",

@@ -9,6 +9,8 @@
 - `#[path]` 只用于测试专用模块（`tests/` 下的分组）。
 - 移动代码就是移动文件。不要为了保留旧路径写 shim；改完后同步 owner README 的入口说明。
 - 一个文件只承担一个模块职责。子模块超过一层时建目录，不建 `foo_bar_baz.rs`。
+- `patches/` 只放两类东西：上游缺陷的最小修复，和为了让宿主实现上游已声明的能力而必须暴露的通用接缝。
+  Octarium 自己的启动、菜单栏、退出策略等业务代码一律留在 `apps/`，不写进补丁。
 
 ## 增量内环
 
@@ -85,7 +87,11 @@ python3 packaging/distribute.py          # 内部 macOS arm64 .app / .dmg
 ```
 
 - 只在原生 macOS arm64 目标上构建；历史 Linux 打包流程不构成当前支持声明。
-- 产物包含 `octarium-ui` 与相邻的 `octarium-daemon`、`octarium-supervisor`。
+- macOS 产物从当前工作区一起构建 `octarium`、`octarium-daemon`、`octarium-supervisor`；重复构建可用 `--output-dir target/distribution/<新目录>`。
+- macOS 包内的 GPUI 客户端先在菜单栏报告启动状态，认证连接和初始注册表就绪后才打开主窗口。关窗时在窗口内选择隐藏、退出客户端或取消；隐藏后从菜单栏或 Dock 恢复同一窗口，退出客户端不停止 daemon。打包统一使用 `--no-default-features --features gpui`。
+- 菜单栏与关窗选择由 app 侧实现，GPUI 上游只提供通用接缝，补丁里不承载 Octarium 代码。
+- 包内三个二进制按「运行中可执行文件的同目录」解析（`<bundle>/Contents/MacOS`），不受环境变量或任何持久化路径影响；部署目录只写运行时状态。
+- 启动环境每次重新发现：`PATH` 取环境值 ⊕ 安装目录推导 ⊕ 登录 shell 的 `PATH`，所以 Finder 启动也能找到用户自备的 Node 与 Pi。
 - 用户自备兼容的 Node、Pi agent（> 1.2.0）与插件。
 - 前置条件与验收见 [packaging/macos-release.md](../packaging/macos-release.md)。
 

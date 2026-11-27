@@ -8,8 +8,8 @@ owns the daemon's process lifetime.
 
 ```sh
 cargo build --locked -p octarium-client -p octarium-daemon -p octarium-supervisor \
-  --bin octarium-ui --bin octarium-daemon --bin octarium-supervisor
-cargo run --locked --bin octarium-ui
+  --bin octarium --bin octarium-daemon --bin octarium-supervisor
+cargo run --locked --bin octarium
 ```
 
 The default workspace is `apps/octarium-client`. Startup registers a local daemon
@@ -60,9 +60,24 @@ python3 packaging/distribute.py     # internal macOS arm64 .app / .dmg
 ```
 
 `cargo rel` is an optimized local/QA build with limited debug information; `cargo ship`
-uses the size-focused `dist` profile. Packages contain `octarium-ui` with adjacent
-`octarium-daemon` and `octarium-supervisor`. Users supply compatible Node, a Pi agent
-newer than 1.2.0, and plugins. See [macOS release](packaging/macos-release.md).
+uses the size-focused `dist` profile. The macOS app contains `octarium` with adjacent
+`octarium-daemon` and `octarium-supervisor`, all built from the current checkout. The
+packager builds the client with the GPUI host (`--no-default-features --features gpui`);
+run that host locally with:
+
+```sh
+cargo run --locked -p octarium-client --no-default-features --features gpui
+```
+
+Use `--output-dir target/distribution/<new-name>` for another internal build.
+
+Drag `Octarium.app` into Applications and open it. The menu-bar item is available
+while the app connects to the local service. Close the main window to choose between
+hiding it, quitting the client, or canceling. Open Octarium from the menu bar to
+restore the same window. Quitting the client does not stop the local service.
+
+Users supply compatible Node, a Pi agent newer than 1.2.0, and plugins. See
+[macOS release](packaging/macos-release.md).
 
 Only macOS is currently supported; historical Linux packaging does not establish a
 supported build.

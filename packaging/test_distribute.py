@@ -23,22 +23,31 @@ class LayoutTests(unittest.TestCase):
         binary.write_text("#!/bin/sh\nexit 0\n")
         binary.chmod(0o755)
 
+    def plist(self, app, executable="octarium"):
+        import plistlib
+        with (app / "Contents/Info.plist").open("wb") as f:
+            plistlib.dump({"CFBundleExecutable": executable}, f)
+
     def test_macos_layout_with_spaces(self):
         app = self.root / "Octarium.app"
-        self.binary("Octarium.app/Contents/MacOS/octarium-ui")
+        self.binary("Octarium.app/Contents/MacOS/octarium")
         self.binary("Octarium.app/Contents/MacOS/octarium-daemon")
         self.binary("Octarium.app/Contents/MacOS/octarium-supervisor")
+        self.plist(app)
         distribute.verify_layout(app)
 
     def test_missing_companion_is_rejected(self):
-        self.binary("Octarium.app/Contents/MacOS/octarium-ui")
+        app = self.root / "Octarium.app"
+        self.binary("Octarium.app/Contents/MacOS/octarium")
+        self.plist(app)
         with self.assertRaisesRegex(RuntimeError, "octarium-daemon"):
-            distribute.verify_layout(self.root / "Octarium.app")
+            distribute.verify_layout(app)
 
     def test_missing_or_nonexecutable_supervisor_is_rejected(self):
-        self.binary("Octarium.app/Contents/MacOS/octarium-ui")
+        self.binary("Octarium.app/Contents/MacOS/octarium")
         self.binary("Octarium.app/Contents/MacOS/octarium-daemon")
         app = self.root / "Octarium.app"
+        self.plist(app)
         with self.assertRaisesRegex(RuntimeError, "octarium-supervisor"):
             distribute.verify_layout(app)
         self.binary("Octarium.app/Contents/MacOS/octarium-supervisor")
@@ -226,9 +235,9 @@ class FormalReleaseTests(unittest.TestCase):
                     "reason": "compiler-artifact",
                     "target": {"name": name, "kind": ["bin"]},
                     "executable": str(Path(__file__).resolve()),
-                }) for name in ("octarium-ui", "octarium-daemon", "octarium-supervisor"))
+                }) for name in ("octarium", "octarium-daemon", "octarium-supervisor"))
             if args[0] == "file":
-                return "Mach-O executable" if args[-1].name in {"octarium-ui", "octarium-daemon", "octarium-supervisor"} else "text"
+                return "Mach-O executable" if args[-1].name in {"octarium", "octarium-daemon", "octarium-supervisor"} else "text"
             if args[:2] == ("hdiutil", "create"):
                 args[-1].write_bytes(b"image")
             if args[:2] == ("hdiutil", "attach"):
@@ -295,7 +304,7 @@ class FormalReleaseTests(unittest.TestCase):
                 a for a in calls[:image] if a[0] == "codesign" and "--sign" in a
             ]
             self.assertEqual(len(app_signs), 4)
-            self.assertEqual({a[-1].name for a in app_signs[:3]}, {"octarium-ui", "octarium-daemon", "octarium-supervisor"})
+            self.assertEqual({a[-1].name for a in app_signs[:3]}, {"octarium", "octarium-daemon", "octarium-supervisor"})
             self.assertEqual(app_signs[3][-1].name, "Octarium.app")
             for args in app_signs:
                 self.assertIn("--timestamp", args)
@@ -432,7 +441,7 @@ class FormalReleaseTests(unittest.TestCase):
             "reason": "compiler-artifact",
             "target": {"name": name, "kind": ["bin"]},
             "executable": str(Path(__file__).resolve()),
-        }) for name in ("octarium-ui", "octarium-daemon"))
+        }) for name in ("octarium", "octarium-daemon"))
         with (
             patch.object(distribute, "run", return_value=artifacts),
             self.assertRaisesRegex(RuntimeError, "octarium-supervisor"),

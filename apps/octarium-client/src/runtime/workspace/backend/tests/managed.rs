@@ -51,6 +51,11 @@ fn managed_local_worker_connects_without_a_registration_catalog() {
     let environment = BTreeMap::from([
         ("HOME".into(), home.to_str().unwrap().into()),
         ("PATH".into(), "/usr/bin:/bin".into()),
+        ("OCTARIUM_UI_DATA_DIR".into(), data.to_str().unwrap().into()),
+        (
+            "OCTARIUM_SESSION_DIR".into(),
+            root.path().join("sessions").to_str().unwrap().into(),
+        ),
         (
             "OCTARIUM_LOG_DIR".into(),
             root.path().join("logs").to_str().unwrap().into(),
@@ -64,26 +69,15 @@ fn managed_local_worker_connects_without_a_registration_catalog() {
     )
     .with_environment(environment.clone());
     // Own the real supervisor explicitly so this test can always tear it down.
-    // This exercises manager -> supervisor -> cold worker startup, not the
-    // detached supervisor-spawn branch (which intentionally has no stop API).
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut config = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(deployment.join("deployment.json"))
-        .unwrap();
-    config
-        .write_all(
-            &serde_json::to_vec(&serde_json::json!({"socket": socket, "launch": launch})).unwrap(),
-        )
-        .unwrap();
-    drop(config);
+    // Endpoint and private directory travel on the command line: nothing about
+    // this deployment is read back from disk.
     let diagnostics = fs::File::create(root.path().join("supervisor-stderr.log")).unwrap();
     let mut command = Command::new(supervisor);
     command
         .arg("--deployment")
         .arg(&deployment)
+        .arg("--socket")
+        .arg(&socket)
         .env_clear()
         .envs(environment)
         .stdin(Stdio::null())

@@ -16,6 +16,7 @@ nix.workspace                     = true
 octarium-agent-protocol.workspace = true
 octarium-domain.workspace         = true
 octarium-logging.workspace        = true
+octarium-paths.workspace          = true
 serde.workspace                   = true
 serde_json.workspace              = true
 tokio.workspace                   = true

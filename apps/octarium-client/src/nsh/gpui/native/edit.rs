@@ -111,6 +111,7 @@ fn is_stock_edit(menu: &NSMenu) -> bool {
 }
 
 #[cfg(test)]
+#[allow(unused)]
 mod tests {
     use nsh_platform_macos::objc2::MainThreadOnly;
     use nsh_platform_macos::objc2_app_kit::NSMenuItem;

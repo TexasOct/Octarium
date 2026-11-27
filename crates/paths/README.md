@@ -11,8 +11,13 @@ derivation: no IO, no directory creation.
   <data>/sessions/              native agent session storage
   <data>/client/                client-owned data
   <data>/run/                   runtime directory (socket, token)
+  <data>/manager/local/         supervisor state (locks, status, store binding)
   ~/.octarium/logs/             paired log segments
 ```
+
+`bin_directories` derives the install directories a launcher-inherited `PATH` misses
+(Homebrew, `~/.local/bin`, npm/pnpm/bun/volta/asdf/mise/nvm). It stays pure: whether a
+directory exists is the caller's probe.
 
 ## Boundary
 

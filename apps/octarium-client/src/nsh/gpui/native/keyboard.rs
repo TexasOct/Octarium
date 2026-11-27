@@ -104,6 +104,7 @@ impl Drop for Keyboard {
     }
 }
 
+#[allow(unused)]
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;

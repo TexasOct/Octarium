@@ -17,6 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "target/distribution/octarium-only"
+BINARIES = ("octarium", "octarium-daemon", "octarium-supervisor")
 VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"][
     "version"
 ]
@@ -239,13 +240,14 @@ def macos(stage, binary, daemon, supervisor, release=None):
     (c / "MacOS").mkdir(parents=True)
     (c / "Resources").mkdir()
     shutil.copytree(stage / "licenses", c / "Resources/licenses")
-    shutil.copy2(binary, c / "MacOS/octarium-ui")
+    shutil.copy2(binary, c / "MacOS" / BINARIES[0])
     shutil.copy2(daemon, c / "MacOS/octarium-daemon")
     shutil.copy2(supervisor, c / "MacOS/octarium-supervisor")
     with (c / "Info.plist").open("wb") as f:
         plistlib.dump(
             {
-                "CFBundleExecutable": "octarium-ui",
+                "CFBundleExecutable": BINARIES[0],
+                "CFBundlePackageType": "APPL",
                 "CFBundleIdentifier": release["OCTARIUM_BUNDLE_ID"]
                 if release
                 else "dev.octarium.ui",
@@ -445,10 +447,16 @@ def verify_layout(root):
             raise RuntimeError(f"Forbidden payload: {p}")
         if p.is_symlink() and not p.resolve().is_relative_to(root):
             raise RuntimeError(f"Escaping symlink: {p}")
-    executables = root / (
-        "Contents/MacOS" if root.suffix == ".app" else "usr/lib/octarium-ui"
-    )
-    for name in ("octarium-ui", "octarium-daemon", "octarium-supervisor"):
+    if root.suffix == ".app":
+        executables = root / "Contents/MacOS"
+        with (root / "Contents/Info.plist").open("rb") as info:
+            if plistlib.load(info).get("CFBundleExecutable") != BINARIES[0]:
+                raise RuntimeError("Unexpected macOS bundle executable")
+        names = BINARIES
+    else:
+        executables = root / "usr/lib/octarium-ui"
+        names = ("octarium-ui", *BINARIES[1:])
+    for name in names:
         binary = executables / name
         if not binary.is_file() or not os.access(binary, os.X_OK):
             raise RuntimeError(f"Missing executable: {binary}")
@@ -457,9 +465,11 @@ def verify_layout(root):
 
 def build_binaries():
     """Use Cargo artifact paths for all companions, including target-dir overrides."""
-    names = ("octarium-ui", "octarium-daemon", "octarium-supervisor")
+    names = BINARIES
     messages = run(
         "cargo", "build", "--profile", "dist", "--locked",
+        *(["--no-default-features", "--features", "octarium-client/gpui"]
+          if platform.system() == "Darwin" else []),
         "-p", "octarium-client", "-p", "octarium-daemon", "-p", "octarium-supervisor",
         "--bin", names[0], "--bin", names[1], "--bin", names[2], "--message-format=json",
         cwd=ROOT,
@@ -486,31 +496,37 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verify", type=Path)
     parser.add_argument(
+        "--output-dir", type=Path,
+        help="Internal build output parent (a fresh platform subdirectory is required)",
+    )
+    parser.add_argument(
         "--formal-release",
         action="store_true",
         help="Require macOS Developer ID, expected publisher and notarization",
     )
     args = parser.parse_args()
     if args.formal_release and (
-        args.verify or platform.system() != "Darwin" or platform.machine() != "arm64"
+        args.verify or args.output_dir or platform.system() != "Darwin" or platform.machine() != "arm64"
     ):
         parser.error("--formal-release requires a native macOS arm64 build")
     release = release_config() if args.formal_release else None
-    OUT.mkdir(parents=True, exist_ok=True)
     if args.verify:
         verify_layout(args.verify)
         return
     native = {("Darwin", "arm64"): "darwin-arm64", ("Linux", "x86_64"): "linux-x64"}[
         (platform.system(), platform.machine())
     ]
-    stage = OUT / native
-    stage.mkdir(exist_ok=False)
+    stage = Path(args.output_dir or OUT) / native
+    if stage.exists():
+        parser.error(f"Output already exists: {stage}; use a fresh --output-dir")
+    stage.mkdir(parents=True, exist_ok=False)
     binary, daemon, supervisor = build_binaries()
     provenance = {
         "source_commit": run("git", "rev-parse", "HEAD", cwd=ROOT),
         "source_dirty": bool(run("git", "status", "--porcelain", cwd=ROOT)),
         "rust": run("rustc", "--version"),
         "target": native,
+        "client_host": "gpui" if native == "darwin-arm64" else "appkit",
         "cargo_lock_sha256": sha(ROOT / "Cargo.lock"),
         "payload": "Octarium client, daemon and local supervisor only; user-managed Node/Pi/plugins",
     }

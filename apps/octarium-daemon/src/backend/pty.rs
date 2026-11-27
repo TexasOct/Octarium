@@ -640,12 +640,7 @@ fn validate_size(size: WirePtySize) -> Result<(), WireBackendError> {
     }
 }
 fn window_size(size: WirePtySize) -> WindowSize {
-    WindowSize::with_pixels(
-        size.columns,
-        size.rows,
-        size.pixel_width,
-        size.pixel_height,
-    )
+    WindowSize::with_pixels(size.columns, size.rows, size.pixel_width, size.pixel_height)
 }
 fn failure(code: WireErrorCode, detail: impl Into<String>) -> WireBackendError {
     WireBackendError::new(code, detail)
@@ -1259,11 +1254,9 @@ fn poll_write_pending<M: PtyMaster>(
     pending: &mut input::Pending,
 ) -> anyhow::Result<bool> {
     match Pin::new(master).poll_write(cx, pending.front()) {
-        Poll::Ready(Ok(0)) => Err(std::io::Error::new(
-            std::io::ErrorKind::BrokenPipe,
-            "PTY write closed",
-        )
-        .into()),
+        Poll::Ready(Ok(0)) => {
+            Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "PTY write closed").into())
+        }
         Poll::Ready(Ok(n)) => {
             pending.advance(n);
             Ok(true)

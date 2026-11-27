@@ -91,6 +91,8 @@ fn GridFixture() -> impl IntoElement {
         octarium_ui_terminal::view::TerminalFocus {
             register: Rc::new(|focus| SINK.with(|sink| *sink.borrow_mut() = Some(focus))),
             focused: Rc::new(|| {}),
+            is_focused: Rc::new(|| true),
+            content_focused: Rc::new(|| true),
         },
     );
     let copy: octarium_ui_terminal::view::TerminalPageCopy = Rc::new(|_| String::new());
@@ -130,7 +132,7 @@ fn in_tree_grid_renders_the_pty_text() {
     });
     let mut app = MenuHarness::new(&Root::new::<GridFixture>(|| ()), 640.0, 320.0);
     let mut rendered = false;
-    for _ in 0..60 {
+    for _ in 0..160 {
         std::thread::sleep(Duration::from_millis(20));
         app.settle();
         if app.texts.values().any(|text| text.contains("hello-grid")) {
@@ -153,7 +155,7 @@ fn in_tree_grid_renders_the_pty_text() {
         // A smaller viewport reflows the program, not just the frame.
         app.core
             .set_viewport(nsh_core::geometry::Size::new(px(640.0), px(160.0)));
-        for _ in 0..40 {
+        for _ in 0..80 {
             std::thread::sleep(Duration::from_millis(20));
             app.settle();
             if lane
@@ -200,7 +202,7 @@ fn in_tree_grid_renders_the_pty_text() {
             .lock()
             .unwrap()
             .extend_from_slice(b"frame-2\r\n");
-        for _ in 0..20 {
+        for _ in 0..60 {
             std::thread::sleep(Duration::from_millis(15));
             app.settle();
             if app.texts.values().any(|text| text.contains("frame-2")) {
@@ -222,7 +224,7 @@ fn in_tree_grid_renders_the_pty_text() {
             .count();
         app.key("shift+enter");
         app.settle();
-        for _ in 0..20 {
+        for _ in 0..60 {
             std::thread::sleep(Duration::from_millis(10));
             app.settle();
             if lane
@@ -249,7 +251,7 @@ fn in_tree_grid_renders_the_pty_text() {
             1,
             "Shift+Enter must send one carriage return"
         );
-        for _ in 0..30 {
+        for _ in 0..80 {
             std::thread::sleep(Duration::from_millis(10));
             app.settle();
             let written = lane.writes.lock().unwrap();

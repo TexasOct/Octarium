@@ -461,8 +461,10 @@ impl Worker {
         }
         let mut hints = ui_hints;
         if let Some(store) = self.presentation.get() {
-            for session_key in
-                controller::content::ContentLayout::read(store, &key).selected_sessions()
+            // Every restored tab, not only the selected one per pane: a tab whose
+            // session was never prepared has no row, so the pane could only show
+            // a load that never finishes.
+            for session_key in controller::content::ContentLayout::read(store, &key).open_sessions()
             {
                 if !hints.contains(&session_key) {
                     hints.push(session_key);

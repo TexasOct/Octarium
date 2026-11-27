@@ -65,6 +65,42 @@ impl UserPaths {
     pub fn logs(&self) -> PathBuf {
         self.root.join("logs")
     }
+
+    /// Directories a packaged application must search in addition to `PATH`.
+    ///
+    /// An application opened from Finder or the Dock inherits the launcher's
+    /// minimal `PATH`, so a Node, Pi or package-manager installation that a
+    /// login shell resolves is invisible to it. Every entry here is derived
+    /// from the home directory; whether a directory exists stays with the
+    /// caller that probes the file system.
+    pub fn bin_directories(&self) -> Vec<PathBuf> {
+        let mut directories = vec![
+            PathBuf::from("/opt/homebrew/bin"),
+            PathBuf::from("/opt/homebrew/sbin"),
+            PathBuf::from("/usr/local/bin"),
+            PathBuf::from("/usr/local/sbin"),
+        ];
+        let home = self
+            .root
+            .parent()
+            .filter(|home| !home.as_os_str().is_empty());
+        if let Some(home) = home {
+            for relative in [
+                ".local/bin",
+                ".npm-global/bin",
+                ".bun/bin",
+                ".volta/bin",
+                ".asdf/shims",
+                ".nodenv/shims",
+                ".local/share/mise/shims",
+                "Library/pnpm",
+                ".nvm/current/bin",
+            ] {
+                directories.push(home.join(relative));
+            }
+        }
+        directories
+    }
 }
 
 #[cfg(test)]
@@ -90,6 +126,23 @@ mod tests {
         assert_eq!(paths.client(), Path::new("/users/example/.octarium/client"));
         assert_eq!(paths.runtime(), Path::new("/users/example/.octarium/run"));
         assert_eq!(paths.logs(), Path::new("/users/example/.octarium/logs"));
+    }
+
+    #[test]
+    fn bin_directories_derive_from_home_not_from_ambient_path() {
+        let paths = UserPaths::from_environment(|name| match name {
+            "HOME" => Some("/users/example".into()),
+            _ => None,
+        });
+        let directories = paths.bin_directories();
+        assert!(directories.contains(&PathBuf::from("/opt/homebrew/bin")));
+        assert!(directories.contains(&PathBuf::from("/usr/local/bin")));
+        assert!(directories.contains(&PathBuf::from("/users/example/.local/bin")));
+        assert!(directories.contains(&PathBuf::from("/users/example/.nvm/current/bin")));
+        assert!(
+            directories.iter().all(|directory| directory.is_absolute()),
+            "search directories stay absolute so a launch cannot be redirected"
+        );
     }
 
     #[test]

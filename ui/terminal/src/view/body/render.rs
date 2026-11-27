@@ -114,6 +114,11 @@ pub fn terminal_body(
                     let visible = leaf.visible.clone();
                     Rc::new(move || visible.as_ref().is_none_or(|visible| visible()))
                 },
+                is_focused: leaf.focus.as_ref().map(|focus| focus.is_focused.clone()),
+                content_focused: leaf
+                    .focus
+                    .as_ref()
+                    .map(|focus| focus.content_focused.clone()),
             });
             grid.view()
         }

@@ -8,7 +8,7 @@ use nsh_platform_gpui::{
 };
 use nsh_platform_macos::{
     NativeComponent as AppKitComponent,
-    objc2::{msg_send, rc::Retained, runtime::AnyObject},
+    objc2::{msg_send, rc::Retained},
     objc2_app_kit::{
         NSEventModifierFlags, NSResponder, NSScrollView, NSTextInputClient, NSTextView,
     },

@@ -46,9 +46,40 @@ cargo run --locked --bin octarium --no-default-features --features gpui
 OCTARIUM_TERMINAL_GRID=native cargo run --locked --bin octarium     # native AppKit grid
 ```
 
-The in-tree grid is the default. Known limits of this path: no mouse reporting
-to programs, and the image/OSC-link overlay is not drawn (the native grid's
-`Frame` still carries both, and OSC 52 clipboard writes are applied).
+The in-tree grid is the default. OSC 52 clipboard writes are applied; OSC 9,
+OSC 777 and slow finished commands (OSC 133 `D`, ≥10s, terminal unfocused) show
+desktop notifications. OSC 7/133 also track the program's cwd and command
+boundaries for the view. Kitty and iTerm2 images render from the decoded image
+store under the glyphs; their placement uses screen coordinates, so they do not
+follow the component's local scrollback while it is scrolled (needs the scroll
+offset API noted below).
+
+### P0 backlog (needs an NSH capability check first)
+
+These iTerm2-parity items are blocked by the current `nsh-base Terminal` /
+`nsh-core` API surface, not by the emulator:
+
+- **SGR 58 underline color** — `TerminalStyle` has no underline-color field.
+  Check whether a new upstream field is acceptable.
+- **DECSCUSR cursor shapes** (bar/underline) — the component draws one fixed
+  block and sets its geometry inline, so `cursor_class`/`cursor_style` cannot
+  change the shape. Check for a cursor-shape prop or a way to override width and
+  height from `cursor_style`.
+- **Right/middle mouse press** — `nsh-core` exposes only a left press-down
+  listener; a report needs a per-button press event.
+- **Shift lets local selection through** while a program tracks the mouse —
+  requires per-event `pointer_events` switching, or a hit test that can decline
+  a specific press.
+- **Resize reflow / scroll position** — alacritty does not reflow; the component
+  exposes neither its scroll offset nor a scroll-to. Check for
+  `TerminalApi::scroll_offset()`/`scroll_to()` before attempting images, OSC 8
+  hit testing or reflow.
+- **Select all / copy the selection (Cmd+A, Cmd+C)** — `TerminalApi` only returns
+  the whole buffer (`text()`); the selection lives inside the component. Check for
+  a selection accessor or select-all action before adding app bindings.
+
+The recorded checks (what each API offers today and how to verify a change) live
+in [docs/plans/terminal-nsh-capability-checklist.md](../../docs/plans/terminal-nsh-capability-checklist.md).
 
 ## Try the Termini renderer (macOS 14+)
 

@@ -88,6 +88,22 @@ fn header(
     }
     Ok((cwd, version))
 }
+impl PiCatalog {
+    /// The session file an identity names, resolved against today's roots.
+    fn session_file(
+        &self,
+        workspace: &Path,
+        identity: &octarium_agent_protocol::NativeSessionIdentity,
+    ) -> Result<PathBuf, AgentCatalogError> {
+        let recorded = file(&identity.locator)?;
+        let deployment = octarium_paths::UserPaths::discover().sessions().to_owned();
+        let default = self.storage_root(workspace)?;
+        Ok(crate::history::index::resolve_session_file(
+            recorded,
+            &[deployment.as_path(), default.as_path()],
+        ))
+    }
+}
 impl AgentCatalog for PiCatalog {
     fn open_history_pages(
         &self,
@@ -100,7 +116,7 @@ impl AgentCatalog for PiCatalog {
     > {
         self.validate_identity(identity)?;
         crate::history::pages::open_port(
-            file(&identity.locator)?,
+            &self.session_file(workspace, identity)?,
             &identity.session_id,
             workspace,
             limits,
@@ -121,7 +137,7 @@ impl AgentCatalog for PiCatalog {
     > {
         self.validate_identity(identity)?;
         crate::history::pages::open_index_port(
-            file(&identity.locator)?,
+            &self.session_file(workspace, identity)?,
             &identity.session_id,
             workspace,
             limits,

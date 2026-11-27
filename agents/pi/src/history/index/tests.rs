@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use super::{discover_sessions, session_file_identity};
+use super::{discover_sessions, resolve_session_file, session_file_identity};
 use crate::domain::SessionId;
 
 #[test]
@@ -177,4 +177,28 @@ fn invalid_header_is_not_a_session_identity() {
             .unwrap()
             .is_empty()
     );
+}
+
+#[test]
+fn a_recorded_session_file_survives_the_session_root_moving() {
+    let gone = tempfile::tempdir().unwrap();
+    let moved = tempfile::tempdir().unwrap();
+    let name = "2026-11-26T01-09-49-776Z_01a21566.jsonl";
+    let recorded = gone.path().join(name);
+    std::fs::write(gone.path().join("other.jsonl"), b"").unwrap();
+    // The recorded root is gone: the same session is the same file name under
+    // whichever root holds it now.
+    assert_eq!(
+        resolve_session_file(&recorded, &[moved.path()]),
+        recorded,
+        "nothing to fall back to keeps the recorded path, so the error names it"
+    );
+    std::fs::write(moved.path().join(name), b"").unwrap();
+    assert_eq!(
+        resolve_session_file(&recorded, &[moved.path()]),
+        moved.path().join(name)
+    );
+    // A root that still holds the recorded path wins over any other candidate.
+    std::fs::write(&recorded, b"").unwrap();
+    assert_eq!(resolve_session_file(&recorded, &[moved.path()]), recorded);
 }

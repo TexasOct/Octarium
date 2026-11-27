@@ -7,6 +7,7 @@ Daemon bootstrap profiles shared by the client and its daemons.
 | Module | Owns |
 | --- | --- |
 | `local.rs` | private runtime directory, default socket, owner-only `0600` token |
+| `environment.rs` | the launch `PATH` a packaged client hands to what it starts |
 | `remote.rs` | client-side remote profile: host/port and pinned server SPKI |
 
 ## Boundaries
@@ -15,6 +16,10 @@ Daemon bootstrap profiles shared by the client and its daemons.
   world-writable shared directory. Default is `$HOME/.octarium/run`.
 - Token publication is atomic and owner-only; an explicit data root isolates its
   runtime socket too.
+- The launch `PATH` unions the ambient `PATH`, the home-relative install directories from
+  `octarium-paths`, and the login shell's `PATH`, in that order. A launcher that inherits a
+  minimal `PATH` still reaches a user-installed Node and Pi; discovery is re-run on every
+  launch and never persisted.
 - TLS/QUIC identity, enrollment and transport stay in `octarium-quic`; process
   lifecycle stays in `octarium-daemon-manager`.
 - No business operations, no daemon startup.

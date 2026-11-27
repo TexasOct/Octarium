@@ -27,24 +27,24 @@ pub fn default_socket_path() -> PathBuf {
 
 /// Capture the normal local launch policy without connecting or touching disk.
 /// Every toolkit uses this same profile; explicit external sockets use attach.
+/// The normal local launch policy, without connecting or touching disk. Every
+/// toolkit uses this same profile; explicit external sockets use attach.
 pub fn managed_profile_from_environment() -> LocalProfile {
     let paths = octarium_paths::UserPaths::discover();
-    let companion = |variable: &str, name: &str| {
-        std::env::var_os(variable)
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| {
-                std::env::current_exe()
-                    .unwrap_or_else(|_| std::path::PathBuf::from("octarium-ui"))
-                    .with_file_name(name)
-            })
-    };
+    // The daemon and the supervisor are part of this installation, not user
+    // configuration: they are resolved beside the running executable on every
+    // launch, so an upgrade, a moved app or a copied home keeps working and no
+    // environment variable can redirect which binary the client starts.
     let launch = octarium_daemon_manager::LocalLaunch::new(
-        companion("OCTARIUM_DAEMON_PATH", "octarium-daemon"),
-        companion("OCTARIUM_SUPERVISOR_PATH", "octarium-supervisor"),
+        octarium_daemon_manager::bundled_daemon(),
+        octarium_daemon_manager::bundled_supervisor(),
         paths.data(),
         paths.sessions(),
     )
-    .capture_environment();
+    .capture_environment()
+    // A packaged app inherits the launcher's minimal `PATH`; everything the user
+    // installed lives on their login shell's path instead.
+    .with_path(octarium_bootstrap::launch_path());
     LocalProfile::managed(default_socket_path(), launch)
 }
 

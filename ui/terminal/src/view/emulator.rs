@@ -4,7 +4,12 @@
 //! adapter only turns the bytes the daemon produced into the lines, cursor and
 //! modes that component expects. Replies stay with the controller, which already
 //! answers the program: this adapter never writes back.
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    sync::{Arc, Mutex},
+    time::Instant,
+};
 
 use alacritty_terminal::{
     Term,
@@ -33,11 +38,53 @@ impl EventListener for Events {
     }
 }
 
+/// What OSC 7 and OSC 133 tell the view about the shell in this terminal.
+#[derive(Default)]
+pub(super) struct ShellState {
+    pub(super) cwd: Option<String>,
+    running: Option<Instant>,
+    /// One finished command the view has not announced yet.
+    pub(super) finished: Option<Finished>,
+}
+
+pub(super) struct Finished {
+    pub(super) serial: u64,
+    pub(super) code: Option<i32>,
+    pub(super) seconds: u64,
+}
+
+impl ShellState {
+    fn command_started(&mut self) {
+        self.running = Some(Instant::now());
+        self.finished = None;
+    }
+
+    fn command_finished(&mut self, code: Option<i32>) {
+        let seconds = self
+            .running
+            .take()
+            .map_or(0, |started| started.elapsed().as_secs());
+        let serial = self
+            .finished
+            .as_ref()
+            .map_or(1, |finished| finished.serial + 1);
+        self.finished = Some(Finished {
+            serial,
+            code,
+            seconds,
+        });
+    }
+}
+
 pub(super) struct AlacrittyEmulator {
     term: Term<Events>,
     parser: Processor,
     events: Events,
     scrollback: usize,
+    /// OSC 9/777 desktop notifications seen in the byte stream.
+    notifications: u64,
+    osc: OscScan,
+    shell: Arc<Mutex<ShellState>>,
 }
 
 impl AlacrittyEmulator {
@@ -59,7 +106,21 @@ impl AlacrittyEmulator {
             parser: Processor::new(),
             events,
             scrollback,
+            notifications: 0,
+            osc: OscScan::default(),
+            shell: Arc::default(),
         }
+    }
+
+    /// An emulator whose shell state a view reads (cwd, command boundaries).
+    pub(super) fn with_shell(
+        size: NshSize,
+        scrollback: usize,
+        shell: Arc<Mutex<ShellState>>,
+    ) -> Self {
+        let mut emulator = Self::new(size, scrollback);
+        emulator.shell = shell;
+        emulator
     }
 
     fn dimensions(&self) -> TerminalSize {
@@ -75,8 +136,25 @@ impl AlacrittyEmulator {
 fn style(cell: &Cell) -> TerminalStyle {
     let flags = cell.flags;
     let mut style = TerminalStyle::default();
-    style.fg = foreground(cell.fg);
-    style.bg = background(cell.bg);
+    let mut fg = foreground(cell.fg);
+    let mut bg = background(cell.bg);
+    // Bold text uses the bright half of the palette, as xterm/iTerm2 do.
+    if flags.contains(Flags::BOLD)
+        && let Some(TerminalColor::Indexed(index)) = fg
+        && index < 8
+    {
+        fg = Some(TerminalColor::Indexed(index + 8));
+    }
+    // SGR 7 swaps foreground and background; with default colors that means the
+    // component's defaults reversed (dark on light).
+    if flags.contains(Flags::INVERSE) {
+        let swapped_fg = bg.or(Some(TerminalColor::Indexed(0)));
+        let swapped_bg = fg.or(Some(TerminalColor::Indexed(7)));
+        fg = swapped_fg;
+        bg = swapped_bg;
+    }
+    style.fg = fg;
+    style.bg = bg;
     style.bold = flags.contains(Flags::BOLD);
     style.dim = flags.contains(Flags::DIM);
     style.italic = flags.contains(Flags::ITALIC);
@@ -128,8 +206,180 @@ fn background(color: Color) -> Option<TerminalColor> {
     }
 }
 
+/// One OSC string, scanned beside the parser: image protocols already take
+/// the OSC copy in `capture`, this reads the small ones a program shows.
+#[derive(Default)]
+struct OscScan {
+    open: bool,
+    escaped: bool,
+    overflow: bool,
+    buffer: Vec<u8>,
+}
+
+impl OscScan {
+    fn feed(&mut self, bytes: &[u8], mut emit: impl FnMut(&str)) {
+        for &byte in bytes {
+            if !self.open {
+                if byte == 0x1b {
+                    self.escaped = true;
+                } else if self.escaped {
+                    self.escaped = false;
+                    if byte == b']' {
+                        self.open = true;
+                        self.buffer.clear();
+                        self.overflow = false;
+                    }
+                }
+                continue;
+            }
+            if self.escaped {
+                self.escaped = false;
+                if byte == b'\\' {
+                    self.finish(&mut emit);
+                    continue;
+                }
+                self.push(0x1b);
+            }
+            match byte {
+                0x07 => self.finish(&mut emit),
+                0x1b => self.escaped = true,
+                other => self.push(other),
+            }
+        }
+    }
+
+    fn push(&mut self, byte: u8) {
+        if self.overflow {
+            return;
+        }
+        if self.buffer.len() >= 4096 {
+            self.overflow = true;
+            self.buffer.clear();
+            return;
+        }
+        self.buffer.push(byte);
+    }
+
+    fn finish(&mut self, emit: &mut impl FnMut(&str)) {
+        self.open = false;
+        self.escaped = false;
+        if !self.overflow && !self.buffer.is_empty() {
+            emit(&String::from_utf8_lossy(&self.buffer));
+        }
+        self.buffer.clear();
+    }
+}
+
+/// OSC 7's `file://host/path`, percent-decoded.
+fn cwd_of(payload: &str) -> Option<String> {
+    let rest = payload.strip_prefix("7;file://")?;
+    let path = rest.split_once('/').map(|(_, path)| format!("/{path}"))?;
+    let bytes = path.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%'
+            && index + 2 < bytes.len()
+            && let Ok(byte) = u8::from_str_radix(&path[index + 1..index + 3], 16)
+        {
+            out.push(byte);
+            index += 3;
+            continue;
+        }
+        out.push(bytes[index]);
+        index += 1;
+    }
+    Some(String::from_utf8_lossy(&out).into_owned())
+}
+
+enum ShellMark {
+    Prompt,
+    CommandStarted,
+    Finished(Option<i32>),
+}
+
+/// OSC 133's `A` (prompt start), `C` (command started) and `D[;code]`.
+fn shell_mark(payload: &str) -> Option<ShellMark> {
+    let rest = payload.strip_prefix("133;")?;
+    let mut parts = rest.split(';');
+    match parts.next()? {
+        "A" | "B" => Some(ShellMark::Prompt),
+        "C" => Some(ShellMark::CommandStarted),
+        "D" => Some(ShellMark::Finished(
+            parts.next().and_then(|c| c.parse().ok()),
+        )),
+        _ => None,
+    }
+}
+
+/// Whether a finished command deserves a desktop notification.
+pub(super) fn completion_notice(
+    code: Option<i32>,
+    seconds: u64,
+    focused: bool,
+    cwd: Option<&str>,
+) -> Option<(String, String)> {
+    const THRESHOLD: u64 = 10;
+    if focused || seconds < THRESHOLD {
+        return None;
+    }
+    let exit = code.map_or_else(
+        || "Command finished".to_owned(),
+        |code| format!("Command finished with exit {code}"),
+    );
+    let place = cwd
+        .and_then(|cwd| cwd.rsplit('/').find(|part| !part.is_empty()))
+        .map_or_else(String::new, |name| format!(" in {name}"));
+    Some(("Terminal".to_owned(), format!("{exit}{place} · {seconds}s")))
+}
+
+/// OSC 9 (growl/iTerm2 body) or OSC 777 (`notify;title;body`), as (title, body).
+fn notification_of(payload: &str) -> Option<(String, String)> {
+    if let Some(body) = payload.strip_prefix("9;") {
+        let body = body.trim();
+        (!body.is_empty()).then(|| ("Terminal".to_owned(), body.to_owned()))
+    } else if let Some(rest) = payload.strip_prefix("777;notify;") {
+        let mut parts = rest.splitn(2, ';');
+        let title = parts.next().unwrap_or_default().trim();
+        let body = parts.next().unwrap_or_default().trim();
+        (!title.is_empty() || !body.is_empty()).then(|| {
+            (
+                if title.is_empty() { "Terminal" } else { title }.to_owned(),
+                body.to_owned(),
+            )
+        })
+    } else {
+        None
+    }
+}
+
 impl TerminalEmulator for AlacrittyEmulator {
     fn feed(&mut self, bytes: &[u8]) {
+        // Sniff the same bytes for desktop notifications, then parse normally.
+        let mut shown = Vec::new();
+        self.osc.feed(bytes, |payload| {
+            if let Some(notification) = notification_of(payload) {
+                shown.push(notification);
+                return;
+            }
+            let mut shell = self.shell.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(cwd) = cwd_of(payload) {
+                shell.cwd = Some(cwd);
+            } else if let Some(mark) = shell_mark(payload) {
+                match mark {
+                    ShellMark::CommandStarted => shell.command_started(),
+                    ShellMark::Finished(code) => shell.command_finished(code),
+                    ShellMark::Prompt => {}
+                }
+            }
+        });
+        for (title, body) in shown {
+            self.notifications = self.notifications.wrapping_add(1);
+            let id = format!("octarium-terminal-{}", self.notifications);
+            drop(nsh_core::element::show_notification(
+                nsh_core::notifications::Notification::new(id, title, body),
+            ));
+        }
         self.parser.advance(&mut self.term, bytes);
     }
 
@@ -279,6 +529,43 @@ mod tests {
     }
 
     #[test]
+    fn bold_uses_the_bright_palette_and_inverse_swaps_the_cell_colors() {
+        let mut emulator = AlacrittyEmulator::new(NshSize::default(), 100);
+        // Bold red (SGR 1;31) becomes bright red on the palette's upper half.
+        emulator.feed(b"\x1b[1;31mX");
+        let first = emulator.line_count() - 24;
+        let style = emulator.line(first).runs[0].style;
+        assert_eq!(style.fg, Some(TerminalColor::Indexed(9)));
+        assert!(style.bold);
+    }
+
+    #[test]
+    fn inverse_swaps_foreground_and_background() {
+        let mut emulator = AlacrittyEmulator::new(NshSize::default(), 100);
+        emulator.feed(b"\x1b[7;31;44mY");
+        let first = emulator.line_count() - 24;
+        let style = emulator.line(first).runs[0].style;
+        assert_eq!(
+            style.fg,
+            Some(TerminalColor::Indexed(4)),
+            "blue becomes ink"
+        );
+        assert_eq!(
+            style.bg,
+            Some(TerminalColor::Indexed(1)),
+            "red becomes ground"
+        );
+
+        // Reversed default colors: dark ink on the light default ground.
+        let mut emulator = AlacrittyEmulator::new(NshSize::default(), 100);
+        emulator.feed(b"\x1b[7mZ");
+        let first = emulator.line_count() - 24;
+        let style = emulator.line(first).runs[0].style;
+        assert_eq!(style.fg, Some(TerminalColor::Indexed(0)));
+        assert_eq!(style.bg, Some(TerminalColor::Indexed(7)));
+    }
+
+    #[test]
     fn a_hidden_cursor_still_reports_where_the_caret_is() {
         let mut emulator = AlacrittyEmulator::new(NshSize::default(), 100);
         // Move to row 5, column 10, then hide the hardware cursor as TUIs do.
@@ -290,6 +577,86 @@ mod tests {
             (10, 5),
             "but composition stays at the caret"
         );
+    }
+
+    #[test]
+    fn osc7_reports_and_decodes_the_working_directory() {
+        assert_eq!(
+            cwd_of("7;file://host/Users/texas/My%20Project").as_deref(),
+            Some("/Users/texas/My Project")
+        );
+        assert_eq!(cwd_of("7;file://host/"), Some("/".to_owned()));
+        assert_eq!(cwd_of("9;not a cwd"), None);
+    }
+
+    #[test]
+    fn osc133_marks_command_boundaries() {
+        assert!(matches!(shell_mark("133;A"), Some(ShellMark::Prompt)));
+        assert!(matches!(
+            shell_mark("133;C"),
+            Some(ShellMark::CommandStarted)
+        ));
+        assert!(matches!(
+            shell_mark("133;D;2"),
+            Some(ShellMark::Finished(Some(2)))
+        ));
+        assert!(matches!(
+            shell_mark("133;D"),
+            Some(ShellMark::Finished(None))
+        ));
+        assert!(shell_mark("7;file:///x").is_none());
+    }
+
+    #[test]
+    fn only_a_slow_unfocused_command_notifies() {
+        assert_eq!(completion_notice(Some(0), 4, false, Some("/w/repo")), None);
+        assert_eq!(completion_notice(Some(0), 30, true, Some("/w/repo")), None);
+        assert_eq!(
+            completion_notice(Some(1), 42, false, Some("/w/repo")),
+            Some((
+                "Terminal".to_owned(),
+                "Command finished with exit 1 in repo · 42s".to_owned()
+            ))
+        );
+    }
+
+    #[test]
+    fn osc9_notifications_survive_chunk_boundaries() {
+        let mut scan = OscScan::default();
+        let mut payloads = Vec::new();
+        scan.feed(b"\x1b]9;build ", |p| payloads.push(p.to_owned()));
+        scan.feed(b"done\x07", |p| payloads.push(p.to_owned()));
+        assert_eq!(payloads, vec!["9;build done"]);
+        assert_eq!(
+            notification_of(&payloads[0]),
+            Some(("Terminal".to_owned(), "build done".to_owned()))
+        );
+    }
+
+    #[test]
+    fn osc777_splits_title_and_body_and_st_ends_the_string() {
+        assert_eq!(
+            notification_of("777;notify;Build;done;ok"),
+            Some(("Build".to_owned(), "done;ok".to_owned()))
+        );
+        let mut scan = OscScan::default();
+        let mut payloads = Vec::new();
+        scan.feed(b"\x1b]777;notify;Deploy;ready\x1b\\", |p| {
+            payloads.push(p.to_owned())
+        });
+        assert_eq!(payloads, vec!["777;notify;Deploy;ready"]);
+    }
+
+    #[test]
+    fn an_oversized_osc_is_ignored() {
+        let mut scan = OscScan::default();
+        let mut payloads = Vec::new();
+        scan.feed(b"\x1b]9;", |p| payloads.push(p.to_owned()));
+        for _ in 0..5000 {
+            scan.feed(b"x", |p| payloads.push(p.to_owned()));
+        }
+        scan.feed(b"\x07", |p| payloads.push(p.to_owned()));
+        assert!(payloads.is_empty());
     }
 
     #[test]

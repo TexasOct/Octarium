@@ -13,6 +13,20 @@ pub use local::{DeploymentLock, ensure_private_directory, validate_private_direc
 pub use model::*;
 pub use supervisor::serve_local;
 
+/// The `octarium-daemon` that ships inside this installation.
+///
+/// Companions are part of the bundle, not user configuration: they are resolved
+/// beside the running executable, so a packaged app never starts a binary from a
+/// recorded or user-supplied path.
+pub fn bundled_daemon() -> std::path::PathBuf {
+    local::companion(local::DAEMON)
+}
+
+/// The `octarium-supervisor` that ships inside this installation.
+pub fn bundled_supervisor() -> std::path::PathBuf {
+    local::companion(local::SUPERVISOR)
+}
+
 /// Connect exactly once. Errors distinguish absence from refusal: only absence
 /// permits an authorized local start. Never retry a business mutation here.
 pub trait Connector: Send + Sync {
@@ -107,7 +121,6 @@ impl<C: Connector> DaemonManager<C> {
                 "endpoint does not match the saved registration; explicit rebinding is required",
             ));
         }
-        local::validate_config(&self.profile)?;
         let mut binding = self.binding.lock().map_err(|_| {
             ManagementError::new(
                 FailureKind::InvalidState,

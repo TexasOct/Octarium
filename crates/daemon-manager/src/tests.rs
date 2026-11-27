@@ -181,7 +181,7 @@ fn update_and_stop_are_blocked_without_atomic_backend_drain() {
     }
 }
 #[test]
-fn managed_fast_path_persists_the_captured_configuration() {
+fn a_managed_deployment_persists_only_the_store_binding() {
     let root = tempfile::tempdir().unwrap();
     let root = root.path().canonicalize().unwrap();
     let data = root.join("data");
@@ -195,89 +195,64 @@ fn managed_fast_path_persists_the_captured_configuration() {
         },
     );
     assert_eq!(manager.connect().unwrap(), 0);
+    let directory = profile.directory().unwrap();
+    assert!(directory.join("backend.json").is_file());
     assert!(
-        profile
-            .directory()
-            .unwrap()
-            .join("deployment.json")
-            .is_file()
+        !directory.join("deployment.json").exists(),
+        "no endpoint, executable or environment is written next to the user data"
     );
-    let different = LocalProfile::managed(
+}
+#[test]
+fn storage_and_endpoint_are_not_launch_identity() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path().canonicalize().unwrap();
+    let data = root.join("data");
+    let portable = LocalProfile::managed(
         root.join("daemon.sock"),
         LocalLaunch::new(
             "/no/daemon",
             "/no/supervisor",
             &data,
+            // A tree copied to another host keeps its own paths; a moved session
+            // root is not a reason to refuse starting.
             root.join("different-sessions"),
         ),
     );
     let manager = DaemonManager::new(
-        different,
+        portable,
         Fake {
             calls: AtomicUsize::new(0),
             fail: None,
         },
     );
-    assert_eq!(
-        manager.connect().unwrap_err().kind(),
-        FailureKind::InvalidState
-    );
+    assert_eq!(manager.connect().unwrap(), 0);
 }
 #[test]
-fn later_clients_use_the_pinned_launch_without_reconfiguring_the_deployment() {
+fn launching_drops_a_legacy_pin_before_spawning() {
     let root = tempfile::tempdir().unwrap();
     let root = root.path().canonicalize().unwrap();
     let data = root.join("data");
-    let original = LocalProfile::managed(
+    let profile = LocalProfile::managed(
         root.join("daemon.sock"),
-        LocalLaunch::new(
-            "/original/daemon",
-            "/original/supervisor",
-            &data,
-            data.join("sessions"),
-        )
-        .with_environment([("PATH".into(), "/original/bin".into())].into()),
+        LocalLaunch::new("/no/daemon", "/no/supervisor", &data, data.join("sessions")),
     );
-    let connect = |profile| {
-        DaemonManager::new(
-            profile,
-            Fake {
-                calls: AtomicUsize::new(0),
-                fail: None,
-            },
-        )
-        .connect()
-    };
-    connect(original.clone()).unwrap();
-    let path = original.directory().unwrap().join("deployment.json");
-    let before = std::fs::read(&path).unwrap();
-    let later = LocalProfile::managed(
-        root.join("daemon.sock"),
-        LocalLaunch::new(
-            "/new/daemon",
-            "/new/supervisor",
-            &data,
-            data.join("sessions"),
-        )
-        .with_environment(
-            [
-                ("PATH".into(), "/new/bin".into()),
-                ("TMPDIR".into(), "/new/tmp".into()),
-            ]
-            .into(),
-        ),
+    let directory = profile.directory().unwrap();
+    std::fs::create_dir_all(&directory).unwrap();
+    let legacy = directory.join("deployment.json");
+    // What an earlier version wrote: absolute launch paths of another install.
+    std::fs::write(
+        &legacy,
+        br#"{"socket":"/elsewhere/daemon.sock","launch":{"daemon":"/old/daemon","supervisor":"/old/supervisor","data":"/old/data","sessions":"/old/sessions","environment":{"PATH":"/old/bin"}}}"#,
+    )
+    .unwrap();
+    let error = local::ensure(&profile).unwrap_err();
+    assert_eq!(error.kind(), FailureKind::Startup);
+    assert!(
+        error.detail().starts_with("/no/supervisor"),
+        "the recorded path is never reused: {}",
+        error.detail()
     );
-    connect(later.clone()).expect("client launch context is not deployment identity");
-    assert_eq!(
-        std::fs::read(&path).unwrap(),
-        before,
-        "no implicit deployment update"
-    );
-    assert_eq!(
-        local::deployment_config(&later).unwrap(),
-        local::config(&original).unwrap(),
-        "restart keeps the original captured launch"
-    );
+    assert!(!legacy.exists(), "host-specific launch state is not kept");
 }
 #[test]
 fn lock_is_stable_exclusive_and_refuses_symlinks() {

@@ -45,25 +45,41 @@ impl ContentLayout {
         pick(&self.record.value.layout.panes)
     }
     pub(crate) fn selected_sessions(&self) -> Vec<octarium_api::SessionKey> {
+        self.restored_sessions(true)
+    }
+
+    /// Every session the workspace kept open, not only the selected tab of each
+    /// pane. A restored tab is restored content: its row must be prepared, or
+    /// the pane shows a session it can never open.
+    pub(crate) fn open_sessions(&self) -> Vec<octarium_api::SessionKey> {
+        self.restored_sessions(false)
+    }
+
+    fn restored_sessions(&self, selected_only: bool) -> Vec<octarium_api::SessionKey> {
         use octarium_store::persistence::client_store::{PaneTree, TabContent};
         fn collect(
             workspace: &WorkspaceKey,
             tree: &PaneTree,
+            selected_only: bool,
             out: &mut Vec<octarium_api::SessionKey>,
         ) {
             match tree {
                 PaneTree::Split { first, second, .. } => {
-                    collect(workspace, first, out);
-                    collect(workspace, second, out);
+                    collect(workspace, first, selected_only, out);
+                    collect(workspace, second, selected_only, out);
                 }
                 PaneTree::Pane { tabs, selected, .. } => {
-                    if let Some(selected_id) = selected
-                        && let Some(tab) = tabs.iter().find(|tab| tab.id == *selected_id)
-                        && let TabContent::Workspace {
+                    for tab in tabs {
+                        if selected_only && selected.is_none_or(|id| id != tab.id) {
+                            continue;
+                        }
+                        let TabContent::Workspace {
                             target:
                                 octarium_domain::workspace::WorkspaceTabKey::Session { session_id },
                         } = &tab.content
-                    {
+                        else {
+                            continue;
+                        };
                         let key = octarium_api::SessionKey {
                             workspace: workspace.clone(),
                             session: session_id.clone(),
@@ -78,7 +94,7 @@ impl ContentLayout {
         let mut out = Vec::new();
         if !self.record.value.cleared {
             let layout = &self.record.value.layout;
-            collect(&self.key, &layout.panes, &mut out);
+            collect(&self.key, &layout.panes, selected_only, &mut out);
             out.retain(|key| !layout.closed_sessions.contains(&key.session));
         }
         out
@@ -246,6 +262,25 @@ mod tests {
         assert_eq!(
             layout.selected_sessions(),
             vec![
+                SessionKey {
+                    workspace: workspace.clone(),
+                    session: session_a.clone(),
+                },
+                SessionKey {
+                    workspace: workspace.clone(),
+                    session: session_b.clone(),
+                },
+            ]
+        );
+        // A restored tab that is not selected is still restored content: its row
+        // has to be prepared, or the pane can only show a load that never ends.
+        assert_eq!(
+            layout.open_sessions(),
+            vec![
+                SessionKey {
+                    workspace: workspace.clone(),
+                    session: SessionId::new("unselected"),
+                },
                 SessionKey {
                     workspace: workspace.clone(),
                     session: session_a,

@@ -1,5 +1,6 @@
 use std::{
     collections::BTreeMap,
+    ffi::OsString,
     fmt,
     path::{Path, PathBuf},
     time::Duration,
@@ -55,9 +56,15 @@ impl From<std::io::Error> for ManagementError {
     }
 }
 
-/// Captured once, before background startup. No ambient environment is re-read
-/// on reconnect. Explicit environments are for isolated deployments/tests.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// A local deployment's identity, plus the runtime context of the installation
+/// that is asking for it.
+///
+/// Only the identity — endpoint, data root and session root — belongs to the
+/// deployment. Companion executables ship inside the installation that runs
+/// them, and the launch environment belongs to the process doing the launching,
+/// so a launch is never persisted: there is no file a user or an upgrade can put
+/// a stale path or a stripped `PATH` into.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LocalLaunch {
     daemon: PathBuf,
     supervisor: PathBuf,
@@ -84,26 +91,13 @@ impl LocalLaunch {
     /// Native agents keep their own auth stores. Explicit fixture configuration
     /// may be supplied separately with `with_environment`.
     pub fn capture_environment(mut self) -> Self {
-        for name in [
-            "HOME",
-            "USERPROFILE",
-            "PATH",
-            "TMPDIR",
-            "TEMP",
-            "TMP",
-            "LANG",
-            "LC_ALL",
-            "TERM",
-            "SHELL",
-            "OCTARIUM_NODE_PATH",
-            "OCTARIUM_PI_SDK_PATH",
-            "OCTARIUM_CODEX_PATH",
-            "OCTARIUM_LOG_DIR",
-            "PI_CODING_AGENT_DIR",
-        ] {
-            if let Ok(value) = std::env::var(name) {
-                self.environment.insert(name.into(), value);
-            }
+        self.environment = captured();
+        self
+    }
+    /// Replace the inherited `PATH` with the one the installation discovered.
+    pub fn with_path(mut self, path: impl Into<OsString>) -> Self {
+        if let Ok(path) = path.into().into_string() {
+            self.environment.insert("PATH".into(), path);
         }
         self
     }
@@ -126,6 +120,14 @@ impl LocalLaunch {
     pub(crate) fn environment(&self) -> &BTreeMap<String, String> {
         &self.environment
     }
+}
+/// The launch environment a locally spawned supervisor and daemon inherit.
+///
+/// `octarium-bootstrap` owns both the inherited-variable allowlist and the
+/// dynamic `PATH` discovery, so a packaged client and its services agree on
+/// where registries are looked up.
+fn captured() -> BTreeMap<String, String> {
+    octarium_bootstrap::launch_environment()
 }
 #[derive(Clone, Debug)]
 pub struct LocalProfile {

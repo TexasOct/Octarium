@@ -6,11 +6,16 @@
 //! journal into `TerminalApi::write_bytes`, and the component's `Data`/`Resize`
 //! events back through the worker. A second alacritty parse in the controller
 //! still owns status, title and OSC 52; none of that is duplicated here.
-use std::{cell::Cell, rc::Rc, sync::Arc};
+use std::{
+    cell::Cell,
+    rc::Rc,
+    sync::{Arc, Mutex},
+};
 
 use alacritty_terminal::term::TermMode;
 use nsh_base::{Terminal, TerminalApi, TerminalEmulatorFactory, TerminalEvent, TerminalProps};
 use nsh_core::NodeId;
+use nsh_core::element::{ImageSrc, image};
 use nsh_core::{
     element::{ComponentRef, Prop, component_ref},
     prelude::*,
@@ -43,9 +48,10 @@ fn font_size(font: &TerminalFont) -> f32 {
         .unwrap_or(octarium_ui_theme::design::typography::CODE.size)
 }
 
+/// A terminal row is one line of the font, not the UI's code line height
+/// (`CODE` is 20 for 13pt; terminal fonts and their pill prompts assume ~1.38).
 fn line_height(size: f32) -> f32 {
-    let code = octarium_ui_theme::design::typography::CODE;
-    (size * code.line_height / code.size).max(size)
+    (size * 1.384_6).round().max(12.0)
 }
 
 fn css(font: &TerminalFont) -> String {
@@ -97,6 +103,10 @@ pub(super) struct Inputs {
     pub clipboard: Signal<Option<(u64, String)>>,
     pub blocked: Rc<dyn Fn() -> bool>,
     pub active: Rc<dyn Fn() -> bool>,
+    /// The terminal is the window's focused content.
+    pub is_focused: Option<Rc<dyn Fn() -> bool>>,
+    /// Some content (a composer, another pane) owns the keyboard.
+    pub content_focused: Option<Rc<dyn Fn() -> bool>>,
 }
 
 pub(super) struct Grid {
@@ -107,6 +117,8 @@ pub(super) struct Grid {
     clipboard: Signal<Option<(u64, String)>>,
     blocked: Rc<dyn Fn() -> bool>,
     active: Rc<dyn Fn() -> bool>,
+    is_focused: Option<Rc<dyn Fn() -> bool>>,
+    content_focused: Option<Rc<dyn Fn() -> bool>>,
     terminal: ComponentRef<Terminal>,
     stream: Option<Arc<crate::termini::Stream>>,
     epoch: Cell<u64>,
@@ -127,6 +139,17 @@ pub(super) struct Grid {
     node: Cell<Option<NodeId>>,
     /// The pane's visibility at the last tick, for focus-on-return.
     was_active: Cell<bool>,
+    /// A modified Enter was sent as a key; a matching text commit from the
+    /// hidden input within a few ticks is its echo, not a second newline.
+    suppress_enter: Cell<u8>,
+    /// Shell metadata from OSC 7/133 (cwd, command boundaries).
+    shell: Arc<Mutex<super::emulator::ShellState>>,
+    finished_serial: Cell<u64>,
+    /// Fractional wheel steps carried between events (alt-screen arrows).
+    wheel_leftover: Cell<f64>,
+    /// The cursor is in its on phase (a ~530ms blink while focused).
+    cursor_on: Signal<bool>,
+    blink_ticks: Cell<u8>,
 }
 
 impl Grid {
@@ -145,6 +168,8 @@ impl Grid {
             clipboard: inputs.clipboard,
             blocked: inputs.blocked,
             active: inputs.active,
+            is_focused: inputs.is_focused,
+            content_focused: inputs.content_focused,
             terminal: component_ref(),
             stream,
             epoch: Cell::new(0),
@@ -161,6 +186,12 @@ impl Grid {
             captured: Cell::new(false),
             node: Cell::new(None),
             was_active: Cell::new(false),
+            suppress_enter: Cell::new(0),
+            shell: Arc::default(),
+            finished_serial: Cell::new(0),
+            wheel_leftover: Cell::new(0.0),
+            cursor_on: signal(true),
+            blink_ticks: Cell::new(33),
         })
     }
 
@@ -189,6 +220,25 @@ impl Grid {
         }
     }
 
+    /// Whether this terminal holds the keyboard, as the window tracks it.
+    fn terminal_focused(&self) -> bool {
+        self.is_focused.as_ref().is_none_or(|focused| focused())
+    }
+
+    fn other_content_focused(&self) -> bool {
+        self.content_focused
+            .as_ref()
+            .is_some_and(|focused| focused() && !self.terminal_focused())
+    }
+
+    /// The terminal took the keyboard: the window's content focus follows, so
+    /// its restore handoff settles instead of asking again every tick.
+    fn report_focus(&self) {
+        if let Some(focus) = self.focus.as_ref() {
+            (focus.focused)();
+        }
+    }
+
     fn api(&self) -> Option<Rc<TerminalApi>> {
         self.terminal.api::<TerminalApi>()
     }
@@ -208,7 +258,12 @@ impl Grid {
             self.epoch.set(0);
             self.offset.set(0);
             self.sent.set(None);
+            self.focus_attempts.set(0);
+            self.focused_once.set(false);
             debug_line("nsh-terminal remount replay");
+            // The fresh component starts blank; a same-size resize makes a
+            // full-screen program redraw instead of waiting for the next byte.
+            self.resend_resize();
         }
         let read = stream.read(self.epoch.get(), self.offset.get());
         let epoch = read.epoch;
@@ -227,6 +282,13 @@ impl Grid {
             api.write_bytes(&read.bytes);
             self.offset.set(self.offset.get() + read.bytes.len());
         }
+    }
+
+    /// Tells the program its size again, so a remounted view's emulator is
+    /// repainted by the program rather than staying blank.
+    fn resend_resize(&self) {
+        let Some(frame) = self.frame() else { return };
+        self.resize_from(u32::from(frame.columns), u32::from(frame.rows));
     }
 
     fn resize_from(&self, columns: u32, rows: u32) {
@@ -284,6 +346,7 @@ impl Grid {
         if let Some(api) = self.api() {
             api.focus();
         }
+        self.report_focus();
         let Some(frame) = self.tracking() else { return };
         let (column, row) = self.cell_in(event.position, frame.columns, frame.rows);
         self.captured.set(true);
@@ -363,6 +426,80 @@ impl Grid {
         });
     }
 
+    /// A command the shell marked finished (OSC 133) over the threshold is a
+    /// desktop notification when the terminal is not the focused content.
+    fn poll_shell(&self) {
+        let (finished, cwd) = {
+            let shell = self.shell.lock().unwrap_or_else(|p| p.into_inner());
+            let finished = shell
+                .finished
+                .as_ref()
+                .map(|finished| (finished.serial, finished.code, finished.seconds));
+            (finished, shell.cwd.clone())
+        };
+        if let Some((serial, code, seconds)) = finished
+            && serial > self.finished_serial.get()
+        {
+            self.finished_serial.set(serial);
+            if debug_line_enabled() {
+                debug_line(format_args!(
+                    "nsh-terminal command finished code={code:?} {seconds}s cwd={cwd:?}"
+                ));
+            }
+            if let Some((title, body)) = super::emulator::completion_notice(
+                code,
+                seconds,
+                self.terminal_focused(),
+                cwd.as_deref(),
+            ) {
+                let id = format!("octarium-terminal-command-{serial}");
+                drop(nsh_core::element::show_notification(
+                    nsh_core::notifications::Notification::new(id, title, body),
+                ));
+            }
+        }
+    }
+
+    /// Whether the program is on the alternate screen (full-screen TUI).
+    fn alt_screen(&self) -> bool {
+        self.frame().is_some_and(|frame| {
+            TermMode::from_bits_retain(frame.mode).contains(TermMode::ALT_SCREEN)
+        })
+    }
+
+    /// A full-screen program that asked for no mouse owns its own scrolling:
+    /// the wheel becomes arrow keys, as modern terminals do.
+    fn wheel_fallback(&self, event: &WheelEvent) {
+        if self.tracking().is_some() || !self.alt_screen() {
+            return;
+        }
+        let metrics = self.metrics.get();
+        let lines = match event.delta {
+            WheelDelta::Points(point) => point.y.0 / metrics.line_height.max(1.0),
+            WheelDelta::Lines(point) => point.y,
+        };
+        let (steps, leftover) = wheel_steps(f64::from(lines), self.wheel_leftover.get());
+        self.wheel_leftover.set(leftover);
+        if steps == 0 {
+            return;
+        }
+        let key = if steps > 0 { "ArrowUp" } else { "ArrowDown" };
+        for _ in 0..steps.unsigned_abs().min(20) {
+            self.send(Command::Key {
+                key: key.to_owned(),
+                shift: event.modifiers.shift,
+                alt: event.modifiers.alt,
+                control: event.modifiers.ctrl,
+                platform: false,
+                character: None,
+            });
+        }
+        debug_line(format_args!(
+            "nsh-terminal alt wheel->{key} x{}",
+            steps.unsigned_abs()
+        ));
+    }
+
     fn setup(self: &Rc<Self>) {
         if self.setup.replace(true) {
             return;
@@ -371,6 +508,21 @@ impl Grid {
             let grid = self.clone();
             set_interval(std::time::Duration::from_millis(16), move || {
                 grid.pump();
+                grid.suppress_enter
+                    .set(grid.suppress_enter.get().saturating_sub(1));
+                grid.poll_shell();
+                // Blink only while this terminal owns the keyboard.
+                if grid.terminal_focused() {
+                    let left = grid.blink_ticks.get().saturating_sub(1);
+                    grid.blink_ticks.set(left);
+                    if left == 0 {
+                        grid.blink_ticks.set(33);
+                        grid.cursor_on.update(|on| *on = !*on);
+                    }
+                } else if !grid.cursor_on.get() {
+                    grid.cursor_on.set(true);
+                    grid.blink_ticks.set(33);
+                }
                 // Coming back from another workspace takes the keyboard again
                 // (a deliberate blur inside this pane does not: the edge is
                 // the activation, not the focus).
@@ -380,12 +532,15 @@ impl Grid {
                     grid.focus_attempts.set(0);
                 }
                 if !grid.focused_once.get()
+                    && !grid.other_content_focused()
                     && (grid.active)()
                     && !(grid.blocked)()
                     && let Some(api) = grid.api()
                 {
                     let attempt = grid.focus_attempts.get();
-                    if attempt < 20 {
+                    // A short window only: a composer the user moved to must
+                    // not be pulled back to the terminal.
+                    if attempt < 5 {
                         debug_line(format_args!("nsh-terminal focus attempt {attempt}"));
                         api.focus();
                         grid.focus_attempts.set(attempt + 1);
@@ -412,6 +567,7 @@ impl Grid {
                 if let Some(api) = grid.api() {
                     api.focus();
                 }
+                grid.report_focus();
             }));
         }
         // Enter with a modifier is the terminal's own key: agent input boxes
@@ -430,9 +586,10 @@ impl Grid {
                 },
                 move |_| {
                     debug_line(format_args!("nsh-terminal binding {binding}"));
-                    if (grid.blocked)() {
+                    if (grid.blocked)() || !grid.terminal_focused() {
                         return;
                     }
+                    grid.suppress_enter.set(20);
                     grid.send(Command::Key {
                         key: "Enter".to_owned(),
                         shift,
@@ -448,8 +605,25 @@ impl Grid {
 
     pub(super) fn view(self: &Rc<Self>) -> AnyElement {
         self.setup();
-        provide_context(TerminalEmulatorFactory::new(|size, scrollback| {
-            Box::new(super::emulator::AlacrittyEmulator::new(size, scrollback))
+        if debug_line_enabled() {
+            let font = self.font();
+            let metrics = metrics(&font);
+            debug_line(format_args!(
+                "nsh-terminal font family={:?} size={:?} cell={}x{} line={}",
+                font.family,
+                font.size,
+                metrics.cell_width,
+                metrics.line_height,
+                line_height(font_size(&font))
+            ));
+        }
+        let shell = self.shell.clone();
+        provide_context(TerminalEmulatorFactory::new(move |size, scrollback| {
+            Box::new(super::emulator::AlacrittyEmulator::with_shell(
+                size,
+                scrollback,
+                shell.clone(),
+            ))
         }));
         let measured = self.clone();
         let metrics = computed(move || {
@@ -476,6 +650,16 @@ impl Grid {
             move |event: &TerminalEvent| match event {
                 TerminalEvent::Data(data) => {
                     debug_line(format_args!("nsh-terminal data {:?}", data));
+                    grid.report_focus();
+                    // Shift/Alt+Enter: the input may also commit a newline;
+                    // the key bytes were already sent.
+                    if data.as_ref() == "\r" && grid.suppress_enter.get() > 0 {
+                        // Both the component's Enter binding and the input's
+                        // commit may echo the modified Enter: drop them all
+                        // until the window closes.
+                        debug_line("nsh-terminal drop enter echo");
+                        return;
+                    }
                     grid.send(Command::Text(data.to_string()));
                 }
                 TerminalEvent::Resize(columns, rows) => {
@@ -485,6 +669,58 @@ impl Grid {
             }
         };
         let line = move || px(metrics.get().line_height);
+        // Decoded images from the byte journal, under the glyphs. Placement is in
+        // screen cells; while the component's local scrollback is scrolled the
+        // overlay keeps screen coordinates (documented limitation).
+        let pictures = {
+            let grid = self.clone();
+            computed(move || {
+                let Some(frame) = grid.frame() else {
+                    return Vec::new();
+                };
+                let Some(store) = mailbox::images(frame.mount) else {
+                    return Vec::new();
+                };
+                store
+                    .placements(frame.offset, frame.rows)
+                    .into_iter()
+                    .filter_map(|placement| {
+                        let row = placement.line + frame.offset as i32;
+                        if row < 0 || row >= i32::from(frame.rows) {
+                            return None;
+                        }
+                        let rgba = store.rgba(placement.id)?;
+                        Some((row, placement, rgba))
+                    })
+                    .collect::<Vec<_>>()
+            })
+        };
+        let picture_grid = self.clone();
+        let pictures = dynamic(move || {
+            let metrics = picture_grid.metrics.get();
+            let mut layer = Vec::new();
+            for (row, placement, rgba) in pictures.get() {
+                layer.push(
+                    image(ImageSrc::rgba(
+                        placement.width,
+                        placement.height,
+                        (*rgba).clone(),
+                    ))
+                    .absolute()
+                    .left(px(f32::from(placement.column) * metrics.cell_width))
+                    .top(px(row as f32 * metrics.line_height))
+                    .w(px(placement.width as f32))
+                    .h(px(placement.height as f32))
+                    .into_element(),
+                );
+            }
+            view()
+                .absolute()
+                .inset_0()
+                .pointer_events(PointerEvents::None)
+                .children(layer)
+                .into_element()
+        });
         let terminal = Terminal::element(TerminalProps {
             scrollback: Prop::new(5_000),
             font_family: Prop::new(Some(family().into())),
@@ -493,7 +729,14 @@ impl Grid {
             accessibility_label: Prop::new(Some(SharedString::from("Terminal"))),
             // The component draws the cursor box with this class; without it
             // the block is transparent.
-            cursor_class: Prop::new(Some(SharedString::from("bg-foreground/60"))),
+            cursor_class: {
+                let blink = self.cursor_on;
+                let focused = self.is_focused.clone();
+                Prop::bind(move || {
+                    let keep = focused.as_ref().is_none_or(|focused| !focused());
+                    (keep || blink.get()).then(|| SharedString::from("bg-foreground/60"))
+                })
+            },
             cursor_style: Prop::new(nsh_core::element::Style::default()),
         })
         .component_ref(&self.terminal)
@@ -506,7 +749,12 @@ impl Grid {
         // selection and its own scrollback scrolling.
         let tracking = {
             let grid = self.clone();
-            computed(move || grid.tracking().is_some())
+            computed(move || {
+                // Track the frame so a mode change (entering the alternate
+                // screen, enabling the mouse) mounts or retires this layer.
+                grid.notice.get();
+                grid.tracking().is_some() || grid.alt_screen()
+            })
         };
         let handler = self.clone();
         let overlay = dynamic(move || {
@@ -527,7 +775,13 @@ impl Grid {
             };
             let wheel = {
                 let grid = handler.clone();
-                move |event: &WheelEvent| grid.mouse_wheel(event)
+                move |event: &WheelEvent| {
+                    if grid.tracking().is_some() {
+                        grid.mouse_wheel(event);
+                    } else {
+                        grid.wheel_fallback(event);
+                    }
+                }
             };
             view()
                 .absolute()
@@ -543,6 +797,7 @@ impl Grid {
             .flex_1()
             .w_full()
             .min_h(px(0.0))
+            .child(pictures)
             .child(terminal)
             .child(overlay)
             .into_element()
@@ -573,6 +828,13 @@ fn cell_at_position(
     )
 }
 
+/// Whole wheel steps and the fraction carried to the next event.
+fn wheel_steps(lines: f64, leftover: f64) -> (i32, f64) {
+    let total = leftover + lines;
+    let steps = total.trunc().clamp(-20.0, 20.0) as i32;
+    (steps, total - f64::from(steps))
+}
+
 fn debug_line_enabled() -> bool {
     std::env::var_os("OCTARIUM_TERMINAL_DEBUG").is_some()
 }
@@ -580,6 +842,14 @@ fn debug_line_enabled() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fractional_wheel_steps_carry_until_one_line() {
+        assert_eq!(wheel_steps(0.4, 0.0), (0, 0.4));
+        assert_eq!(wheel_steps(0.7, 0.4).0, 1);
+        assert_eq!(wheel_steps(-2.9, 0.0).0, -2);
+        assert_eq!(wheel_steps(1_000.0, 0.0).0, 20);
+    }
 
     #[test]
     fn a_pointer_maps_to_a_clamped_screen_cell() {

@@ -330,10 +330,17 @@ impl AgentRuntimeHost for RuntimeSupervisor {
         &mut self,
         request: octarium_agent_protocol::AgentLaunchRequest,
     ) -> Result<octarium_agent_protocol::AgentStartResult, AgentStartError> {
-        let file = request
+        let recorded = request
             .resume
             .as_ref()
             .and_then(octarium_agent_protocol::NativeSessionRef::as_file);
+        // A stored locator records the path the session was written to. Resolve
+        // it against today's storage authority first, so a session whose tree
+        // moved still resumes instead of silently starting a new one.
+        let file = recorded.map(|recorded| {
+            let root = request.storage_root.as_deref().unwrap_or(recorded);
+            crate::history::index::resolve_session_file(recorded, &[root])
+        });
         let invalid = if request.resume.is_some() && file.is_none() {
             Some(AgentStartError::InvalidResume {
                 detail: "Pi requires a file-backed resume reference".into(),
@@ -360,7 +367,7 @@ impl AgentRuntimeHost for RuntimeSupervisor {
                 .storage_root
                 .as_deref()
                 .expect("validated storage authority"),
-            file,
+            file.as_deref(),
             &request.selection.into(),
         )
         .map_err(|error| {
@@ -392,7 +399,7 @@ impl AgentRuntimeHost for RuntimeSupervisor {
         })?;
         self.agent_pending
             .retain(|(session, live, _), _| session != &id || *live == generation);
-        match self.confirm_native_start(&id, generation, file) {
+        match self.confirm_native_start(&id, generation, file.as_deref()) {
             Ok(native) => Ok(octarium_agent_protocol::AgentStartResult::new(
                 generation, native,
             )),

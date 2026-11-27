@@ -20,6 +20,23 @@ use crate::{
     FailureKind, LocalLaunch, LocalProfile, ManagementError, ManagementSnapshot, RuntimeState,
 };
 
+/// Companion executables ship beside the client that runs them.
+pub(crate) const DAEMON: &str = "octarium-daemon";
+pub(crate) const SUPERVISOR: &str = "octarium-supervisor";
+
+/// Resolve a bundled companion relative to the running executable.
+///
+/// Production layouts keep all three binaries in one directory
+/// (`Octarium.app/Contents/MacOS` on macOS, `usr/lib/octarium-ui` on Linux), so
+/// the bundle is the only authority: no environment variable and no file in the
+/// user's home may redirect which daemon this client starts.
+pub(crate) fn companion(name: &str) -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|executable| executable.parent().map(|dir| dir.join(name)))
+        .unwrap_or_else(|| PathBuf::from(name))
+}
+
 /// A stable, owner-only lock inode. Never unlink this file, including on drop.
 pub struct DeploymentLock {
     _file: File,
@@ -173,7 +190,10 @@ pub(crate) fn write_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()>
     result
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+/// What one launch needs, assembled in memory: the endpoint plus the storage
+/// roots and executables of the installation that is running. Nothing here is
+/// persisted.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Config {
     pub socket: PathBuf,
     pub launch: LocalLaunch,
@@ -262,38 +282,24 @@ pub(crate) fn absent(error: &io::Error) -> bool {
         io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
     )
 }
-/// The first authorized launch is pinned. A later client's executable path or
-/// ambient PATH/TMPDIR is NOT an update request. Keep the original launch for
-/// recovery; only explicit future reconfiguration may replace it. Persistent
-/// store/session roots and the endpoint remain deployment identity.
-pub(crate) fn deployment_config(profile: &LocalProfile) -> Result<Config, ManagementError> {
-    let expected = config(profile)?;
-    match read_json::<Config>(&profile.directory()?.join("deployment.json")) {
-        Ok(existing)
-            if existing.socket != expected.socket
-                || existing.launch.data() != expected.launch.data()
-                || existing.launch.sessions() != expected.launch.sessions() =>
-        {
-            Err(ManagementError::new(
-                FailureKind::InvalidState,
-                "profile",
-                "deployment storage or endpoint changed; explicit reconfiguration is required",
-            ))
-        }
-        Ok(existing) => Ok(existing),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(expected),
-        Err(error) => Err(error.into()),
-    }
-}
-/// Read-only validation also runs when a business endpoint already answers.
-pub(crate) fn validate_config(profile: &LocalProfile) -> Result<(), ManagementError> {
-    if profile.launch().is_some() {
-        deployment_config(profile)?;
-    }
-    Ok(())
+/// The launch context of the installation that is running now.
+///
+/// Companions come from this bundle, storage roots from the same derivation the
+/// daemon uses, and the environment from this process. Nothing here is read from
+/// — or written to — the deployment directory, so no host-specific path is ever
+/// stored next to the user's data.
+pub(crate) fn runtime_launch() -> LocalLaunch {
+    let paths = octarium_paths::UserPaths::discover();
+    LocalLaunch::new(
+        companion(DAEMON),
+        companion(SUPERVISOR),
+        PathBuf::from(paths.data()),
+        PathBuf::from(paths.sessions()),
+    )
+    .capture_environment()
 }
 pub(crate) fn ensure(profile: &LocalProfile) -> Result<(), ManagementError> {
-    config(profile)?;
+    let config = config(profile)?;
     let directory = profile.directory()?;
     ensure_private_directory(&directory)?;
     // BSD Unix socket paths are short. Fail without unlinking or spawning.
@@ -314,11 +320,11 @@ pub(crate) fn ensure(profile: &LocalProfile) -> Result<(), ManagementError> {
             Err(e) => return Err(e.into()),
         }
     };
-    let path = directory.join("deployment.json");
-    let config = deployment_config(profile)?;
-    if !path.try_exists()? {
-        write_json(&path, &config)?;
-    }
+    // Earlier versions pinned absolute launch paths and the ambient environment
+    // in this file. A deployment holds no host-specific state any more, so the
+    // document is dead weight that could only block a moved or upgraded
+    // installation.
+    let _ = fs::remove_file(directory.join("deployment.json"));
     match rpc(profile, "ensure") {
         Ok(snapshot) => return check_snapshot(snapshot),
         Err(e) if absent(&e) => {}
@@ -330,8 +336,15 @@ pub(crate) fn ensure(profile: &LocalProfile) -> Result<(), ManagementError> {
     command
         .arg("--deployment")
         .arg(&directory)
+        // The endpoint and the storage roots travel on the command line and the
+        // environment instead of a persisted document, so the same user data
+        // keeps working after the tree is copied to another host.
+        .arg("--socket")
+        .arg(&config.socket)
         .env_clear()
         .envs(config.launch.environment())
+        .env("OCTARIUM_UI_DATA_DIR", config.launch.data())
+        .env("OCTARIUM_SESSION_DIR", config.launch.sessions())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(stderr);
@@ -452,25 +465,8 @@ pub(crate) fn bind(profile: &LocalProfile, backend: &str) -> Result<(), Manageme
             "store backend changed",
         ));
     }
-    // A successful first connection may precede managed startup (for example
-    // after a supervisor restart). Capture its configuration under the SAME
-    // launch lock as ensure, without adopting the external process.
-    let _configuration = loop {
-        match DeploymentLock::acquire(&directory.join("launch.lock")) {
-            Ok(lock) => break lock,
-            Err(error)
-                if error.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline =>
-            {
-                std::thread::sleep(Duration::from_millis(10))
-            }
-            Err(error) => return Err(error.into()),
-        }
-    };
-    validate_config(profile)?;
-    let path = directory.join("deployment.json");
-    if !path.try_exists()? {
-        write_json(&path, &config(profile)?)?;
-    }
+    // Only the store backend is worth recording: it is a portable identity, and
+    // a different one means the endpoint now serves another store.
     write_json(&directory.join("backend.json"), &backend)?;
     Ok(())
 }

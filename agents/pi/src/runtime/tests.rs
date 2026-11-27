@@ -39,6 +39,7 @@ fn fixture(mac: bool) -> (tempfile::TempDir, RuntimeOptions, PathBuf) {
             pi: None,
             sdk: None,
             path: root.join("bin").into_os_string(),
+            search: Vec::new(),
         },
         root,
     )

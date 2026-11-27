@@ -24,6 +24,12 @@ use crate::protocol::{
 
 use super::Product;
 
+/// The variable that only resolves the executable. What it resolved to is part
+/// of the authority digest; the path itself is not.
+const RESOLVER_ENVIRONMENT: &str = "PATH";
+/// Stands in for the search path inside the authority digest.
+const RESOLVED_COMMAND: &str = "<resolved>";
+
 #[derive(Clone)]
 /// Catalog with a captured process and storage authority shared with its host.
 pub struct Catalog {
@@ -97,17 +103,29 @@ impl Catalog {
         let env = config.environment();
         // Never put executable arguments, environment values or credentials in
         // persisted locators. Capture effective process authority in a digest.
+        //
+        // The search path is captured as a constant, not as a value: it only
+        // chooses the executable, and the resolved command is already part of
+        // this digest. Hashing the path itself would make installing or
+        // upgrading a toolchain look like a different process authority, which
+        // strands every stored locator — and the history behind it — on the very
+        // upgrade that changed `PATH`.
+        let identity = config.clone().env(RESOLVER_ENVIRONMENT, RESOLVED_COMMAND);
         let ambient: Vec<_> = product
             .authority_environment()
             .iter()
             .map(|key| {
                 (
                     *key,
-                    env.get(*key).cloned().or_else(|| std::env::var(*key).ok()),
+                    if *key == RESOLVER_ENVIRONMENT {
+                        Some(RESOLVED_COMMAND.to_owned())
+                    } else {
+                        env.get(*key).cloned().or_else(|| std::env::var(*key).ok())
+                    },
                 )
             })
             .collect();
-        let bytes = serde_json::to_vec(&(&config, &authority, ambient))
+        let bytes = serde_json::to_vec(&(&identity, &authority, ambient))
             .expect("ACP configuration serialization");
         let scope = format!("{:x}", Sha256::digest(bytes));
         Self {
@@ -158,7 +176,10 @@ impl Catalog {
         {
             return Err(invalid("Invalid ACP native session identity"));
         }
-        let value = serde_json::to_string(&(1u8, &self.scope, workspace, remote))
+        // The locator names the product store that owns it, not the environment
+        // that was current when it was written: the store is what makes a
+        // session resumable, and a toolchain change must not rewrite identity.
+        let value = serde_json::to_string(&(2u8, &self.authority, workspace, remote))
             .map_err(|_| invalid("Invalid ACP locator"))?;
         Ok(NativeSessionIdentity::new(
             SessionId::new(remote),
@@ -176,17 +197,33 @@ impl Catalog {
         if namespace != self.product.key() || value.len() > 16384 {
             return Err(invalid("Foreign ACP locator"));
         }
-        let (version, scope, workspace, remote): (u8, String, PathBuf, String) =
+        let payload: serde_json::Value =
             serde_json::from_str(value).map_err(|_| invalid("Invalid ACP locator"))?;
-        if version != 1
-            || scope != self.scope
-            || self.identity(&workspace, &remote)?.locator != *native
-        {
-            return Err(invalid(
-                "ACP locator belongs to a different process authority",
-            ));
+        let version = payload
+            .get(0)
+            .and_then(serde_json::Value::as_u64)
+            .ok_or_else(|| invalid("Invalid ACP locator"))?;
+        match version {
+            2 => {
+                let (_, authority, workspace, remote): (u8, PathBuf, PathBuf, String) =
+                    serde_json::from_value(payload).map_err(|_| invalid("Invalid ACP locator"))?;
+                if authority != self.authority {
+                    return Err(invalid("ACP locator belongs to another product store"));
+                }
+                Ok((workspace, remote))
+            }
+            // A locator written before the payload named its store carries a
+            // digest of the environment instead. Every toolchain install or
+            // upgrade rewrites that digest, so it is no longer identity: the
+            // product namespace and the agent's own session id are what the
+            // resuming process can still check.
+            1 => {
+                let (_, _scope, workspace, remote): (u8, String, PathBuf, String) =
+                    serde_json::from_value(payload).map_err(|_| invalid("Invalid ACP locator"))?;
+                Ok((workspace, remote))
+            }
+            _ => Err(invalid("Invalid ACP locator")),
         }
-        Ok((workspace, remote))
     }
 }
 fn invalid(detail: &str) -> AgentCatalogError {

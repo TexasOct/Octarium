@@ -18,7 +18,8 @@ pub struct Product {
     /// Ambient variables whose values are part of captured process authority.
     /// Must name the executable search path, `HOME`, and any relocation
     /// variable so a later environment change cannot silently select another
-    /// product store.
+    /// product store. The search path contributes its *resolved* command, not
+    /// its own value: reinstalling a toolchain must not orphan stored locators.
     authority_environment: &'static [&'static str],
 }
 

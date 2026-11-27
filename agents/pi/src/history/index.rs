@@ -23,6 +23,27 @@ pub fn default_session_root(workspace: &Path) -> Option<PathBuf> {
     )
 }
 
+/// Resolve a recorded session locator against the roots a session file can live
+/// in today.
+///
+/// Stores recorded absolute paths, so moving the session root — another host, a
+/// copied data directory, a renamed deployment — left the history behind a path
+/// that no longer exists. The file name is the stable part of a Pi session, so
+/// the same session is found under whichever root holds it now.
+pub(crate) fn resolve_session_file(recorded: &Path, roots: &[&Path]) -> PathBuf {
+    if recorded.is_file() {
+        return recorded.to_path_buf();
+    }
+    let Some(name) = recorded.file_name() else {
+        return recorded.to_path_buf();
+    };
+    roots
+        .iter()
+        .map(|root| root.join(name))
+        .find(|candidate| candidate.is_file())
+        .unwrap_or_else(|| recorded.to_path_buf())
+}
+
 pub fn discover_sessions(workspace: &Path, session_root: &Path) -> Result<Vec<SessionSummary>> {
     let canonical_workspace = workspace
         .canonicalize()

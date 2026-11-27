@@ -50,6 +50,11 @@ pub struct RuntimeOptions {
     pub pi: Option<OsString>,
     pub sdk: Option<OsString>,
     pub path: OsString,
+    /// Extra directories to search for a bare command name.
+    ///
+    /// A packaged app inherits a minimal `PATH`, so the caller supplies the
+    /// home-relative install directories derived by `octarium-paths`.
+    pub search: Vec<PathBuf>,
 }
 impl RuntimeOptions {
     pub fn capture() -> Result<Self, String> {
@@ -60,17 +65,20 @@ impl RuntimeOptions {
             sdk: std::env::var_os("OCTARIUM_PI_SDK_PATH")
                 .or_else(|| std::env::var_os("PI_PACKAGE_DIR")),
             path: std::env::var_os("PATH").unwrap_or_default(),
+            search: octarium_paths::UserPaths::discover().bin_directories(),
         })
     }
 }
-fn find_executable(value: &OsStr, path: &OsStr) -> Result<PathBuf, String> {
+fn find_executable(value: &OsStr, path: &OsStr, search: &[PathBuf]) -> Result<PathBuf, String> {
     let input = Path::new(value);
     let candidates = if input.components().count() > 1 || input.is_absolute() {
         vec![input.to_path_buf()]
     } else {
-        std::env::split_paths(path)
+        let mut candidates: Vec<PathBuf> = std::env::split_paths(path)
             .map(|dir| dir.join(input))
-            .collect()
+            .collect();
+        candidates.extend(search.iter().map(|dir| dir.join(input)));
+        candidates
     };
     for candidate in candidates {
         if candidate.is_file() {
@@ -92,7 +100,7 @@ fn find_executable(value: &OsStr, path: &OsStr) -> Result<PathBuf, String> {
         }
     }
     Err(format!(
-        "Runtime executable {value:?} is missing or not executable; check OCTARIUM_NODE_PATH/OCTARIUM_PI_PATH"
+        "Runtime executable {value:?} is missing or not executable; install it so that it is on PATH"
     ))
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -119,6 +127,7 @@ fn resolve_checked(options: &RuntimeOptions) -> Result<ResolvedRuntime, Resoluti
     let node = find_executable(
         options.node.as_deref().unwrap_or(OsStr::new("node")),
         &options.path,
+        &options.search,
     )
     .map_err(ResolutionError::NotInstalled)?;
     let mut command = Command::new(&node);
@@ -140,7 +149,8 @@ fn resolve_checked(options: &RuntimeOptions) -> Result<ResolvedRuntime, Resoluti
     if let Some(pi) = &options.pi {
         command.env(
             "OCTARIUM_PI_PATH",
-            find_executable(pi, &options.path).map_err(ResolutionError::NotInstalled)?,
+            find_executable(pi, &options.path, &options.search)
+                .map_err(ResolutionError::NotInstalled)?,
         );
     }
     let output = crate::offline::run_command(command).map_err(|e| {
