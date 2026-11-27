@@ -16,11 +16,13 @@ pub struct ChangeRow {
     /// Directories fold; files open a diff.
     pub directory: bool,
     pub expanded: bool,
-    /// A file's status. Directories carry none of their own.
+    /// A file's status; a directory carries the dominant status of everything
+    /// below it, so a folded folder still shows that it holds changes.
     pub change: Option<GitChange>,
     /// Index into the observed file list, so a press never re-scans by path.
     pub file: Option<usize>,
-    /// Lines a working-tree file adds and removes; commit rows carry none.
+    /// Lines a working-tree file adds and removes; commit rows carry none. A
+    /// directory sums its whole subtree, which is what a folded folder shows.
     pub lines: Option<GitLineStats>,
 }
 
@@ -106,15 +108,16 @@ fn append(
             format!("{prefix}/{name}")
         };
         let expanded = !folded.contains(&key);
+        let (change, lines) = totals(child);
         out.push(ChangeRow {
             key: key.clone(),
             name: name.clone(),
             depth,
             directory: true,
             expanded,
-            change: None,
+            change,
             file: None,
-            lines: None,
+            lines,
         });
         if expanded {
             append(child, &key, depth + 1, folded, out);
@@ -132,6 +135,47 @@ fn append(
             lines: *lines,
         });
     }
+}
+
+/// What everything below `node` adds up to: the status a folder is tinted
+/// with, and the added/removed lines a folded folder reports.
+fn totals(node: &Node) -> (Option<GitChange>, Option<GitLineStats>) {
+    let mut changes = Vec::new();
+    let mut added = 0;
+    let mut removed = 0;
+    let mut measured = false;
+    let mut walk = |node: &Node| {
+        for (_, _, change, _, lines) in &node.files {
+            changes.push(*change);
+            if let Some(lines) = lines {
+                measured = true;
+                added += lines.added;
+                removed += lines.removed;
+            }
+        }
+    };
+    // Depth first: a folder's own files, then every nested folder's.
+    let mut stack = vec![node];
+    while let Some(node) = stack.pop() {
+        walk(node);
+        stack.extend(node.directories.values());
+    }
+    let lines = measured.then_some(GitLineStats { added, removed });
+    (dominant(&changes), lines)
+}
+
+/// The one status a folder shows for many files. A conflict or deletion is
+/// never hidden by a newer-looking modification beside it.
+fn dominant(changes: &[GitChange]) -> Option<GitChange> {
+    let rank = |change: GitChange| match change {
+        GitChange::Unmerged => 6,
+        GitChange::Deleted => 5,
+        GitChange::Renamed | GitChange::Copied | GitChange::TypeChanged => 4,
+        GitChange::Added | GitChange::Untracked => 3,
+        GitChange::Modified => 2,
+        GitChange::Unchanged => 1,
+    };
+    changes.iter().copied().max_by_key(|change| rank(*change))
 }
 
 #[cfg(test)]
@@ -184,5 +228,39 @@ mod tests {
         assert_eq!(readme.file, Some(1));
         assert_eq!(readme.change, Some(GitChange::Modified));
         assert_eq!(readme.depth, 0);
+    }
+
+    #[test]
+    fn a_folder_carries_the_dominant_status_and_sums_its_hidden_lines() {
+        let entries = vec![
+            ("src/a.rs".to_owned(), GitChange::Modified, Some(stats(3, 1))),
+            ("src/nested/b.rs".to_owned(), GitChange::Deleted, Some(stats(0, 8))),
+            ("docs/c.rs".to_owned(), GitChange::Added, Some(stats(5, 0))),
+        ];
+        let open = rows_of(entries.clone(), &BTreeSet::new());
+        let folder = |rows: &[ChangeRow], name: &str| {
+            rows.iter()
+                .find(|row| row.directory && row.name == name)
+                .cloned()
+                .unwrap_or_else(|| panic!("missing folder {name}"))
+        };
+        // An unfolded folder already knows what it holds.
+        assert_eq!(folder(&open, "src").change, Some(GitChange::Deleted));
+        assert_eq!(folder(&open, "src").lines, Some(GitLineStats { added: 3, removed: 9 }));
+        assert_eq!(folder(&open, "docs").change, Some(GitChange::Added));
+
+        // Folded, the row reports exactly what its children add and remove.
+        let folded = rows_of(
+            entries,
+            &BTreeSet::from(["src".to_owned(), "src/nested".to_owned()]),
+        );
+        let src = folder(&folded, "src");
+        assert!(!src.expanded);
+        assert_eq!(src.lines, Some(GitLineStats { added: 3, removed: 9 }));
+        assert!(!folded.iter().any(|row| row.key.starts_with("src/")));
+    }
+
+    fn stats(added: u64, removed: u64) -> GitLineStats {
+        GitLineStats { added, removed }
     }
 }

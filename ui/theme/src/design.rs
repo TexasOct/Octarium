@@ -76,6 +76,16 @@ pub enum ColorRole {
     Danger,
     OnDanger,
     DangerSurface,
+    /// Git change tint: added or untracked content.
+    GitAdded,
+    /// Git change tint: modified content.
+    GitModified,
+    /// Git change tint: deleted content.
+    GitDeleted,
+    /// Git change tint: renamed or copied content.
+    GitRenamed,
+    /// Git change tint: an unresolved conflict.
+    GitConflict,
     Overlay,
     WindowEdge,
     UserMessage,
@@ -113,6 +123,14 @@ pub const fn color(role: ColorRole) -> ColorPair {
         ColorRole::Danger => (0xb03a30, 0xff9993),
         ColorRole::OnDanger => (0xffffff, 0x18191b),
         ColorRole::DangerSurface => (0xfbe9e6, 0x462c2c),
+        // Git tints are their own family: a changed path stays legible on Pane,
+        // Inset and Hover in both appearances, and the four kinds read apart at
+        // a glance instead of collapsing into one amber warning.
+        ColorRole::GitAdded => (0x14713f, 0x7bd6a6),
+        ColorRole::GitModified => (0x8f5f00, 0xe3b341),
+        ColorRole::GitDeleted => (0xb4372c, 0xf28b82),
+        ColorRole::GitRenamed => (0x6639ba, 0xb69cf9),
+        ColorRole::GitConflict => (0xb93d0a, 0xf2915f),
         ColorRole::Overlay => (0xffffff, 0x1d2022),
         ColorRole::WindowEdge => (0xd5d8de, 0x383e42),
         ColorRole::UserMessage => (0xf3f4f6, 0x272b2e),
@@ -591,6 +609,9 @@ pub mod dimension {
     pub const COMPOSER_THINKING_POPUP: f32 = 165.0;
     /// Agent and Model picker width: wide enough for advertised names and ids.
     pub const COMPOSER_PICKER_POPUP: f32 = 320.0;
+    /// The Agent picker's own width: its rows are a short product name plus a
+    /// mark, so a third less room still fits every advertised name.
+    pub const COMPOSER_AGENT_PICKER_POPUP: f32 = 213.0;
     pub const COMPOSER_POPUP_INSET: f32 = 5.25;
     pub const MENU_ICON: f32 = 14.0;
     pub const MENU_MIN_WIDTH: f32 = 216.0;

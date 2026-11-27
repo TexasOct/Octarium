@@ -189,3 +189,67 @@ fn typography_and_weights_keep_preview_intermediate_values() {
     assert_eq!(dimension::STATUS_DOT, 6.0);
     assert_eq!(state::DISABLED_OPACITY, 0.45);
 }
+
+#[test]
+fn git_change_tints_stay_distinct_and_legible_on_both_appearances() {
+    fn luminance(hex: u32) -> f32 {
+        let channel = |shift: u32| {
+            let value = ((hex >> shift) & 0xff) as f32 / 255.0;
+            if value <= 0.039_28 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+    }
+    fn contrast(a: u32, b: u32) -> f32 {
+        let (a, b) = (luminance(a), luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    let roles = [
+        ColorRole::GitAdded,
+        ColorRole::GitModified,
+        ColorRole::GitDeleted,
+        ColorRole::GitRenamed,
+        ColorRole::GitConflict,
+    ];
+    for (index, role) in roles.iter().enumerate() {
+        for other in &roles[index + 1..] {
+            assert_ne!(role, other);
+            // Two kinds of change must never resolve to the same tint.
+            assert_ne!(
+                color(*role).light,
+                color(*other).light,
+                "{role:?} and {other:?} share a light tint"
+            );
+            assert_ne!(
+                color(*role).dark,
+                color(*other).dark,
+                "{role:?} and {other:?} share a dark tint"
+            );
+        }
+        // Legible on the pane and on the inset surface a folded row can sit on.
+        for (tint, surface) in [
+            (color(*role).light, ColorRole::Pane),
+            (color(*role).light, ColorRole::Inset),
+            (color(*role).light, ColorRole::Hover),
+        ] {
+            assert!(
+                contrast(tint, color(surface).light) >= 4.5,
+                "{role:?} is too faint on {surface:?} in light"
+            );
+        }
+        for (tint, surface) in [
+            (color(*role).dark, ColorRole::Pane),
+            (color(*role).dark, ColorRole::Inset),
+            (color(*role).dark, ColorRole::Hover),
+        ] {
+            assert!(
+                contrast(tint, color(surface).dark) >= 4.5,
+                "{role:?} is too faint on {surface:?} in dark"
+            );
+        }
+    }
+}

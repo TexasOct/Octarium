@@ -152,6 +152,15 @@ fn status_row(
             move || {
                 let name = row.get().name.clone();
                 let expanded = row.get().expanded;
+                // A folder is tinted with the strongest status below it, so a
+                // folded folder still tells the reader it holds changes.
+                let tone = move || {
+                    style::color(
+                        row.get()
+                            .change
+                            .map_or(style::ColorRole::Text, status::tone),
+                    )
+                };
                 style::files_tree_row()
                     .flex_1()
                     .min_w(px(0.0))
@@ -165,14 +174,22 @@ fn status_row(
                             icons::source(&TreeProjectionKind::Directory, &name, expanded, false)
                         })
                         .size(px(dimension::FILE_TREE_ICON))
+                        .text_color(tone)
                         .flex_none(),
                     )
                     .child(
                         text(move || row.get().name.clone())
+                            .text_color(tone)
                             .flex_1()
                             .min_w(px(0.0))
                             .truncate(),
                     )
+                    // Folded, the row carries what the hidden children add and
+                    // remove; expanded, each child shows its own.
+                    .child(when(
+                        move || !row.get().expanded,
+                        move || line_stats(move || row.get().lines),
+                    ))
                     .on_press(move || {
                         let key = row.get_untracked().key;
                         let mut next = folded.get_untracked();
@@ -254,8 +271,8 @@ fn line_stats(
         .items_center()
         .flex_none()
         .gap(px(space::XS))
-        .child(side("plus", style::ColorRole::Success, |a, _| a))
-        .child(side("minus", style::ColorRole::Danger, |_, r| r))
+        .child(side("plus", style::ColorRole::GitAdded, |a, _| a))
+        .child(side("minus", style::ColorRole::GitDeleted, |_, r| r))
 }
 
 pub(super) fn diff_text(content: &GitDiffContent, copy: GitCopy) -> String {
