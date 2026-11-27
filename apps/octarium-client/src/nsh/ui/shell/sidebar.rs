@@ -1225,40 +1225,37 @@ fn footer(
         )
         .into_element();
     let archive_manager = archive::manager(state, settings_button, copy);
-    view()
-        .flex_col()
-        .flex_none()
-        .child(
-            view()
-                .flex_col()
-                .flex_none()
-                .gap(px(dimension::SIDEBAR_FOOTER_INSET_Y))
-                .px(px(dimension::SIDEBAR_FOOTER_INSET_X))
-                .py(px(dimension::SIDEBAR_FOOTER_INSET_Y))
-                .child(when(
-                    move || {
-                        model.with(|m| {
-                            !matches!(
-                                m.status,
-                                crate::nsh::window::model::Status::Observing
-                                    | crate::nsh::window::model::Status::OpeningWorkspace
-                            )
-                        })
-                    },
-                    move || {
-                        view().px(px(dimension::SIDEBAR_ROW_INSET_X)).child(
-                            text(move || {
-                                let status =
-                                    model.with(|model| model.status.text(model.sessions.len()));
-                                copy.with(|i18n| i18n.borrow_mut().render(&status))
-                            })
-                            .modern_type(typography::SIDEBAR_FOOTER)
-                            .text_color(style::color(ColorRole::Quiet)),
+    view().flex_col().flex_none().child(
+        view()
+            .flex_col()
+            .flex_none()
+            .gap(px(dimension::SIDEBAR_FOOTER_INSET_Y))
+            .px(px(dimension::SIDEBAR_FOOTER_INSET_X))
+            .py(px(dimension::SIDEBAR_FOOTER_INSET_Y))
+            .child(when(
+                move || {
+                    model.with(|m| {
+                        !matches!(
+                            m.status,
+                            crate::nsh::window::model::Status::Observing
+                                | crate::nsh::window::model::Status::OpeningWorkspace
                         )
-                    },
-                ))
-                .child(archive_manager),
-        )
+                    })
+                },
+                move || {
+                    view().px(px(dimension::SIDEBAR_ROW_INSET_X)).child(
+                        text(move || {
+                            let status =
+                                model.with(|model| model.status.text(model.sessions.len()));
+                            copy.with(|i18n| i18n.borrow_mut().render(&status))
+                        })
+                        .modern_type(typography::SIDEBAR_FOOTER)
+                        .text_color(style::color(ColorRole::Quiet)),
+                    )
+                },
+            ))
+            .child(archive_manager),
+    )
 }
 
 fn label(row: &Row, copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>) -> String {
