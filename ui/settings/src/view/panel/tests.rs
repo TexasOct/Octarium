@@ -291,6 +291,9 @@ impl Ui {
                         },
                         tilt_x: 0.0,
                         tilt_y: 0.0,
+                        coalesced: Vec::new(),
+                        eraser: false,
+                        barrel: false,
                     }],
                 })),
             );
@@ -1035,6 +1038,9 @@ fn split_navigation_search_and_resize_keep_one_input_and_workspace() {
     SIBLING.with(|counts| assert_eq!(*counts.borrow(), (1, 0)));
 }
 
+/// Window material is a GPUI-host effect: the AppKit host neither draws one nor
+/// offers its controls.
+#[cfg(feature = "gpui")]
 #[test]
 fn material_controls_save_live_choices_and_disabling_retains_strength_and_sibling() {
     use octarium_domain::settings::material::{MaterialIntensity, MaterialPreferences};
@@ -1200,8 +1206,11 @@ fn search_marked_text_blocks_navigation_close_reset_and_titlebar_toggle() {
             .expanded
             .unwrap_or(false)
     );
-    ui.press("Transparent shell");
-    ui.adjust_intensity();
+    #[cfg(feature = "gpui")]
+    {
+        ui.press("Transparent shell");
+        ui.adjust_intensity();
+    }
     ui.press("Return to workspace");
     ui.press("Settings");
     ui.engine(|panel| panel.toggle_dark());
@@ -1212,11 +1221,14 @@ fn search_marked_text_blocks_navigation_close_reset_and_titlebar_toggle() {
     assert!(ui.engine(|panel| panel.open.get()));
     assert!(!ui.engine(|panel| panel.feedback.get().appearance.unsaved));
     assert!(!ui.engine(|panel| panel.feedback.get().locale.unsaved));
-    assert_eq!(
-        ui.engine(|panel| panel.material_preferences().get()),
-        MaterialPreferences::default()
-    );
-    assert!(!ui.engine(|panel| panel.feedback.get().materials.unsaved));
+    #[cfg(feature = "gpui")]
+    {
+        assert_eq!(
+            ui.engine(|panel| panel.material_preferences().get()),
+            MaterialPreferences::default()
+        );
+        assert!(!ui.engine(|panel| panel.feedback.get().materials.unsaved));
+    }
     assert!(
         ui.core
             .component_event(search, EventKind::CompositionChange, &composition(false))

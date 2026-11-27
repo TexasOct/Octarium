@@ -11,10 +11,13 @@ use crate::nsh::{
             workspace_area, workspace_inspector_for_handoff, workspace_landing, workspace_tiles,
             workspace_visible,
         },
-        shell::{layout::Layout, material, sidebar, titlebar},
+        shell::{layout::Layout, sidebar, titlebar},
     },
     window::ViewState,
 };
+
+#[cfg(feature = "gpui")]
+use crate::nsh::ui::shell::material;
 
 pub(super) fn style_workspace_frame(frame: View, compact: Memo<bool>) -> View {
     frame
@@ -40,8 +43,18 @@ pub(super) fn mount(
     let archive_open = signal(false);
     provide_context(sidebar::archive::ArchiveModal(archive_open));
     let image_overlay = octarium_ui_text::image::ImageOverlayHost::install();
+    // Window material is a GPUI-host effect: the AppKit host draws the shell solid.
+    #[cfg(feature = "gpui")]
     let (shell_background, workspace_opacity) =
         material::mount(settings.material_preferences(), settings.is_dark());
+    #[cfg(not(feature = "gpui"))]
+    let (shell_background, workspace_opacity): (View, Memo<f32>) = (
+        view()
+            .absolute()
+            .inset(px(0.0))
+            .bg(style::color(ColorRole::Shell)),
+        computed(|| 1.0),
+    );
     provide_context(octarium_ui_terminal::view::TerminalBackgroundOpacity(
         workspace_opacity,
     ));

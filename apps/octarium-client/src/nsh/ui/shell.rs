@@ -1,6 +1,7 @@
 //! Window chrome and responsive outer layout.
 pub(crate) mod inspector;
 pub(crate) mod layout;
+#[cfg(feature = "gpui")]
 pub(crate) mod material;
 #[cfg(test)]
 pub(crate) mod menu;

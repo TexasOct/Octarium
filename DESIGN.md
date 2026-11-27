@@ -34,7 +34,7 @@ Octarium 是面向本地 agent 会话的桌面工作区。会话阅读与输入�
 | 样式适配与常用控件配方 | `ui/theme/src/style.rs`（`color`、`tint`、`row`、`tokens`） |
 | 字体族与系统族替换 | `ui/theme/src/fonts.rs`（偏好与继承在 `octarium-domain`） |
 | 产品图标族 | `ui/theme/src/icons.rs` + `assets/icons/` |
-| 窗口材质、遮挡与降级 | `ui/theme/src/occlusion/`、`ui/theme/src/native.rs` |
+| 窗口材质、遮挡与降级 | `ui/theme/src/occlusion/`、`ui/theme/src/native.rs`；窗口材质只作用于 GPUI 宿主（`nsh/ui/shell/material.rs` 由 `gpui` feature 编入） |
 | 页面分栏、内容宽度、滚动区 | 各功能 crate 的视图 |
 | 状态、命令、副作用 | 功能或服务 owner，不进入样式 helper |
 

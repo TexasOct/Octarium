@@ -594,11 +594,13 @@ impl SettingsPanel {
     }
     #[cfg(test)]
     pub(super) fn appearance(&self) -> impl IntoElement {
-        view()
+        let content = view()
             .flex_col()
             .child(self.theme())
-            .child(super::preset::category(self.clone()))
-            .child(super::material::controls(self.clone()))
+            .child(super::preset::category(self.clone()));
+        #[cfg(feature = "gpui")]
+        let content = content.child(super::material::controls(self.clone()));
+        content
     }
     pub(super) fn theme(&self) -> impl IntoElement {
         let copy = self.copy;
