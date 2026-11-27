@@ -142,14 +142,10 @@ impl Desktop {
     }
 }
 
-/// Install this app's menu bar for the GPUI host.
-///
-/// The GPUI backend draws no tray and leaves it to the app. Its host must live
-/// on the app thread, while the app root that publishes the tray is built
-/// elsewhere, so this runs from the host entry before the app starts.
-pub(crate) fn install_tray() {
-    #[cfg(feature = "gpui")]
-    tray::Host::install();
+/// The GPUI host owns the native menu-bar item.
+#[cfg(feature = "gpui")]
+pub(crate) fn tray_host() -> Rc<dyn nsh_platform_gpui::TrayHost> {
+    Rc::new(tray::Host)
 }
 
 fn ready(model: &Model) -> bool {

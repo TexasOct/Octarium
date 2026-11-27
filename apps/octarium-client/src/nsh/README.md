@@ -32,9 +32,11 @@ NSH 是当前唯一的 UI 实现。本目录承载 App、窗口、页面与原�
 
 ## 运行
 
+AppKit 和 GPUI 都使用 [NSH 集成分支](https://github.com/TexasOct/nsh/tree/integration/minipi-ui-gpui)，由工作区 `Cargo.toml` 和 `Cargo.lock` 固定到同一个 Git 提交。GPUI 的原生菜单栏托盘由 Octarium 通过 `AppOptions::tray` 提供，不再使用本地 crate 补丁。
+
 ```sh
-cargo run --locked --bin octarium-ui                                                      # 默认 NSH（AppKit）
-cargo run --locked --bin octarium-ui --no-default-features --features gpui                # GPUI Fast host
+cargo run --locked --bin octarium                                       # 默认 NSH（AppKit）
+cargo run --locked --bin octarium --no-default-features --features gpui  # GPUI Fast host
 ```
 
 ## 验证

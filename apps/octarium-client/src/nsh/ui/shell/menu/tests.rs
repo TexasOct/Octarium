@@ -63,6 +63,7 @@ pub(crate) struct MenuHarness {
     pub(crate) test_ids: HashMap<String, NodeId>,
     pub(crate) accessibility: HashMap<NodeId, Accessibility>,
     pub(crate) parents: HashMap<NodeId, NodeId>,
+    pub(crate) paint_order: HashMap<NodeId, Vec<NodeId>>,
     pub(crate) styles: HashMap<NodeId, ViewStyle>,
     pub(crate) frames: HashMap<NodeId, nsh_core::Bounds<Points>>,
     pub(crate) texts: HashMap<NodeId, String>,
@@ -112,6 +113,7 @@ impl MenuHarness {
             test_ids: Default::default(),
             accessibility: Default::default(),
             parents: Default::default(),
+            paint_order: Default::default(),
             styles: Default::default(),
             frames: Default::default(),
             texts: Default::default(),
@@ -222,6 +224,14 @@ impl MenuHarness {
         self.scroll_applied.insert(id, applied);
         self.core.set_scroll_offset(id, offset, applied);
         Some(id)
+    }
+
+    fn detach(&mut self, id: NodeId) {
+        if let Some(parent) = self.parents.remove(&id)
+            && let Some(siblings) = self.paint_order.get_mut(&parent)
+        {
+            siblings.retain(|sibling| *sibling != id);
+        }
     }
 
     pub(crate) fn settle(&mut self) {
@@ -349,14 +359,26 @@ impl MenuHarness {
                     } => {
                         self.vertical_scrolls.insert(id);
                     }
-                    MountItem::Insert { parent, child, .. } => {
+                    MountItem::Insert {
+                        parent,
+                        child,
+                        before,
+                    } => {
+                        self.detach(child);
                         self.parents.insert(child, parent);
+                        let siblings = self.paint_order.entry(parent).or_default();
+                        let index = before
+                            .and_then(|id| siblings.iter().position(|sibling| *sibling == id))
+                            .unwrap_or(siblings.len());
+                        siblings.insert(index, child);
                     }
+                    MountItem::Remove { id } => self.detach(id),
                     MountItem::Delete { id } => {
+                        self.detach(id);
+                        self.paint_order.remove(&id);
                         self.labels.retain(|_, node| *node != id);
                         self.test_ids.retain(|_, node| *node != id);
                         self.accessibility.remove(&id);
-                        self.parents.remove(&id);
                         self.styles.remove(&id);
                         self.frames.remove(&id);
                         self.texts.remove(&id);

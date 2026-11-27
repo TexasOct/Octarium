@@ -335,6 +335,9 @@ fn mounted_sidebar_project_drag_animates_sibling_displacement_and_persists_order
                 pressure: 0.5,
                 tilt_x: 0.0,
                 tilt_y: 0.0,
+                coalesced: Vec::new(),
+                eraser: false,
+                barrel: false,
             }],
         }));
         core.component_event(chain_a[chain_a.len() - 1], EventKind::Touch, &payload);

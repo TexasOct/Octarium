@@ -105,17 +105,15 @@ pub(super) fn run() -> ExitCode {
     let started = Instant::now();
     let focus_gate = native::FocusGate::default();
     let components = components(focus_gate.clone());
-    #[cfg(target_os = "macos")]
-    super::app::desktop::install_tray();
-    let mut host_window = nsh_core::desktop::MainWindowOptions::default();
-    host_window.default_visible = Some(false);
-    let root = Root::new::<PresentedApp>(move || focus_gate.clone()).main_window(host_window);
+    let root = Root::new::<PresentedApp>(move || focus_gate.clone());
     let code = nsh_platform_gpui::run_app(
         AppSource::Rust(root.tokens(octarium_ui_theme::style::tokens())),
         AppOptions {
             title: "Octarium".into(),
             size: (1180, 780),
             components,
+            #[cfg(feature = "gpui")]
+            tray: Some(super::app::desktop::tray_host()),
             ..Default::default()
         },
     );

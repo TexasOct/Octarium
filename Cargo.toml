@@ -1,7 +1,6 @@
 [workspace]
 default-members = ["apps/octarium-client", "apps/octarium-daemon", "apps/octarium-supervisor"]
 members         = ["apps/*", "crates/*", "ui/*", "agents/*"]
-exclude         = ["patches/nsh-platform-gpui"]
 resolver        = "3"
 
 [workspace.package]
@@ -65,10 +64,11 @@ jiff = "=0.2.35"
 libc = "0.2"
 markdown = "=1.0.0"
 nix = { version = "0.28", features = ["fs", "user"] }
-nsh-base = { version = "0.7.1", default-features = false, features = ["editor"] }
-nsh-core = "0.7.1"
-nsh-platform-gpui = { version = "0.7.1", default-features = false }
-nsh-platform-macos = { version = "0.7.1", default-features = false }
+nsh-base = { git = "https://github.com/TexasOct/nsh.git", rev = "91efae09c038fc5ed780b24fd3a5a72a58968c2b", default-features = false, features = ["editor"] }
+nsh-core = { git = "https://github.com/TexasOct/nsh.git", rev = "91efae09c038fc5ed780b24fd3a5a72a58968c2b" }
+nsh-engine = { git = "https://github.com/TexasOct/nsh.git", rev = "91efae09c038fc5ed780b24fd3a5a72a58968c2b", default-features = false }
+nsh-platform-gpui = { git = "https://github.com/TexasOct/nsh.git", rev = "91efae09c038fc5ed780b24fd3a5a72a58968c2b", default-features = false }
+nsh-platform-macos = { git = "https://github.com/TexasOct/nsh.git", rev = "91efae09c038fc5ed780b24fd3a5a72a58968c2b", default-features = false }
 rust-pty = "=0.6.1"
 quinn = { version = "=0.11.12", default-features = false, features = [
     "runtime-tokio",
@@ -132,6 +132,3 @@ debug         = false
 inherits      = "release"
 lto           = "fat"
 strip         = "symbols"
-
-[patch.crates-io]
-nsh-platform-gpui = { path = "patches/nsh-platform-gpui" }
