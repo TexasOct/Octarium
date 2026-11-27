@@ -24,10 +24,23 @@ normalization, native `projects/` transcript references and subprocess lifetime.
 
 - Emits the same `SessionEvent` vocabulary as Pi, Codex and ACP; no product branch above.
 - Capabilities are declared only where the adapter implements them: streaming deltas,
-  tool events, usage, saved history, model switch, session rename, offline model
-  catalog, approvals and passive/active subagent observation. Queue steering, queued
-  follow-up, live thinking levels, compaction, extension UI and bash remain undeclared
-  and are refused as `Unsupported`.
+  tool events, usage, saved history, model and effort selection, live permission modes,
+  session rename, offline model catalog, approvals and subagent observation. Queue
+  steering, queued follow-up, compaction, extension UI and bash remain unsupported.
+- [Agent SDK streaming](https://code.claude.com/docs/en/agent-sdk/streaming-output) and
+  the [Claude ACP adapter](https://github.com/agentclientprotocol/claude-agent-acp/blob/main/src/v2/stream.ts)
+  distinguish partial previews from complete assistant blocks. Claude Code 2.1.330 was
+  observed emitting one `assistant` receipt per nonempty block, before its
+  `content_block_stop`. Blocks reuse the API message ID but have distinct receipt UUIDs.
+  In Octarium, each block owns a slot-0 draft and the receipt closes that draft;
+  a block stop is neither a message receipt nor a tool result. User `tool_result`
+  blocks settle tools by call ID, and `result` settles the turn. Thinking-token
+  telemetry does not create a timeline entry.
+- Effort choices come from `supportedEffortLevels`, not `supportsEffort` alone.
+  A draft with a supported selection launches with `--effort`; a live change sends
+  `apply_flag_settings` and verifies `get_settings.applied.effort`. The mode picker
+  sends `set_permission_mode` for `default`, `acceptEdits`, or `plan` against a live
+  session and checks the returned mode. It does not offer policy-dependent modes.
 - Subagent observation is native, not inferred: `system/task_started|task_progress|
   task_updated|task_notification` carry the run identity, and each child keeps its own
   transcript under `<session>/subagents/agent-<task_id>.jsonl`. `refresh` re-reads those
@@ -50,8 +63,9 @@ normalization, native `projects/` transcript references and subprocess lifetime.
   only publishes `system/init` once a turn starts, so identity must not depend on it.
 - Approval requests fail closed. With no responding `PermissionConsumer` every request
   is denied with an explicit message; a revoked epoch refuses later decisions.
-- Model discovery performs one bounded `initialize` handshake and reclaims the process
-  without starting or resuming a conversation.
+- Model discovery runs `initialize` and an optional `get_settings` in one bounded
+  subprocess without starting or resuming a conversation. Offline effort requires a
+  confirmed default model and applied effort; live choices are per selected model.
 - Real-provider parity is tracked separately from crate coverage; a fixture-level pass
   does not prove equivalence with an installed Claude Code version.
 

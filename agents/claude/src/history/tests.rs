@@ -43,12 +43,16 @@ fn one_source_record_becomes_one_normalized_entry() {
         assistant.kind,
         SessionEntryKind::Message(ref message)
             if message.blocks.iter().any(|block| matches!(block, ContentBlock::ToolCall { id, .. } if id == "call_1"))
+                && message.tool_presentations.get("call_1").is_some_and(|p| p.command.as_deref() == Some("ls"))
     ));
     let result = &batch.entries[2];
     assert!(matches!(
         result.kind,
         SessionEntryKind::Message(ref message)
-            if message.tool_call_id.as_deref() == Some("call_1") && message.is_error
+            if message.tool_call_id.as_deref() == Some("call_1")
+                && message.tool_name.as_deref() == Some("Bash")
+                && message.is_error
+                && message.result_presentation.as_ref().is_some_and(|p| p.state == Some(ActivityState::Failed))
     ));
     assert_eq!(batch.usage.as_ref().map(|usage| usage.last.input), Some(10));
     assert_eq!(
@@ -101,4 +105,30 @@ fn a_leaf_outside_the_source_is_refused() {
         decode(transcript().as_bytes(), Some("absent")),
         Err(AgentCatalogError::Corrupt { .. })
     ));
+}
+
+#[test]
+fn parallel_tool_results_in_one_user_record_keep_distinct_identities_and_tool_names() {
+    let calls = r#"{"type":"assistant","uuid":"a1","parentUuid":null,"cwd":"/tmp/ws","sessionId":"s-1","message":{"id":"m1","role":"assistant","content":[{"type":"tool_use","id":"c1","name":"Read","input":{"file_path":"a.txt"}},{"type":"tool_use","id":"c2","name":"Bash","input":{"command":"pwd"}}]}}"#;
+    let results = r#"{"type":"user","uuid":"u2","parentUuid":"a1","cwd":"/tmp/ws","sessionId":"s-1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"c1","content":"alpha"},{"type":"tool_result","tool_use_id":"c2","is_error":true,"content":"boom"}]}}"#;
+    let batch = decode(format!("{calls}\n{results}\n").as_bytes(), None).expect("decoded");
+    assert_eq!(batch.entries.len(), 3);
+    assert_eq!(batch.entries[1].meta.id.as_deref(), Some("u2"));
+    assert_eq!(
+        batch.entries[2].meta.id.as_deref(),
+        Some("u2#tool_result:1")
+    );
+    assert_eq!(batch.entries[2].meta.parent_id.as_deref(), Some("u2"));
+    let SessionEntryKind::Message(first) = &batch.entries[1].kind else {
+        panic!("expected message");
+    };
+    let SessionEntryKind::Message(second) = &batch.entries[2].kind else {
+        panic!("expected message");
+    };
+    assert_eq!(first.tool_call_id.as_deref(), Some("c1"));
+    assert_eq!(first.tool_name.as_deref(), Some("Read"));
+    assert!(!first.is_error);
+    assert_eq!(second.tool_call_id.as_deref(), Some("c2"));
+    assert_eq!(second.tool_name.as_deref(), Some("Bash"));
+    assert!(second.is_error);
 }

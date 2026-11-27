@@ -1,6 +1,11 @@
 //! Source-owned tool adaptation. Native tool names never leak into generic logic.
+use std::collections::BTreeMap;
+
 use octarium_agent_protocol::ToolDisplayProfile;
-use octarium_domain::session::tool::{ToolCategory, ToolPresentation};
+use octarium_domain::session::{
+    message::ContentBlock,
+    tool::{ToolCategory, ToolPresentation},
+};
 use serde_json::Value;
 
 /// Claude Code built-in tool names mapped onto presentation categories.
@@ -145,6 +150,47 @@ pub(crate) fn result_text(content: &Value) -> String {
             .join("\n"),
         Value::Null => String::new(),
         other => other.to_string(),
+    }
+}
+
+/// Builds presentation entries for every `ToolCall` block in `blocks`.
+pub(crate) fn presentations_for_blocks(
+    blocks: &[ContentBlock],
+) -> BTreeMap<String, ToolPresentation> {
+    let mut presentations = BTreeMap::new();
+    for block in blocks {
+        if let ContentBlock::ToolCall {
+            id,
+            name,
+            arguments,
+            ..
+        } = block
+        {
+            presentations.insert(id.clone(), presentation(name, arguments));
+        }
+    }
+    presentations
+}
+
+/// Content blocks carried by one `tool_result` block's `content`.
+pub(crate) fn result_blocks(content: &Value) -> Vec<ContentBlock> {
+    match content {
+        Value::String(text) => vec![ContentBlock::Text(text.clone())],
+        Value::Array(items) => items
+            .iter()
+            .map(|item| match item["type"].as_str() {
+                Some("text") => {
+                    ContentBlock::Text(item["text"].as_str().unwrap_or_default().to_owned())
+                }
+                Some("image") => ContentBlock::Image {
+                    mime_type: item["source"]["media_type"].as_str().map(str::to_owned),
+                    data: item["source"]["data"].as_str().map(str::to_owned),
+                },
+                _ => ContentBlock::Unknown(item.clone()),
+            })
+            .collect(),
+        Value::Null => Vec::new(),
+        other => vec![ContentBlock::Text(other.to_string())],
     }
 }
 

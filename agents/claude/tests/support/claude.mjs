@@ -19,6 +19,9 @@ let turn = 0;
 let lastTool = null;
 let pendingPermission = null;
 let pendingHook = null;
+let permissionMode = "default";
+let selectedModel = args.includes("--model") ? args[args.indexOf("--model") + 1] : "default";
+let effort = args.includes("--effort") ? args[args.indexOf("--effort") + 1] : "medium";
 
 function emit(frame) {
   process.stdout.write(JSON.stringify(frame) + "\n");
@@ -159,15 +162,15 @@ function runTurn(text) {
       event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: part } },
     });
   }
-  emit({
-    type: "stream_event",
-    session_id: session,
-    parent_tool_use_id: null,
-    api_message_id: id,
-    uuid: uuid("stream"),
-    event: { type: "content_block_stop", index: 0 },
-  });
   assistantText("hello", id);
+  for (const event of [
+    { type: "content_block_stop", index: 0 },
+    { type: "message_delta", delta: { stop_reason: "end_turn" } },
+    { type: "message_stop" },
+  ]) {
+    emit({ type: "stream_event", session_id: session, parent_tool_use_id: null,
+      api_message_id: id, uuid: uuid("stream"), event });
+  }
   if ((mode.startsWith("steer") || mode === "subagent") && text.includes("subagent")) {
     const toolId = `call_sub_${turn}`;
     emit({ type: "assistant", session_id: session, parent_tool_use_id: null, uuid: uuid("assistant"),
@@ -181,18 +184,25 @@ function runTurn(text) {
   if (text.includes("tool")) {
     const toolId = `call_${turn}`;
     const input = { command: "echo hi", description: "Echo" };
+    const toolMessage = {
+      id: `msg_${turn}_tool`,
+      role: "assistant",
+      model: "claude-sonnet-4-5",
+      content: [{ type: "tool_use", id: toolId, name: "Bash", input }],
+      stop_reason: "tool_use",
+    };
+    record({
+      type: "assistant",
+      uuid: uuid("assistant"),
+      parentUuid: null,
+      message: toolMessage,
+    });
     emit({
       type: "assistant",
       session_id: session,
       parent_tool_use_id: null,
       uuid: uuid("assistant"),
-      message: {
-        id: `msg_${turn}_tool`,
-        role: "assistant",
-        model: "claude-sonnet-4-5",
-        content: [{ type: "tool_use", id: toolId, name: "Bash", input }],
-        stop_reason: "tool_use",
-      },
+      message: toolMessage,
     });
     lastTool = toolId;
     if (mode === "permission") {
@@ -398,15 +408,37 @@ rl.on("line", (line) => {
       success({
         commands: [{ name: "review", description: "Review the current diff" }],
         models: [
-          { value: "default", displayName: "Default (recommended)", supportsEffort: true },
+          { value: "default", displayName: "Default (recommended)", supportsEffort: true, supportedEffortLevels: ["low", "medium", "high"] },
           { value: "sonnet", displayName: "Sonnet", supportsEffort: true },
         ],
         agents: [],
         session_state: "idle",
+        current_permission_mode: permissionMode,
       });
       break;
     case "set_model":
-      success({ model: frame.request.model });
+      selectedModel = frame.request.model;
+      success({ model: selectedModel });
+      break;
+    case "get_settings":
+      success({ applied: { model: selectedModel, effort } });
+      break;
+    case "apply_flag_settings": {
+      const level = frame.request.settings?.effortLevel;
+      if (!["low", "medium", "high"].includes(level)) failure("invalid effort");
+      else {
+        if (mode !== "ignore-effort") effort = level;
+        success({});
+      }
+      break;
+    }
+    case "set_permission_mode":
+      if (!["default", "acceptEdits", "plan"].includes(frame.request.mode)) failure("invalid mode");
+      else {
+        permissionMode = frame.request.mode;
+        success({ mode: permissionMode });
+        emit({ type: "system", subtype: "status", status: null, permissionMode, session_id: session });
+      }
       break;
     case "rename_session":
       if (typeof frame.request.title !== "string") failure("title must be a string");

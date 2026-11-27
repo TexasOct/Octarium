@@ -1,6 +1,7 @@
 //! Wire normalization tests: real frame vocabulary, no network, no model.
-use super::*;
 use octarium_agent_protocol::AgentEvent;
+
+use super::*;
 
 fn frame(kind: &str, body: Value) -> Value {
     let mut base = json!({"type": kind});
@@ -86,7 +87,7 @@ fn initialize_publishes_commands_and_models_once() {
             if selection.session_id == "3f2a1b4c-5d6e-4f70-8a9b-0c1d2e3f4a5b"
     ));
     assert_eq!(projection.models().len(), 2);
-    let catalog = catalog_from_models(projection.models().to_vec());
+    let catalog = catalog_from_models(projection.models().to_vec(), &Value::Null);
     assert_eq!(catalog.default.model.expect("default").id, "default");
 }
 
@@ -120,7 +121,7 @@ fn assistant_frames_announce_a_draft_before_the_committed_message() {
             if message.context_tokens == Some(14)
             && message.stop_reason.as_deref() == Some("end_turn")
     ));
-    // A repeated commit keeps one draft; the committed message is authoritative.
+    // A different assistant receipt may reuse the API message ID.
     let again = projection.frame(frame(
         "assistant",
         json!({
@@ -128,11 +129,11 @@ fn assistant_frames_announce_a_draft_before_the_committed_message() {
             "message": {"id": "msg_1", "role": "assistant", "content": [{"type": "text", "text": "again"}]}
         }),
     ));
-    assert_eq!(again.events.len(), 1);
+    assert_eq!(again.events.len(), 2);
 }
 
 #[test]
-fn streamed_deltas_and_tool_blocks_project_into_one_message() {
+fn a_block_stop_does_not_confirm_a_message_or_execute_a_tool() {
     let mut projection = Projection::new("3f2a1b4c-5d6e-4f70-8a9b-0c1d2e3f4a5b".into());
     init(&mut projection);
     let stream = |event: Value| {
@@ -144,10 +145,7 @@ fn streamed_deltas_and_tool_blocks_project_into_one_message() {
     let started = projection.frame(stream(
         json!({"type": "message_start", "message": {"id": "msg_2", "role": "assistant"}}),
     ));
-    assert!(matches!(
-        &started.events[0],
-        AgentEvent::Session(SessionEvent::MessageStart { .. })
-    ));
+    assert!(started.events.is_empty());
     projection.frame(stream(
         json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
     ));
@@ -155,17 +153,18 @@ fn streamed_deltas_and_tool_blocks_project_into_one_message() {
         json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "hi"}}),
     ));
     assert!(matches!(
-        &delta.events[0],
+        &delta.events[1],
         AgentEvent::Session(SessionEvent::MessageUpdate {
             delta: MessageDelta::Text { delta, .. }
         }) if delta == "hi"
     ));
     let stopped = projection.frame(stream(json!({"type": "content_block_stop", "index": 0})));
-    assert!(matches!(
-        &stopped.events[0],
-        AgentEvent::Session(SessionEvent::MessageUpdate {
-            delta: MessageDelta::TextEnd { content, .. }
-        }) if content == "hi"
+    assert!(stopped.events.is_empty());
+    projection.frame(frame(
+        "assistant",
+        json!({"message": {
+            "id": "msg_2", "role": "assistant", "content": [{"type": "text", "text": "hi"}]
+        }}),
     ));
 
     let tool = projection.frame(stream(json!({
@@ -174,15 +173,27 @@ fn streamed_deltas_and_tool_blocks_project_into_one_message() {
         "content_block": {"type": "tool_use", "id": "call_1", "name": "Bash", "input": {}}
     })));
     assert!(matches!(
-        &tool.events[0],
+        &tool.events[1],
         AgentEvent::Session(SessionEvent::MessageUpdate {
-            delta: MessageDelta::Batch(items)
-        }) if matches!(items[0], MessageDelta::ToolStart { .. })
+            delta: MessageDelta::ToolStart { index: 0, .. }
+        })
     ));
     projection.frame(stream(
         json!({"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": "{\"command\":\"echo hi\"}"}}),
     ));
-    let end = projection.frame(stream(json!({"type": "content_block_stop", "index": 1})));
+    assert!(
+        projection
+            .frame(stream(json!({"type": "content_block_stop", "index": 1})))
+            .events
+            .is_empty()
+    );
+    let end = projection.frame(frame(
+        "assistant",
+        json!({"message": {
+            "id": "msg_2", "role": "assistant", "content": [{"type": "tool_use", "id": "call_1",
+                "name": "Bash", "input": {"command": "echo hi"}}]
+        }}),
+    ));
     assert!(matches!(
         &end.events[0],
         AgentEvent::Session(SessionEvent::ToolStart { tool_call_id, tool_name, args })
@@ -195,9 +206,8 @@ fn streamed_deltas_and_tool_blocks_project_into_one_message() {
     ));
     assert!(matches!(
         &end.events[2],
-        AgentEvent::Session(SessionEvent::MessageUpdate {
-            delta: MessageDelta::ToolEnd { block: ContentBlock::ToolCall { id, .. }, .. }
-        }) if id == "call_1"
+        AgentEvent::Session(SessionEvent::MessageEnd { message })
+            if matches!(message.content_blocks(), [ContentBlock::ToolCall { id, .. }] if id == "call_1")
     ));
 
     let result = projection.frame(frame(
@@ -218,6 +228,150 @@ fn streamed_deltas_and_tool_blocks_project_into_one_message() {
                 && *state == octarium_domain::session::activity::ActivityState::Succeeded
                 && !*is_error
     ));
+    assert!(matches!(
+        &result.events[1],
+        AgentEvent::Session(SessionEvent::MessageEnd { message })
+            if message.role == MessageRole::ToolResult
+                && message.tool_call_id.as_deref() == Some("call_1")
+                && message.tool_name.as_deref() == Some("Bash")
+                && !message.is_error
+                && message.result_presentation.as_ref().is_some_and(|p| {
+                    p.category == octarium_domain::session::tool::ToolCategory::Execute
+                        && p.state == Some(octarium_domain::session::activity::ActivityState::Succeeded)
+                })
+    ));
+}
+
+#[test]
+fn native_per_block_assistant_frames_keep_thinking_text_and_tool_in_order() {
+    let mut projection = Projection::new("session".into());
+    projection.prompt_accepted();
+    let stream = |event: Value| {
+        frame(
+            "stream_event",
+            json!({"api_message_id": "msg", "event": event}),
+        )
+    };
+    let start = |index, content_block: Value| {
+        stream(
+            json!({"type": "content_block_start", "index": index, "content_block": content_block}),
+        )
+    };
+    let stop = |index| stream(json!({"type": "content_block_stop", "index": index}));
+    let assistant = |uuid, content: Value| {
+        frame(
+            "assistant",
+            json!({"uuid": uuid, "message": {
+                "id": "msg", "role": "assistant", "content": [content], "stop_reason": null
+            }}),
+        )
+    };
+    let events: Vec<_> = [
+        stream(json!({"type": "message_start", "message": {"id": "msg", "role": "assistant"}})),
+        frame("system", json!({"subtype": "thinking_tokens", "tokens": 9})),
+        start(0, json!({"type": "thinking", "thinking": ""})),
+        stream(json!({"type": "content_block_delta", "index": 0,
+            "delta": {"type": "thinking_delta", "thinking": "checking"}})),
+        assistant(
+            "thinking",
+            json!({"type": "thinking", "thinking": "checking facts"}),
+        ),
+        stop(0),
+        start(1, json!({"type": "text", "text": ""})),
+        stream(json!({"type": "content_block_delta", "index": 1,
+            "delta": {"type": "text_delta", "text": "Reading"}})),
+        assistant("text", json!({"type": "text", "text": "Reading"})),
+        stop(1),
+        start(
+            2,
+            json!({"type": "tool_use", "id": "call", "name": "Read", "input": {}}),
+        ),
+        stream(json!({"type": "content_block_delta", "index": 2,
+            "delta": {"type": "input_json_delta", "partial_json": "{\"file_path\":"}})),
+        assistant(
+            "tool",
+            json!({"type": "tool_use", "id": "call", "name": "Read",
+            "input": {"file_path": "README.md"}}),
+        ),
+        stop(2),
+        stream(json!({"type": "message_delta", "delta": {"stop_reason": "tool_use"}})),
+        stream(json!({"type": "message_stop"})),
+        frame(
+            "user",
+            json!({"message": {"role": "user", "content": [{
+                "type": "tool_result", "tool_use_id": "call", "content": "ok"
+            }]}}),
+        ),
+        frame("result", json!({"subtype": "success", "is_error": false})),
+    ]
+    .into_iter()
+    .flat_map(|raw| projection.frame(raw).events)
+    .collect();
+    // The neutral draft has one unkeyed update stream. Each native assistant
+    // receipt settles its own slot-0 draft before the next block begins.
+    let mut conversation = octarium_domain::session::projection::ConversationState::default();
+    let mut step = Vec::new();
+    for event in &events {
+        if let AgentEvent::Session(event) = event {
+            conversation.apply(event.clone());
+        }
+        match event {
+            AgentEvent::Session(SessionEvent::MessageStart { .. }) => step.push("draft"),
+            AgentEvent::Session(SessionEvent::MessageUpdate {
+                delta: MessageDelta::Thinking { index: 0, .. },
+            }) => step.push("thinking delta"),
+            AgentEvent::Session(SessionEvent::MessageUpdate {
+                delta: MessageDelta::Text { index: 0, .. },
+            }) => step.push("text delta"),
+            AgentEvent::Session(SessionEvent::MessageEnd { message }) => {
+                if message.role == MessageRole::ToolResult {
+                    assert_eq!(message.tool_call_id.as_deref(), Some("call"));
+                    assert_eq!(message.tool_name.as_deref(), Some("Read"));
+                    step.push("tool result message");
+                } else {
+                    assert_eq!(message.producer_message_id.as_deref(), Some("msg"));
+                    step.push(match message.content_blocks() {
+                        [ContentBlock::Thinking(text)] if text == "checking facts" => {
+                            "thinking receipt"
+                        }
+                        [ContentBlock::Text(text)] if text == "Reading" => "text receipt",
+                        [ContentBlock::ToolCall { id, .. }] if id == "call" => "tool receipt",
+                        other => panic!("unexpected assistant blocks: {other:?}"),
+                    });
+                }
+            }
+            AgentEvent::Session(SessionEvent::ToolStart { args, .. }) => {
+                assert_eq!(args["file_path"], "README.md");
+                step.push("tool start");
+            }
+            AgentEvent::Session(SessionEvent::ToolEnd { tool_call_id, .. }) => {
+                assert_eq!(tool_call_id, "call");
+                step.push("tool result");
+            }
+            AgentEvent::Session(SessionEvent::TurnEnd { .. }) => step.push("turn end"),
+            AgentEvent::Unknown { origin, .. } => panic!("unexpected unknown frame: {origin}"),
+            _ => {}
+        }
+    }
+    assert!(conversation.streaming.is_none());
+    assert!(conversation.suspended_streams.is_empty());
+    assert_eq!(
+        step,
+        [
+            "draft",
+            "thinking delta",
+            "thinking receipt",
+            "draft",
+            "text delta",
+            "text receipt",
+            "draft",
+            "tool start",
+            "tool receipt",
+            "tool result",
+            "tool result message",
+            "turn end"
+        ]
+    );
 }
 
 #[test]
@@ -424,4 +578,110 @@ fn tool_result_text_prefers_text_blocks() {
         "a\nb"
     );
     assert_eq!(crate::tools::result_text(&json!(null)), "");
+}
+
+#[test]
+fn catalog_builds_capabilities_for_non_default_models_with_efforts_or_without_reasoning() {
+    let models = [
+        json!({
+            "value": "default",
+            "displayName": "Default",
+            "supportsEffort": true,
+            "supportedEffortLevels": ["low", "medium", "high"],
+            "resolvedModel": "claude-sonnet-4-5"
+        }),
+        json!({
+            "value": "opus",
+            "displayName": "Opus",
+            "supportsEffort": true,
+            "supportedEffortLevels": ["low", "medium", "high", "max"]
+        }),
+        json!({
+            "value": "haiku",
+            "displayName": "Haiku",
+            "supportsEffort": false
+        }),
+    ]
+    .iter()
+    .filter_map(model_from_wire)
+    .collect();
+    let settings = json!({
+        "applied": { "model": "claude-sonnet-4-5", "effort": "high" }
+    });
+    let catalog = catalog_from_models(models, &settings);
+    assert_eq!(catalog.capabilities.len(), 3);
+    let opus = catalog
+        .capabilities_of(&octarium_agent_protocol::ModelIdentity::new(
+            "claude", "opus",
+        ))
+        .expect("opus capability");
+    assert_eq!(
+        opus.levels,
+        [
+            ThinkingLevel::Low,
+            ThinkingLevel::Medium,
+            ThinkingLevel::High,
+            ThinkingLevel::Max,
+        ]
+    );
+    assert_eq!(opus.default_thinking, ThinkingLevel::High);
+    let haiku = catalog
+        .capabilities_of(&octarium_agent_protocol::ModelIdentity::new(
+            "claude", "haiku",
+        ))
+        .expect("haiku capability");
+    assert_eq!(haiku.levels, [ThinkingLevel::Off]);
+    assert_eq!(haiku.default_thinking, ThinkingLevel::Off);
+}
+
+#[test]
+fn effort_defaults_when_get_settings_omits_applied_effort_and_matches_family_alias() {
+    let models = [
+        json!({
+            "value": "default",
+            "displayName": "Default",
+            "supportsEffort": true,
+            "supportedEffortLevels": ["low", "medium", "high"]
+        }),
+        json!({
+            "value": "sonnet",
+            "displayName": "Sonnet",
+            "supportsEffort": true,
+            "supportedEffortLevels": ["low", "medium", "high"]
+        }),
+    ]
+    .iter()
+    .filter_map(model_from_wire)
+    .collect();
+    let catalog = catalog_from_models(models, &json!({"applied": {"model": "default"}}));
+    assert_eq!(catalog.default.thinking, Some(ThinkingLevel::Medium));
+
+    let mut projection = Projection::new("session".into());
+    projection.initialize(
+        &json!({
+            "models": [
+                {
+                    "value": "default",
+                    "displayName": "Default",
+                    "supportsEffort": true,
+                    "supportedEffortLevels": ["low", "medium", "high"]
+                },
+                {
+                    "value": "sonnet",
+                    "displayName": "Sonnet",
+                    "supportsEffort": true,
+                    "supportedEffortLevels": ["low", "medium", "high"]
+                }
+            ]
+        }),
+        false,
+    );
+    projection.observe_settings(&json!({"applied": {"model": "claude-sonnet-4-5"}}));
+    let selected = projection.selection();
+    assert_eq!(
+        selected.model.as_ref().map(|m| m.id.as_str()),
+        Some("sonnet")
+    );
+    assert_eq!(selected.thinking_level, Some(ThinkingLevel::Medium));
+    assert!(selected.settings.unwrap().thinking_available);
 }

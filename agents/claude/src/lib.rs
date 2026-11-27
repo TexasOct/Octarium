@@ -109,6 +109,8 @@ pub fn capabilities() -> octarium_agent_protocol::AgentCapabilities {
         .with(Capability::UsageReporting)
         .with(Capability::SavedHistory)
         .with(Capability::ModelSwitch)
+        .with(Capability::ThinkingLevels)
+        .with(Capability::SessionOptions)
         .with(Capability::SessionRename)
         .with(Capability::OfflineModelCatalog)
         .with(Capability::Approvals)

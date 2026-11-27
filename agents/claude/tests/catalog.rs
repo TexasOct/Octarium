@@ -139,6 +139,96 @@ fn history_pages_walk_backwards_with_stable_continuations() {
     drop(other);
     let exact = pages.read_exact_history(None).expect("exact history");
     assert!(exact.entries.len() >= 3);
+
+    // Anchored tail paging returns entries strictly older than the anchor,
+    // and resolves tool_name across page boundaries.
+    let anchor = exact
+        .entries
+        .last()
+        .and_then(|entry| entry.meta.id.as_deref())
+        .expect("latest entry id");
+    let before = pages
+        .read_tail_before(anchor, HistoryPageLimits::default())
+        .expect("anchored tail");
+    assert!(
+        before
+            .entries
+            .iter()
+            .all(|e| e.meta.id.as_deref() != Some(anchor))
+    );
+    assert_eq!(
+        before.entries.len() + 1,
+        exact.entries.len(),
+        "tail strictly before the leaf must omit only the leaf"
+    );
+    assert!(matches!(
+        pages.read_tail_before("missing-anchor", HistoryPageLimits::default()),
+        Err(octarium_agent_protocol::HistoryPageError::AnchorNotFound)
+    ));
+
+    // When a page starts on a tool_result whose tool_use lives in an older page,
+    // the page still carries the tool name for UI call/result pairing.
+    let mut single_entry_pages = catalog
+        .open_history_pages(
+            &fixture.workspace,
+            &identity,
+            HistoryOpenLimits::new(64 * 1024).expect("open limits"),
+        )
+        .expect("single-entry page source");
+    let mut all_paged = Vec::new();
+    let mut cursor = None;
+    let one = HistoryPageLimits::new(1).expect("single limit");
+    loop {
+        let page = single_entry_pages
+            .read(cursor.as_ref(), one)
+            .expect("one-entry page");
+        all_paged.splice(0..0, page.entries);
+        match page.next_older {
+            Some(next) => cursor = Some(next),
+            None => break,
+        }
+    }
+    let tool_result = all_paged
+        .iter()
+        .find_map(|entry| match &entry.kind {
+            octarium_domain::session::history::SessionEntryKind::Message(message)
+                if message.role == octarium_domain::session::message::MessageRole::ToolResult =>
+            {
+                Some(message)
+            }
+            _ => None,
+        })
+        .expect("tool_result entry in fixture transcript");
+    assert!(
+        tool_result
+            .tool_name
+            .as_deref()
+            .is_some_and(|name| !name.is_empty()),
+        "tool_result must retain tool_name across page boundaries"
+    );
+    assert!(tool_result.result_presentation.is_some());
+
+    // Appending to the pinned transcript invalidates anchored reads and exact reads.
+    let path = saved.summary.session_file.expect("session file");
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .expect("open transcript for append");
+    use std::io::Write as _;
+    writeln!(
+        file,
+        "{{\"type\":\"queue-operation\",\"operation\":\"enqueue\"}}"
+    )
+    .expect("append");
+    drop(file);
+    assert!(matches!(
+        pages.read_tail_before(anchor, HistoryPageLimits::default()),
+        Err(octarium_agent_protocol::HistoryPageError::ResetRequired)
+    ));
+    assert!(matches!(
+        pages.read_exact_history(None),
+        Err(octarium_agent_protocol::HistoryPageError::ResetRequired)
+    ));
 }
 
 #[test]
@@ -211,13 +301,27 @@ fn resume_locators_are_interpreted_without_launching() {
 }
 
 #[test]
-fn the_offline_model_catalog_comes_from_one_bounded_handshake() {
+fn the_offline_catalog_reads_models_and_confirmed_effort_without_a_turn() {
     let fixture = Fixture::new("rich");
     let catalog = ClaudeCatalog::new(fixture.config.clone());
     let models = catalog
         .model_catalog(&fixture.workspace)
         .expect("model catalog");
+    use octarium_agent_protocol::ThinkingLevel;
     assert_eq!(models.models.len(), 2);
+    assert_eq!(models.default.thinking, Some(ThinkingLevel::Medium));
+    let [capability] = models.capabilities.as_slice() else {
+        panic!("only the default model advertised levels and confirmed effort");
+    };
+    assert_eq!(capability.model.id, "default");
+    assert_eq!(
+        capability.levels,
+        [
+            ThinkingLevel::Low,
+            ThinkingLevel::Medium,
+            ThinkingLevel::High
+        ]
+    );
     assert_eq!(
         models.default.model.map(|model| model.id),
         Some("default".to_owned())

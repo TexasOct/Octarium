@@ -1,6 +1,6 @@
 //! Native transcript decoding. One JSONL line is one source record; this module
 //! never writes, migrates or re-encodes the agent's own store.
-use std::{io::Read as _, path::Path};
+use std::{collections::HashMap, io::Read as _, path::Path};
 
 use crate::protocol::MODEL_PROVIDER;
 use octarium_agent_protocol::{AgentCatalogError, ModelIdentity, RecordedSelection};
@@ -8,6 +8,7 @@ use octarium_domain::session::{
     activity::ActivityState,
     history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
     message::{ContentBlock, MessageRole, NormalizedMessage},
+    tool::ToolPresentation,
     usage::{TokenUsage, UsageSnapshot},
 };
 use serde_json::Value;
@@ -87,39 +88,125 @@ fn is_tool_result(content: &Value) -> bool {
     })
 }
 
-fn tool_owner(content: &Value) -> Option<String> {
-    let items = content.as_array()?;
-    let item = items.first()?;
-    item["tool_use_id"].as_str().map(str::to_owned)
+pub(crate) fn collect_tool_uses(
+    raw: &Value,
+    tools: &mut HashMap<String, (String, ToolPresentation)>,
+) {
+    if raw["type"].as_str() != Some("assistant") {
+        return;
+    }
+    let Some(items) = raw["message"]["content"].as_array() else {
+        return;
+    };
+    for item in items {
+        if item["type"].as_str() == Some("tool_use")
+            && let (Some(id), Some(name)) = (token(&item["id"]), token(&item["name"]))
+        {
+            tools.insert(
+                id.to_owned(),
+                (
+                    name.to_owned(),
+                    crate::tools::presentation(name, &item["input"]),
+                ),
+            );
+        }
+    }
 }
 
-/// One transcript record, normalized. `None` means the record owns no
-/// transcript entry at all (queue bookkeeping, attachments, cost state).
-pub(crate) fn entry(raw: &Value) -> Option<SessionEntry> {
-    let kind_name = raw["type"].as_str()?;
+pub(crate) fn resolve_tool_result(
+    message: &mut NormalizedMessage,
+    tools: &HashMap<String, (String, ToolPresentation)>,
+) {
+    if message.role != MessageRole::ToolResult {
+        return;
+    }
+    let Some(id) = message.tool_call_id.as_deref() else {
+        return;
+    };
+    let Some((name, base_presentation)) = tools.get(id) else {
+        return;
+    };
+    message.tool_name = Some(name.clone());
+    let mut presentation = base_presentation.clone();
+    presentation.state = message.state;
+    message.result_presentation = Some(presentation);
+}
+
+/// Normalize one transcript record into one or more ordered entries, carrying
+/// tool-call identities from earlier assistant records onto `tool_result`s.
+pub(crate) fn record_entries(
+    raw: &Value,
+    tools: &mut HashMap<String, (String, ToolPresentation)>,
+) -> Vec<SessionEntry> {
+    let Some(kind_name) = raw["type"].as_str() else {
+        return Vec::new();
+    };
+    collect_tool_uses(raw, tools);
     let id = token(&raw["uuid"]).map(str::to_owned);
     let parent = token(&raw["parentUuid"]).map(str::to_owned);
     let timestamp = token(&raw["timestamp"]).map(str::to_owned);
     let sidechain = raw["isSidechain"].as_bool().unwrap_or(false);
-    let (role, content) = match kind_name {
-        "user" | "assistant" => {
-            let content = &raw["message"]["content"];
-            let role = if kind_name == "assistant" {
-                MessageRole::Assistant
-            } else if is_tool_result(content) {
-                MessageRole::ToolResult
+    if kind_name == "user" && is_tool_result(&raw["message"]["content"]) {
+        let Some(uuid) = id else {
+            return Vec::new();
+        };
+        let Some(items) = raw["message"]["content"].as_array() else {
+            return Vec::new();
+        };
+        let mut entries = Vec::with_capacity(items.len());
+        let mut prev_id = parent;
+        for (idx, item) in items.iter().enumerate() {
+            let entry_id = if idx == 0 {
+                uuid.clone()
             } else {
-                MessageRole::User
+                format!("{uuid}#tool_result:{idx}")
             };
-            (role, content)
+            let is_error = item["is_error"].as_bool().unwrap_or(false);
+            let state = if is_error {
+                ActivityState::Failed
+            } else {
+                ActivityState::Succeeded
+            };
+            let mut message = NormalizedMessage::new(
+                MessageRole::ToolResult,
+                crate::tools::result_blocks(&item["content"]),
+                raw.clone(),
+            );
+            message.source_entry_id = Some(entry_id.clone());
+            message.producer_message_id = token(&raw["message"]["id"]).map(str::to_owned);
+            message.annotation = sidechain;
+            message.is_error = is_error;
+            message.state = Some(state);
+            message.tool_call_id = token(&item["tool_use_id"]).map(str::to_owned);
+            resolve_tool_result(&mut message, tools);
+            entries.push(SessionEntry {
+                meta: EntryMeta::new(
+                    Some(entry_id.clone()),
+                    prev_id.replace(entry_id),
+                    timestamp.clone(),
+                    raw.clone(),
+                ),
+                kind: SessionEntryKind::Message(message),
+            });
         }
+        return entries;
+    }
+    let (role, content) = match kind_name {
+        "user" => (MessageRole::User, &raw["message"]["content"]),
+        "assistant" => (MessageRole::Assistant, &raw["message"]["content"]),
         "system" => (MessageRole::System, &raw["message"]["content"]),
         _ => (MessageRole::System, &Value::Null),
     };
     let entry_kind = match kind_name {
         "user" | "assistant" | "system" => {
-            let tool_result = role == MessageRole::ToolResult;
-            let mut message = NormalizedMessage::new(role, blocks(content), raw.clone());
+            let content_blocks = blocks(content);
+            let mut presentations = crate::tools::presentations_for_blocks(&content_blocks);
+            for (id, presentation) in &mut presentations {
+                if let Some((_, cached)) = tools.get(id) {
+                    *presentation = cached.clone();
+                }
+            }
+            let mut message = NormalizedMessage::new(role, content_blocks, raw.clone());
             message.source_entry_id = id.clone();
             message.producer_message_id = token(&raw["message"]["id"]).map(str::to_owned);
             message.model_identity = token(&raw["message"]["model"])
@@ -128,16 +215,7 @@ pub(crate) fn entry(raw: &Value) -> Option<SessionEntry> {
             message.stop_reason = token(&raw["message"]["stop_reason"]).map(str::to_owned);
             message.state = Some(ActivityState::Succeeded);
             message.annotation = sidechain;
-            if tool_result {
-                if let Some(tool_call_id) = tool_owner(content) {
-                    message.tool_call_id = Some(tool_call_id);
-                }
-                message.is_error = content
-                    .as_array()
-                    .and_then(|items| items.first())
-                    .and_then(|item| item["is_error"].as_bool())
-                    .unwrap_or(false);
-            }
+            message.tool_presentations = presentations;
             SessionEntryKind::Message(message)
         }
         "summary" => {
@@ -157,23 +235,33 @@ pub(crate) fn entry(raw: &Value) -> Option<SessionEntry> {
     };
     let leaf_only = id.is_none() && !matches!(entry_kind, SessionEntryKind::Compaction(_));
     if leaf_only {
-        return None;
+        return Vec::new();
     }
-    let id = id.or_else(|| {
+    let Some(id) = id.or_else(|| {
         raw["leafUuid"]
             .as_str()
             .map(|leaf| format!("summary:{leaf}"))
-    })?;
-    Some(SessionEntry {
+    }) else {
+        return Vec::new();
+    };
+    vec![SessionEntry {
         meta: EntryMeta::new(Some(id), parent, timestamp, raw.clone()),
         kind: entry_kind,
-    })
+    }]
+}
+
+/// One transcript record, normalized. `None` means the record owns no
+/// transcript entry at all (queue bookkeeping, attachments, cost state).
+#[cfg(test)]
+pub(crate) fn entry(raw: &Value) -> Option<SessionEntry> {
+    record_entries(raw, &mut HashMap::new()).into_iter().next()
 }
 
 /// Complete materialized history from exactly these source bytes.
 pub(crate) fn decode(bytes: &[u8], leaf: Option<&str>) -> Result<HistoryBatch, AgentCatalogError> {
     let text = std::str::from_utf8(bytes).map_err(corrupt)?;
     let mut entries = Vec::new();
+    let mut tools = HashMap::new();
     let mut usage: Option<TokenUsage> = None;
     let mut context = None;
     let mut model = None;
@@ -195,18 +283,21 @@ pub(crate) fn decode(bytes: &[u8], leaf: Option<&str>) -> Result<HistoryBatch, A
             context = context_tokens(&raw["message"]["usage"]);
             model = token(&raw["message"]["model"]).map(str::to_owned);
         }
-        let Some(entry) = entry(&raw) else {
+        let produced = record_entries(&raw, &mut tools);
+        if produced.is_empty() {
             continue;
-        };
-        // Only a non-sidechain transcript message can be the selected leaf; a
-        // compaction summary references its own boundary and is not a message.
-        if !sidechain
-            && matches!(entry.kind, SessionEntryKind::Message(_))
-            && entry.meta.id.is_some()
-        {
-            leaf_id = entry.meta.id.clone();
         }
-        entries.push(entry);
+        for entry in produced {
+            // Only a non-sidechain transcript message can be the selected leaf; a
+            // compaction summary references its own boundary and is not a message.
+            if !sidechain
+                && matches!(entry.kind, SessionEntryKind::Message(_))
+                && entry.meta.id.is_some()
+            {
+                leaf_id = entry.meta.id.clone();
+            }
+            entries.push(entry);
+        }
     }
     if let Some(leaf) = leaf {
         if !entries

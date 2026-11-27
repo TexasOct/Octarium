@@ -7,14 +7,16 @@
 use std::{collections::HashMap, path::PathBuf};
 
 use octarium_agent_protocol::{
-    AgentEvent, AvailableModel, ModelCatalog, ModelDefaults, ResponsePayload, SessionOperation,
-    SessionSelection, SubagentCapabilities,
+    AgentEvent, AvailableModel, ModelCapabilities, ModelCatalog, ModelDefaults, ResponsePayload,
+    SessionOperation, SessionSelection, SessionSettingsFacts, SubagentCapabilities, ThinkingLevel,
     response::{AgentCommand, AgentResponse, CommandInventory, SelectionMetadata},
 };
 use octarium_domain::session::{
     activity::ActivityState,
     event::SessionEvent,
     message::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage},
+    settings::{SessionOption, SessionOptionChoice},
+    tool::ToolPresentation,
     usage::{TokenUsage, UsageObservation, UsageSnapshot},
 };
 use serde_json::{Map, Value, json};
@@ -131,6 +133,38 @@ pub(crate) fn set_model_frame(request_id: &str, model: &str) -> Value {
     frame(
         "control_request",
         json!({"request_id": request_id, "request": {"subtype": "set_model", "model": model}}),
+    )
+}
+
+pub(crate) fn settings_frame(request_id: &str) -> Value {
+    frame(
+        "control_request",
+        json!({"request_id": request_id, "request": {"subtype": "get_settings"}}),
+    )
+}
+
+pub(crate) fn effort_frame(request_id: &str, level: &ThinkingLevel) -> Value {
+    frame(
+        "control_request",
+        json!({"request_id": request_id, "request": {
+            "subtype": "apply_flag_settings", "settings": {"effortLevel": level.as_str()}
+        }}),
+    )
+}
+
+pub(crate) const MODE_OPTION: &str = "permissionMode";
+const MODES: &[(&str, &str)] = &[
+    ("default", "Default"),
+    ("acceptEdits", "Accept Edits"),
+    ("plan", "Plan"),
+];
+
+pub(crate) fn mode_frame(request_id: &str, mode: &str) -> Value {
+    frame(
+        "control_request",
+        json!({"request_id": request_id, "request": {
+            "subtype": "set_permission_mode", "mode": mode
+        }}),
     )
 }
 
@@ -256,20 +290,117 @@ pub(crate) fn model_from_wire(value: &Value) -> Option<AvailableModel> {
     })
 }
 
-pub(crate) fn catalog_from_models(models: Vec<AvailableModel>) -> ModelCatalog {
-    let default = models
-        .iter()
-        .find(|model| model.metadata.get("isDefault").and_then(Value::as_bool) == Some(true))
-        .map(AvailableModel::identity);
-    let mut catalog = ModelCatalog {
+pub(crate) fn is_effort(level: &ThinkingLevel) -> bool {
+    matches!(
+        level,
+        ThinkingLevel::Low
+            | ThinkingLevel::Medium
+            | ThinkingLevel::High
+            | ThinkingLevel::Xhigh
+            | ThinkingLevel::Max
+    )
+}
+
+fn model_efforts(model: &AvailableModel) -> Vec<ThinkingLevel> {
+    let mut levels = Vec::new();
+    for value in model
+        .metadata
+        .get("supportedEffortLevels")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(level) = token(value).map(ThinkingLevel::from).filter(is_effort)
+            && !levels.contains(&level)
+        {
+            levels.push(level);
+        }
+    }
+    levels
+}
+
+fn applied_effort(settings: &Value) -> Option<ThinkingLevel> {
+    token(&settings["applied"]["effort"])
+        .map(ThinkingLevel::from)
+        .filter(is_effort)
+}
+
+fn default_effort(
+    levels: &[ThinkingLevel],
+    applied: Option<&ThinkingLevel>,
+) -> Option<ThinkingLevel> {
+    if levels.is_empty() {
+        return None;
+    }
+    applied
+        .filter(|level| levels.contains(level))
+        .cloned()
+        .or_else(|| {
+            levels
+                .contains(&ThinkingLevel::Medium)
+                .then_some(ThinkingLevel::Medium)
+        })
+        .or_else(|| levels.first().cloned())
+}
+
+pub(crate) fn catalog_from_models(models: Vec<AvailableModel>, settings: &Value) -> ModelCatalog {
+    let default = models.iter().find(|model| model.id == "default");
+    let applied_effort = applied_effort(settings);
+    // The offline catalog's contract requires a default for each list. When
+    // get_settings does not report an explicit effort, fall back to the model's
+    // default effort so thinking levels remain configurable offline.
+    let default_capability = default.and_then(|model| {
+        let levels = model_efforts(model);
+        let applied_matches = token(&settings["applied"]["model"]).is_some_and(|applied| {
+            applied == model.id
+                || model.metadata.get("resolvedModel").and_then(token) == Some(applied)
+        });
+        let level = default_effort(
+            &levels,
+            applied_matches.then_some(applied_effort.as_ref()).flatten(),
+        )?;
+        Some(ModelCapabilities {
+            model: model.identity(),
+            levels,
+            default_thinking: level.clone(),
+            continuation_thinking: level,
+            virtual_model: true,
+        })
+    });
+    let mut capabilities: Vec<ModelCapabilities> = default_capability.iter().cloned().collect();
+    for model in &models {
+        if model.id == "default" {
+            continue;
+        }
+        let levels = model_efforts(model);
+        if let Some(default_thinking) = default_effort(&levels, applied_effort.as_ref()) {
+            capabilities.push(ModelCapabilities {
+                model: model.identity(),
+                levels,
+                default_thinking: default_thinking.clone(),
+                continuation_thinking: default_thinking,
+                virtual_model: false,
+            });
+        } else if !model.reasoning {
+            capabilities.push(ModelCapabilities {
+                model: model.identity(),
+                levels: vec![ThinkingLevel::Off],
+                default_thinking: ThinkingLevel::Off,
+                continuation_thinking: ThinkingLevel::Off,
+                virtual_model: false,
+            });
+        }
+    }
+    ModelCatalog {
+        default: ModelDefaults {
+            model: default.map(AvailableModel::identity),
+            thinking: default_capability
+                .as_ref()
+                .map(|cap| cap.default_thinking.clone()),
+        },
+        capabilities,
         models,
-        ..ModelCatalog::default()
-    };
-    catalog.default = ModelDefaults {
-        model: default,
-        thinking: None,
-    };
-    catalog
+    }
 }
 
 fn block(value: &Value) -> ContentBlock {
@@ -301,7 +432,7 @@ fn blocks(content: &Value) -> Vec<ContentBlock> {
     }
 }
 
-fn tool_results(frame: &Value) -> Vec<(String, bool, String)> {
+fn tool_results(frame: &Value) -> Vec<(String, bool, Vec<ContentBlock>, String)> {
     let Some(content) = frame["message"]["content"].as_array() else {
         return Vec::new();
     };
@@ -313,6 +444,7 @@ fn tool_results(frame: &Value) -> Vec<(String, bool, String)> {
             Some((
                 id,
                 item["is_error"].as_bool().unwrap_or(false),
+                crate::tools::result_blocks(&item["content"]),
                 crate::tools::result_text(&item["content"]),
             ))
         })
@@ -380,13 +512,75 @@ fn usage_snapshot(result: &Value, model: Option<&str>) -> Option<UsageSnapshot> 
     Some(snapshot)
 }
 
-/// One active content block while a message streams.
-struct BlockState {
-    kind: String,
-    id: String,
-    name: String,
-    text: String,
-    arguments: String,
+/// One native block maps to one neutral draft. The wire index is only for
+/// correlation: a per-block assistant receipt always starts at local slot 0.
+struct StreamBlock {
+    message_id: String,
+    index: u64,
+    kind: StreamBlockKind,
+    drafted: bool,
+    stopped: bool,
+}
+
+enum StreamBlockKind {
+    Text,
+    Thinking,
+    Tool(String, String),
+}
+
+impl StreamBlockKind {
+    fn matches(&self, block: &ContentBlock) -> bool {
+        match (self, block) {
+            (Self::Text, ContentBlock::Text(_)) | (Self::Thinking, ContentBlock::Thinking(_)) => {
+                true
+            }
+            (
+                Self::Tool(id, name),
+                ContentBlock::ToolCall {
+                    id: call,
+                    name: tool,
+                    ..
+                },
+            ) => id == call && name == tool,
+            _ => false,
+        }
+    }
+
+    fn initial_delta(&self, content: &Value) -> Option<MessageDelta> {
+        match self {
+            Self::Text => Self::text_delta(&content["text"], false),
+            Self::Thinking => Self::text_delta(&content["thinking"], true),
+            Self::Tool(id, name) => Some(MessageDelta::ToolStart {
+                index: 0,
+                id: id.clone(),
+                name: name.clone(),
+            }),
+        }
+    }
+
+    fn delta(&self, delta: &Value) -> Option<MessageDelta> {
+        match (self, delta["type"].as_str()) {
+            (Self::Text, Some("text_delta")) => Self::text_delta(&delta["text"], false),
+            (Self::Thinking, Some("thinking_delta")) => Self::text_delta(&delta["thinking"], true),
+            (Self::Tool(..), Some("input_json_delta")) => Some(MessageDelta::ToolArguments {
+                index: 0,
+                delta: delta["partial_json"].as_str()?.to_owned(),
+            }),
+            _ => None,
+        }
+    }
+
+    fn text_delta(value: &Value, thinking: bool) -> Option<MessageDelta> {
+        let delta = value.as_str()?.to_owned();
+        if delta.is_empty() {
+            return None;
+        }
+        Some(if thinking {
+            MessageDelta::Thinking { index: 0, delta }
+        } else {
+            MessageDelta::Text { index: 0, delta }
+        })
+    }
 }
 
 /// Live session projection. Confirmed facts only; unknown frames stay evidence.
@@ -394,6 +588,9 @@ pub(crate) struct Projection {
     session: String,
     model: Option<String>,
     permission_mode: Option<String>,
+    effort: Option<ThinkingLevel>,
+    settings_observed: bool,
+    settings_revision: u64,
     commands: CommandInventory,
     command_revision: u64,
     models: Vec<AvailableModel>,
@@ -402,9 +599,9 @@ pub(crate) struct Projection {
     aborted: bool,
     sequence: u64,
     usage_sequence: u64,
-    announced: HashMap<String, bool>,
-    blocks: HashMap<(String, usize), BlockState>,
-    tools: HashMap<String, String>,
+    stream_message_id: Option<String>,
+    stream_block: Option<StreamBlock>,
+    tools: HashMap<String, (String, ToolPresentation)>,
     announced_tools: std::collections::HashSet<String>,
     pending_permissions: HashMap<String, String>,
     session_name: Option<String>,
@@ -420,6 +617,9 @@ impl Projection {
             session,
             model: None,
             permission_mode: None,
+            effort: None,
+            settings_observed: false,
+            settings_revision: 0,
             commands: CommandInventory::default(),
             command_revision: 0,
             models: Vec::new(),
@@ -428,8 +628,8 @@ impl Projection {
             aborted: false,
             sequence: 0,
             usage_sequence: 0,
-            announced: HashMap::new(),
-            blocks: HashMap::new(),
+            stream_message_id: None,
+            stream_block: None,
             tools: HashMap::new(),
             announced_tools: std::collections::HashSet::new(),
             pending_permissions: HashMap::new(),
@@ -477,7 +677,9 @@ impl Projection {
     }
 
     fn message(&mut self, role: MessageRole, content: &Value, raw: &Value) -> NormalizedMessage {
-        let mut message = NormalizedMessage::new(role, blocks(content), raw.clone());
+        let content_blocks = blocks(content);
+        let presentations = crate::tools::presentations_for_blocks(&content_blocks);
+        let mut message = NormalizedMessage::new(role, content_blocks, raw.clone());
         message.producer_message_id = token(&raw["message"]["id"]).map(str::to_owned);
         message.observation_sequence = Some(self.next_sequence());
         message.model_identity = token(&raw["message"]["model"])
@@ -485,200 +687,144 @@ impl Projection {
             .map(|model| (MODEL_PROVIDER.to_owned(), Some(model.to_owned())));
         message.context_tokens = context_tokens(&raw["message"]["usage"]);
         message.stop_reason = token(&raw["message"]["stop_reason"]).map(str::to_owned);
+        message.tool_presentations = presentations;
         message
     }
 
-    /// Announce a streaming draft once per producer message identity.
-    fn stream_start(&mut self, raw: &Value, events: &mut Vec<AgentEvent>) {
-        let Some(id) = token(&raw["api_message_id"])
-            .or_else(|| token(&raw["event"]["message"]["id"]))
-            .or_else(|| token(&raw["message"]["id"]))
-        else {
-            return;
-        };
-        if self.announced.insert(id.to_owned(), true).is_some() {
-            return;
-        }
-        let mut message = NormalizedMessage::new(MessageRole::Assistant, Vec::new(), raw.clone());
-        message.producer_message_id = Some(id.to_owned());
-        message.observation_sequence = Some(self.next_sequence());
+    fn start_draft(message: &NormalizedMessage, events: &mut Vec<AgentEvent>) {
+        let mut message = message.clone();
+        message.blocks.clear();
         message.state = Some(ActivityState::Running);
-        message.model_identity = token(&raw["event"]["message"]["model"])
-            .or(self.model.as_deref())
-            .map(|model| (MODEL_PROVIDER.to_owned(), Some(model.to_owned())));
         events.push(AgentEvent::Session(SessionEvent::MessageStart { message }));
     }
 
     fn stream_event(&mut self, raw: &Value, events: &mut Vec<AgentEvent>) {
-        // Subagent output carries a parent tool-use identity this adapter does
-        // not model; it is never merged into the parent transcript.
         if token(&raw["parent_tool_use_id"]).is_some() {
             return;
         }
         let event = &raw["event"];
-        match event["type"].as_str() {
-            Some("message_start") => self.stream_start(raw, events),
+        let wire_id = token(&raw["api_message_id"]);
+        if event["type"] == "message_start" {
+            self.stream_block = None;
+            self.stream_message_id = wire_id
+                .or_else(|| token(&event["message"]["id"]))
+                .map(str::to_owned);
+            if let Some(model) = token(&event["message"]["model"]) {
+                self.model = Some(model.to_owned());
+            }
+            return;
+        }
+        let Some(id) = wire_id.or(self.stream_message_id.as_deref()) else {
+            return;
+        };
+        if event["type"] == "message_stop" {
+            if self
+                .stream_block
+                .as_ref()
+                .is_some_and(|block| block.message_id == id)
+            {
+                self.stream_block = None;
+            }
+            if self.stream_message_id.as_deref() == Some(id) {
+                self.stream_message_id = None;
+            }
+            return;
+        }
+        let Some(index) = event["index"].as_u64() else {
+            return;
+        };
+        let delta = match event["type"].as_str() {
             Some("content_block_start") => {
-                self.stream_start(raw, events);
-                let Some(id) = token(&raw["api_message_id"]) else {
+                // If an older or interrupted producer has not confirmed the
+                // previous block, keep its preview intact. The eventual
+                // assistant receipt can still supply all consolidated blocks.
+                if self.stream_block.as_ref().is_some_and(|active| {
+                    active.message_id == id && (active.index == index || active.drafted)
+                }) {
                     return;
-                };
-                let Some(index) = event["index"].as_u64() else {
-                    return;
-                };
-                let block = &event["content_block"];
-                let state = BlockState {
-                    kind: block["type"].as_str().unwrap_or_default().to_owned(),
-                    id: block["id"].as_str().unwrap_or_default().to_owned(),
-                    name: block["name"].as_str().unwrap_or_default().to_owned(),
-                    text: String::new(),
-                    arguments: String::new(),
-                };
-                let mut delta = Vec::new();
-                if state.kind == "tool_use" {
-                    delta.push(MessageDelta::ToolStart {
-                        index: index as usize,
-                        id: state.id.clone(),
-                        name: state.name.clone(),
-                    });
                 }
-                if !state.id.is_empty() {
-                    self.tools.insert(state.id.clone(), state.name.clone());
-                    self.announced_tools.insert(state.id.clone());
-                }
-                self.blocks.insert((id.to_owned(), index as usize), state);
-                if !delta.is_empty() {
-                    events.push(AgentEvent::Session(SessionEvent::MessageUpdate {
-                        delta: MessageDelta::Batch(delta),
-                    }));
-                }
-            }
-            Some("content_block_delta") => {
-                let Some(id) = token(&raw["api_message_id"]) else {
-                    return;
-                };
-                let Some(index) = event["index"].as_u64().map(|index| index as usize) else {
-                    return;
-                };
-                let delta = &event["delta"];
-                let Some(state) = self.blocks.get_mut(&(id.to_owned(), index)) else {
-                    events.push(AgentEvent::Unknown {
-                        origin: "claude:content_block_delta".into(),
-                        raw: raw.clone(),
-                    });
-                    return;
-                };
-                let projected = match delta["type"].as_str() {
-                    Some("text_delta") => {
-                        let text = delta["text"].as_str().unwrap_or_default();
-                        state.text.push_str(text);
-                        Some(MessageDelta::Text {
-                            index,
-                            delta: text.to_owned(),
-                        })
-                    }
-                    Some("thinking_delta") => {
-                        let text = delta["thinking"].as_str().unwrap_or_default();
-                        state.text.push_str(text);
-                        Some(MessageDelta::Thinking {
-                            index,
-                            delta: text.to_owned(),
-                        })
-                    }
-                    Some("input_json_delta") => {
-                        let text = delta["partial_json"].as_str().unwrap_or_default();
-                        state.arguments.push_str(text);
-                        Some(MessageDelta::ToolArguments {
-                            index,
-                            delta: text.to_owned(),
-                        })
-                    }
-                    _ => None,
-                };
-                if let Some(delta) = projected {
-                    events.push(AgentEvent::Session(SessionEvent::MessageUpdate { delta }));
-                }
-            }
-            Some("content_block_stop") => {
-                let Some(id) = token(&raw["api_message_id"]) else {
-                    return;
-                };
-                let Some(index) = event["index"].as_u64().map(|index| index as usize) else {
-                    return;
-                };
-                let Some(state) = self.blocks.remove(&(id.to_owned(), index)) else {
-                    return;
-                };
-                let delta = match state.kind.as_str() {
-                    "text" => MessageDelta::TextEnd {
-                        index,
-                        content: state.text,
-                    },
-                    "thinking" => MessageDelta::ThinkingEnd {
-                        index,
-                        content: state.text,
-                    },
-                    "tool_use" => {
-                        let arguments = serde_json::from_str(&state.arguments)
-                            .unwrap_or_else(|_| Value::String(state.arguments.clone()));
-                        events.push(AgentEvent::Session(SessionEvent::ToolStart {
-                            tool_call_id: state.id.clone(),
-                            tool_name: state.name.clone(),
-                            args: arguments.clone(),
-                        }));
-                        let presentation = crate::tools::presentation(&state.name, &arguments);
-                        if !presentation.preview.is_empty() || presentation.target.is_some() {
-                            events.push(AgentEvent::Session(
-                                SessionEvent::ToolPresentationUpdated {
-                                    tool_call_id: state.id.clone(),
-                                    tool_name: state.name.clone(),
-                                    presentation,
-                                },
-                            ));
-                        }
-                        MessageDelta::ToolEnd {
-                            index,
-                            block: ContentBlock::ToolCall {
-                                id: state.id,
-                                name: state.name,
-                                arguments,
-                                argument_buffer: String::new(),
-                            },
-                        }
+                let content = &event["content_block"];
+                let kind = match content["type"].as_str() {
+                    Some("text") => StreamBlockKind::Text,
+                    Some("thinking") => StreamBlockKind::Thinking,
+                    Some("tool_use") => {
+                        let (Some(id), Some(name)) =
+                            (token(&content["id"]), token(&content["name"]))
+                        else {
+                            return;
+                        };
+                        StreamBlockKind::Tool(id.to_owned(), name.to_owned())
                     }
                     _ => return,
                 };
-                events.push(AgentEvent::Session(SessionEvent::MessageUpdate { delta }));
+                let delta = kind.initial_delta(content);
+                self.stream_block = Some(StreamBlock {
+                    message_id: id.to_owned(),
+                    index,
+                    kind,
+                    drafted: false,
+                    stopped: false,
+                });
+                delta
             }
-            // `message_delta` carries the stop reason the committed `assistant`
-            // frame also reports; the committed frame owns that fact.
-            _ => {}
+            Some("content_block_delta" | "content_block_stop") => {
+                let Some(active) = self.stream_block.as_mut().filter(|block| {
+                    block.message_id == id && block.index == index && !block.stopped
+                }) else {
+                    // A stop after its confirmed assistant block is expected.
+                    return;
+                };
+                if event["type"] == "content_block_stop" {
+                    active.stopped = true;
+                    return;
+                }
+                active.kind.delta(&event["delta"])
+            }
+            _ => None,
+        };
+        if let Some(delta) = delta {
+            let active = self.stream_block.as_mut().expect("delta for active block");
+            if !active.drafted {
+                active.drafted = true;
+                let mut message =
+                    NormalizedMessage::new(MessageRole::Assistant, vec![], raw.clone());
+                message.producer_message_id = Some(active.message_id.clone());
+                message.observation_sequence = Some(self.next_sequence());
+                message.model_identity = self
+                    .model
+                    .as_ref()
+                    .map(|model| (MODEL_PROVIDER.to_owned(), Some(model.clone())));
+                Self::start_draft(&message, events);
+            }
+            events.push(AgentEvent::Session(SessionEvent::MessageUpdate { delta }));
         }
     }
 
     fn assistant(&mut self, raw: &Value, events: &mut Vec<AgentEvent>) {
-        if token(&raw["parent_tool_use_id"]).is_some() {
+        if token(&raw["parent_tool_use_id"]).is_some() || raw["message"]["role"] != "assistant" {
             return;
-        }
-        let role = match raw["message"]["role"].as_str() {
-            Some("assistant") => MessageRole::Assistant,
-            _ => return,
-        };
-        let message = self.message(role, &raw["message"]["content"], raw);
-        if let Some(id) = message.producer_message_id.clone()
-            && self.announced.insert(id, true).is_none()
-        {
-            let mut start = message.clone();
-            start.blocks.clear();
-            start.state = Some(ActivityState::Running);
-            events.push(AgentEvent::Session(SessionEvent::MessageStart {
-                message: start,
-            }));
         }
         if let Some(model) = token(&raw["message"]["model"]) {
             self.model = Some(model.to_owned());
         }
-        for block in &message.blocks {
+        let mut message = self.message(MessageRole::Assistant, &raw["message"]["content"], raw);
+        message.source_entry_id = token(&raw["uuid"]).map(str::to_owned);
+        let matches_active = self.stream_block.as_ref().is_some_and(|active| {
+            message.producer_message_id.as_deref() == Some(active.message_id.as_str())
+                && message
+                    .content_blocks()
+                    .first()
+                    .is_some_and(|block| active.kind.matches(block))
+        });
+        let drafted = matches_active
+            && self
+                .stream_block
+                .take()
+                .is_some_and(|active| active.drafted);
+        if !drafted && message.producer_message_id.is_some() {
+            Self::start_draft(&message, events);
+        }
+        for block in message.content_blocks() {
             if let ContentBlock::ToolCall {
                 id,
                 name,
@@ -686,16 +832,20 @@ impl Projection {
                 ..
             } = block
             {
-                self.tools.insert(id.clone(), name.clone());
-                // Without partial deltas the committed frame is the first place a
-                // tool call appears; it still needs its own start boundary.
+                let presentation = message
+                    .tool_presentations
+                    .get(id)
+                    .cloned()
+                    .unwrap_or_else(|| crate::tools::presentation(name, arguments));
+                self.tools
+                    .insert(id.clone(), (name.clone(), presentation.clone()));
+                // The assistant receipt owns complete input; partial JSON is only a preview.
                 if self.announced_tools.insert(id.clone()) {
                     events.push(AgentEvent::Session(SessionEvent::ToolStart {
                         tool_call_id: id.clone(),
                         tool_name: name.clone(),
                         args: arguments.clone(),
                     }));
-                    let presentation = crate::tools::presentation(name, arguments);
                     if !presentation.preview.is_empty() || presentation.target.is_some() {
                         events.push(AgentEvent::Session(SessionEvent::ToolPresentationUpdated {
                             tool_call_id: id.clone(),
@@ -715,25 +865,45 @@ impl Projection {
         }
         let results = tool_results(raw);
         if !results.is_empty() {
-            for (id, is_error, text) in results {
-                let name = self
-                    .tools
-                    .get(&id)
-                    .cloned()
-                    .unwrap_or_else(|| "tool".to_owned());
+            let uuid = token(&raw["uuid"]).map(str::to_owned);
+            for (idx, (id, is_error, blocks, text)) in results.into_iter().enumerate() {
+                let state = if is_error {
+                    ActivityState::Failed
+                } else {
+                    ActivityState::Succeeded
+                };
+                let known = self.tools.get(&id).cloned();
+                let name = known
+                    .as_ref()
+                    .map_or_else(|| "tool".to_owned(), |(name, _)| name.clone());
                 events.push(AgentEvent::Session(SessionEvent::ToolEnd {
-                    state: if is_error {
-                        ActivityState::Failed
-                    } else {
-                        ActivityState::Succeeded
-                    },
-                    tool_call_id: id,
-                    tool_name: name,
+                    state,
+                    tool_call_id: id.clone(),
+                    tool_name: name.clone(),
                     result: json!({"content": [{"type": "text", "text": text}]}),
                     is_error,
                     execution_duration: None,
                     projection: None,
                 }));
+                let mut message =
+                    NormalizedMessage::new(MessageRole::ToolResult, blocks, raw.clone());
+                message.source_entry_id = uuid.as_ref().map(|uuid| {
+                    if idx == 0 {
+                        uuid.clone()
+                    } else {
+                        format!("{uuid}#tool_result:{idx}")
+                    }
+                });
+                message.observation_sequence = Some(self.next_sequence());
+                message.tool_call_id = Some(id);
+                message.tool_name = Some(name);
+                message.is_error = is_error;
+                message.state = Some(state);
+                message.result_presentation = known.map(|(_, mut presentation)| {
+                    presentation.state = Some(state);
+                    presentation
+                });
+                events.push(AgentEvent::Session(SessionEvent::MessageEnd { message }));
             }
             return;
         }
@@ -751,6 +921,8 @@ impl Projection {
     }
 
     fn result(&mut self, raw: &Value, events: &mut Vec<AgentEvent>) {
+        self.stream_message_id = None;
+        self.stream_block = None;
         self.streaming = false;
         self.compacting = false;
         if let Some(snapshot) = usage_snapshot(raw, self.model.as_deref()) {
@@ -803,7 +975,7 @@ impl Projection {
         if let Some(model) = token(&raw["model"]) {
             self.model = Some(model.to_owned());
         }
-        self.permission_mode = token(&raw["permissionMode"]).map(str::to_owned);
+        self.observe_mode(&raw["permissionMode"]);
         Vec::new()
     }
 
@@ -823,9 +995,26 @@ impl Projection {
             }
             _ => {}
         }
-        if let Some(mode) = token(&raw["permissionMode"]) {
+    }
+
+    pub(crate) fn observe_mode(&mut self, mode: &Value) -> bool {
+        if let Some(mode) = token(mode)
+            && self.permission_mode.as_deref() != Some(mode)
+        {
             self.permission_mode = Some(mode.to_owned());
+            self.settings_revision = self.settings_revision.saturating_add(1);
+            return true;
         }
+        false
+    }
+
+    pub(crate) fn observe_settings(&mut self, settings: &Value) {
+        if let Some(model) = token(&settings["applied"]["model"]) {
+            self.model = Some(model.to_owned());
+        }
+        self.effort = applied_effort(settings);
+        self.settings_observed = true;
+        self.settings_revision = self.settings_revision.saturating_add(1);
     }
 
     pub(crate) fn initialize(&mut self, response: &Value, steer: bool) -> Vec<AgentEvent> {
@@ -859,6 +1048,7 @@ impl Projection {
         if let Some(models) = response["models"].as_array() {
             self.models = models.iter().filter_map(model_from_wire).collect();
         }
+        self.observe_mode(&response["current_permission_mode"]);
         let mut events = vec![AgentEvent::CommandsChanged(self.commands.clone())];
         if !self.models.is_empty() {
             events.push(AgentEvent::SelectionChanged(Box::new(self.selection())));
@@ -928,15 +1118,74 @@ impl Projection {
         });
     }
 
+    pub(crate) fn raw_effort(&self) -> Option<&ThinkingLevel> {
+        self.effort.as_ref()
+    }
+
+    fn selected_model(&self) -> Option<AvailableModel> {
+        let id = self.model.as_deref()?;
+        let family = ["sonnet", "opus", "haiku"]
+            .into_iter()
+            .find(|alias| id.contains(&format!("-{alias}-")) || id.ends_with(&format!("-{alias}")));
+        self.models
+            .iter()
+            .find(|model| model.id == id)
+            .or_else(|| {
+                self.models
+                    .iter()
+                    .find(|model| model.metadata.get("resolvedModel").and_then(token) == Some(id))
+            })
+            .or_else(|| {
+                family.and_then(|alias| self.models.iter().find(|model| model.id == alias))
+            })
+            .cloned()
+            .or_else(|| model_from_wire(&json!({"value": id})))
+    }
+
+    pub(crate) fn thinking_levels(&self) -> Vec<ThinkingLevel> {
+        self.selected_model()
+            .as_ref()
+            .map(model_efforts)
+            .unwrap_or_default()
+    }
+
+    fn mode_option(&self) -> Option<SessionOption> {
+        let current = self.permission_mode.as_deref()?;
+        // Report the actual mode, but only offer the supported setters.
+        let choices = MODES
+            .iter()
+            .map(|(id, label)| SessionOptionChoice::new(*id, *label))
+            .collect();
+        Some(
+            SessionOption::new(MODE_OPTION, "Permission Mode", current, choices)
+                .with_details(None, Some("mode".into())),
+        )
+    }
+
+    pub(crate) fn can_set_mode(&self, mode: &str) -> bool {
+        self.permission_mode.is_some() && MODES.iter().any(|(id, _)| *id == mode)
+    }
+
     pub(crate) fn selection(&self) -> SessionSelection {
+        let levels = self.thinking_levels();
+        let model = self.selected_model();
+        let effort = self.effort.clone().or_else(|| {
+            self.settings_observed
+                .then(|| default_effort(&levels, None))
+                .flatten()
+        });
+        let settings = SessionSettingsFacts::discovered(
+            self.settings_revision,
+            self.models.clone(),
+            model.is_some(),
+            !levels.is_empty() && effort.is_some(),
+        )
+        .with_thinking_levels(levels)
+        .with_options(self.mode_option().into_iter().collect());
         SessionSelection {
             session_id: self.session.clone(),
-            model: self
-                .models
-                .iter()
-                .find(|model| Some(&model.id) == self.model.as_ref())
-                .cloned(),
-            thinking_level: None,
+            model,
+            thinking_level: effort,
             session_name: self.session_name.clone(),
             session_file: self
                 .session_file
@@ -944,7 +1193,7 @@ impl Projection {
                 .map(|path| path.to_string_lossy().into_owned()),
             is_streaming: Some(self.streaming),
             is_compacting: Some(self.compacting),
-            settings: None,
+            settings: Some(settings),
         }
     }
 
@@ -965,7 +1214,16 @@ impl Projection {
         match raw["type"].as_str() {
             Some("system") => match raw["subtype"].as_str() {
                 Some("init") => decoded.events = self.init(&raw),
-                Some("status") => self.status(&raw),
+                Some("status") => {
+                    self.status(&raw);
+                    if self.observe_mode(&raw["permissionMode"]) {
+                        decoded
+                            .events
+                            .push(AgentEvent::SelectionChanged(Box::new(self.selection())));
+                    }
+                }
+                // CLI telemetry, not a thinking block or a lifecycle boundary.
+                Some("thinking_tokens") => {}
                 Some("permission_denied") => {
                     if let Some(event) = self.permission_settled(&raw) {
                         decoded.events.push(event);

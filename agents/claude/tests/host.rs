@@ -22,6 +22,106 @@ use octarium_domain::{
 mod fixture;
 use fixture::{Fixture, SESSION, drain_until as drain};
 
+fn setting_response(
+    host: &mut ClaudeHost,
+    intent: SessionIntent,
+) -> octarium_agent_protocol::AgentResponse {
+    let receipt = host
+        .send(&SessionId::new(SESSION), intent)
+        .expect("settings intent admitted");
+    let event = drain(
+        host,
+        |event| {
+            matches!(event, AgentEvent::Response(response)
+        if response.id.as_deref() == Some(receipt.as_str()))
+        },
+        "settings response",
+    )
+    .pop()
+    .unwrap();
+    let AgentEvent::Response(response) = event else {
+        unreachable!()
+    };
+    *response
+}
+
+#[test]
+fn startup_effort_and_live_settings_use_native_readback() {
+    use octarium_agent_protocol::ThinkingLevel;
+    use octarium_domain::session::settings::SessionOptionChange;
+    let fixture = Fixture::new("rich");
+    let mut host = ClaudeHost::new(fixture.config.clone());
+    let mut request = fixture.request();
+    request.selection.thinking = Some(ThinkingLevel::High);
+    host.start(request).expect("started");
+    let read = |host: &mut ClaudeHost| match setting_response(host, SessionIntent::ReadSelection)
+        .payload
+    {
+        ResponsePayload::Selection(Ok(selection)) => selection,
+        other => panic!("expected selection, got {other:?}"),
+    };
+    let initial = read(&mut host);
+    assert_eq!(initial.thinking_level, Some(ThinkingLevel::High));
+    let facts = initial.settings.unwrap();
+    assert!(facts.thinking_available);
+    assert_eq!(facts.options[0].current, "default");
+    assert!(
+        !setting_response(
+            &mut host,
+            SessionIntent::SetThinking {
+                level: ThinkingLevel::Max
+            }
+        )
+        .success
+    );
+    assert!(
+        setting_response(
+            &mut host,
+            SessionIntent::SetThinking {
+                level: ThinkingLevel::Low
+            }
+        )
+        .success
+    );
+    assert!(
+        setting_response(
+            &mut host,
+            SessionIntent::SetOption(SessionOptionChange::new("permissionMode", "plan"))
+        )
+        .success
+    );
+    assert!(
+        !setting_response(
+            &mut host,
+            SessionIntent::SetOption(SessionOptionChange::new(
+                "permissionMode",
+                "bypassPermissions"
+            ))
+        )
+        .success
+    );
+    let changed = read(&mut host);
+    assert_eq!(changed.thinking_level, Some(ThinkingLevel::Low));
+    let changed = changed.settings.unwrap();
+    assert_eq!(changed.options[0].current, "plan");
+    assert!(changed.revision > facts.revision);
+}
+
+#[test]
+fn effort_ack_without_matching_applied_value_is_not_success() {
+    use octarium_agent_protocol::ThinkingLevel;
+    let mut host = start(&Fixture::new("ignore-effort"));
+    assert!(setting_response(&mut host, SessionIntent::ReadSelection).success);
+    let reply = setting_response(
+        &mut host,
+        SessionIntent::SetThinking {
+            level: ThinkingLevel::Low,
+        },
+    );
+    assert!(!reply.success);
+    assert!(reply.error.unwrap().contains("did not apply"));
+}
+
 fn start(fixture: &Fixture) -> ClaudeHost {
     let mut host = ClaudeHost::new(fixture.config.clone());
     let started = host.start(fixture.request()).expect("started");

@@ -77,6 +77,8 @@ impl ClaudeCatalog {
             })?;
         let deadline = Instant::now() + self.0.startup_timeout;
         let mut models = None;
+        let settings_id = "octarium-catalog-settings";
+        let mut settings = serde_json::Value::Null;
         while Instant::now() < deadline {
             let remaining = deadline.saturating_duration_since(Instant::now());
             let Ok(line) = owned
@@ -106,6 +108,21 @@ impl ClaudeCatalog {
                         })
                         .unwrap_or_default(),
                 );
+                // Same bounded, turn-free subprocess. Older CLI versions may
+                // omit this readback; their model list is still usable.
+                if owned
+                    .write(&protocol::settings_frame(settings_id).to_string())
+                    .is_err()
+                {
+                    break;
+                }
+            } else if raw["type"] == "control_response"
+                && raw["response"]["request_id"].as_str() == Some(settings_id)
+                && models.is_some()
+            {
+                if raw["response"]["subtype"] == "success" {
+                    settings = raw["response"]["response"].clone();
+                }
                 break;
             }
         }
@@ -114,7 +131,7 @@ impl ClaudeCatalog {
             reason: "Claude Code did not publish a model catalog".into(),
             hint: None,
         })?;
-        Ok(protocol::catalog_from_models(models))
+        Ok(protocol::catalog_from_models(models, &settings))
     }
 }
 

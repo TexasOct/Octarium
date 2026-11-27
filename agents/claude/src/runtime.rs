@@ -18,11 +18,10 @@ use octarium_agent_protocol::{
     AgentCommandError, AgentEnvelope, AgentEvent, AgentLaunchRequest, AgentResponse,
     AgentRuntimeHost, AgentStartError, AgentStartResult, AgentStatus, AgentStopOutcome, AgentWake,
     Capability, Generation, HistoryAnchor, NativeSessionIdentity, Receipt, ResponsePayload,
-    SessionIntent, SessionOperation,
+    SessionIntent, SessionOperation, SubagentAction, SubagentObserver, ThinkingLevel,
     intent::ExtensionReply,
     observation::{ObservationOrigin, ObservationProducer},
 };
-use octarium_agent_protocol::{SubagentAction, SubagentObserver};
 use octarium_domain::{
     SessionId,
     session::{
@@ -124,6 +123,14 @@ impl Emitter {
             force,
         )
     }
+}
+
+enum ControlCheck {
+    None,
+    Selection,
+    SetEffort(ThinkingLevel),
+    VerifyEffort(ThinkingLevel),
+    Mode(String),
 }
 
 /// One admitted intent's terminal slot. Dropping work cannot silently drop its
@@ -253,7 +260,7 @@ struct Worker {
     emitter: Emitter,
     projection: protocol::Projection,
     owned: process::Owned<Command>,
-    completions: HashMap<String, Completion>,
+    completions: HashMap<String, (Completion, ControlCheck)>,
     permission: Option<PendingPermission>,
     gate: Arc<PermissionGate>,
     startup: Option<SyncSender<Result<NativeSessionIdentity, AgentStartError>>>,
@@ -355,6 +362,19 @@ impl Worker {
         )));
     }
 
+    fn finish_selection(&self, completion: Completion) {
+        let selection = self.projection.selection();
+        completion.response(AgentResponse {
+            id: None,
+            command: Some(SessionOperation::ReadSelection),
+            success: true,
+            error: None,
+            selection_metadata: Some(protocol::selection_metadata(&selection)),
+            payload: ResponsePayload::Selection(Ok(selection)),
+            output: None,
+        });
+    }
+
     fn control_reply(&mut self, reply: protocol::ControlReply) {
         if reply.request_id == protocol::INITIALIZE_ID {
             self.pending_initialize = Some(reply.response);
@@ -366,12 +386,50 @@ impl Worker {
             self.finish_initialize(reply.response.is_ok());
             return;
         }
-        let Some(completion) = self.completions.remove(&reply.request_id) else {
+        let Some((completion, check)) = self.completions.remove(&reply.request_id) else {
             return;
         };
-        match reply.response {
-            Ok(value) => completion.finish_value(value),
-            Err(error) => completion.fail(error),
+        let value = match reply.response {
+            Ok(value) => value,
+            Err(_) if matches!(check, ControlCheck::Selection) => {
+                // Older CLIs may not implement get_settings. Retain observed
+                // model/mode facts without inventing an effective effort.
+                self.finish_selection(completion);
+                return;
+            }
+            Err(error) => {
+                completion.fail(error);
+                return;
+            }
+        };
+        match check {
+            ControlCheck::Selection => {
+                self.projection.observe_settings(&value);
+                self.finish_selection(completion);
+            }
+            ControlCheck::SetEffort(level) => {
+                let id = self.next_request_id();
+                let frame = protocol::settings_frame(&id);
+                self.checked_control(id, frame, completion, ControlCheck::VerifyEffort(level));
+            }
+            ControlCheck::VerifyEffort(level) => {
+                self.projection.observe_settings(&value);
+                if self.projection.raw_effort() == Some(&level) {
+                    completion.finish(ResponsePayload::Ack);
+                } else {
+                    completion.fail("Claude Code did not apply the requested effort".into());
+                }
+            }
+            ControlCheck::Mode(mode) => {
+                self.projection.observe_mode(&value["mode"]);
+                if value["mode"] == mode {
+                    completion.finish(ResponsePayload::Ack);
+                } else {
+                    completion
+                        .fail("Claude Code did not confirm the requested permission mode".into());
+                }
+            }
+            ControlCheck::None => completion.finish_value(value),
         }
     }
 
@@ -701,17 +759,37 @@ impl Worker {
                 self.control(id, SessionOperation::Abort, frame, completion);
             }
             SessionIntent::ReadSelection => {
-                let selection = self.projection.selection();
-                let response = AgentResponse {
-                    id: None,
-                    command: Some(SessionOperation::ReadSelection),
-                    success: true,
-                    error: None,
-                    payload: ResponsePayload::Selection(Ok(selection.clone())),
-                    selection_metadata: Some(protocol::selection_metadata(&selection)),
-                    output: None,
-                };
-                completion.response(response);
+                let id = self.next_request_id();
+                let frame = protocol::settings_frame(&id);
+                self.checked_control(id, frame, completion, ControlCheck::Selection);
+            }
+            SessionIntent::ReadThinkingLevels => {
+                completion.finish(ResponsePayload::ThinkingLevels(Ok(self
+                    .projection
+                    .thinking_levels())));
+            }
+            SessionIntent::SetThinking { level } => {
+                if !self.projection.thinking_levels().contains(&level) {
+                    completion.fail(
+                        "Claude Code did not advertise this effort for the selected model".into(),
+                    );
+                    return;
+                }
+                let id = self.next_request_id();
+                let frame = protocol::effort_frame(&id, &level);
+                self.checked_control(id, frame, completion, ControlCheck::SetEffort(level));
+            }
+            SessionIntent::SetOption(change) => {
+                if change.id != protocol::MODE_OPTION
+                    || !self.projection.can_set_mode(&change.value)
+                {
+                    completion
+                        .fail("Unsupported Claude Code session option or permission mode".into());
+                    return;
+                }
+                let id = self.next_request_id();
+                let frame = protocol::mode_frame(&id, &change.value);
+                self.checked_control(id, frame, completion, ControlCheck::Mode(change.value));
             }
             SessionIntent::ReadModels => {
                 completion.finish(ResponsePayload::Models(Ok(self
@@ -821,9 +899,20 @@ impl Worker {
     ) {
         let mut completion = completion;
         completion.operation = operation;
-        self.completions.insert(request_id.clone(), completion);
+        self.checked_control(request_id, frame, completion, ControlCheck::None);
+    }
+
+    fn checked_control(
+        &mut self,
+        request_id: String,
+        frame: serde_json::Value,
+        completion: Completion,
+        check: ControlCheck,
+    ) {
+        self.completions
+            .insert(request_id.clone(), (completion, check));
         if let Err(error) = self.write(&frame)
-            && let Some(completion) = self.completions.remove(&request_id)
+            && let Some((completion, _)) = self.completions.remove(&request_id)
         {
             completion.fail(error);
         }
@@ -974,10 +1063,7 @@ fn arguments(
         }
     }
     if let Some(thinking) = &request.selection.thinking
-        && matches!(
-            thinking.as_str(),
-            "low" | "medium" | "high" | "xhigh" | "max"
-        )
+        && protocol::is_effort(thinking)
     {
         arguments.push("--effort".into());
         arguments.push(thinking.as_str().into());
