@@ -3,7 +3,10 @@ use std::{cell::RefCell, rc::Rc};
 
 use nsh_core::{
     desktop::{QuitMode, TrayTitleRun, WindowAttributes},
-    element::desktop::{self, MenuItem, WindowRef},
+    element::{
+        desktop::{self, MenuItem, WindowRef},
+        run_on_main_thread,
+    },
     prelude::*,
 };
 use octarium_i18n::message::MessageId;
@@ -150,7 +153,7 @@ impl Desktop {
         batch(|| self.choice.set(false));
         self.state.request_window_close(
             WindowCloseKind::QuitApp,
-            Rc::new(desktop::quit),
+            Rc::new(quit_client),
             Rc::new(desktop::cancel_quit_request),
         );
         // The existing data-loss guard is rendered in the main window.
@@ -170,7 +173,7 @@ impl Desktop {
             Rc::new(|| {
                 // An attach-only launch owns no process; the profile refuses.
                 let _ = octarium_daemon_manager::stop_local(&crate::nsh::profile());
-                desktop::quit();
+                quit_client();
             }),
             Rc::new(desktop::cancel_quit_request),
         );
@@ -179,6 +182,24 @@ impl Desktop {
             self.show_window();
         }
     }
+}
+
+/// Ends the client once the data-loss guard agrees, on every host.
+///
+/// The GPUI host's `quit()` only removes the window it owns and returns: the
+/// run loop stays alive for the menu bar (`QuitMode::Explicit`), so the client —
+/// which owns that application — finishes the quit itself with AppKit's own
+/// `terminate:`. The AppKit host quits through the last-window policy instead.
+pub(super) fn quit_client() {
+    desktop::quit();
+    #[cfg(feature = "gpui")]
+    drop(run_on_main_thread(|| {
+        // SAFETY: `NSApplication` is main-thread only, and so is this closure.
+        let Some(mtm) = nsh_platform_macos::objc2::MainThreadMarker::new() else {
+            std::process::exit(0);
+        };
+        nsh_platform_macos::objc2_app_kit::NSApplication::sharedApplication(mtm).terminate(None);
+    }));
 }
 
 /// The GPUI host owns the native menu-bar item.

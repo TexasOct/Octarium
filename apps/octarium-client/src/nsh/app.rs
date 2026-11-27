@@ -154,7 +154,7 @@ fn install_window_close_guard(state: &ViewState) {
     nsh_core::element::desktop::on_quit_request(move || {
         quit_state.request_window_close(
             crate::nsh::window::closing::policy::WindowCloseKind::QuitApp,
-            Rc::new(nsh_core::element::desktop::quit),
+            Rc::new(desktop::quit_client),
             Rc::new(nsh_core::element::desktop::cancel_quit_request),
         );
     });
