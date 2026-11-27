@@ -23,9 +23,9 @@ impl std::fmt::Debug for PromptImage {
     }
 }
 
-/// Client-local text-file attachment. Adapters receive its frozen, JSON-framed
-/// text at Send, never a local filesystem path or image-disguised bytes.
-#[derive(Clone, PartialEq, Eq)]
+/// Captured UTF-8 file attachment, never a local filesystem path.
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PromptFile {
     pub name: String,
     pub text: Arc<str>,
@@ -45,14 +45,28 @@ pub fn prompt_delivery_text(caption: &str, files: &[PromptFile]) -> String {
     if files.is_empty() {
         return caption.to_owned();
     }
-    let files: Vec<_> = files
-        .iter()
-        .map(|file| serde_json::json!({"name": file.name, "text": file.text.as_ref()}))
-        .collect();
     format!(
-        "{caption}\n\nAttached UTF-8 files (JSON):\n{}",
-        serde_json::to_string(&files).expect("string serialization")
+        "{caption}{FILE_FRAME_V1}{}",
+        serde_json::to_string(files).expect("string serialization")
     )
+}
+
+const FILE_FRAME_V1: &str = "\n\nAttached UTF-8 files (Octarium v1 JSON):\n";
+
+/// Recognize the versioned delivery frame on a user message. Legacy and
+/// malformed frames remain prose. This is a display format, not authority:
+/// names are labels only; previews show only the embedded snapshot.
+pub fn split_prompt_files(text: &str) -> Option<(&str, Vec<PromptFile>)> {
+    let (caption, payload) = text.rsplit_once(FILE_FRAME_V1).or_else(|| {
+        text.strip_prefix(FILE_FRAME_V1.trim_start())
+            .map(|payload| ("", payload))
+    })?;
+    let payload = payload.trim_end();
+    let files: Vec<PromptFile> = serde_json::from_str(payload).ok()?;
+    if files.is_empty() || serde_json::to_string(&files).ok()?.as_str() != payload {
+        return None;
+    }
+    Some((caption, files))
 }
 
 /// Selects a retained draft independently of the runtime's current state.

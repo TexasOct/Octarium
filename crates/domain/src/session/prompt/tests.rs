@@ -3,7 +3,7 @@ use crate::ConversationDrafts;
 
 #[test]
 fn delivery_framing_preserves_raw_caption_escaped_files_and_duplicate_order() {
-    use super::{PromptFile, prompt_delivery_text};
+    use super::{PromptFile, prompt_delivery_text, split_prompt_files};
     let file = PromptFile {
         name: "quoted\"name".into(),
         text: std::sync::Arc::from("line\n\u{0000}"),
@@ -12,15 +12,14 @@ fn delivery_framing_preserves_raw_caption_escaped_files_and_duplicate_order() {
     assert_eq!(prompt_delivery_text(caption, &[]), caption);
     let files = vec![file.clone(), file.clone()];
     let text = prompt_delivery_text(caption, &files);
-    let suffix = text
-        .strip_prefix(&format!("{caption}\n\nAttached UTF-8 files (JSON):\n"))
-        .unwrap();
-    let values: Vec<serde_json::Value> = serde_json::from_str(suffix).unwrap();
-    assert_eq!(values.len(), 2);
-    for value in values {
-        assert_eq!(value["name"], file.name);
-        assert_eq!(value["text"], file.text.as_ref());
-    }
+    assert_eq!(split_prompt_files(&text), Some((caption, files.clone())));
+    let file_only = prompt_delivery_text("", &files);
+    assert_eq!(split_prompt_files(file_only.trim()), Some(("", files)));
+    assert!(split_prompt_files(&format!("{text}\nnot an attachment frame")).is_none());
+    assert!(
+        split_prompt_files("Attached UTF-8 files (JSON):\n[{\"name\":\"x\",\"text\":\"y\"}]")
+            .is_none()
+    );
 }
 
 #[test]

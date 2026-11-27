@@ -72,14 +72,9 @@ fn files_freeze_into_real_command_without_polluting_caption_and_keep_duplicate_o
         images.is_empty(),
         "text files must not masquerade as images"
     );
-    let (caption, encoded) = text
-        .split_once("\n\nAttached UTF-8 files (JSON):\n")
-        .unwrap();
+    let (caption, files) = octarium_domain::session::prompt::split_prompt_files(&text).unwrap();
     assert_eq!(caption, state.drafts.prompt);
-    let files: serde_json::Value = serde_json::from_str(encoded).unwrap();
-    assert_eq!(files.as_array().unwrap().len(), 2);
-    assert_eq!(files[0]["name"], file().name);
-    assert_eq!(files[0]["text"], file().text.as_ref());
+    assert_eq!(files, vec![file(), file()]);
     let new = state.attachments.allocate();
     state.attachments.add(
         &mut state.drafts,

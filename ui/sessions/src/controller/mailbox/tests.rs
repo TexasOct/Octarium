@@ -435,9 +435,8 @@ fn attachment_mailbox_persists_then_delivers_real_contents() {
     };
     assert_eq!(session, &key);
     assert!(images.is_empty());
-    let encoded = text.split_once("Attached UTF-8 files (JSON):\n").unwrap().1;
-    let files: serde_json::Value = serde_json::from_str(encoded).unwrap();
-    assert_eq!(files[0]["text"], "original file bytes 中文\n");
+    let (_, files) = octarium_domain::session::prompt::split_prompt_files(text).unwrap();
+    assert_eq!(files[0].text.as_ref(), "original file bytes 中文\n");
     assert_eq!(files[1], files[0]);
     assert!(
         !text.contains(directory.path().to_str().unwrap()),
@@ -869,11 +868,9 @@ fn multiple_sends_enqueue_exact_files_images_caption_and_keep_new_unsent_occurre
             images,
             &vec![image.clone(); if submission == 1 { 2 } else { 0 }]
         );
-        let files: serde_json::Value =
-            serde_json::from_str(text.split_once("Attached UTF-8 files (JSON):\n").unwrap().1)
-                .unwrap();
-        assert_eq!(files.as_array().unwrap().len(), count);
-        assert_eq!(files[0]["text"], file.text.as_ref());
+        let (_, files) = octarium_domain::session::prompt::split_prompt_files(text).unwrap();
+        assert_eq!(files.len(), count);
+        assert_eq!(files[0], file);
         // A new equal file and newer caption arrive after frozen Send.
         let view = f
             .handle
