@@ -73,6 +73,7 @@ pub(crate) struct ViewState {
     /// Dock navigation observes workspace changes, not transcript publications.
     pub(crate) selected_workspace: Memo<Option<octarium_api::WorkspaceKey>>,
     pub(crate) page: Signal<Page>,
+    explicit_workspace_navigation: Signal<bool>,
     pub(crate) draft_project: Signal<
         Option<(
             u64,

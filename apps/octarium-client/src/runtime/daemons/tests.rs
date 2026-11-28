@@ -307,7 +307,7 @@ fn multi_daemon_pool_keeps_host_projects_separate_and_isolates_failures() {
         .unwrap();
     let ws_a = control_a
         .register_workspace(WireWorkspaceDefinition {
-            id: "ws-a".into(),
+            id: "shared-workspace".into(),
             project: WirePath::from_path(&canonical_project).unwrap(),
             name: "Workspace A".into(),
             sessions: vec![],
@@ -318,7 +318,7 @@ fn multi_daemon_pool_keeps_host_projects_separate_and_isolates_failures() {
         .unwrap();
     let ws_b = control_b
         .register_workspace(WireWorkspaceDefinition {
-            id: "ws-b".into(),
+            id: "shared-workspace".into(),
             project: WirePath::from_path(&canonical_project).unwrap(),
             name: "Workspace B".into(),
             sessions: vec![],
@@ -328,6 +328,7 @@ fn multi_daemon_pool_keeps_host_projects_separate_and_isolates_failures() {
         .to_api()
         .unwrap();
     assert_ne!(ws_a.backend, ws_b.backend);
+    assert_eq!(ws_a.workspace, ws_b.workspace);
 
     let client_dir = directory.path().join("client");
     let store = ProfileStore::new(client_dir.clone()).unwrap();
@@ -456,7 +457,10 @@ fn multi_daemon_pool_keeps_host_projects_separate_and_isolates_failures() {
             .connected
     );
 
-    // Reconnect via reload_daemons (now expected_backend is bound in ProfileStore).
+    // Reconnect B without touching A or replacing the selected key.
+    assert_eq!(after_disconnect.selected.as_ref(), Some(&ws_b));
+    assert_eq!(after_disconnect.status, Status::ObservationUnavailable);
+    assert!(after_disconnect.service.is_none());
     connection
         .connect_daemon(remote_id.clone())
         .unwrap()
@@ -466,6 +470,12 @@ fn multi_daemon_pool_keeps_host_projects_separate_and_isolates_failures() {
     connection.reload_daemons().unwrap();
     wait_snapshot(&connection, |model| {
         model.daemons.iter().all(|d| d.connected)
+            && model.status == Status::Observing
+            && model.selected.as_ref() == Some(&ws_b)
+            && model
+                .service
+                .as_ref()
+                .is_some_and(|service| service.backend == ws_b.backend)
     });
 
     // Shutting down daemon B marks only B as disconnected/reconnecting while A stays healthy.

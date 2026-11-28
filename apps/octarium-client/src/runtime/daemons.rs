@@ -133,7 +133,7 @@ impl SecondaryDaemon {
             .or(self.record.expected_backend.as_ref())
     }
 
-    fn to_row(&self) -> snapshot::DaemonRow {
+    fn to_row(&self, connecting: bool) -> snapshot::DaemonRow {
         let endpoint = match &self.record.configuration.endpoint {
             ProfileEndpoint::Unix { socket } => snapshot::DaemonEndpointSummary::Unix {
                 socket: socket.clone(),
@@ -157,7 +157,10 @@ impl SecondaryDaemon {
             endpoint,
             service: self.cached.service.clone(),
             hostname: self.hostname.clone(),
+            verified_backend: self.record.expected_backend.clone(),
+            connecting,
             connected: self.connected,
+            connect_supported: !self.record.configuration.endpoint.is_unsupported(),
             link_health: self.link_health,
             reconnect: self.reconnect.snapshot(),
             error: self.error.clone(),
@@ -274,6 +277,13 @@ impl DaemonPool {
             .service
             .as_ref()
             .map(|service| &service.backend)
+    }
+
+    pub(super) fn profile_backend(&self, id: &ProfileId) -> Option<&BackendId> {
+        self.secondary
+            .iter()
+            .find(|sec| &sec.record.id == id)?
+            .backend_id()
     }
 
     pub(super) fn owns_backend(&self, backend: &BackendId) -> bool {
@@ -411,7 +421,7 @@ impl DaemonPool {
             },
             Command::Disconnect { id } => {
                 for dial in self.dials.iter_mut().filter(|dial| dial.attempted.id == id) {
-                    dial.cancel("Daemon connection was disconnected");
+                    dial.cancel(DAEMON_DISCONNECTED);
                 }
                 if let Some(sec) = self.secondary.iter_mut().find(|s| s.record.id == id) {
                     sec.disconnect(true);
@@ -682,9 +692,7 @@ impl DaemonPool {
                     });
                 match result {
                     Ok(backend) => {
-                        if admission.reconnect {
-                            report.reconnected_secondary.push(backend);
-                        }
+                        report.reconnected_secondary.push(backend);
                         Ok(())
                     }
                     Err(error) => {
@@ -850,7 +858,8 @@ impl DaemonPool {
     ) -> Vec<snapshot::DaemonRow> {
         let primary_row = snapshot::DaemonRow {
             id: None,
-            key: "primary".to_owned(),
+            // Profile IDs cannot contain a colon; this key never aliases a registration.
+            key: ":primary".to_owned(),
             label: self
                 .primary_hostname
                 .clone()
@@ -864,7 +873,10 @@ impl DaemonPool {
             },
             service: self.primary_cached.service.clone(),
             hostname: self.primary_hostname.clone(),
+            verified_backend: self.primary_backend().cloned(),
+            connecting: self.primary_reconnect.active,
             connected: primary_connected,
+            connect_supported: false,
             link_health: self.primary_link_health,
             reconnect: self.primary_reconnect,
             error: self.primary_error.clone(),
@@ -875,7 +887,13 @@ impl DaemonPool {
         let mut rows = Vec::with_capacity(1 + self.secondary.len());
         rows.push(primary_row);
         for sec in &self.secondary {
-            rows.push(sec.to_row());
+            rows.push(
+                sec.to_row(
+                    self.dials
+                        .iter()
+                        .any(|dial| dial.admission.is_some() && dial.attempted == sec.record),
+                ),
+            );
         }
         rows
     }
@@ -885,14 +903,14 @@ impl DaemonPool {
         primary: &'a BackendOwner,
         backend: &BackendId,
     ) -> Result<&'a ClientControl, &'static str> {
-        if let Some(sec) = self.secondary.iter().find(|sec| {
-            sec.connected
-                && sec
-                    .cached
-                    .service
-                    .as_ref()
-                    .is_some_and(|service| &service.backend == backend)
-        }) {
+        if let Some(sec) = self
+            .secondary
+            .iter()
+            .find(|sec| sec.backend_id() == Some(backend))
+        {
+            if !sec.connected {
+                return Err("Daemon connection unavailable");
+            }
             return sec
                 .owner
                 .as_ref()

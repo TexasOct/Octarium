@@ -37,6 +37,18 @@ use super::{
 };
 use crate::runtime::workspace::controller::{WorkspaceController, content::ContentLayout};
 
+/// Only a live registry for the saved backend can answer whether the key exists.
+fn startup_workspace_present(model: &Model, saved: &WorkspaceKey) -> Option<bool> {
+    let daemon = model.daemons.iter().find(|daemon| {
+        daemon.connected
+            && daemon
+                .service
+                .as_ref()
+                .is_some_and(|service| service.backend == saved.backend)
+    })?;
+    Some(daemon.workspaces.iter().any(|row| &row.key == saved))
+}
+
 type DockReceipt<'a> = (&'a SessionKey, Option<u64>, Option<u64>, u64, LeafId);
 
 fn dock_receipts<'a>(
@@ -291,17 +303,20 @@ impl ViewState {
                     }
                     let mut startup_selection = None;
                     if !retained.startup_checked {
-                        if model.selected.is_some() {
-                            retained.startup_checked = true; // Explicit early user selection wins.
-                        } else if document.is_some() && !model.workspaces.is_empty() {
+                        if model.selected.is_some()
+                            || state.explicit_workspace_navigation.get_untracked()
+                        {
                             retained.startup_checked = true;
-                            startup_selection = document
-                                .as_ref()
-                                .and_then(|doc| doc.active_workspace.as_ref())
-                                .filter(|saved| {
-                                    model.workspaces.iter().any(|row| &row.key == *saved)
-                                })
-                                .cloned();
+                        } else if let Some(document) = &document {
+                            match &document.active_workspace {
+                                None => retained.startup_checked = true,
+                                Some(saved) => {
+                                    if let Some(present) = startup_workspace_present(model, saved) {
+                                        retained.startup_checked = true;
+                                        startup_selection = present.then(|| saved.clone());
+                                    }
+                                }
+                            }
                         }
                     }
                     (
@@ -313,6 +328,11 @@ impl ViewState {
                 });
             if let Some(saved) = startup_selection {
                 drop(retained);
+                if let Some(connection) = &state.connection
+                    && let Some(id) = ContentLayout::read(&store, &saved).first_plain_terminal()
+                {
+                    connection.restore_terminal_identity(saved.clone(), id);
+                }
                 state.select_workspace(saved);
                 return;
             }

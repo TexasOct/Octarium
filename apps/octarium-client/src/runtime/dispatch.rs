@@ -41,7 +41,20 @@ impl Worker {
                 PaneIntent::Registry(queued) => queued.dispatch(self),
                 PaneIntent::Git(intent) => self.submit_git_intent(*intent),
                 PaneIntent::Files(intent) => self.submit_files_intent(intent),
-                PaneIntent::Daemons(command) => self.daemons.handle_command(command, &self.backend),
+                PaneIntent::Daemons(command) => {
+                    let active_disconnect = match &command {
+                        daemons::Command::Disconnect { id } => {
+                            self.model.selected.as_ref().is_some_and(|key| {
+                                self.daemons.profile_backend(id) == Some(&key.backend)
+                            })
+                        }
+                        _ => false,
+                    };
+                    self.daemons.handle_command(command, &self.backend);
+                    if active_disconnect {
+                        self.disconnect_selected_daemon();
+                    }
+                }
             }
         }
         changed

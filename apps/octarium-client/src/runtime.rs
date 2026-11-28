@@ -44,6 +44,8 @@ use crate::{ClientControl, RemoteWorkspace};
 
 pub(crate) mod archive;
 mod daemons;
+
+pub(crate) const DAEMON_DISCONNECTED: &str = "Daemon connection was disconnected";
 mod dispatch;
 mod failure;
 pub(crate) mod files;

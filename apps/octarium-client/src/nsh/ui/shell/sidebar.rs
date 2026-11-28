@@ -820,7 +820,31 @@ struct HostMenuEntry {
     backend: Option<octarium_api::BackendId>,
     local: bool,
     online: bool,
+    connecting: bool,
+    verified: bool,
+    observation_unavailable: bool,
+    action: Option<HostAction>,
     workspaces: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum HostAction {
+    Connect,
+    Disconnect,
+    Retry,
+}
+
+fn profile_action(row: &crate::runtime::snapshot::DaemonRow) -> Option<HostAction> {
+    row.id.as_ref()?;
+    if row.connected || row.connecting {
+        Some(HostAction::Disconnect)
+    } else if !row.connect_supported {
+        None
+    } else if row.error.is_some() || row.reconnect.active || row.reconnect.exhausted {
+        Some(HostAction::Retry)
+    } else {
+        Some(HostAction::Connect)
+    }
 }
 
 fn host_menu_entries(
@@ -830,7 +854,7 @@ fn host_menu_entries(
     if m.daemons.is_empty() {
         return vec![HostMenuEntry {
             idx: 0,
-            key: "local".into(),
+            key: ":primary".into(),
             name: m
                 .server_hostname
                 .clone()
@@ -838,6 +862,10 @@ fn host_menu_entries(
             backend: m.registry_service.as_ref().map(|s| s.backend.clone()),
             local: true,
             online: m.connected,
+            connecting: false,
+            verified: false,
+            observation_unavailable: false,
+            action: None,
             workspaces: m.workspaces.len(),
         }];
     }
@@ -863,13 +891,23 @@ fn host_menu_entries(
                     .clone()
                     .or_else(|| d.primary.then(|| m.server_hostname.clone()).flatten())
                     .unwrap_or_else(|| d.label.clone()),
-                backend: d.service.as_ref().map(|s| s.backend.clone()).or_else(|| {
-                    d.primary
-                        .then(|| m.registry_service.as_ref().map(|s| s.backend.clone()))
-                        .flatten()
-                }),
+                backend: d
+                    .service
+                    .as_ref()
+                    .map(|s| s.backend.clone())
+                    .or_else(|| d.verified_backend.clone()),
                 local,
                 online: d.connected,
+                connecting: d.connecting,
+                verified: d.verified_backend.is_some(),
+                observation_unavailable: d.connected
+                    && m.status == crate::nsh::window::model::Status::ObservationUnavailable
+                    && m.selected.as_ref().is_some_and(|key| {
+                        d.service
+                            .as_ref()
+                            .is_some_and(|service| service.backend == key.backend)
+                    }),
+                action: profile_action(d),
                 workspaces,
             }
         })
@@ -944,6 +982,38 @@ fn host_menu_pill(
     let composing = state.composition_blocked();
     let reconnect_unavailable = state.connection.is_none();
     let reconnect = state.clone();
+    let connection = state.connection.clone();
+    let notifications = use_context::<crate::nsh::ui::notifications::Notifications>();
+    let report_error = move |message| {
+        if let Some(notifications) = notifications {
+            notifications.publish_at(
+                octarium_i18n::message::UiText::Verbatim(message),
+                octarium_ui_theme::design::FeedbackLevel::Error,
+            );
+        }
+    };
+    let replies = stored(RefCell::new(Vec::<(
+        crate::daemon::ProfileId,
+        std::sync::mpsc::Receiver<Result<(), String>>,
+    )>::new()));
+    if connection.is_some() {
+        set_interval(std::time::Duration::from_millis(100), move || {
+            replies.with(|replies| {
+                replies
+                    .borrow_mut()
+                    .retain(|(_, reply)| match reply.try_recv() {
+                        Ok(Ok(())) | Err(std::sync::mpsc::TryRecvError::Disconnected) => false,
+                        Ok(Err(error)) => {
+                            if error != crate::runtime::DAEMON_DISCONNECTED {
+                                report_error(error);
+                            }
+                            false
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Empty) => true,
+                    });
+            });
+        });
+    }
     let hostname = move || {
         let selected = host_filter.get();
         model.with(|m| {
@@ -1081,21 +1151,44 @@ fn host_menu_pill(
                         let fallback = tr(MessageId::CoreUnavailable);
                         model.with(|m| host_menu_entries(m, &fallback))
                     },
-                    |entry| (entry.idx, entry.key.clone(), entry.online, entry.workspaces),
+                    |entry| {
+                        (
+                            entry.idx,
+                            entry.key.clone(),
+                            entry.name.clone(),
+                            entry.backend.clone(),
+                            entry.local,
+                            entry.online,
+                            entry.connecting,
+                            entry.verified,
+                            entry.observation_unavailable,
+                            entry.action,
+                            entry.workspaces,
+                        )
+                    },
                     move |item, _| {
                         let entry = item.get_untracked();
                         let idx = entry.idx;
                         let key = entry.key.clone();
                         let select_key = entry.key.clone();
-                        let select_backend = entry.backend.clone();
                         let online = entry.online;
                         let role_text = tr(if entry.local {
                             MessageId::NavigatorHostLocal
                         } else {
                             MessageId::NavigatorHostRemote
                         });
-                        let status_text = tr(if online {
+                        let status_text = tr(if entry.observation_unavailable {
+                            MessageId::NavigatorHostObservationUnavailable
+                        } else if online {
                             MessageId::NavigatorHostOnline
+                        } else if entry.connecting {
+                            MessageId::NavigatorHostConnecting
+                        } else if entry.action.is_none() && entry.key != ":primary" {
+                            MessageId::NavigatorHostUnsupported
+                        } else if entry.verified {
+                            MessageId::NavigatorHostVerified
+                        } else if entry.action.is_some() {
+                            MessageId::NavigatorHostSaved
                         } else {
                             MessageId::NavigatorHostOffline
                         });
@@ -1108,15 +1201,73 @@ fn host_menu_pill(
                             .border(px(1.25))
                             .border_color(style::host_dot_color(idx))
                             .style_when(move || online, move |s| s.bg(style::host_dot_color(idx)));
-                        host_menu_row(dot, entry.name, subtitle, entry.workspaces, move || {
-                            host_filter.get().as_ref().is_some_and(|s| s.key == key)
-                        })
+                        let filter = host_menu_row(
+                            dot,
+                            entry.name.clone(),
+                            subtitle,
+                            entry.workspaces,
+                            move || host_filter.get().as_ref().is_some_and(|s| s.key == key),
+                        )
                         .on_select(move || {
-                            host_filter.set(Some(binding::HostSelection {
-                                key: select_key.clone(),
-                                backend: select_backend.clone(),
-                            }));
-                        })
+                            let current = model.with_untracked(|m| {
+                                host_menu_entries(m, "")
+                                    .into_iter()
+                                    .find(|host| host.key == select_key)
+                            });
+                            if let Some(current) = current {
+                                host_filter.set(Some(binding::HostSelection {
+                                    key: current.key,
+                                    backend: current.backend,
+                                }));
+                            }
+                        });
+                        let mut group = view().flex_col().child(filter);
+                        if let (Some(action), Some(connection)) = (entry.action, connection.clone())
+                        {
+                            let (icon, label) = match action {
+                                HostAction::Connect => ("link", MessageId::NavigatorHostConnect),
+                                HostAction::Disconnect => {
+                                    ("close", MessageId::NavigatorHostDisconnect)
+                                }
+                                HostAction::Retry => ("refresh-cw", MessageId::NavigatorHostRetry),
+                            };
+                            let label = tr_args(label, &[("host", UiValue::Text(entry.name))]);
+                            group = group.child(
+                                octarium_ui_surface::menu::action(icon, label)
+                                    .disabled(move || composing.get())
+                                    .on_select(move || {
+                                        if composing.get() {
+                                            return;
+                                        }
+                                        let id = model.with_untracked(|m| {
+                                            let row = m
+                                                .daemons
+                                                .iter()
+                                                .find(|row| row.key == entry.key)?;
+                                            (profile_action(row) == Some(action))
+                                                .then(|| row.id.clone())
+                                                .flatten()
+                                        });
+                                        let Some(id) = id else { return };
+                                        if action == HostAction::Disconnect {
+                                            if let Err(error) = connection.disconnect_daemon(id) {
+                                                report_error(error);
+                                            }
+                                            return;
+                                        }
+                                        replies.with(|replies| {
+                                            let mut replies = replies.borrow_mut();
+                                            if !replies.iter().any(|(pending, _)| pending == &id) {
+                                                match connection.connect_daemon(id.clone()) {
+                                                    Ok(reply) => replies.push((id, reply)),
+                                                    Err(error) => report_error(error),
+                                                }
+                                            }
+                                        });
+                                    }),
+                            );
+                        }
+                        group
                     },
                 ))
                 .child(octarium_ui_surface::menu::separator())

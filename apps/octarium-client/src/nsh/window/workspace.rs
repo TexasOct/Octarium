@@ -364,6 +364,7 @@ impl ViewState {
         }
         batch(|| {
             self.abandon_first_send();
+            self.explicit_workspace_navigation.set(true);
             self.page.set(Page::LocalDraft);
             self.draft_project.set(project);
         });
@@ -388,6 +389,7 @@ impl ViewState {
         if self.navigation_blocked() {
             return;
         }
+        self.explicit_workspace_navigation.set(true);
         if self.is_current_workspace(&key) {
             self.abandon_first_send();
             return;
@@ -427,6 +429,7 @@ impl ViewState {
         // Publish the target and clear outgoing selections together so pane
         // projections never recompute against a half-switched workspace.
         batch(|| {
+            self.explicit_workspace_navigation.set(true);
             self.workspace_selection.set(selection);
             self.page.set(Page::Workspace);
             self.clear_leaf_selections();

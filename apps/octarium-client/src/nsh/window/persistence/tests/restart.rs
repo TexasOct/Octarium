@@ -1,6 +1,66 @@
 use crate::nsh::window::persistence::*;
 
 #[test]
+fn startup_waits_for_saved_backends_live_registry_even_with_matching_ids() {
+    use crate::runtime::snapshot::{DaemonEndpointSummary, DaemonRow, WorkspaceRow};
+    use octarium_api::BackendId;
+
+    tests::run(|state, a, _| {
+        let saved = a.workspace;
+        let other = WorkspaceKey {
+            backend: BackendId::parse("other-backend").unwrap(),
+            workspace: saved.workspace.clone(),
+        };
+        let row = |key: WorkspaceKey| WorkspaceRow {
+            key,
+            title: "Same name".into(),
+            project: "/project".into(),
+            project_id: octarium_domain::workspace::ProjectId::from_persisted_path(
+                std::path::Path::new("/project"),
+            )
+            .unwrap(),
+            naming: None,
+        };
+        let host = |key: &WorkspaceKey, connected, workspaces| DaemonRow {
+            id: None,
+            key: key.backend.as_str().into(),
+            label: key.backend.as_str().into(),
+            primary: key == &other,
+            endpoint: DaemonEndpointSummary::Unix {
+                socket: Default::default(),
+            },
+            service: Some(ServiceId {
+                backend: key.backend.clone(),
+                epoch: 1,
+            }),
+            hostname: None,
+            verified_backend: Some(key.backend.clone()),
+            connecting: false,
+            connected,
+            connect_supported: true,
+            link_health: None,
+            reconnect: Default::default(),
+            error: None,
+            registry_version: None,
+            projects: vec![],
+            workspaces,
+        };
+        let mut model = state.model.get_untracked();
+        model.workspaces = vec![row(other.clone())];
+        model.daemons = vec![host(&other, true, model.workspaces.clone())];
+        assert_eq!(startup_workspace_present(&model, &saved), None);
+        model
+            .daemons
+            .push(host(&saved, false, vec![row(saved.clone())]));
+        assert_eq!(startup_workspace_present(&model, &saved), None);
+        model.daemons[1].connected = true;
+        assert_eq!(startup_workspace_present(&model, &saved), Some(true));
+        model.daemons[1].workspaces.clear();
+        assert_eq!(startup_workspace_present(&model, &saved), Some(false));
+    });
+}
+
+#[test]
 fn accepted_workspace_restores_both_selected_leaves_once_per_request() {
     tests::run(|state, a, b| {
         let directory = tempfile::tempdir().unwrap();

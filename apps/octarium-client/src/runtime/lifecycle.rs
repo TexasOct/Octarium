@@ -311,6 +311,20 @@ impl Worker {
         self.retire_sessions();
     }
 
+    pub(super) fn disconnect_selected_daemon(&mut self) {
+        self.tasks
+            .cancel_where(|group| matches!(group, tasks::TaskGroup::Select(_)));
+        self.task_outcomes
+            .lock_or_recover()
+            .retain(|outcome| matches!(outcome, TaskOutcome::WorkspaceGitReady { .. }));
+        self.pending_editor = None;
+        self.pending_preferences = None;
+        self.model.connected = false;
+        self.model.registry_request = None;
+        self.model.registry_service = None;
+        self.observation_lost(DAEMON_DISCONNECTED.into());
+    }
+
     /// The control link may still be alive; only this workspace observation is
     /// unavailable. Navigation and retained readings stay visible.
     fn observation_lost(&mut self, error: String) {

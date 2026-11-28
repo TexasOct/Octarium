@@ -231,6 +231,7 @@ impl Worker {
                 .clone()
                 .filter(|key| key.backend == backend)
                 && self.observation.is_none()
+                && self.model.status == Status::ObservationUnavailable
             {
                 let request = self.model.request;
                 if let Err(error) = self.begin_select(request, key, None, Vec::new()) {
@@ -569,6 +570,9 @@ impl Worker {
                     if self.model.request != request
                         || self.request.load(Ordering::Acquire) != request
                     {
+                        continue;
+                    }
+                    if self.model.status != Status::OpeningWorkspace {
                         continue;
                     }
                     match result.and_then(|remote| {
