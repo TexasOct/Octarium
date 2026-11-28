@@ -543,8 +543,6 @@ fn standard_message(
                     grouped,
                     copy,
                 ))
-                // The footer's one reply action keeps the shared trailing edge.
-                .child(view().flex_1())
                 .child(reply::copy_action(
                     row,
                     current,
@@ -1144,7 +1142,7 @@ fn section_body(
                     )
                 }))
     });
-    let reading = reading_without_copy_actions(
+    let reading = reading_with_code_actions(
         format!("reading-{key:?}"),
         document,
         kind,
@@ -1154,6 +1152,7 @@ fn section_body(
         file_host,
         prose,
         stream_fade,
+        copy,
     );
     let images = media::image(section, false, copy);
     let title = move || section.with(|s| s.label.clone());
@@ -1439,9 +1438,9 @@ fn native_payload_frame(kind: &ReadingKind, ansi: bool) -> bool {
 #[cfg(test)]
 mod tests;
 
-/// Keep native document updates and existing safe link routing, but never
-/// advertise NSH's built-in Copy/check action for a void clipboard submission.
-fn reading_without_copy_actions(
+/// Keep native document updates and link routing. A code action submits a
+/// clipboard write without claiming confirmation or binding state to a row slot.
+fn reading_with_code_actions(
     key: String,
     document: Memo<TextDocument>,
     kind: Memo<ReadingKind>,
@@ -1451,6 +1450,7 @@ fn reading_without_copy_actions(
     file_host: Option<FileOpenHost>,
     prose: Memo<bool>,
     stream_fade: Option<(Memo<bool>, bool)>,
+    copy: ViewCopy,
 ) -> AnyElement {
     let has_file_host = file_host.is_some();
     let plain = computed(move || {
@@ -1498,7 +1498,9 @@ fn reading_without_copy_actions(
         .otherwise(native_text)
     })
     .otherwise(move || {
-        use nsh_base::text_view::{Block, CodeBlock, Document};
+        use nsh_base::text_view::{
+            Block, CodeBlock, Document, TextViewCodeAction, TextViewCodeActionEvent,
+        };
 
         let file_host = file_host.clone();
         let stream_fade = stream_fade.map(|(streaming, allow_initial)| {
@@ -1543,9 +1545,24 @@ fn reading_without_copy_actions(
                     }
                 }))
             })
-            // Overrides PreparedMarkdown::render's default built-in Copy too,
-            // including fenced blocks nested in Markdown lists/quotes.
-            .code_block_actions(Vec::new())
+            .table_scrollbar(true)
+            .code_block_actions(move || {
+                if compact.get() {
+                    return Vec::new();
+                }
+                let label = copy.with(|i18n| i18n.borrow_mut().tr(MessageId::SessionCopyCode, &[]));
+                vec![TextViewCodeAction::new("octarium-copy-code").with_label(label)]
+            })
+            .render_code_block_action(|_: &TextViewCodeAction| {
+                style::icon("copy")
+                    .size(px(14.0))
+                    .text_color(style::color(ColorRole::Muted))
+            })
+            .on_code_block_action(|event: &TextViewCodeActionEvent| {
+                if event.id.as_ref() == "octarium-copy-code" {
+                    drop(nsh_core::element::set_clipboard(event.code.code.clone()));
+                }
+            })
             .styles(move || reading::styles_in_context(compact.get()))
     })
     .into_element()

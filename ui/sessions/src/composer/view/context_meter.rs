@@ -1,9 +1,8 @@
 //! Compact context-window readout; cumulative consumption never fills the ring.
-use nsh_core::{element::ImageSrc, prelude::*};
+use nsh_core::prelude::*;
 use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_theme::{
-    occlusion::TooltipContent,
-    style::{self, ColorRole, ModernStyled, dimension, space, typography, weight},
+use octarium_ui_theme::style::{
+    self, ColorRole, ModernStyled, dimension, space, typography, weight,
 };
 
 use super::{Translations, tr};
@@ -27,44 +26,46 @@ fn meter_from_usage(usage: Memo<Option<ContextUsage>>, copy: Translations) -> im
             .get()
             .and_then(|usage| Some(usage.used? as f64 / usage.window? as f64))
     };
-    let icon = move || {
-        svg(move || ImageSrc::svg_markup(&ring(ratio())))
-            .w(px(dimension::COMPOSER_CONTEXT_METER))
-            .h(px(dimension::COMPOSER_CONTEXT_METER))
-            .text_color(move || style::color(status_color(ratio())))
-    };
-    view()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .w(px(dimension::COMPOSER_ACTION))
-        .h(px(dimension::COMPOSER_ACTION))
-        .rounded(px(style::shape::COMPOSER_CONTROL))
-        .hover(|s| s.bg(style::hover_surface()))
-        .label(move || context_label(copy, usage.get()))
-        .tooltip(TooltipContent(details(copy, usage).into_element()))
-        .test_id("session-context-meter")
-        .child(
-            view()
-                .relative()
-                .w(px(dimension::COMPOSER_CONTEXT_METER))
-                .h(px(dimension::COMPOSER_CONTEXT_METER))
-                .child(
-                    svg(move || {
-                        ImageSrc::svg_markup(if ratio().is_some() { TRACK } else { UNKNOWN })
-                    })
-                    .w_full()
-                    .h_full()
-                    .text_color(move || {
-                        style::color(if ratio().is_some() {
-                            ColorRole::Border
-                        } else {
-                            ColorRole::Quiet
-                        })
-                    }),
-                )
-                .child(icon().absolute().top(px(0.0)).left(px(0.0))),
+    let popup = octarium_ui_theme::occlusion::Popup::new();
+    let (changed, opened, closed, canceled, placed, guard) = (
+        popup.clone(),
+        popup.clone(),
+        popup.clone(),
+        popup.clone(),
+        popup.clone(),
+        popup,
+    );
+    nsh_base::popover()
+        .placement(Placement::Top)
+        .align(Align::End)
+        .offset(px(6.0))
+        .popup_style(|s| s.modern_popover().p(px(space::MD)))
+        .on_open_change(move |event: &nsh_base::PopoverEvent| {
+            if let nsh_base::PopoverEvent::OpenChange(open, _) = event {
+                changed.open_change(*open);
+            }
+        })
+        .on_open(move || opened.opened())
+        .on_close(move || closed.closed())
+        .on_cancel(move || canceled.canceled())
+        .on_position(move |event: &nsh_base::PopoverEvent| {
+            if let nsh_base::PopoverEvent::Position(_, bounds, _) = event {
+                placed.set_bounds(bounds);
+            }
+        })
+        .trigger(
+            style::round_icon_button()
+                .accessibility_label(move || Some(context_label(copy, usage.get()).into()))
+                .test_id("session-context-meter")
+                .child(style::progress_ring(
+                    ratio,
+                    dimension::COMPOSER_CONTEXT_METER,
+                    move || status_color(ratio()),
+                )),
         )
+        .child(dynamic(move || {
+            view().child(guard.guard()).child(details(copy, usage))
+        }))
 }
 
 fn status_color(ratio: Option<f64>) -> ColorRole {
@@ -125,6 +126,7 @@ fn details(copy: Translations, usage: Memo<Option<ContextUsage>>) -> impl IntoEl
                     move || {
                         text(move || ratio_text().unwrap_or_default())
                             .modern_type(typography::COMPOSER_PICKER)
+                            .tabular_nums()
                             .font_weight(weight::EMPHASIS)
                             .text_color(move || style::color(status_color(ratio())))
                     },
@@ -299,10 +301,13 @@ fn stat(
     value: impl Fn() -> String + 'static,
     tone: impl Fn() -> style::RoleColor + 'static,
 ) -> impl IntoElement {
-    view()
-        .flex_col()
-        .flex_1()
-        .min_w(px(0.0))
+    let column = view().flex_col().flex_1().min_w(px(0.0));
+    let column = match label {
+        MessageId::SessionContextRemainingLabel => column.items_end(),
+        MessageId::SessionContextWindowLabel => column.items_center(),
+        _ => column.items_start(),
+    };
+    column
         .gap(px(space::XXS))
         .child(
             text(move || tr(copy, label, &[]))
@@ -311,6 +316,7 @@ fn stat(
         )
         .child(
             text(value)
+                .tabular_nums()
                 .modern_type(typography::TAB)
                 .font_weight(weight::MEDIUM)
                 .text_color(tone),
@@ -406,26 +412,6 @@ fn format_percent(used: u64, window: u64) -> String {
         ">99.9%".into()
     } else {
         format!("{percent:.1}%")
-    }
-}
-
-const TRACK: &str = r#"<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/></svg>"#;
-const UNKNOWN: &str = r#"<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="2 3"/></svg>"#;
-const EMPTY: &str = r#"<svg viewBox="0 0 24 24"/>"#;
-
-fn ring(ratio: Option<f64>) -> String {
-    match ratio {
-        Some(ratio) if ratio >= 0.999 => TRACK.into(),
-        Some(ratio) if ratio > 0.0 => {
-            let angle = ratio * std::f64::consts::TAU;
-            let (sin, cos) = angle.sin_cos();
-            let (x, y) = (12.0 + 9.0 * sin, 12.0 - 9.0 * cos);
-            let large = u8::from(ratio > 0.5);
-            format!(
-                r#"<svg viewBox="0 0 24 24"><path d="M 12 3 A 9 9 0 {large} 1 {x} {y}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>"#
-            )
-        }
-        _ => EMPTY.into(),
     }
 }
 

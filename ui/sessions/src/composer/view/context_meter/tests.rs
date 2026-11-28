@@ -22,20 +22,6 @@ fn token_counts_round_and_promote_across_k_m_b_boundaries() {
 }
 
 #[test]
-fn ring_clamps_at_full_and_avoids_near_full_arc_degeneracy() {
-    assert_eq!(ring(None), EMPTY);
-    assert_eq!(ring(Some(0.0)), EMPTY);
-    assert!(ring(Some(0.25)).contains("A 9 9 0 0 1 21 12"));
-    assert!(ring(Some(0.75)).contains("A 9 9 0 1 1 3"));
-    assert_eq!(ring(Some(0.9995)), TRACK);
-    assert_eq!(ring(Some(1.25)), TRACK);
-    assert_eq!(format_percent(125, 100), "125.0%");
-    assert_eq!(format_percent(0, 100), "0.0%");
-    assert_eq!(format_percent(1, 100_000), "<0.1%");
-    assert_eq!(format_percent(199_990, 200_000), ">99.9%");
-}
-
-#[test]
 fn status_color_tracks_window_saturation_thresholds() {
     assert_eq!(status_color(None), ColorRole::Accent);
     assert_eq!(status_color(Some(0.50)), ColorRole::Accent);
@@ -80,7 +66,7 @@ fn MeterFixture() -> impl IntoElement {
 }
 
 #[test]
-fn hovering_meter_mounts_formatted_context_and_token_breakdown_tooltip() {
+fn pressing_meter_mounts_formatted_context_and_token_breakdown_popover() {
     let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
     let _clock = clock.enter();
     let size = Size::new(Points(400.0), Points(300.0));
@@ -148,8 +134,8 @@ fn hovering_meter_mounts_formatted_context_and_token_breakdown_tooltip() {
     let target = ids["session-context-meter"];
     core.component_event(
         target,
-        nsh_core::EventKind::MouseEnter,
-        &nsh_core::EventPayload::Mouse(nsh_core::MouseEvent::default()),
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
     );
     clock.advance_to(nsh_core::time::now() + Duration::from_millis(700));
     settle(&mut core, &mut ids, &mut frames, &mut texts);

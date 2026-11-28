@@ -30,8 +30,9 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
     let reading_controls = floating_anchor()
         .left(px(dimension::READING_INSET_X))
         .child(super::selectors::agent_selector(state.clone(), copy));
-    let reading_action = floating_anchor()
-        .right(px(dimension::READING_INSET_X))
+    let pane_active = use_context::<super::ComposerPaneActive>();
+    let pane_focused = move || pane_active.is_none_or(|active| active.0.get());
+    let reading_action = centered_anchor()
         .child(reading_action)
         .test_id("session-jump-latest-anchor");
     let add_attachments = super::attachments::add(state.clone(), copy);
@@ -43,6 +44,9 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
     let completions = super::completion::panel(state.clone(), available_height);
     let completion_policy = state.clone();
     let proposal = state.clone();
+    let editor_value = state.editor_value();
+    let marked_text = state.composing();
+    let editor_empty = computed(move || editor_value.with(String::is_empty) && !marked_text.get());
     let events = state.clone();
     let status = state.clone();
     let send_gate = state.clone();
@@ -51,9 +55,9 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
     let sending = computed(move || send_status.send_pending());
 
     let send = state.clone();
-    let send_label = state.clone();
-    let send_label = computed(move || {
-        if send_label.current().with(|current| {
+    let current = state.current();
+    let queue_mode = computed(move || {
+        current.with(|current| {
             current.as_ref().is_some_and(|row| {
                 matches!(
                     row.composer.mode,
@@ -63,7 +67,10 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
                     )
                 )
             })
-        }) {
+        })
+    });
+    let send_label = computed(move || {
+        if queue_mode.get() {
             MessageId::SessionQueueAdd
         } else {
             MessageId::SessionSendAccessibility
@@ -132,6 +139,13 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
         .unwrap_or_else(element_ref);
     let editor_ref = element_ref();
     let editor = composer_surface()
+        .border_color(move || {
+            if pane_focused() {
+                style::focus_border()
+            } else {
+                style::surface_border()
+            }
+        })
         .element_ref(&card_ref)
         .child(
             view()
@@ -172,6 +186,12 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
                     options.clone(),
                     "session-composer",
                     editor_ref,
+                    super::source_editor::editor_placeholder(
+                        copy,
+                        editor_empty,
+                        queue_mode,
+                        options.ui_font_family,
+                    ),
                 )
                 .into_element()
             },
@@ -273,10 +293,26 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
                         }
                     })
                     .modern_type(typography::COMPOSER_HINT)
+                    .truncate()
+                    .opacity(move || if pane_focused() { 1.0_f32 } else { 0.0 })
+                    .accessibility_elements_hidden(move || !pane_focused())
                     .text_color(style::color(ColorRole::Quiet))
                     .mx(px(dimension::COMPOSER_HINT_INSET_X)),
                 ),
         )
+}
+
+fn centered_anchor() -> nsh_core::element::View {
+    view()
+        .absolute()
+        .left(px(0.0))
+        .right(px(0.0))
+        .top(px(
+            -(dimension::COMPOSER_ACTION + dimension::COMPOSER_WRAP_INSET_TOP)
+        ))
+        .items_center()
+        .justify_center()
+        .z_index(1)
 }
 
 fn floating_anchor() -> nsh_core::element::View {

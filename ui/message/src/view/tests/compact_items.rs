@@ -623,7 +623,7 @@ fn auxiliary_style_alone_does_not_compact_standalone_tools_or_ordinary_markdown(
     assert!(m.scrolls.iter().any(|&id| m.within(code, id)));
     assert!(
         m.styles.iter().any(|(&id, style)| m.within(code, id)
-            && style.background_color == color(ColorRole::Inset, false)
+            && !style.background_color.is_transparent()
             && style.border_radius.0 == style::shape::CODE
             && style.borders.is_visible()),
         "ordinary fences retain their own frame"

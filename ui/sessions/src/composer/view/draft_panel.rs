@@ -27,6 +27,7 @@ pub struct DraftAttachment {
 pub struct DraftComposerPanel {
     pub source: SourceEditor,
     pub measurement: ReadSignal<Option<EditorMeasure>>,
+    pub editor_empty: Memo<bool>,
     pub options: ComposerOptions,
     pub copy: Translations,
     pub attachments: ReadSignal<Vec<DraftAttachment>>,
@@ -64,6 +65,7 @@ pub fn draft_panel_with_ref(
     let DraftComposerPanel {
         source,
         measurement,
+        editor_empty,
         options,
         copy,
         attachments,
@@ -137,6 +139,12 @@ pub fn draft_panel_with_ref(
                     options.clone(),
                     "workspace-draft-editor",
                     editor_ref,
+                    super::source_editor::editor_placeholder(
+                        copy,
+                        editor_empty,
+                        computed(|| false),
+                        options.ui_font_family,
+                    ),
                 )
                 .into_element()
             },

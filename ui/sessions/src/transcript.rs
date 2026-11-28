@@ -19,7 +19,7 @@ use octarium_ui_message::{
     rows::TranscriptRow,
     view::{Disclosures, Reading, RowStyle, TranscriptScrollAnchor, ViewCopy},
 };
-use octarium_ui_theme::style::{self, ColorRole, dimension, space};
+use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space};
 
 pub use self::state::admitted_source;
 use self::state::{retire_disclosures, set_follow};
@@ -1576,9 +1576,7 @@ pub fn jump_latest(
         .w(px(dimension::COMPOSER_ACTION))
         .h(px(dimension::COMPOSER_ACTION))
         .rounded_full()
-        .bg(style::color(ColorRole::Overlay))
-        .border(px(dimension::BORDER))
-        .border_color(style::color(ColorRole::Border))
+        .modern_popover()
         .text_color(style::color(ColorRole::Accent))
         .hover(|s| s.bg(style::color(ColorRole::Chrome)))
         .active(|s| s.bg(style::color(ColorRole::Raised)))

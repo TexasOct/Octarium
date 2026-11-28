@@ -1,6 +1,6 @@
 //! Shared composer layout, independent of draft or session state.
 use nsh_core::{element::View, prelude::*};
-use octarium_ui_theme::style::{self, ColorRole, dimension};
+use octarium_ui_theme::style::{self, dimension};
 
 use crate::composer::protocol::EditorMeasure;
 
@@ -28,9 +28,9 @@ pub fn composer_surface() -> View {
         .flex_none()
         .w_full()
         .min_w(px(0.0))
-        .bg(style::color(ColorRole::Composer))
+        .bg(style::surface_fill(style::SurfaceRole::Card))
         .border(px(dimension::BORDER))
-        .border_color(style::color(ColorRole::ComposerBorder))
+        .border_color(style::surface_border())
         .rounded(px(style::shape::COMPOSER))
 }
 

@@ -455,7 +455,7 @@ fn LayoutFixture() -> impl IntoElement {
 }
 
 #[test]
-fn mounted_measurements_resize_one_native_identity_and_jump_tracks_reading_right_edge() {
+fn mounted_measurements_resize_one_native_identity_and_center_jump() {
     use std::collections::HashMap;
 
     use nsh_core::{Bounds, MountItem, NodeId};
@@ -525,12 +525,10 @@ fn mounted_measurements_resize_one_native_identity_and_jump_tracks_reading_right
             x
         };
         let jump = ids["jump-action"];
-        let right = origin(jump) + frames[&jump].size.width.0;
-        let expected = (width + width.min(octarium_ui_theme::design::dimension::READING_MAX)) / 2.0
-            - octarium_ui_theme::design::dimension::READING_INSET_X;
+        let center = origin(jump) + frames[&jump].size.width.0 / 2.0;
         assert!(
-            (right - expected).abs() < 0.2,
-            "step={index}: jump={right} reading={expected}"
+            (center - width / 2.0).abs() < 0.2,
+            "step={index}: jump={center} width={width}"
         );
         heights.push(frames[&native.unwrap()].size.height.0);
     }

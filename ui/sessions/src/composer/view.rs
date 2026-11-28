@@ -92,6 +92,9 @@ pub struct ComposerFocus {
     pub focused: Rc<dyn Fn()>,
 }
 
+#[derive(Clone, Copy)]
+pub struct ComposerPaneActive(pub nsh_core::prelude::Memo<bool>);
+
 /// Live client keymap shared by the two retained composer surfaces.
 #[derive(Clone, Copy)]
 pub struct ComposerShortcuts(

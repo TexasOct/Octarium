@@ -42,6 +42,7 @@ fn Fixture() -> impl IntoElement {
         DraftComposerPanel {
             source: editor.source(|_| {}, |_| {}, |_| {}, |_| {}, || {}),
             measurement: editor.measurement(),
+            editor_empty: computed(|| false),
             options: ComposerOptions {
                 ui_font_family: computed(|| None),
                 focus: None,

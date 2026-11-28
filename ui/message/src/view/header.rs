@@ -291,7 +291,24 @@ pub(super) fn header(
                                 ),
                         ),
                 )
-                .child(activity::metadata(row, running, grouped)),
+                .child(activity::metadata(row, running, grouped))
+                .child(when(
+                    move || group.get(),
+                    move || {
+                        style::icon("chevron-right")
+                            .size(px(dimension::COMPACT_ICON))
+                            .flex_none()
+                            .text_color(style::color(ColorRole::Quiet))
+                            .rotate(move || {
+                                nsh_core::geometry::Radians(if open.get() {
+                                    std::f32::consts::FRAC_PI_2
+                                } else {
+                                    0.0
+                                })
+                            })
+                            .accessibility_elements_hidden(true)
+                    },
+                )),
         )
         .child(
             // Notices remain readable without inventing an action. Only an

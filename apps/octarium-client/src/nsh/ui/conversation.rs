@@ -580,6 +580,14 @@ pub(crate) fn conversation_reading(
             let visible_host = host.clone();
             let card_ref = element_ref();
             provide_context(ComposerCardRef(card_ref));
+            let pane_state = state.clone();
+            let pane_host = host.id.clone();
+            provide_context(octarium_ui_sessions::composer::view::ComposerPaneActive(
+                computed(move || {
+                    pane_state.host_leaf(&pane_host)
+                        == Some(pane_state.topology.with(|tree| tree.active()))
+                }),
+            ));
             view()
                 .flex_none()
                 .min_w(px(0.0))

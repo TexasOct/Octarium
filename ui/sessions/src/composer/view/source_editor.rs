@@ -6,7 +6,7 @@
 use std::rc::Rc;
 
 use nsh_core::prelude::*;
-use octarium_ui_theme::style::{ColorRole, dimension};
+use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, typography};
 
 use super::ComposerOptions;
 use crate::composer::{
@@ -42,7 +42,7 @@ pub fn source_editor(
     options: ComposerOptions,
     test_id: &'static str,
 ) -> impl IntoElement {
-    source_editor_inner(source, height, options, test_id, None)
+    source_editor_inner(source, height, options, test_id, None, None)
 }
 
 pub(super) fn source_editor_with_ref(
@@ -51,8 +51,16 @@ pub(super) fn source_editor_with_ref(
     options: ComposerOptions,
     test_id: &'static str,
     handle: ElementRef,
+    placeholder: impl IntoElement,
 ) -> impl IntoElement {
-    source_editor_inner(source, height, options, test_id, Some(handle))
+    source_editor_inner(
+        source,
+        height,
+        options,
+        test_id,
+        Some(handle),
+        Some(placeholder.into_element()),
+    )
 }
 
 fn source_editor_inner(
@@ -61,6 +69,7 @@ fn source_editor_inner(
     options: ComposerOptions,
     test_id: &'static str,
     handle: Option<ElementRef>,
+    placeholder: Option<AnyElement>,
 ) -> impl IntoElement {
     let ComposerOptions {
         ui_font_family,
@@ -81,11 +90,13 @@ fn source_editor_inner(
         event,
     } = source;
     view()
+        .relative()
         .flex_col()
         .flex_none()
         .w_full()
         .h(move || px(height.get()))
         .pt(px(dimension::COMPOSER_NATIVE_TOP))
+        .children(placeholder)
         .child(octarium_ui_theme::native::present(
             native(macos::NAME)
                 .prop("occluded", move || {
@@ -147,6 +158,42 @@ fn source_editor_inner(
                     .h(move || px(native_textarea_height(height.get())))
             },
         ))
+}
+
+/// A decorative label behind the transparent native editor. It does not
+/// participate in hit testing, accessibility focus, or the editor protocol.
+pub(super) fn editor_placeholder(
+    copy: super::Translations,
+    empty: Memo<bool>,
+    queue: Memo<bool>,
+    family: Memo<Option<String>>,
+) -> impl IntoElement {
+    use octarium_i18n::message::MessageId;
+    view()
+        .absolute()
+        .left(px(dimension::COMPOSER_INSET_X))
+        .right(px(dimension::COMPOSER_INSET_X))
+        .top(px(dimension::COMPOSER_INSET_TOP))
+        .pointer_events(nsh_core::element::PointerEvents::None)
+        .accessibility_elements_hidden(true)
+        .style_when(move || !empty.get(), |s| s.hidden())
+        .child(
+            text(move || {
+                super::tr(
+                    copy,
+                    if queue.get() {
+                        MessageId::SessionComposerQueuePlaceholder
+                    } else {
+                        MessageId::SessionComposerPlaceholder
+                    },
+                    &[],
+                )
+            })
+            .modern_type(typography::COMPOSER)
+            .font_family(move || family.get().unwrap_or_else(|| "system-ui".to_owned()))
+            .text_color(style::color(ColorRole::Quiet))
+            .truncate(),
+        )
 }
 
 fn decode_event(name: &str, data: &serde_json::Value) -> Option<SourceEditorEvent> {

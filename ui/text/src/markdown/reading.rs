@@ -1,9 +1,7 @@
 //! Shared visual styles for native Markdown; never rewrites the document.
 use nsh_base::text_view::{PartStyle, TextViewStyles};
 use nsh_core::{element::StyleRefinement, prelude::*};
-use octarium_ui_theme::style::{
-    self, ColorRole, ModernStyled, dimension, space, typography, weight,
-};
+use octarium_ui_theme::style::{self, ColorRole, ModernStyled, space, typography, weight};
 
 fn part(style: StyleRefinement) -> Option<PartStyle> {
     Some(nsh_core::element::Style::from(style).into())
@@ -39,8 +37,18 @@ pub fn reading_styles() -> TextViewStyles {
                 .mt(px(space::LG))
                 .mb(px(space::XXS)),
         ),
-        heading3: part(base().modern_type(typography::READING_H3).mt(px(space::SM))),
-        heading4: part(base().modern_type(typography::BODY).mt(px(space::XS))),
+        heading3: part(
+            base()
+                .modern_type(typography::READING_H3)
+                .mt(px(18.0))
+                .mb(px(6.0)),
+        ),
+        heading4: part(
+            base()
+                .modern_type(typography::READING_H3)
+                .mt(px(18.0))
+                .mb(px(6.0)),
+        ),
         heading5: part(base().modern_type(typography::BODY).mt(px(space::XS))),
         heading6: part(
             base()
@@ -56,9 +64,10 @@ pub fn reading_styles() -> TextViewStyles {
         code: part(
             base()
                 .modern_type(typography::CODE)
-                .bg(style::color(ColorRole::Inset))
-                .px(px(space::XXS))
-                .rounded(px(space::XS)),
+                .text_size(px(11.8))
+                .bg(style::surface_tint())
+                .px(px(5.0))
+                .rounded(px(style::shape::INLINE)),
         ),
         link: part(
             base()
@@ -77,15 +86,7 @@ pub fn reading_styles() -> TextViewStyles {
                 .ps(px(space::LG))
                 .text_color(style::color(ColorRole::Body)),
         ),
-        code_block: part(
-            base()
-                .w_full()
-                .min_w(px(0.0))
-                .bg(style::color(ColorRole::Inset))
-                .rounded(px(style::shape::CODE))
-                .border(px(dimension::BORDER))
-                .border_color(style::color(ColorRole::SoftBorder)),
-        ),
+        code_block: part(base().w_full().min_w(px(0.0)).modern_card()),
         code_block_scroll: part(base().w_full().min_w(px(0.0))),
         code_block_code: part(
             base()
@@ -96,9 +97,9 @@ pub fn reading_styles() -> TextViewStyles {
         ),
         // Keep the native column sizing, alignment and horizontal scroller.
         table: part(base().min_w(px(0.0)).modern_type(typography::BODY)),
-        table_grid: part(base().border_color(style::color(ColorRole::SoftBorder))),
+        table_grid: part(base().border_color(style::surface_border())),
         table_head: part(base().bg(style::color(ColorRole::Inset))),
-        table_cell: part(base().border_color(style::color(ColorRole::SoftBorder))),
+        table_cell: part(base().border_color(style::surface_border()).pr(px(12.0))),
         table_header_cell: part(
             base()
                 .modern_type(typography::BODY)
