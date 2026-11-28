@@ -682,17 +682,51 @@ mod tests {
 
     #[test]
     fn base_named_colors_map_to_their_palette_index() {
+        let colors = alacritty_terminal::term::color::Colors::default();
         assert_eq!(
-            background(Color::Named(NamedColor::Red)),
+            background(Color::Named(NamedColor::Red), &colors),
             Some(TerminalColor::Indexed(1))
         );
         assert_eq!(
-            foreground(Color::Named(NamedColor::BrightWhite)),
+            foreground(Color::Named(NamedColor::BrightWhite), &colors),
             Some(TerminalColor::Indexed(15))
         );
         assert_eq!(
-            background(Color::Spec(Rgb { r: 1, g: 2, b: 3 })),
+            background(Color::Spec(Rgb { r: 1, g: 2, b: 3 }), &colors),
             Some(TerminalColor::Rgb(1, 2, 3))
+        );
+    }
+
+    #[test]
+    fn hidden_cells_keep_their_column_positions() {
+        let mut emulator = AlacrittyEmulator::new(NshSize::default(), 100);
+        emulator.feed(b"ab\x1b[8mcd\x1b[28mef");
+        let first = emulator.line_count() - 24;
+        let line = emulator.line(first);
+        assert_eq!(line.text(), "abcdef");
+        assert_eq!(line.runs.len(), 3);
+        assert!(line.runs[1].style.hidden);
+    }
+
+    #[test]
+    fn link_at_resolves_relative_paths_with_cwd_and_osc8_uris() {
+        let shell = Arc::new(Mutex::new(ShellState::default()));
+        let mut emulator = AlacrittyEmulator::with_shell(NshSize::default(), 100, shell.clone());
+        emulator.feed(b"\x1b]7;file://host/Users/texas/repo\x07see src/main.rs:42:5\r\n");
+        emulator.feed(b"\x1b]8;;file:///Users/texas/repo/Cargo.toml\x07manifest\x1b]8;;\x07");
+        let guard = shell.lock().unwrap();
+        let target = guard.link_at(6, 0, None).expect("relative file path");
+        assert_eq!(
+            target.path,
+            std::path::PathBuf::from("/Users/texas/repo/src/main.rs")
+        );
+        assert_eq!(target.line, Some(42));
+        assert_eq!(target.column, Some(5));
+
+        let osc8 = guard.link_at(2, 1, None).expect("osc8 link");
+        assert_eq!(
+            osc8.path,
+            std::path::PathBuf::from("/Users/texas/repo/Cargo.toml")
         );
     }
 }
