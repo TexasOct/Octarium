@@ -380,6 +380,18 @@ fn multi_daemon_pool_keeps_host_projects_separate_and_isolates_failures() {
         ws_b
     );
 
+    // Neither workspace needs to be selected for either daemon's feed to go live.
+    let background = wait_snapshot(&connection, |model| {
+        model
+            .daemons
+            .iter()
+            .all(|d| d.member_feed == MemberFeedState::Live)
+            && model.member_activity.contains_key(&ws_a)
+            && model.member_activity.contains_key(&ws_b)
+    });
+    assert!(background.selected.is_none());
+    assert!(background.service.is_none());
+
     // Selecting a workspace on daemon B switches observation to B while A stays connected.
     let select_req = connection.select(ws_b.clone()).unwrap();
     let observing_b = wait_snapshot(&connection, |model| {
@@ -448,8 +460,16 @@ fn multi_daemon_pool_keeps_host_projects_separate_and_isolates_failures() {
             .daemons
             .iter()
             .find(|d| d.id.as_ref() == Some(&remote_id))
-            .is_some_and(|d| !d.connected)
+            .is_some_and(|d| !d.connected && d.member_feed == MemberFeedState::Stale)
     });
+    assert!(after_disconnect.member_activity.contains_key(&ws_b));
+    assert_eq!(
+        after_disconnect
+            .daemon_for_backend(&ws_a.backend)
+            .unwrap()
+            .member_feed,
+        MemberFeedState::Live,
+    );
     assert!(
         after_disconnect
             .daemon_for_backend(&ws_a.backend)
@@ -469,7 +489,10 @@ fn multi_daemon_pool_keeps_host_projects_separate_and_isolates_failures() {
         .unwrap();
     connection.reload_daemons().unwrap();
     wait_snapshot(&connection, |model| {
-        model.daemons.iter().all(|d| d.connected)
+        model
+            .daemons
+            .iter()
+            .all(|d| d.connected && d.member_feed == MemberFeedState::Live)
             && model.status == Status::Observing
             && model.selected.as_ref() == Some(&ws_b)
             && model

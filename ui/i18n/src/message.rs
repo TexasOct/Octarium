@@ -816,6 +816,7 @@ messages! {
     NavigatorHostVerified,
     NavigatorHostConnecting,
     NavigatorHostObservationUnavailable,
+    NavigatorHostActivityStale,
     NavigatorHostUnsupported,
     NavigatorHostConnect,
     NavigatorHostDisconnect,

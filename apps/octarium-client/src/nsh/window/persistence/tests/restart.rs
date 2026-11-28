@@ -38,6 +38,7 @@ fn startup_waits_for_saved_backends_live_registry_even_with_matching_ids() {
             connecting: false,
             connected,
             connect_supported: true,
+            member_feed: Default::default(),
             link_health: None,
             reconnect: Default::default(),
             error: None,

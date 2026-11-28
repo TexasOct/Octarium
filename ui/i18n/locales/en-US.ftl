@@ -749,6 +749,7 @@ navigator-host-saved = Saved
 navigator-host-verified = Verified
 navigator-host-connecting = Connecting
 navigator-host-observation-unavailable = Workspace unavailable
+navigator-host-activity-stale = Activity may be out of date
 navigator-host-unsupported = Unsupported
 navigator-host-connect = Connect to { $host }
 navigator-host-disconnect = Disconnect from { $host }

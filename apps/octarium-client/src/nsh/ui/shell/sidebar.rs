@@ -823,6 +823,7 @@ struct HostMenuEntry {
     connecting: bool,
     verified: bool,
     observation_unavailable: bool,
+    activity_stale: bool,
     action: Option<HostAction>,
     workspaces: usize,
 }
@@ -865,6 +866,7 @@ fn host_menu_entries(
             connecting: false,
             verified: false,
             observation_unavailable: false,
+            activity_stale: false,
             action: None,
             workspaces: m.workspaces.len(),
         }];
@@ -907,6 +909,7 @@ fn host_menu_entries(
                             .as_ref()
                             .is_some_and(|service| service.backend == key.backend)
                     }),
+                activity_stale: d.member_feed == crate::runtime::snapshot::MemberFeedState::Stale,
                 action: profile_action(d),
                 workspaces,
             }
@@ -1162,6 +1165,7 @@ fn host_menu_pill(
                             entry.connecting,
                             entry.verified,
                             entry.observation_unavailable,
+                            entry.activity_stale,
                             entry.action,
                             entry.workspaces,
                         )
@@ -1192,7 +1196,12 @@ fn host_menu_pill(
                         } else {
                             MessageId::NavigatorHostOffline
                         });
-                        let subtitle = format!("{role_text} · {status_text}");
+                        let subtitle = if entry.activity_stale {
+                            let stale = tr(MessageId::NavigatorHostActivityStale);
+                            format!("{role_text} · {status_text} · {stale}")
+                        } else {
+                            format!("{role_text} · {status_text}")
+                        };
                         let dot = view()
                             .flex_none()
                             .w(px(7.0))

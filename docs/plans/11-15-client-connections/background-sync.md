@@ -2,8 +2,9 @@
 
 [入口](README.md) · [总体设计](design.md) · [心跳](heartbeat.md) · [门禁](implement.md)
 
-**设计提案，未实施。** 用户新增要求覆盖未选中 tab、其他 workspace／daemon，以及窗口失焦、
-隐藏或最小化的会话。不能只维持 socket，再让后台状态和内容一直停留在切走时的快照。
+**P2 首批：已接通各在线 daemon 的只读成员状态流。** 主、次节点各自通过现有 `observe.members` 更新工作区活动摘要，
+不要求选中工作区。断线或游标失效时保留上次摘要并标记过期，接受同一后端的新流基线后才恢复实时。
+这是摘要同步，不是会话正文同步；下文的内容 revision、Warm tail 与分层缓存仍是设计提案。
 
 ## 1. 当前能力和缺口
 
@@ -11,9 +12,9 @@
 | --- | --- | --- |
 | 当前观察的 workspace 内、非选中 session | workspace-wide snapshot 更新所有已观察 session 的状态、内容、权限和队列 | 不是只同步摘要，也不表示所有已保存 history 已打开 |
 | 已离开的 workspace | 撤销旧观察，部分 transcript reading／owner 保留 | 缓存与原始 receipt polling 不等于仍在实时观察 |
-| 其他 daemon | 当前单 profile/control 没有多 backend owner | 不能通过 UI 列表加 host 名完成后台同步 |
+| 其他 daemon | 每个在线 daemon 的控制连接独立观察成员摘要；断线不影响其他节点 | 不同步会话正文，也不申请工作区租约或审批响应资格 |
 | 当前窗口失焦／最小化 | worker 独立循环；read acknowledgment 受前台／可见性约束 | 尚无最小化后的原生端到端调度验收 |
-| registry | 可读 project/workspace 元数据 | 没有全 backend session 状态流、cursor 或轻量 session bootstrap |
+| registry | 可读 project/workspace 元数据；独立成员流按 cursor 校验基线和增量 | 成员流 cursor 不是会话内容 revision，也不保证过渡事件留存 |
 
 证据定位：
 

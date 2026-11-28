@@ -249,6 +249,15 @@ pub(crate) fn scripted_registry_daemon(
                 before_registry_reply();
                 serde_json::json!({"projects": [], "workspaces": [], "workspace_naming": {}})
             }
+            octarium_wire::observe::OPERATION_OBSERVE_MEMBERS => {
+                return Outcome::Failed {
+                    error: octarium_protocol::ErrorBody::new(
+                        "unsupported",
+                        "No member feed in this fixture",
+                    ),
+                };
+            }
+            octarium_wire::lifecycle::OPERATION_UNSUBSCRIBE => serde_json::Value::Null,
             other => panic!("unexpected operation {other}"),
         };
         Outcome::Completed { body }

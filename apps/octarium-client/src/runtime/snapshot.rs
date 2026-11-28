@@ -45,6 +45,14 @@ pub(crate) enum DaemonEndpointSummary {
     Remote { host: String, port: u16 },
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) enum MemberFeedState {
+    #[default]
+    Unknown,
+    Live,
+    Stale,
+}
+
 /// Independent status and host-scoped registry for one daemon connection.
 /// Projects on different daemons never merge even when paths or titles match.
 #[derive(Clone, PartialEq, Eq)]
@@ -60,6 +68,7 @@ pub(crate) struct DaemonRow {
     pub(crate) connecting: bool,
     pub(crate) connected: bool,
     pub(crate) connect_supported: bool,
+    pub(crate) member_feed: MemberFeedState,
     pub(crate) link_health: Option<crate::LinkHealthSnapshot>,
     pub(crate) reconnect: ReconnectSnapshot,
     pub(crate) error: Option<String>,

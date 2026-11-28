@@ -3,9 +3,20 @@
 //! This owner never stores workspace leases, request receipts, drafts or PTY
 //! observers. Withdrawing/replacing its control cannot migrate those originals.
 //! The runtime still owns foreground selection and publication sequencing.
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
+
+use octarium_api::observe::summary::WorkspaceActivity;
 
 use crate::runtime::*;
+
+pub(in crate::runtime) enum MemberUpdate {
+    Unchanged,
+    Unavailable,
+    Inventory(HashMap<WorkspaceKey, WorkspaceActivity>),
+}
 
 enum BackendTarget {
     Local(octarium_daemon_manager::LocalProfile),
@@ -103,46 +114,42 @@ impl BackendOwner {
         Ok((registry, service))
     }
 
-    pub(in crate::runtime) fn poll_member_activity(&mut self, model: &mut Snapshot) -> bool {
-        use std::time::{Duration, Instant};
-
-        if !model.connected || model.registry_service.is_none() {
+    /// Poll only this owner's original control lane. No workspace or UI selection is needed.
+    pub(in crate::runtime) fn poll_member_activity(
+        &mut self,
+        service: Option<&ServiceId>,
+    ) -> MemberUpdate {
+        let Some(lane) = service
+            .and_then(|_| self.control.as_ref())
+            .map(ClientControl::client)
+            .filter(|lane| lane.closed_reason().is_none())
+        else {
             self.members = None;
-        } else if let Some(stream) = &mut self.members {
-            match stream.poll() {
-                Ok(None) => return false,
-                Ok(Some(inventory)) => {
-                    let activity = self.activity.replace(inventory);
-                    if *model.member_activity == activity {
-                        return false;
-                    }
-                    model.member_activity = std::sync::Arc::new(activity);
-                    return true;
-                }
+            self.activity = Default::default();
+            return MemberUpdate::Unavailable;
+        };
+        if let Some(stream) = &mut self.members {
+            return match stream.poll() {
+                Ok(None) => MemberUpdate::Unchanged,
+                Ok(Some(inventory)) => MemberUpdate::Inventory(self.activity.replace(inventory)),
                 Err(()) => {
                     self.members = None;
+                    self.activity = Default::default();
                     self.next_members = Some(Instant::now() + Duration::from_secs(1));
+                    MemberUpdate::Unavailable
                 }
-            }
-        } else if let Some(control) = &self.control
-            && let Some(service) = &model.registry_service
+            };
+        }
+        if let Some(service) = service
             && self.next_members.is_some_and(|next| next <= Instant::now())
         {
-            let lane = control.client();
             self.next_members = None;
-            if lane.closed_reason().is_none() {
-                self.members = crate::ipc::remote::members::Members::open(lane, service).ok();
-                if self.members.is_none() {
-                    self.next_members = Some(Instant::now() + Duration::from_secs(2));
-                }
+            self.members = crate::ipc::remote::members::Members::open(lane, service).ok();
+            if self.members.is_none() {
+                self.next_members = Some(Instant::now() + Duration::from_secs(2));
             }
         }
-        self.activity = Default::default();
-        if model.member_activity.is_empty() {
-            return false;
-        }
-        model.member_activity = Default::default();
-        true
+        MemberUpdate::Unchanged
     }
 
     pub(in crate::runtime) fn control(&self) -> Result<&ClientControl, &'static str> {

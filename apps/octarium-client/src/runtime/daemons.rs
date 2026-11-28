@@ -12,12 +12,14 @@ use std::{
 
 use tokio::task::JoinHandle;
 
-use octarium_api::{BackendId, ServiceId, snapshots::RegistrySnapshot};
+use octarium_api::{
+    BackendId, ServiceId, observe::summary::WorkspaceActivity, snapshots::RegistrySnapshot,
+};
 
 use crate::{
     LinkHealth, LinkHealthSnapshot,
     daemon::{ProfileEndpoint, ProfileError, ProfileId, ProfileRecord, ProfileStore},
-    runtime::*,
+    runtime::{snapshot::MemberFeedState, workspace::backend::MemberUpdate, *},
 };
 
 /// Three consecutive unanswered `Ping` probes with zero inbound frames and no
@@ -49,10 +51,20 @@ struct CachedRegistry {
     version: Option<octarium_api::snapshots::RegistryVersion>,
     projects: Vec<snapshot::ProjectRow>,
     workspaces: Vec<snapshot::WorkspaceRow>,
+    member_backend: Option<BackendId>,
+    member_feed: MemberFeedState,
+    member_activity: HashMap<WorkspaceKey, WorkspaceActivity>,
 }
 
 impl CachedRegistry {
     fn set(&mut self, service: ServiceId, registry: &RegistrySnapshot) {
+        if self.member_backend.as_ref() != Some(&service.backend) {
+            self.member_activity.clear();
+            self.member_feed = MemberFeedState::Unknown;
+            self.member_backend = Some(service.backend.clone());
+        } else if self.service.as_ref() != Some(&service) {
+            self.mark_members_stale();
+        }
         self.version = registry.version.clone();
         let (projects, workspaces) = snapshot::project_registry_rows(&service.backend, registry);
         self.service = Some(service);
@@ -61,7 +73,31 @@ impl CachedRegistry {
     }
 
     fn clear_authority(&mut self) {
+        self.mark_members_stale();
         self.service = None;
+    }
+
+    fn mark_members_stale(&mut self) -> bool {
+        if self.member_feed != MemberFeedState::Live {
+            return false;
+        }
+        self.member_feed = MemberFeedState::Stale;
+        true
+    }
+
+    fn poll_members(&mut self, owner: &mut BackendOwner, connected: bool) -> bool {
+        let service = self.service.as_ref().filter(|_| connected);
+        match owner.poll_member_activity(service) {
+            MemberUpdate::Unchanged => false,
+            MemberUpdate::Unavailable => self.mark_members_stale(),
+            MemberUpdate::Inventory(next) => {
+                let changed =
+                    self.member_feed != MemberFeedState::Live || self.member_activity != next;
+                self.member_feed = MemberFeedState::Live;
+                self.member_activity = next;
+                changed
+            }
+        }
     }
 }
 
@@ -161,6 +197,7 @@ impl SecondaryDaemon {
             connecting,
             connected: self.connected,
             connect_supported: !self.record.configuration.endpoint.is_unsupported(),
+            member_feed: self.cached.member_feed,
             link_health: self.link_health,
             reconnect: self.reconnect.snapshot(),
             error: self.error.clone(),
@@ -186,6 +223,7 @@ impl SecondaryDaemon {
             owner.disconnect();
         }
         self.connected = false;
+        self.cached.mark_members_stale();
         self.link_health = Some(LinkHealthSnapshot {
             health: LinkHealth::Closed,
             consecutive_misses: self.link_health.map_or(0, |h| h.consecutive_misses),
@@ -242,6 +280,7 @@ pub(super) struct DaemonPool {
     primary_reconnect: snapshot::ReconnectSnapshot,
     secondary: Vec<SecondaryDaemon>,
     dials: Vec<SecondaryDial>,
+    member_activity: std::sync::Arc<HashMap<WorkspaceKey, WorkspaceActivity>>,
     stopping: bool,
     dirty: bool,
 }
@@ -818,6 +857,14 @@ impl DaemonPool {
             }
         }
         self.settle_dials(primary, waker, &mut report);
+        if !self.stopping {
+            self.dirty |= self.primary_cached.poll_members(primary, primary_connected);
+            for sec in &mut self.secondary {
+                if let Some(owner) = &mut sec.owner {
+                    self.dirty |= sec.cached.poll_members(owner, sec.connected);
+                }
+            }
+        }
 
         // Sync active link_health & reconnect into top-level Snapshot.
         let active_health = if let Some(backend) = active_backend {
@@ -844,8 +891,24 @@ impl DaemonPool {
         }
 
         if self.dirty || model.daemons.is_empty() {
+            let activity = std::iter::once(&self.primary_cached)
+                .chain(self.secondary.iter().map(|sec| &sec.cached))
+                .flat_map(|cached| {
+                    cached
+                        .member_activity
+                        .iter()
+                        .map(|(key, value)| (key.clone(), value.clone()))
+                })
+                .collect();
+            if *self.member_activity != activity {
+                self.member_activity = std::sync::Arc::new(activity);
+            }
             model.daemons = self.build_rows(primary, primary_connected);
             self.dirty = false;
+            report.changed = true;
+        }
+        if !std::sync::Arc::ptr_eq(&self.member_activity, &model.member_activity) {
+            model.member_activity = self.member_activity.clone();
             report.changed = true;
         }
         report
@@ -877,6 +940,7 @@ impl DaemonPool {
             connecting: self.primary_reconnect.active,
             connected: primary_connected,
             connect_supported: false,
+            member_feed: self.primary_cached.member_feed,
             link_health: self.primary_link_health,
             reconnect: self.primary_reconnect,
             error: self.primary_error.clone(),

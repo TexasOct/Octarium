@@ -722,6 +722,7 @@ navigator-host-saved = 已保存
 navigator-host-verified = 已验证
 navigator-host-connecting = 正在连接
 navigator-host-observation-unavailable = 工作区不可用
+navigator-host-activity-stale = 活动状态可能已过期
 navigator-host-unsupported = 暂不支持
 navigator-host-connect = 连接 { $host }
 navigator-host-disconnect = 断开 { $host }

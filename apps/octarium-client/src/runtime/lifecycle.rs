@@ -254,7 +254,6 @@ impl Worker {
         self.model.error = Some(error);
         self.model.service = None;
         self.model.registry_service = None;
-        self.model.member_activity = Default::default();
         self.model.registry_request = None;
         // A connection or observation failure is not an authoritative removal.
         // Keep the retained rows, transcripts and saved history readable.
@@ -273,7 +272,6 @@ impl Worker {
         self.model.error = Some(error);
         self.model.service = None;
         self.model.registry_service = None;
-        self.model.member_activity = Default::default();
         self.model.registry_request = None;
         self.model.history.clear();
         for row in &mut self.model.sessions {
@@ -657,7 +655,6 @@ impl Worker {
                     .inbox
                     .poll_history(self.request.load(Ordering::Acquire));
                 changed |= self.refresh_server_hostname();
-                changed |= self.backend.poll_member_activity(&mut self.model);
                 changed |= self.poll_link_health_and_daemons();
                 if changed {
                     self.project_sessions();
