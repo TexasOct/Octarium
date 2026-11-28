@@ -602,7 +602,14 @@ fn expanded_tree_scrolls_vertically_instead_of_clipping() {
     let mut ui = Mounted::new();
     ui.update(|model| {
         model.update(|model| {
-            let workspace = model.files.scope.as_ref().unwrap().workspace.workspace.clone();
+            let workspace = model
+                .files
+                .scope
+                .as_ref()
+                .unwrap()
+                .workspace
+                .workspace
+                .clone();
             let mut tree = FilesTreeModel::new(workspace, "root", []);
             let load = tree.begin_root_load().unwrap();
             tree.apply_loaded(

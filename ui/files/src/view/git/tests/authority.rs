@@ -141,9 +141,9 @@ fn absence_is_a_pane_state_and_only_failures_interrupt_the_window() {
 
 #[test]
 fn reader_sliding_window_pages_both_older_and_newer_commits() {
-    use std::sync::atomic::{AtomicU64, Ordering};
     use crate::git::port::{GitCancel, GitCompletion, GitJob, GitService};
     use crate::git::reader::{GitReader, LOG_WINDOW_MAX};
+    use std::sync::atomic::{AtomicU64, Ordering};
 
     struct PagedService {
         commits: Vec<GitCommit>,
@@ -287,7 +287,16 @@ fn reader_sliding_window_pages_both_older_and_newer_commits() {
     assert_eq!(reader.view.log_offset, 150);
     assert!(!reader.view.log_has_older);
     assert_eq!(
-        reader.view.snapshot.as_ref().unwrap().value.log.last().unwrap().subject,
+        reader
+            .view
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .value
+            .log
+            .last()
+            .unwrap()
+            .subject,
         "commit 549"
     );
 

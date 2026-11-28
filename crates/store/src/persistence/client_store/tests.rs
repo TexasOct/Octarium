@@ -465,7 +465,10 @@ fn project_list_order_validates_anchors_preserves_survivors_and_persists() {
         },
     );
     doc.reduce(move_patch.clone()).unwrap();
-    assert_eq!(doc.reduce(move_patch).unwrap_err().code, ErrorCode::Conflict);
+    assert_eq!(
+        doc.reduce(move_patch).unwrap_err().code,
+        ErrorCode::Conflict
+    );
     doc.reduce(patch(
         &local,
         read(&doc, &selector).revision,
@@ -476,9 +479,16 @@ fn project_list_order_validates_anchors_preserves_survivors_and_persists() {
     .unwrap();
     assert_eq!(
         read(&doc, &selector).value.projects,
-        vec![p_b.project.clone(), p_a.project.clone(), p_c.project.clone()]
+        vec![
+            p_b.project.clone(),
+            p_a.project.clone(),
+            p_c.project.clone()
+        ]
     );
-    assert_eq!(read(&doc, &Selector::project_order(remote)).revision, Revision(2));
+    assert_eq!(
+        read(&doc, &Selector::project_order(remote)).revision,
+        Revision(2)
+    );
 
     // Existing schema-2 documents written without `projectOrder` still deserialize cleanly.
     let mut legacy_v2 = serde_json::to_value(&doc).unwrap();

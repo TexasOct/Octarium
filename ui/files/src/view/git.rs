@@ -351,21 +351,30 @@ pub fn git_panel_localized<M: FilesModel>(
     // Clear paging edge guards once a read settles, and flush deferred
     // tab-refresh, jump-to-top, or edge-load requests once ready.
     effect(move || {
-        let (is_repo, loading, has_error, has_older, log_offset, revision, log_len, scope, generation) =
-            model.with(|m| {
-                let view = m.git();
-                (
-                    matches!(view.presence, GitPresence::Repository),
-                    view.loading,
-                    view.error.is_some(),
-                    view.log_has_older,
-                    view.log_offset,
-                    view.snapshot.as_ref().map(|s| s.revision),
-                    view.snapshot.as_ref().map_or(0, |s| s.value.log.len()),
-                    view.scope.clone(),
-                    view.generation,
-                )
-            });
+        let (
+            is_repo,
+            loading,
+            has_error,
+            has_older,
+            log_offset,
+            revision,
+            log_len,
+            scope,
+            generation,
+        ) = model.with(|m| {
+            let view = m.git();
+            (
+                matches!(view.presence, GitPresence::Repository),
+                view.loading,
+                view.error.is_some(),
+                view.log_has_older,
+                view.log_offset,
+                view.snapshot.as_ref().map(|s| s.revision),
+                view.snapshot.as_ref().map_or(0, |s| s.value.log.len()),
+                view.scope.clone(),
+                view.generation,
+            )
+        });
         let _ = (revision, log_len);
         if !loading {
             asked_older.set(None);
@@ -596,7 +605,8 @@ pub fn git_panel_localized<M: FilesModel>(
         move || history_rows.with(Vec::len),
         move |position| {
             let history = history.clone();
-            let bound = computed(move || history_rows.with(|rows| rows.get(position.index()).cloned()));
+            let bound =
+                computed(move || history_rows.with(|rows| rows.get(position.index()).cloned()));
             view()
                 .w_full()
                 .min_w(px(0.0))
@@ -627,7 +637,8 @@ pub fn git_panel_localized<M: FilesModel>(
                             })
                             .disabled(move || {
                                 disabled.get()
-                                    || !model.with(|m| history_available(m.git(), &enabled_identity))
+                                    || !model
+                                        .with(|m| history_available(m.git(), &enabled_identity))
                             })
                             .selected(move || {
                                 model.with(|m| {
@@ -725,17 +736,17 @@ pub fn git_panel_localized<M: FilesModel>(
                                                         .truncate(),
                                                     )
                                                     .child(when(head_commit, move || {
-                                                        text(move || tr(copy, MessageId::GitHeadTag))
-                                                            .modern_type(style::typography::SECONDARY)
-                                                            .text_color(style::color(
-                                                                style::ColorRole::Muted,
-                                                            ))
-                                                            .px(px(space::XS))
-                                                            .rounded(px(space::XS))
-                                                            .bg(style::color(
-                                                                style::ColorRole::Raised,
-                                                            ))
-                                                            .flex_none()
+                                                        text(move || {
+                                                            tr(copy, MessageId::GitHeadTag)
+                                                        })
+                                                        .modern_type(style::typography::SECONDARY)
+                                                        .text_color(style::color(
+                                                            style::ColorRole::Muted,
+                                                        ))
+                                                        .px(px(space::XS))
+                                                        .rounded(px(space::XS))
+                                                        .bg(style::color(style::ColorRole::Raised))
+                                                        .flex_none()
                                                     })),
                                             )
                                             .child(
@@ -783,8 +794,8 @@ pub fn git_panel_localized<M: FilesModel>(
         let offset = event.offset.y.0;
         let viewport = event.size.height.0;
         let content = event.content_size.height.0;
-        let away = offset > HISTORY_ROW_HEIGHT * 1.5
-            || model.with_untracked(|m| m.git().log_offset > 0);
+        let away =
+            offset > HISTORY_ROW_HEIGHT * 1.5 || model.with_untracked(|m| m.git().log_offset > 0);
         if scrolled.get_untracked() != away {
             scrolled.set(away);
         }
@@ -846,19 +857,17 @@ pub fn git_panel_localized<M: FilesModel>(
         view()
             .px(px(dimension::FILE_TREE_INSET_X))
             .py(px(space::SM))
-            .child(
-                when(
-                    move || {
-                        model.with(|m| {
-                            m.git()
-                                .snapshot
-                                .as_ref()
-                                .is_some_and(|s| s.value.log.is_empty())
-                        })
-                    },
-                    move || text(move || tr(copy, MessageId::GitEmptyLog)).modern_secondary(),
-                ),
-            ),
+            .child(when(
+                move || {
+                    model.with(|m| {
+                        m.git()
+                            .snapshot
+                            .as_ref()
+                            .is_some_and(|s| s.value.log.is_empty())
+                    })
+                },
+                move || text(move || tr(copy, MessageId::GitEmptyLog)).modern_secondary(),
+            )),
     );
     let commit_file_rows = computed(move || {
         model.with(|m| {
@@ -952,23 +961,21 @@ pub fn git_panel_localized<M: FilesModel>(
                                         .flex_1()
                                         .min_w(px(0.0))
                                         .role(AccessibilityRole::Button)
-                                        .accessibility_state(move || {
-                                            nsh_core::AccessibilityState {
-                                                expanded: directory.then_some(expanded),
-                                                ..nsh_core::AccessibilityState::default()
-                                            }
+                                        .accessibility_state(move || nsh_core::AccessibilityState {
+                                            expanded: directory.then_some(expanded),
+                                            ..nsh_core::AccessibilityState::default()
                                         })
-                                        .label(move || {
-                                            match change {
-                                                Some(change) if !directory => format!(
-                                                    "{} · {}",
-                                                    tr(copy, status::change_label(change)),
-                                                    label
-                                                ),
-                                                _ => label.clone(),
-                                            }
+                                        .label(move || match change {
+                                            Some(change) if !directory => format!(
+                                                "{} · {}",
+                                                tr(copy, status::change_label(change)),
+                                                label
+                                            ),
+                                            _ => label.clone(),
                                         })
-                                        .disabled(move || disabled.get() || (!directory && !enabled()))
+                                        .disabled(move || {
+                                            disabled.get() || (!directory && !enabled())
+                                        })
                                         .on_press({
                                             let files = files.clone();
                                             let folded = folded.clone();
@@ -988,7 +995,8 @@ pub fn git_panel_localized<M: FilesModel>(
                                                     folded.set(next);
                                                     return;
                                                 }
-                                                let current = model.with_untracked(|m| m.git().clone());
+                                                let current =
+                                                    model.with_untracked(|m| m.git().clone());
                                                 let Some(candidate) = file.clone() else {
                                                     return;
                                                 };
@@ -1011,7 +1019,10 @@ pub fn git_panel_localized<M: FilesModel>(
                                                 let _ = files(GitIntent {
                                                     scope: scope.clone(),
                                                     generation: current.generation,
-                                                    action: GitAction::Diff(target.clone(), candidate),
+                                                    action: GitAction::Diff(
+                                                        target.clone(),
+                                                        candidate,
+                                                    ),
                                                 });
                                             }
                                         })
@@ -1034,12 +1045,10 @@ pub fn git_panel_localized<M: FilesModel>(
                                         .child(
                                             text(move || name.clone())
                                                 .text_color(move || {
-                                                    style::color(
-                                                        change.map_or(
-                                                            style::ColorRole::Text,
-                                                            status::tone,
-                                                        ),
-                                                    )
+                                                    style::color(change.map_or(
+                                                        style::ColorRole::Text,
+                                                        status::tone,
+                                                    ))
                                                 })
                                                 .flex_1()
                                                 .min_w(px(0.0))
@@ -1269,7 +1278,9 @@ pub fn git_panel_localized<M: FilesModel>(
                                                     pending_log_refresh.set(false);
                                                 }
                                             })
-                                            .child(text(move || tr(copy, MessageId::GitTabChanges))),
+                                            .child(text(move || {
+                                                tr(copy, MessageId::GitTabChanges)
+                                            })),
                                     )
                                     .child(
                                         style::segmented_option("clock")

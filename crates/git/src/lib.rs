@@ -751,8 +751,11 @@ pub(crate) fn write_identity(
 /// A remote is a name plus an opaque destination. Validate what must be
 /// unambiguous locally; reachability is not this controller's business.
 pub(crate) fn validate_remote(name: &str, url: &str, limit: usize) -> Result<(), BackendError> {
-    let bad_name =
-        name.is_empty() || name.starts_with('-') || name == "." || name == ".." || name.contains(['\0', ' ', '\t', '\n', '/', '\r']);
+    let bad_name = name.is_empty()
+        || name.starts_with('-')
+        || name == "."
+        || name == ".."
+        || name.contains(['\0', ' ', '\t', '\n', '/', '\r']);
     if bad_name {
         return Err(process::invalid("invalid remote name"));
     }

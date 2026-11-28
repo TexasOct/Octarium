@@ -51,7 +51,10 @@ fn compact_viewer_uses_full_overlay_zoom_pan_resize_and_portal_focus_restore() {
     );
     // Initial size stays moderate (<= 880x640 and <= 72% viewport).
     let initial_width = m.frames[&full].size.width.0;
-    assert!((initial_width - 880.0).abs() < 1.0, "width: {initial_width}");
+    assert!(
+        (initial_width - 880.0).abs() < 1.0,
+        "width: {initial_width}"
+    );
     assert!(m.frames[&full].origin.x.0 > 100.0);
 
     // Zooming expands freely into the full 1280x900 overlay without card clipping.

@@ -58,19 +58,19 @@ impl Drafts {
             .file_name()
             .and_then(|name| name.to_str())
             .unwrap_or("worktree");
-        let branch = self
-            .worktree_branch
-            .get_untracked()
-            .trim()
-            .to_owned();
+        let branch = self.worktree_branch.get_untracked().trim().to_owned();
         let suffix = if branch.is_empty() {
             "wt".to_owned()
         } else {
             branch.clone()
         };
         if let Some(parent) = root.parent() {
-            self.worktree_path
-                .set(parent.join(format!("{name}-{suffix}")).to_string_lossy().into_owned());
+            self.worktree_path.set(
+                parent
+                    .join(format!("{name}-{suffix}"))
+                    .to_string_lossy()
+                    .into_owned(),
+            );
         }
         if branch.is_empty() {
             self.worktree_branch.set(format!("{name}-wt"));
@@ -154,7 +154,9 @@ fn active_step<M: FilesModel>(
     model: &Signal<M>,
     requested: &Signal<Option<SetupStep>>,
 ) -> Option<SetupStep> {
-    requested.get().or_else(|| model.with(|m| m.git().setup_step()))
+    requested
+        .get()
+        .or_else(|| model.with(|m| m.git().setup_step()))
 }
 
 fn heading<M: FilesModel>(
@@ -402,8 +404,18 @@ fn card<M: FilesModel>(
                 let submit = worktree_submit.clone();
                 let later = worktree_submit.clone();
                 card_frame(copy)
-                    .child(field(copy, MessageId::GitSetupWorktreePath, drafts.worktree_path.clone(), false))
-                    .child(field(copy, MessageId::GitSetupWorktreeBranch, drafts.worktree_branch.clone(), true))
+                    .child(field(
+                        copy,
+                        MessageId::GitSetupWorktreePath,
+                        drafts.worktree_path.clone(),
+                        false,
+                    ))
+                    .child(field(
+                        copy,
+                        MessageId::GitSetupWorktreeBranch,
+                        drafts.worktree_branch.clone(),
+                        true,
+                    ))
                     .child(
                         view()
                             .flex_row()
@@ -421,8 +433,13 @@ fn card<M: FilesModel>(
                                         }
                                     })
                                     .on_press(move || {
-                                        let path = drafts.worktree_path.get_untracked().trim().to_owned();
-                                        let branch = drafts.worktree_branch.get_untracked().trim().to_owned();
+                                        let path =
+                                            drafts.worktree_path.get_untracked().trim().to_owned();
+                                        let branch = drafts
+                                            .worktree_branch
+                                            .get_untracked()
+                                            .trim()
+                                            .to_owned();
                                         if path.is_empty() || branch.is_empty() {
                                             return;
                                         }
@@ -436,7 +453,9 @@ fn card<M: FilesModel>(
                                             })
                                         });
                                     })
-                                    .child(text(move || tr(copy, MessageId::GitSetupWorktreeCreate))),
+                                    .child(text(move || {
+                                        tr(copy, MessageId::GitSetupWorktreeCreate)
+                                    })),
                             )
                             .child(
                                 style::quiet_action()
@@ -452,7 +471,9 @@ fn card<M: FilesModel>(
                                             });
                                         }
                                     })
-                                    .child(text(move || tr(copy, MessageId::GitSetupWorktreeLater))),
+                                    .child(text(move || {
+                                        tr(copy, MessageId::GitSetupWorktreeLater)
+                                    })),
                             ),
                     )
                     .into_element()
@@ -463,8 +484,7 @@ fn card<M: FilesModel>(
             move || {
                 model.with(|m| {
                     m.git().setup.initialized
-                        && m
-                            .git()
+                        && m.git()
                             .snapshot
                             .as_ref()
                             .is_some_and(|s| s.value.worktrees.iter().any(|t| !t.main))
@@ -518,8 +538,18 @@ fn card<M: FilesModel>(
                 let submit = remote_submit.clone();
                 let later = remote_later.clone();
                 card_frame(copy)
-                    .child(field(copy, MessageId::GitSetupRemoteName, drafts.remote_name.clone(), false))
-                    .child(field(copy, MessageId::GitSetupRemoteUrl, drafts.remote_url.clone(), true))
+                    .child(field(
+                        copy,
+                        MessageId::GitSetupRemoteName,
+                        drafts.remote_name.clone(),
+                        false,
+                    ))
+                    .child(field(
+                        copy,
+                        MessageId::GitSetupRemoteUrl,
+                        drafts.remote_url.clone(),
+                        true,
+                    ))
                     .child(
                         view()
                             .flex_row()
@@ -537,7 +567,8 @@ fn card<M: FilesModel>(
                                     })
                                     .on_press(move || {
                                         let name = drafts.remote_name_or_default();
-                                        let url = drafts.remote_url.get_untracked().trim().to_owned();
+                                        let url =
+                                            drafts.remote_url.get_untracked().trim().to_owned();
                                         if url.is_empty() {
                                             return;
                                         }
@@ -615,10 +646,7 @@ fn worktree_path<M: FilesModel>(model: &Signal<M>) -> Option<std::path::PathBuf>
 }
 
 fn created_worktree<M: FilesModel>(model: &Signal<M>) -> String {
-    worktree_path(model).map_or_else(
-        || String::new(),
-        |path| path.to_string_lossy().into_owned(),
-    )
+    worktree_path(model).map_or_else(|| String::new(), |path| path.to_string_lossy().into_owned())
 }
 
 fn field(copy: GitCopy, label: MessageId, value: Signal<String>, focus: bool) -> View {
@@ -665,11 +693,7 @@ fn details<M: FilesModel>(model: Signal<M>, copy: GitCopy, submit: Submit) -> im
         .w_full()
         .gap(px(space::XS))
         .child(when(
-            move || {
-                model.with(|m| {
-                    m.git().diagnostic.is_some() || m.git().setup.refusal.is_some()
-                })
-            },
+            move || model.with(|m| m.git().diagnostic.is_some() || m.git().setup.refusal.is_some()),
             move || {
                 text(move || {
                     let detail = model.with(|m| {

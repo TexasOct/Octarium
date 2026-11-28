@@ -31,7 +31,13 @@ pub fn path(file: &GitCommitFile) -> String {
     String::from_utf8_lossy(file.path.as_bytes()).into_owned()
 }
 
-type Entry = (String, String, GitChange, Option<usize>, Option<GitLineStats>);
+type Entry = (
+    String,
+    String,
+    GitChange,
+    Option<usize>,
+    Option<GitLineStats>,
+);
 
 #[derive(Default)]
 struct Node {
@@ -83,7 +89,8 @@ fn rows_inner(
             }
             prefix.push_str(&segment);
             if position == last {
-                node.files.push((segment, prefix.clone(), change, index, lines));
+                node.files
+                    .push((segment, prefix.clone(), change, index, lines));
             } else {
                 node = node.directories.entry(segment).or_default();
             }
@@ -197,7 +204,11 @@ mod tests {
 
     #[test]
     fn directories_fold_into_one_row_and_hide_their_children() {
-        let files = vec![file("src/view/git.rs"), file("src/view/files.rs"), file("README.md")];
+        let files = vec![
+            file("src/view/git.rs"),
+            file("src/view/files.rs"),
+            file("README.md"),
+        ];
         let open = rows(&files, &BTreeSet::new());
         let labels = open
             .iter()
@@ -216,7 +227,11 @@ mod tests {
 
         let folded = rows(&files, &BTreeSet::from(["src/view".to_owned()]));
         assert_eq!(folded.len(), 3);
-        assert!(folded.iter().any(|row| row.key == "src/view" && !row.expanded));
+        assert!(
+            folded
+                .iter()
+                .any(|row| row.key == "src/view" && !row.expanded)
+        );
         assert!(!folded.iter().any(|row| row.name.ends_with(".rs")));
     }
 
@@ -224,7 +239,10 @@ mod tests {
     fn a_file_row_keeps_its_index_and_status() {
         let files = vec![file("src/lib.rs"), file("README.md")];
         let rows = rows(&files, &BTreeSet::new());
-        let readme = rows.iter().find(|row| row.name == "README.md").expect("row");
+        let readme = rows
+            .iter()
+            .find(|row| row.name == "README.md")
+            .expect("row");
         assert_eq!(readme.file, Some(1));
         assert_eq!(readme.change, Some(GitChange::Modified));
         assert_eq!(readme.depth, 0);
@@ -233,8 +251,16 @@ mod tests {
     #[test]
     fn a_folder_carries_the_dominant_status_and_sums_its_hidden_lines() {
         let entries = vec![
-            ("src/a.rs".to_owned(), GitChange::Modified, Some(stats(3, 1))),
-            ("src/nested/b.rs".to_owned(), GitChange::Deleted, Some(stats(0, 8))),
+            (
+                "src/a.rs".to_owned(),
+                GitChange::Modified,
+                Some(stats(3, 1)),
+            ),
+            (
+                "src/nested/b.rs".to_owned(),
+                GitChange::Deleted,
+                Some(stats(0, 8)),
+            ),
             ("docs/c.rs".to_owned(), GitChange::Added, Some(stats(5, 0))),
         ];
         let open = rows_of(entries.clone(), &BTreeSet::new());
@@ -246,7 +272,13 @@ mod tests {
         };
         // An unfolded folder already knows what it holds.
         assert_eq!(folder(&open, "src").change, Some(GitChange::Deleted));
-        assert_eq!(folder(&open, "src").lines, Some(GitLineStats { added: 3, removed: 9 }));
+        assert_eq!(
+            folder(&open, "src").lines,
+            Some(GitLineStats {
+                added: 3,
+                removed: 9
+            })
+        );
         assert_eq!(folder(&open, "docs").change, Some(GitChange::Added));
 
         // Folded, the row reports exactly what its children add and remove.
@@ -256,7 +288,13 @@ mod tests {
         );
         let src = folder(&folded, "src");
         assert!(!src.expanded);
-        assert_eq!(src.lines, Some(GitLineStats { added: 3, removed: 9 }));
+        assert_eq!(
+            src.lines,
+            Some(GitLineStats {
+                added: 3,
+                removed: 9
+            })
+        );
         assert!(!folded.iter().any(|row| row.key.starts_with("src/")));
     }
 

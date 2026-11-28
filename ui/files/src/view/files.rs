@@ -197,53 +197,47 @@ fn contents<M: FilesModel>(
                         // The scroll content is one column: a horizontal scroller
                         // lays its children out in a row, which would stack the
                         // tree sideways.
-                        .child(
-                            view()
-                                .flex_col()
-                                .children(root_input)
-                                .child(each(
-                                    move || {
-                                        tree.with(|tree| {
-                                            tree.as_ref()
-                                                .map(|(scope, root)| project_tree(scope, root))
-                                                .unwrap_or_default()
-                                        })
-                                    },
-                                    |(scope, item, _, _)| (scope.clone(), item.key.clone()),
-                                    move |row, _| {
-                                        let (scope, item, depth, _) = row.get_untracked();
-                                        let input = inline.as_ref().and_then(|inline| {
-                                            (item.kind == TreeProjectionKind::Directory).then(|| {
-                                                (inline.0)(Some((scope, item.key, depth + 1)))
-                                            })
-                                        });
-                                        view()
-                                            .flex_col()
-                                            .child(resources::context(
-                                                row_menus.clone(),
-                                                row,
-                                                view().child(tree_row(
-                                                    row,
-                                                    model,
-                                                    submit.clone(),
-                                                    open.clone(),
-                                                    selected_target,
-                                                    refused,
-                                                    copy,
-                                                )),
-                                                model,
-                                                resources::Actions {
-                                                    submit: submit.clone(),
-                                                    open_file: open.clone(),
-                                                    create: row_create.clone(),
-                                                },
-                                                refused,
-                                                copy,
-                                            ))
-                                            .children(input)
-                                    },
-                                )),
-                        ),
+                        .child(view().flex_col().children(root_input).child(each(
+                            move || {
+                                tree.with(|tree| {
+                                    tree.as_ref()
+                                        .map(|(scope, root)| project_tree(scope, root))
+                                        .unwrap_or_default()
+                                })
+                            },
+                            |(scope, item, _, _)| (scope.clone(), item.key.clone()),
+                            move |row, _| {
+                                let (scope, item, depth, _) = row.get_untracked();
+                                let input = inline.as_ref().and_then(|inline| {
+                                    (item.kind == TreeProjectionKind::Directory)
+                                        .then(|| (inline.0)(Some((scope, item.key, depth + 1))))
+                                });
+                                view()
+                                    .flex_col()
+                                    .child(resources::context(
+                                        row_menus.clone(),
+                                        row,
+                                        view().child(tree_row(
+                                            row,
+                                            model,
+                                            submit.clone(),
+                                            open.clone(),
+                                            selected_target,
+                                            refused,
+                                            copy,
+                                        )),
+                                        model,
+                                        resources::Actions {
+                                            submit: submit.clone(),
+                                            open_file: open.clone(),
+                                            create: row_create.clone(),
+                                        },
+                                        refused,
+                                        copy,
+                                    ))
+                                    .children(input)
+                            },
+                        ))),
                 ),
         )
 }

@@ -1135,9 +1135,7 @@ impl Projection {
                     .iter()
                     .find(|model| model.metadata.get("resolvedModel").and_then(token) == Some(id))
             })
-            .or_else(|| {
-                family.and_then(|alias| self.models.iter().find(|model| model.id == alias))
-            })
+            .or_else(|| family.and_then(|alias| self.models.iter().find(|model| model.id == alias)))
             .cloned()
             .or_else(|| model_from_wire(&json!({"value": id})))
     }

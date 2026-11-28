@@ -55,7 +55,10 @@ fn execute_preview_leads_with_the_runtime_and_shows_the_instruction() {
         "",
     );
     assert_eq!(facts.category, ToolCategory::Execute);
-    assert_eq!(facts.preview, "shell · git log --oneline -5 · recent changes");
+    assert_eq!(
+        facts.preview,
+        "shell · git log --oneline -5 · recent changes"
+    );
     assert_eq!(facts.execution_sources, ["git log --oneline -5"]);
     assert!(facts.command.is_none());
     let facts = presentation(

@@ -426,7 +426,10 @@ fn mounted_log_scroll_down_loads_older_commits_even_across_busy_refresh() {
 
     // Firing LoadMore while loading is busy queues the older-page request.
     let list_id = *ui.load_more_lists.last().expect("virtual list node");
-    assert!(ui.core.component_event(list_id, EventKind::LoadMore, &EventPayload::None));
+    assert!(
+        ui.core
+            .component_event(list_id, EventKind::LoadMore, &EventPayload::None)
+    );
     ui.commit();
     INTENTS.with(|slot| assert!(slot.borrow().is_empty()));
 
@@ -510,7 +513,10 @@ fn mounted_log_scroll_down_loads_older_commits_even_across_busy_refresh() {
         ),
         ("zoomScale", nsh_core::PayloadValue::Number(1.0)),
     ]);
-    assert!(ui.core.component_event(list_id, EventKind::Scroll, &scroll_payload));
+    assert!(
+        ui.core
+            .component_event(list_id, EventKind::Scroll, &scroll_payload)
+    );
     ui.commit();
     INTENTS.with(|slot| {
         let intents = slot.borrow();

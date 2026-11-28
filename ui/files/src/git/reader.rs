@@ -13,9 +13,7 @@ use std::sync::{
 };
 
 use octarium_api::{
-    BackendError, ErrorCode, WorkspaceKey,
-    git::*,
-    observe::resources::GitOverview,
+    BackendError, ErrorCode, WorkspaceKey, git::*, observe::resources::GitOverview,
 };
 use octarium_sync::PoisonExt;
 
@@ -171,7 +169,8 @@ impl GitView {
                     return None;
                 }
                 let snapshot = self.snapshot.as_deref();
-                let has_linked = snapshot.is_some_and(|s| s.value.worktrees.iter().any(|t| !t.main));
+                let has_linked =
+                    snapshot.is_some_and(|s| s.value.worktrees.iter().any(|t| !t.main));
                 if !has_linked && !self.setup.dismissed_worktree {
                     return Some(SetupStep::Worktree);
                 }
@@ -419,10 +418,9 @@ impl GitReader {
                 }))))
             }
             // Local steps return above; no read is prepared for them.
-            GitAction::DismissSetup(_) | GitAction::ReportSetupRefusal(_) => Err(BackendError::new(
-                ErrorCode::Unsupported,
-                "Git setup dismissal needs no read",
-            )),
+            GitAction::DismissSetup(_) | GitAction::ReportSetupRefusal(_) => Err(
+                BackendError::new(ErrorCode::Unsupported, "Git setup dismissal needs no read"),
+            ),
             GitAction::Changes(target) => service
                 .prepare_commit_files(target.clone())
                 .map(Work::Changes),
@@ -719,9 +717,12 @@ impl GitReader {
             GitLogPage::Latest(count) => {
                 self.view.log_offset = 0;
                 self.view.log_has_older = incoming.value.log.len() >= count;
-                if self.view.target.as_ref().is_some_and(|target| {
-                    !incoming.value.log.contains(&target.commit)
-                }) {
+                if self
+                    .view
+                    .target
+                    .as_ref()
+                    .is_some_and(|target| !incoming.value.log.contains(&target.commit))
+                {
                     self.view.target = None;
                     self.view.changes = None;
                     self.view.diff = None;
@@ -800,12 +801,8 @@ impl GitReader {
                     return Ok(());
                 }
                 let _ = count;
-                let existing: std::collections::HashSet<String> = previous
-                    .value
-                    .log
-                    .iter()
-                    .map(|c| c.oid.clone())
-                    .collect();
+                let existing: std::collections::HashSet<String> =
+                    previous.value.log.iter().map(|c| c.oid.clone()).collect();
                 let mut combined: Vec<GitCommit> = incoming
                     .value
                     .log

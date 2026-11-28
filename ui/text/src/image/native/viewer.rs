@@ -121,14 +121,7 @@ pub fn mount_viewer(
         .close_on_swipe(false)
         .on_cancel(cancel)
         .on_close(move || modal_close())
-        .child(build_overlay(
-            modal_key,
-            name,
-            state,
-            labels,
-            close,
-            false,
-        ))
+        .child(build_overlay(modal_key, name, state, labels, close, false))
         .into_element()
 }
 
@@ -405,7 +398,9 @@ fn build_overlay(
                                 status.set(NativeStatus::Ready);
                             },
                         )
-                        .on_error(move |error: &str| status.set(NativeStatus::Failed(error.to_owned())))
+                        .on_error(move |error: &str| {
+                            status.set(NativeStatus::Failed(error.to_owned()))
+                        })
                         .into_element()
                 }
                 _ => view().into_element(),
