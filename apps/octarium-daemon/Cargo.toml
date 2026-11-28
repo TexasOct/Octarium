@@ -8,15 +8,15 @@ name = "octarium-daemon"
 path = "src/main.rs"
 
 [dependencies]
-notify = "=7.0.0"
 anyhow.workspace                   = true
 libc.workspace                     = true
+notify                             = "=7.0.0"
 octarium-acp.workspace             = true
 octarium-agent-protocol.workspace  = true
 octarium-api.workspace             = true
 octarium-bootstrap.workspace       = true
-octarium-codex.workspace           = true
 octarium-claude.workspace          = true
+octarium-codex.workspace           = true
 octarium-domain.workspace          = true
 octarium-git.workspace             = true
 octarium-host.workspace            = true
