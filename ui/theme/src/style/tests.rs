@@ -3,10 +3,7 @@ mod scroll;
 
 use std::collections::HashMap;
 
-use nsh_core::{
-    ApproxTextEngine, Core, MountItem, NodeId, Points, ViewStyle,
-    element::{Root, StyleRefinement},
-};
+use nsh_core::{ApproxTextEngine, Core, MountItem, NodeId, Points, ViewStyle, element::Root};
 
 use super::*;
 
@@ -605,38 +602,46 @@ fn every_new_recipe_has_the_published_additive_signature() {
 
 #[test]
 fn card_recipes_use_one_surface_border_and_silhouette() {
-    let runtime = nsh_core::element::reactive::Runtime::default();
-    let _entered = runtime.enter();
-    assert_eq!(
-        StyleRefinement::default().modern_card(),
-        StyleRefinement::default()
-            .min_w(px(0.0))
-            .bg(color(ColorRole::Pane))
-            .border(px(dimension::BORDER))
-            .border_color(color(ColorRole::Border))
-            .rounded(px(shape::CARD))
-            .overflow_hidden()
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(300.0), Points(300.0)),
     );
-    assert_eq!(
-        StyleRefinement::default().modern_overlay_card(),
-        StyleRefinement::default()
-            .min_w(px(0.0))
-            .bg(color(ColorRole::Inset))
-            .border(px(dimension::BORDER))
-            .border_color(color(ColorRole::InputBorder))
-            .rounded(px(shape::CARD))
-    );
-    assert_eq!(
-        StyleRefinement::default().modern_menu_card(),
-        StyleRefinement::default()
-            .min_w(px(0.0))
-            .bg(color(ColorRole::Overlay))
-            .border(px(dimension::BORDER))
-            .border_color(color(ColorRole::Border))
-            .rounded(px(shape::CARD))
-            .p(px(dimension::COMPOSER_POPUP_INSET))
-            .shadow_md()
-    );
+    core.mount_root(&Root::new::<SurfaceRecipeFixture>(|| ()));
+    let mut ids = HashMap::new();
+    let mut styles = HashMap::new();
+    for item in core.commit().unwrap().items {
+        match item {
+            MountItem::ViewProps { id, props } => {
+                if let Some(test_id) = props.test_id {
+                    ids.insert(test_id.to_string(), id);
+                }
+            }
+            MountItem::ViewStyle { id, style } => {
+                styles.insert(id, *style);
+            }
+            _ => {}
+        }
+    }
+    for (name, role) in [
+        ("card-recipe", SurfaceRole::Card),
+        ("menu-recipe", SurfaceRole::Popover),
+    ] {
+        let actual = &styles[&ids[name]];
+        assert_eq!(actual.border_radius.0, shape::CARD);
+        assert!(actual.borders.is_visible());
+        let paint = crate::design::surfaces::palette(SurfaceMode::Solid, role, 0.0).fill[0];
+        assert_eq!(
+            actual.background_color,
+            nsh_core::color::rgb(paint.rgb).to_hsla().into()
+        );
+    }
+}
+
+#[component]
+fn SurfaceRecipeFixture() -> impl IntoElement {
+    view()
+        .child(view().test_id("card-recipe").modern_card())
+        .child(view().test_id("menu-recipe").modern_menu_card())
 }
 
 #[test]

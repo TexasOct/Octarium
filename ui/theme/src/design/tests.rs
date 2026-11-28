@@ -144,10 +144,10 @@ fn modern_geometry_and_compatibility_names_are_explicit() {
     assert_eq!(dimension::SETTINGS_SWATCH_OPTION, 40.0);
     assert_eq!(dimension::SETTINGS_ROW_INSET_Y, 16.0);
     assert_eq!(dimension::SETTINGS_NAV_ROW_INSET_Y, 8.0);
-    assert_eq!(shape::CARD, 12.0);
-    assert_eq!(shape::TAB, 6.0);
-    assert_eq!(shape::COMPOSER, 17.0);
-    assert_eq!(shape::COMPOSER_CONTROL, 9.0);
+    assert_eq!(shape::CARD, 11.0);
+    assert_eq!(shape::TAB, 7.0);
+    assert_eq!(shape::COMPOSER, 11.0);
+    assert_eq!(shape::COMPOSER_CONTROL, 7.0);
     assert_eq!(shape::MESSAGE, shape::CARD);
     assert_eq!(shape::PANE, shape::CARD);
     assert_eq!(
@@ -158,6 +158,37 @@ fn modern_geometry_and_compatibility_names_are_explicit() {
         ],
         [560.0, 1080.0, 1250.0]
     );
+}
+
+#[test]
+fn surface_matrix_preserves_a_canvas_and_distinct_card_and_popover_in_each_appearance() {
+    use super::surfaces::{SurfaceMode, SurfaceRole, palette};
+    for appearance in 0..2 {
+        for mode in [SurfaceMode::Solid, SurfaceMode::Vibrancy] {
+            let [shell, canvas, card, popover] = [
+                SurfaceRole::Shell,
+                SurfaceRole::Canvas,
+                SurfaceRole::Card,
+                SurfaceRole::Popover,
+            ]
+            .map(|role| palette(mode, role, 0.72));
+            assert_ne!(shell.fill[appearance], canvas.fill[appearance]);
+            assert_ne!(canvas.fill[appearance], card.fill[appearance]);
+            assert_ne!(card.fill[appearance], popover.fill[appearance]);
+            assert!(popover.edge[appearance].alpha > card.edge[appearance].alpha);
+            if mode == SurfaceMode::Solid {
+                assert!(
+                    [shell, canvas, card, popover]
+                        .iter()
+                        .all(|role| role.fill[appearance].alpha == 1.0)
+                );
+            } else {
+                assert!(popover.fill[appearance].alpha > canvas.fill[appearance].alpha);
+                let low = palette(mode, SurfaceRole::Shell, 0.25).fill[appearance];
+                assert!(low.alpha < shell.fill[appearance].alpha);
+            }
+        }
+    }
 }
 
 #[test]
@@ -182,8 +213,8 @@ fn typography_and_weights_keep_preview_intermediate_values() {
     assert_eq!(
         typography::BODY,
         TypeRole {
-            size: 14.0,
-            line_height: 25.9
+            size: 13.5,
+            line_height: 22.0
         }
     );
     assert_eq!(
@@ -194,7 +225,7 @@ fn typography_and_weights_keep_preview_intermediate_values() {
         }
     );
     assert_eq!(dimension::COMPOSER_TEXTAREA, 66.0);
-    assert_eq!(dimension::COMPOSER_ACTION, 30.0);
+    assert_eq!(dimension::COMPOSER_ACTION, 28.0);
     assert_eq!(dimension::STATUS_DOT, 6.0);
     assert_eq!(state::DISABLED_OPACITY, 0.45);
 }

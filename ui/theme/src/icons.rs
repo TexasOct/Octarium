@@ -113,6 +113,11 @@ pub const DRAWINGS: &[(&str, &str)] = drawings![
 
 /// Look up SVG markup for a semantic icon name (not an upstream filename).
 pub fn markup(name: &str) -> Option<&'static str> {
+    if name == "keyboard" {
+        return Some(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01m5 0h.01m5 0h.01M7 14h.01m3 0h4m3 0h.01"/></svg>"#,
+        );
+    }
     DRAWINGS
         .binary_search_by_key(&name, |(candidate, _)| *candidate)
         .ok()

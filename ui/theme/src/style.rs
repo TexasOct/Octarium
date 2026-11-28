@@ -6,6 +6,15 @@
 //! App page geometry and window material stay with the application shell.
 
 mod preset;
+mod progress;
+mod surfaces;
+
+pub use progress::progress_ring;
+
+pub use surfaces::{
+    SurfaceMode, SurfaceRole, canvas_opacity, canvas_shadows, install_surface_mode, surface_edge,
+    surface_fill, vibrancy_active,
+};
 
 use nsh_core::{
     AccessibilityRole,
@@ -203,6 +212,14 @@ pub fn surface_border() -> AdaptiveColor {
     )
 }
 
+/// Input outline for the active pane, independent of the material mode.
+pub fn focus_border() -> AdaptiveColor {
+    translucent(
+        crate::design::surface::FOCUS_LIGHT_ALPHA,
+        crate::design::surface::FOCUS_DARK_ALPHA,
+    )
+}
+
 /// Dimmed full-window scrim behind modal dialogs and archive overlays.
 pub fn modal_scrim() -> AdaptiveColor {
     AdaptiveColor::new(
@@ -351,9 +368,9 @@ pub trait ModernStyled: Styled + Sized {
     /// The one outer reading/inspector/settings card; do not nest card skins.
     fn modern_card(self) -> Self {
         self.min_w(px(0.0))
-            .bg(color(ColorRole::Pane))
+            .bg(surface_fill(SurfaceRole::Card))
             .border(px(dimension::BORDER))
-            .border_color(color(ColorRole::Border))
+            .border_color(surface_edge(SurfaceRole::Card))
             .rounded(px(shape::CARD))
             .overflow_hidden()
     }
@@ -371,14 +388,18 @@ pub trait ModernStyled: Styled + Sized {
     /// compact padding and elevation shadow.
     fn modern_menu_card(self) -> Self {
         self.min_w(px(0.0))
-            .bg(color(ColorRole::Overlay))
-            .border(px(dimension::BORDER))
-            .border_color(color(ColorRole::Border))
-            .rounded(px(shape::CARD))
+            .modern_popover()
             .p(px(dimension::COMPOSER_POPUP_INSET))
-            .shadow_md()
     }
 
+    /// A floating surface; translucency follows the window, elevation does not.
+    fn modern_popover(self) -> Self {
+        self.bg(surface_fill(SurfaceRole::Popover))
+            .border(px(dimension::BORDER))
+            .border_color(surface_edge(SurfaceRole::Popover))
+            .rounded(px(shape::CARD))
+            .shadow_md()
+    }
     /// An inset surface inside a pane (code, tool payloads, fields).
     fn modern_inset(self) -> Self {
         self.min_w(px(0.0))
@@ -1240,12 +1261,7 @@ pub fn send_action_with_status(
 /// The running session's stop command (C22). Caller owns whether it is shown,
 /// its accessible name and cancellation callback; no running state is created.
 pub fn stop_action() -> nsh_base::ButtonElement {
-    // Same chip geometry as the composer's pickers; the square mark carries
-    // the stop meaning, so the control does not need its own shape or fill.
-    quiet_button()
-        .w(px(dimension::COMPOSER_ACTION))
-        .h(px(dimension::COMPOSER_ACTION))
-        .rounded(px(shape::COMPOSER_CONTROL))
+    round_icon_button()
         .border(px(dimension::BORDER))
         .border_color(AdaptiveColor::TRANSPARENT)
         .bg(surface_tint())
@@ -1258,9 +1274,11 @@ pub fn stop_action() -> nsh_base::ButtonElement {
         })
         .active(|style| style.bg(raised_surface()))
         .child(
-            icon("square")
-                .w(px(dimension::STOP_ICON))
-                .h(px(dimension::STOP_ICON)),
+            view()
+                .w(px(8.0))
+                .h(px(8.0))
+                .rounded(px(2.0))
+                .bg(color(ColorRole::Muted)),
         )
 }
 
@@ -1273,12 +1291,49 @@ pub fn sidebar_heading_text(text: impl Into<SharedString>) -> impl IntoElement {
         .text_color(color(ColorRole::Quiet))
 }
 
+pub fn ghost_button() -> nsh_base::ButtonElement {
+    action_button().bg(AdaptiveColor::TRANSPARENT)
+}
+
+pub fn ghost_label_button(name: &str) -> nsh_base::ButtonElement {
+    label_action(name).bg(AdaptiveColor::TRANSPARENT)
+}
+
+pub fn round_icon_button() -> nsh_base::ButtonElement {
+    quiet_button()
+        .w(px(dimension::COMPOSER_ACTION))
+        .h(px(dimension::COMPOSER_ACTION))
+        .rounded_full()
+        .bg(surface_tint())
+        .hover(|s| s.bg(hover_surface()).text_color(color(ColorRole::Text)))
+}
+
+pub fn equal_segment(icon: &str) -> nsh_base::ButtonElement {
+    segmented_option(icon)
+        .flex_1()
+        .min_w(px(0.0))
+        .justify_center()
+}
+
 /// A real, already-bound shortcut hint. This recipe invents no key binding.
 pub fn kbd(text: impl Into<SharedString>) -> impl IntoElement {
-    self::text(text.into())
-        .modern_type(typography::KEYBOARD_HINT)
-        .font_family(typography::KEYBOARD_FAMILY)
-        .text_color(color(ColorRole::Quiet))
+    view()
+        .min_w(px(24.0))
+        .items_center()
+        .justify_center()
+        .px(px(4.0))
+        .py(px(1.0))
+        .rounded(px(shape::KEYCAP))
+        .bg(surface_tint())
+        .border(px(dimension::BORDER))
+        .border_color(surface_border())
+        .border_b_color(focus_border())
+        .child(
+            self::text(text.into())
+                .modern_type(typography::KEYBOARD_HINT)
+                .font_family(typography::KEYBOARD_FAMILY)
+                .text_color(color(ColorRole::Quiet)),
+        )
 }
 
 #[cfg(test)]

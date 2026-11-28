@@ -1,0 +1,85 @@
+//! App surfaces share the window's effective material mode, not its preference.
+
+use nsh_core::{element::AdaptiveColor, prelude::*};
+use octarium_domain::settings::material::MaterialIntensity;
+
+use crate::design::surfaces::{Paint, palette};
+pub use crate::design::surfaces::{SurfaceMode, SurfaceRole};
+
+pub fn canvas_opacity(mode: SurfaceMode, dark: bool) -> f32 {
+    palette(mode, SurfaceRole::Canvas, 0.0).fill[usize::from(dark)].alpha
+}
+
+pub fn canvas_shadows() -> [nsh_core::element::BoxShadow; 2] {
+    use nsh_core::element::BoxShadow;
+    let ink = crate::design::surface::INK_DARK;
+    let shade = crate::design::surface::SCRIM_DARK;
+    [
+        BoxShadow {
+            offset_y: px(2.0),
+            blur: px(8.0),
+            color: hsla(Paint {
+                rgb: shade,
+                alpha: 0.10,
+            })
+            .into(),
+            ..BoxShadow::default()
+        },
+        BoxShadow {
+            offset_y: px(1.0),
+            inset: true,
+            color: hsla(Paint {
+                rgb: ink,
+                alpha: 0.055,
+            })
+            .into(),
+            ..BoxShadow::default()
+        },
+    ]
+}
+
+#[derive(Clone)]
+struct ShellMaterial {
+    mode: Memo<SurfaceMode>,
+    intensity: Memo<MaterialIntensity>,
+}
+
+pub fn install_surface_mode(mode: Memo<SurfaceMode>, intensity: Memo<MaterialIntensity>) {
+    provide_context(ShellMaterial { mode, intensity });
+}
+
+fn resolved(role: SurfaceRole, border: bool) -> impl Fn() -> AdaptiveColor + 'static {
+    let material = use_context::<ShellMaterial>();
+    move || {
+        let mode = material
+            .as_ref()
+            .map_or(SurfaceMode::Solid, |m| m.mode.get());
+        let intensity = material.as_ref().map_or(0.72, |m| {
+            crate::design::material::shell_tint(m.intensity.get())
+        });
+        let pair = palette(mode, role, intensity);
+        let [light, dark] = if border { pair.edge } else { pair.fill };
+        AdaptiveColor::new(hsla(light), hsla(dark))
+    }
+}
+
+fn hsla(paint: Paint) -> nsh_core::color::Hsla {
+    nsh_core::color::rgb(paint.rgb).to_hsla().alpha(paint.alpha)
+}
+
+pub fn surface_fill(role: SurfaceRole) -> impl Fn() -> AdaptiveColor + 'static {
+    resolved(role, false)
+}
+
+pub fn surface_edge(role: SurfaceRole) -> impl Fn() -> AdaptiveColor + 'static {
+    resolved(role, true)
+}
+
+pub fn vibrancy_active() -> impl Fn() -> bool + Clone + 'static {
+    let material = use_context::<ShellMaterial>();
+    move || {
+        material
+            .as_ref()
+            .is_some_and(|m| m.mode.get() == SurfaceMode::Vibrancy)
+    }
+}

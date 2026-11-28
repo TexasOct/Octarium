@@ -103,8 +103,8 @@ pub const fn color(role: ColorRole) -> ColorPair {
         ColorRole::Inset => (0xf3f4f6, 0x24282a),
         ColorRole::Raised => (0xe4e6ea, 0x31363a),
         ColorRole::Hover => (0xebedf0, 0x272c2f),
-        ColorRole::Text => (0x18191b, 0xf0f1ef),
-        ColorRole::Body => (0x373a40, 0xd6d9d7),
+        ColorRole::Text => (0x18191b, 0xf2f2f2),
+        ColorRole::Body => (0x373a40, 0xd9d9d9),
         ColorRole::Muted => (0x5d6169, 0xb2b7b4),
         ColorRole::Quiet => (0x686c74, 0xa3a9a6),
         ColorRole::Border => (0xe0e2e7, 0x3b4145),
@@ -141,6 +141,68 @@ pub const fn color(role: ColorRole) -> ColorPair {
     ColorPair { light, dark }
 }
 
+/// Shell, canvas, card and floating-panel paints, independent of interaction ink.
+pub mod surfaces {
+    use super::surface::{INK_DARK, INK_LIGHT};
+
+    #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+    pub enum SurfaceMode {
+        Vibrancy,
+        #[default]
+        Solid,
+    }
+
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub enum SurfaceRole {
+        Shell,
+        Canvas,
+        Card,
+        Popover,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub(crate) struct Paint {
+        pub rgb: u32,
+        pub alpha: f32,
+    }
+
+    pub(crate) struct Palette {
+        pub fill: [Paint; 2],
+        pub edge: [Paint; 2],
+    }
+
+    const fn paint(rgb: u32, alpha: f32) -> Paint {
+        Paint { rgb, alpha }
+    }
+
+    pub(crate) const fn palette(mode: SurfaceMode, role: SurfaceRole, tint: f32) -> Palette {
+        use SurfaceMode::{Solid, Vibrancy};
+        use SurfaceRole::{Canvas, Card, Popover, Shell};
+        let (light, dark) = match (mode, role) {
+            (Solid, Shell) => (paint(0xeceef2, 1.0), paint(0x1b1d23, 1.0)),
+            (Solid, Canvas) => (paint(0xffffff, 1.0), paint(0x111317, 1.0)),
+            (Solid, Card) => (paint(0xf6f7f9, 1.0), paint(0x17191f, 1.0)),
+            (Solid, Popover) => (paint(0xffffff, 1.0), paint(0x1e2128, 1.0)),
+            (Vibrancy, Shell) => (paint(0xf0f2f6, tint), paint(0x22242a, tint)),
+            (Vibrancy, Canvas) => (paint(0xffffff, 0.88), paint(0x101216, 0.84)),
+            (Vibrancy, Card) => (paint(INK_LIGHT, 0.03), paint(INK_DARK, 0.035)),
+            (Vibrancy, Popover) => (paint(0xffffff, 0.95), paint(0x17191f, 0.90)),
+        };
+        let (light_edge, dark_edge) = match (mode, role) {
+            (_, Shell) => (0.0, 0.0),
+            (Solid, Canvas) => (0.08, 0.08),
+            (Vibrancy, Canvas) => (0.08, 0.085),
+            (Solid, Card) => (0.08, 0.065),
+            (Vibrancy, Card) => (0.08, 0.07),
+            (_, Popover) => (0.10, 0.12),
+        };
+        Palette {
+            fill: [light, dark],
+            edge: [paint(INK_LIGHT, light_edge), paint(INK_DARK, dark_edge)],
+        }
+    }
+}
+
 /// Modern shell tint over native BehindWindow material. The app shell replaces
 /// this translucent fill with the opaque Shell role for accessibility/full screen.
 pub mod material {
@@ -168,7 +230,7 @@ pub mod material {
 pub mod surface {
     use super::ColorPair;
 
-    pub const INK_LIGHT: u32 = 0x18191b;
+    pub const INK_LIGHT: u32 = 0x0f172a;
     pub const INK_DARK: u32 = 0xffffff;
     pub const SCRIM_LIGHT: u32 = 0x0f1216;
     pub const SCRIM_DARK: u32 = 0x000000;
@@ -179,12 +241,14 @@ pub mod surface {
 
     pub const REST_LIGHT_ALPHA: f32 = 0.045;
     pub const REST_DARK_ALPHA: f32 = 0.06;
-    pub const HOVER_LIGHT_ALPHA: f32 = 0.07;
-    pub const HOVER_DARK_ALPHA: f32 = 0.095;
-    pub const RAISED_LIGHT_ALPHA: f32 = 0.10;
-    pub const RAISED_DARK_ALPHA: f32 = 0.14;
+    pub const HOVER_LIGHT_ALPHA: f32 = 0.048;
+    pub const HOVER_DARK_ALPHA: f32 = 0.055;
+    pub const RAISED_LIGHT_ALPHA: f32 = 0.082;
+    pub const RAISED_DARK_ALPHA: f32 = 0.095;
     pub const BORDER_LIGHT_ALPHA: f32 = 0.08;
-    pub const BORDER_DARK_ALPHA: f32 = 0.08;
+    pub const BORDER_DARK_ALPHA: f32 = 0.065;
+    pub const FOCUS_LIGHT_ALPHA: f32 = 0.18;
+    pub const FOCUS_DARK_ALPHA: f32 = 0.16;
     pub const SELECTION_FILL_ALPHA: f32 = 0.14;
     pub const SELECTION_BORDER_ALPHA: f32 = 0.36;
 
@@ -222,19 +286,20 @@ pub mod space {
 }
 
 pub mod shape {
-    pub const CONTROL: f32 = 6.0;
-    pub const INPUT: f32 = 10.0;
-    pub const CARD: f32 = 12.0;
-    pub const TAB: f32 = 6.0;
-    /// Composer surface and its one concentric inset (8 pt).
-    pub const COMPOSER: f32 = 17.0;
-    /// `COMPOSER - COMPOSER_INSET`: pickers, tiles and stop share this corner.
-    pub const COMPOSER_CONTROL: f32 = 9.0;
+    pub const CONTROL: f32 = 7.0;
+    pub const INPUT: f32 = CARD;
+    pub const CARD: f32 = 11.0;
+    pub const TAB: f32 = CONTROL;
+    pub const COMPOSER: f32 = CARD;
+    pub const COMPOSER_CONTROL: f32 = CONTROL;
+    pub const INLINE: f32 = 4.0;
+    pub const KEYCAP: f32 = 5.0;
+    pub const FULL: f32 = 999.0;
     pub const MESSAGE: f32 = CARD;
     pub const PANE: f32 = CARD;
-    pub const CODE: f32 = 8.0;
+    pub const CODE: f32 = CARD;
     pub const TAB_CLOSE: f32 = 3.75;
-    pub const SEGMENTED: f32 = 5.625;
+    pub const SEGMENTED: f32 = CONTROL;
     pub const COMPLETION: f32 = 6.75;
     pub const COMPLETION_OPTION: f32 = 4.5;
     pub const PICKER_SEARCH: f32 = 5.625;
@@ -298,8 +363,8 @@ pub mod typography {
         line_height: 22.0,
     };
     pub const BODY: TypeRole = TypeRole {
-        size: 14.0,
-        line_height: 25.9,
+        size: 13.5,
+        line_height: 22.0,
     };
     pub const CODE: TypeRole = TypeRole {
         size: 13.0,
@@ -355,8 +420,8 @@ pub mod typography {
         line_height: 29.415,
     };
     pub const READING_H3: TypeRole = TypeRole {
-        size: 14.25,
-        line_height: 26.3625,
+        size: 15.5,
+        line_height: 23.5,
     };
     pub const PROJECT: TypeRole = TAB;
     pub const WORKSPACE_METADATA: TypeRole = TypeRole {
@@ -389,7 +454,7 @@ pub mod typography {
     };
     pub const FILE_ROW: TypeRole = TAB;
     /// Compact source-navigation labels, distinct from inspector chrome.
-    pub const FILE_TREE_FAMILY: &str = "monospace";
+    pub const FILE_TREE_FAMILY: &str = "system-ui";
     pub const FILE_TREE_LABEL: TypeRole = TypeRole {
         size: 13.0,
         line_height: 20.0,
@@ -523,13 +588,13 @@ pub mod dimension {
     pub const SEGMENTED_GAP: f32 = 6.0;
     pub const STATUS_DOT: f32 = 6.0;
     pub const TAB_STATUS_DOT: f32 = 4.0;
-    pub const COMPOSER_ACTION: f32 = 30.0;
+    pub const COMPOSER_ACTION: f32 = 28.0;
     pub const COMPOSER_ACTION_ICON: f32 = 15.0;
     pub const COMPOSER_AGENT_MARK: f32 = 14.0;
     pub const COMPOSER_CONTEXT_METER: f32 = 18.0;
     /// Context tooltip content width, inside the stock tooltip frame.
     pub const COMPOSER_CONTEXT_TOOLTIP: f32 = 216.0;
-    pub const COMPOSER_CONTEXT_BAR: f32 = 3.0;
+    pub const COMPOSER_CONTEXT_BAR: f32 = 4.0;
     pub const STOP_ICON: f32 = 13.5;
     pub const COMPOSER_TEXTAREA: f32 = 66.0;
     /// Content-driven native textarea ceiling, further limited by pane height.
