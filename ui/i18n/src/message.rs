@@ -658,6 +658,7 @@ messages! {
     WindowTrayStartupFailed,
     WindowTrayWorkerUnavailable,
     WindowTrayRetry,
+    WindowTrayStopping,
 
     // Terminal
     TerminalTitle,
