@@ -443,6 +443,13 @@ fn tree_row<M: FilesModel>(
         .child(
             style::files_tree_row()
                 .flex_1()
+                .opacity(move || {
+                    if row.with(|row| row.1.name.starts_with('.')) {
+                        0.55_f32
+                    } else {
+                        1.0_f32
+                    }
+                })
                 .text_color(move || {
                     style::color(if selected.get() {
                         ColorRole::Text

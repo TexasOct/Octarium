@@ -1260,13 +1260,14 @@ pub fn git_panel_localized<M: FilesModel>(
                                     .flex_row()
                                     .items_center()
                                     .gap(px(dimension::SEGMENTED_GROUP_GAP))
+                                    .w_full()
                                     .p(px(style::space::XXS))
-                                    .rounded(px(style::shape::CONTROL + style::space::XXS))
+                                    .rounded(px(style::shape::CONTROL))
                                     .bg(style::color(style::ColorRole::Inset))
                                     .border(px(dimension::BORDER))
                                     .border_color(style::color(style::ColorRole::SoftBorder))
                                     .child(
-                                        style::segmented_option("files")
+                                        style::equal_segment("files")
                                             .selected(move || active_tab.get() == GitTab::Changes)
                                             .disabled(move || blocked.get())
                                             .accessibility_label(move || {
@@ -1283,7 +1284,7 @@ pub fn git_panel_localized<M: FilesModel>(
                                             })),
                                     )
                                     .child(
-                                        style::segmented_option("clock")
+                                        style::equal_segment("clock")
                                             .selected(move || active_tab.get() == GitTab::Log)
                                             .disabled(move || blocked.get())
                                             .accessibility_label(move || {

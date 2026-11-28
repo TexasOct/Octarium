@@ -179,7 +179,7 @@ fn status_row(
                     )
                     .child(
                         text(move || row.get().name.clone())
-                            .text_color(tone)
+                            .text_color(style::color(style::ColorRole::Muted))
                             .flex_1()
                             .min_w(px(0.0))
                             .truncate(),
@@ -261,6 +261,7 @@ fn line_stats(
                         .unwrap_or_default()
                 })
                 .modern_secondary()
+                .tabular_nums()
                 .text_color(style::color(role))
                 .flex_none()
                 .whitespace_nowrap(),

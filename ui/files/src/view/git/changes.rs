@@ -109,16 +109,28 @@ fn append(
     out: &mut Vec<ChangeRow>,
 ) {
     for (name, child) in &node.directories {
-        let key = if prefix.is_empty() {
+        let mut display = name.clone();
+        let mut child = child;
+        let mut key = if prefix.is_empty() {
             name.clone()
         } else {
             format!("{prefix}/{name}")
         };
+        while !folded.contains(&key) && child.files.is_empty() && child.directories.len() == 1 {
+            let Some((name, next)) = child.directories.first_key_value() else {
+                break;
+            };
+            key.push('/');
+            key.push_str(name);
+            display.push('/');
+            display.push_str(name);
+            child = next;
+        }
         let expanded = !folded.contains(&key);
         let (change, lines) = totals(child);
         out.push(ChangeRow {
             key: key.clone(),
-            name: name.clone(),
+            name: display,
             depth,
             directory: true,
             expanded,
@@ -217,16 +229,15 @@ mod tests {
         assert_eq!(
             labels,
             vec![
-                (0, "src", true),
-                (1, "view", true),
-                (2, "git.rs", false),
-                (2, "files.rs", false),
+                (0, "src/view", true),
+                (1, "git.rs", false),
+                (1, "files.rs", false),
                 (0, "README.md", false),
             ]
         );
 
         let folded = rows(&files, &BTreeSet::from(["src/view".to_owned()]));
-        assert_eq!(folded.len(), 3);
+        assert_eq!(folded.len(), 2);
         assert!(
             folded
                 .iter()
