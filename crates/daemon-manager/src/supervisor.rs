@@ -16,7 +16,7 @@ use std::{
 };
 
 use crate::{
-    DeploymentLock, ManagementError, ManagementSnapshot, RuntimeState,
+    DeploymentLock, FailureKind, ManagementError, ManagementSnapshot, RuntimeState,
     local::{self, Config},
 };
 
@@ -207,8 +207,14 @@ impl Supervisor {
 /// roots and search path in the environment. Nothing is read back from a
 /// persisted document, so the same user tree keeps working on another host.
 pub fn serve_local(directory: &Path, socket: &Path) -> Result<(), ManagementError> {
-    local::ensure_private_directory(directory)?;
-    let _lock = DeploymentLock::acquire(&directory.join("supervisor.lock"))?;
+    step(
+        "directory",
+        local::ensure_private_directory(directory).map_err(Into::into),
+    )?;
+    let _lock = step(
+        "lock",
+        DeploymentLock::acquire(&directory.join("supervisor.lock")).map_err(Into::into),
+    )?;
     let config = Config {
         socket: socket.to_path_buf(),
         launch: local::runtime_launch(),
@@ -232,25 +238,33 @@ pub fn serve_local(directory: &Path, socket: &Path) -> Result<(), ManagementErro
                 )
                 .into());
             }
-            Err(e) if local::absent(&e) => fs::remove_file(&path)?,
-            Err(e) => return Err(e.into()),
+            Err(e) if local::absent(&e) => {
+                step("endpoint", fs::remove_file(&path).map_err(Into::into))?
+            }
+            Err(e) => return Err(step("endpoint", Err::<(), _>(e.into())).unwrap_err()),
         }
     }
-    let listener = UnixListener::bind(&path)?;
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
-    listener.set_nonblocking(true)?;
+    let listener = step("endpoint", UnixListener::bind(&path).map_err(Into::into))?;
+    step(
+        "endpoint",
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).map_err(Into::into),
+    )?;
+    step(
+        "endpoint",
+        listener.set_nonblocking(true).map_err(Into::into),
+    )?;
     let old = match local::read_json::<ManagementSnapshot>(&directory.join("status.json")) {
         Ok(value) => value,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             ManagementSnapshot::new(RuntimeState::Stopped, 0, 0, None)
         }
-        Err(e) => return Err(e.into()),
+        Err(e) => return Err(step("status", Err::<(), _>(e.into())).unwrap_err()),
     };
     let attempts = match local::read_json::<VecDeque<u64>>(&directory.join("restart-window.json")) {
         Ok(attempts) if attempts.len() <= MAX_STARTS => attempts,
         Ok(_) => return Err(io::Error::other("invalid persisted restart window").into()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => VecDeque::new(),
-        Err(error) => return Err(error.into()),
+        Err(error) => return Err(step("budget", Err::<(), _>(error.into())).unwrap_err()),
     };
     let mut supervisor = Supervisor {
         worker: None,
@@ -260,13 +274,23 @@ pub fn serve_local(directory: &Path, socket: &Path) -> Result<(), ManagementErro
         directory: directory.to_owned(),
     };
     loop {
-        supervisor.reconcile()?;
+        step("reconcile", supervisor.reconcile().map_err(Into::into))?;
         match listener.accept() {
             Ok((mut stream, _)) => {
                 // BSD accepts may inherit the listener's nonblocking flag.
-                stream.set_nonblocking(false)?;
-                stream.set_read_timeout(Some(Duration::from_secs(1)))?;
-                stream.set_write_timeout(Some(Duration::from_secs(1)))?;
+                step("accept", stream.set_nonblocking(false).map_err(Into::into))?;
+                step(
+                    "accept",
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(1)))
+                        .map_err(Into::into),
+                )?;
+                step(
+                    "accept",
+                    stream
+                        .set_write_timeout(Some(Duration::from_secs(1)))
+                        .map_err(Into::into),
+                )?;
                 let mut bytes = Vec::new();
                 if Read::by_ref(&mut stream)
                     .take(33)
@@ -278,7 +302,7 @@ pub fn serve_local(directory: &Path, socket: &Path) -> Result<(), ManagementErro
                     if bytes.as_slice() == b"v1 stop" {
                         // A full quit from the app: end the worker, record it and
                         // leave. The reply is a courtesy; the caller has quit.
-                        supervisor.stop()?;
+                        step("stop", supervisor.stop().map_err(Into::into))?;
                         if let Ok(reply) = serde_json::to_vec(&supervisor.snapshot) {
                             let _ = stream.write_all(&reply);
                         }
@@ -296,7 +320,11 @@ pub fn serve_local(directory: &Path, socket: &Path) -> Result<(), ManagementErro
                         } else {
                             RuntimeState::Failed
                         };
-                        supervisor.publish(runtime, Some(error.to_string()))?;
+                        supervisor
+                            .publish(runtime, Some(error.to_string()))
+                            .map_err(|e| {
+                                ManagementError::new(FailureKind::Io, "publish", e.to_string())
+                            })?;
                     }
                     if let Ok(reply) = serde_json::to_vec(&supervisor.snapshot) {
                         let _ = stream.write_all(&reply);
@@ -306,7 +334,13 @@ pub fn serve_local(directory: &Path, socket: &Path) -> Result<(), ManagementErro
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                 thread::sleep(Duration::from_millis(20))
             }
-            Err(e) => return Err(e.into()),
+            Err(e) => return Err(step("accept", Err::<(), _>(e.into())).unwrap_err()),
         }
     }
+}
+
+/// Names the step a failure came from: the supervisor's stderr and the app's
+/// tray report it instead of an unattributed I/O error.
+fn step<T>(stage: &'static str, result: Result<T, ManagementError>) -> Result<T, ManagementError> {
+    result.map_err(|error| ManagementError::new(error.kind(), stage, error.detail().to_owned()))
 }

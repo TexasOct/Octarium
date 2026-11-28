@@ -44,6 +44,15 @@ pub fn stop_local(profile: &LocalProfile) -> Result<(), ManagementError> {
     local::stop(profile).map_err(Into::into)
 }
 
+/// Stop the managed supervisor and its worker, waiting until both are gone.
+///
+/// For a quit that ends the whole app: the request is not fire-and-forget, so a
+/// caller that exits right after cannot leave a supervised worker running. An
+/// attach-only profile owns no process and answers immediately.
+pub fn shutdown_local(profile: &LocalProfile, timeout: Duration) -> Result<(), ManagementError> {
+    local::shutdown(profile, timeout)
+}
+
 /// Connect exactly once. Errors distinguish absence from refusal: only absence
 /// permits an authorized local start. Never retry a business mutation here.
 pub trait Connector: Send + Sync {

@@ -264,6 +264,63 @@ pub(crate) fn stop(profile: &LocalProfile) -> io::Result<()> {
     stream.write_all(b"v1 stop")?;
     stream.shutdown(std::net::Shutdown::Write)
 }
+
+/// Ask the managed supervisor to stop its worker and exit, and wait until both
+/// are gone.
+///
+/// The supervisor ends its worker and leaves on `v1 stop`, so waiting for its
+/// deployment lock is waiting for the worker too. The request is repeated while
+/// the endpoint still answers: a stop that raced a start must not leave a worker
+/// behind. Nothing is signalled here; a deployment whose supervisor never exits
+/// is reported, not killed.
+pub(crate) fn shutdown(profile: &LocalProfile, timeout: Duration) -> Result<(), ManagementError> {
+    if profile.launch().is_none() {
+        // An attach-only profile owns no process: another operator does.
+        return Ok(());
+    }
+    let directory = profile.directory()?;
+    let control = directory.join("control.sock");
+    let worker = profile.socket();
+    let lock = directory.join("supervisor.lock");
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Ok(mut stream) = UnixStream::connect(&control) {
+            let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
+            let _ = stream.write_all(b"v1 stop");
+            let _ = stream.shutdown(std::net::Shutdown::Write);
+        }
+        if supervisor_exited(&lock) && !listening(worker) {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err(ManagementError::new(
+                FailureKind::InvalidState,
+                "stop",
+                "the local supervisor or its worker did not exit in time",
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The supervisor holds its deployment lock for as long as it lives; the probe
+/// takes it only to learn that it can, and drops it at once.
+fn supervisor_exited(lock: &Path) -> bool {
+    match DeploymentLock::acquire(lock) {
+        Ok(released) => {
+            drop(released);
+            true
+        }
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => false,
+        // No lock file, or one this user may not open: nothing holds a worker.
+        Err(_) => true,
+    }
+}
+
+/// Something still accepts connections on the worker's endpoint.
+fn listening(socket: &Path) -> bool {
+    UnixStream::connect(socket).is_ok()
+}
 pub(crate) fn observe(profile: &LocalProfile) -> Result<ManagementSnapshot, ManagementError> {
     if profile.launch().is_none() {
         return Ok(ManagementSnapshot::new(

@@ -293,3 +293,38 @@ fn stop_local_asks_the_supervisor_and_refuses_attach_only_profiles() {
         FailureKind::Unsupported
     );
 }
+
+#[test]
+fn shutdown_local_answers_at_once_when_nothing_runs() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path().canonicalize().unwrap();
+    let data = root.join("data");
+    let launch = LocalLaunch::new("/no/daemon", "/no/supervisor", &data, data.join("sessions"));
+    let profile = LocalProfile::managed(root.join("daemon.sock"), launch);
+    std::fs::create_dir_all(profile.directory().unwrap()).unwrap();
+
+    // No supervisor holds the deployment, no worker listens: done, not waited on.
+    shutdown_local(&profile, std::time::Duration::from_millis(500)).unwrap();
+    // An attach-only profile owns no process, and that is not an error.
+    shutdown_local(
+        &LocalProfile::attach("/unused"),
+        std::time::Duration::from_millis(50),
+    )
+    .unwrap();
+}
+
+#[test]
+fn shutdown_local_reports_a_deployment_that_never_leaves() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path().canonicalize().unwrap();
+    let data = root.join("data");
+    let launch = LocalLaunch::new("/no/daemon", "/no/supervisor", &data, data.join("sessions"));
+    let profile = LocalProfile::managed(root.join("daemon.sock"), launch);
+    let directory = profile.directory().unwrap();
+    std::fs::create_dir_all(&directory).unwrap();
+    // A live supervisor: its deployment lock is held for as long as it runs.
+    let _running = DeploymentLock::acquire(&directory.join("supervisor.lock")).unwrap();
+
+    let error = shutdown_local(&profile, std::time::Duration::from_millis(150)).unwrap_err();
+    assert_eq!(error.kind(), FailureKind::InvalidState);
+}
