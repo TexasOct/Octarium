@@ -350,6 +350,65 @@ fn pinned_endpoint_cannot_be_retargeted_and_identity_is_not_silently_rebound() {
 }
 
 #[test]
+fn profile_connect_allows_an_unrelated_edit_during_first_trust() {
+    use octarium_wire::ids::{WireBackendId, WireServiceId};
+
+    let (root, store) = store();
+    let profile = id("secondary");
+    let backend = BackendId::parse("secondary-backend").unwrap();
+    let (socket_dir, socket, server) = crate::ipc::fixtures::scripted_registry_daemon(
+        WireServiceId {
+            backend: WireBackendId {
+                value: backend.as_str().into(),
+            },
+            epoch: 7,
+        },
+        {
+            let store = store.clone();
+            let other_socket = root.path().join("other.sock");
+            move || {
+                let catalog = store.load().unwrap();
+                store
+                    .edit(
+                        catalog.revision,
+                        ProfileEdit::Add {
+                            id: id("other"),
+                            configuration: local("Other", other_socket.to_str().unwrap()),
+                        },
+                    )
+                    .unwrap();
+            }
+        },
+    );
+    store
+        .edit(
+            0,
+            ProfileEdit::Add {
+                id: profile.clone(),
+                configuration: local("Secondary", socket.to_str().unwrap()),
+            },
+        )
+        .unwrap();
+    let mut connections = ProfileConnections::new(store.clone());
+    connections.connect(&profile).unwrap();
+    assert_eq!(
+        connections
+            .control(&profile)
+            .unwrap()
+            .daemon_service_id()
+            .unwrap()
+            .backend,
+        backend
+    );
+    let saved = store.load().unwrap();
+    assert_eq!(saved.get(&profile).unwrap().expected_backend, Some(backend));
+    assert!(saved.get(&id("other")).is_some());
+    connections.disconnect(&profile);
+    server.join().unwrap();
+    drop(socket_dir);
+}
+
+#[test]
 fn two_local_registrations_connect_disconnect_and_remove_independently() {
     struct DaemonGuard(Option<crate::LocalDaemon>);
     impl Drop for DaemonGuard {

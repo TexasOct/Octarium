@@ -49,6 +49,217 @@ fn dead_link_requires_suspect_and_three_misses() {
     assert!(is_dead_link(snap(LinkHealth::Suspect, 4)));
 }
 
+fn settle_pool_until(
+    pool: &mut DaemonPool,
+    primary: &mut BackendOwner,
+    mut done: impl FnMut(&DaemonPool) -> bool,
+) {
+    let deadline = Instant::now() + Duration::from_secs(4);
+    let mut model = Snapshot::connecting(1);
+    loop {
+        pool.poll(
+            primary,
+            false,
+            &ReconnectState::default(),
+            None,
+            &mut model,
+            Waker::noop(),
+        );
+        if done(pool) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "daemon dial settlement deadline");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn secondary_dial_does_not_publish_after_registration_is_replaced() {
+    use octarium_wire::ids::{WireBackendId, WireServiceId};
+
+    for pinned in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let client_directory = root.path().join("client");
+        let store = ProfileStore::new(client_directory.clone()).unwrap();
+        let id = ProfileId::parse("secondary").unwrap();
+        let backend = BackendId::parse("secondary-backend").unwrap();
+        let service = ServiceId { backend, epoch: 7 };
+        let mut primary = BackendOwner::new(
+            octarium_daemon_manager::LocalProfile::attach(root.path().join("primary.sock")),
+            client_directory,
+        );
+        let (socket_dir, socket, server) = crate::ipc::fixtures::scripted_registry_daemon(
+            WireServiceId {
+                backend: WireBackendId {
+                    value: service.backend.as_str().into(),
+                },
+                epoch: service.epoch,
+            },
+            {
+                let store = store.clone();
+                let id = id.clone();
+                move || {
+                    let catalog = store.load().unwrap();
+                    let configuration = catalog.get(&id).unwrap().configuration.clone();
+                    let removed = store
+                        .edit(catalog.revision, ProfileEdit::Remove { id: id.clone() })
+                        .unwrap();
+                    // Even an identical ID, label and endpoint are a new registration.
+                    store
+                        .edit(
+                            removed.revision,
+                            ProfileEdit::Add {
+                                id: id.clone(),
+                                configuration,
+                            },
+                        )
+                        .unwrap();
+                }
+            },
+        );
+        let added = store
+            .edit(
+                0,
+                ProfileEdit::Add {
+                    id: id.clone(),
+                    configuration: ProfileDraft {
+                        label: "Secondary".into(),
+                        endpoint: ProfileEndpoint::Unix { socket },
+                    },
+                },
+            )
+            .unwrap();
+        if pinned {
+            store
+                .validate_dial(added.get(&id).unwrap(), &service.backend)
+                .unwrap();
+        }
+        let mut pool = DaemonPool::default();
+        let result = if pinned {
+            // A previously pinned registration is dialed automatically on reload.
+            pool.handle_command(Command::Reload, &primary);
+            settle_pool_until(&mut pool, &mut primary, |pool| pool.dials.is_empty());
+            pool.secondary[0].error.clone().map_or(Ok(()), Err)
+        } else {
+            let (result, response) = std::sync::mpsc::sync_channel(1);
+            pool.handle_command(
+                Command::Connect {
+                    id: id.clone(),
+                    result,
+                },
+                &primary,
+            );
+            settle_pool_until(&mut pool, &mut primary, |pool| pool.dials.is_empty());
+            response.try_recv().unwrap()
+        };
+        assert_eq!(result, Err(ProfileError::Conflict.to_string()));
+        assert!(!pool.has_connected_service(&service));
+        assert!(
+            store
+                .load()
+                .unwrap()
+                .get(&id)
+                .unwrap()
+                .expected_backend
+                .is_none()
+        );
+        server.join().unwrap();
+        drop(socket_dir);
+    }
+}
+
+#[test]
+fn stalled_secondary_dial_does_not_block_other_hosts_or_publish_after_disconnect() {
+    use octarium_wire::ids::{WireBackendId, WireServiceId};
+    use std::sync::mpsc::sync_channel;
+
+    let root = tempfile::tempdir().unwrap();
+    let client_directory = root.path().join("client");
+    let store = ProfileStore::new(client_directory.clone()).unwrap();
+    let mut primary = BackendOwner::new(
+        octarium_daemon_manager::LocalProfile::attach(root.path().join("primary.sock")),
+        client_directory,
+    );
+    let wire_service = |name: &str| WireServiceId {
+        backend: WireBackendId { value: name.into() },
+        epoch: 7,
+    };
+    let (entered, blocked) = sync_channel(1);
+    let (release, resume) = sync_channel(1);
+    let (_slow_dir, slow_socket, slow_server) =
+        crate::ipc::fixtures::scripted_registry_daemon(wire_service("slow"), move || {
+            entered.send(()).unwrap();
+            let _ = resume.recv_timeout(Duration::from_secs(5));
+        });
+    let (_fast_dir, fast_socket, fast_server) =
+        crate::ipc::fixtures::scripted_registry_daemon(wire_service("fast"), || {});
+    let mut pool = DaemonPool::default();
+    let add_and_dial = |pool: &mut DaemonPool, name: &str, socket| {
+        let id = ProfileId::parse(name).unwrap();
+        store
+            .edit(
+                store.load().unwrap().revision,
+                ProfileEdit::Add {
+                    id: id.clone(),
+                    configuration: ProfileDraft {
+                        label: name.into(),
+                        endpoint: ProfileEndpoint::Unix { socket },
+                    },
+                },
+            )
+            .unwrap();
+        let (result, response) = sync_channel(1);
+        pool.handle_command(
+            Command::Connect {
+                id: id.clone(),
+                result,
+            },
+            &primary,
+        );
+        (id, response)
+    };
+    let (slow, slow_reply) = add_and_dial(&mut pool, "slow", slow_socket);
+    blocked.recv_timeout(Duration::from_secs(3)).unwrap();
+    let (_, fast_reply) = add_and_dial(&mut pool, "fast", fast_socket);
+    let fast_service = ServiceId {
+        backend: BackendId::parse("fast").unwrap(),
+        epoch: 7,
+    };
+    settle_pool_until(&mut pool, &mut primary, |pool| {
+        pool.has_connected_service(&fast_service)
+    });
+    assert_eq!(fast_reply.try_recv().unwrap(), Ok(()));
+    assert!(matches!(
+        slow_reply.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Empty)
+    ));
+    pool.handle_command(Command::Disconnect { id: slow.clone() }, &primary);
+    assert_eq!(
+        slow_reply.try_recv().unwrap(),
+        Err("Daemon connection was disconnected".into())
+    );
+    release.send(()).unwrap();
+    settle_pool_until(&mut pool, &mut primary, |pool| pool.dials.is_empty());
+    let slow_service = ServiceId {
+        backend: BackendId::parse("slow").unwrap(),
+        epoch: 7,
+    };
+    assert!(!pool.has_connected_service(&slow_service));
+    assert!(pool.has_connected_service(&fast_service));
+    assert!(
+        store
+            .load()
+            .unwrap()
+            .get(&slow)
+            .unwrap()
+            .expected_backend
+            .is_none()
+    );
+    pool.disconnect_all();
+    slow_server.join().unwrap();
+    fast_server.join().unwrap();
+}
+
 #[test]
 fn multi_daemon_pool_keeps_host_projects_separate_and_isolates_failures() {
     let program = std::env::var_os("OCTARIUM_TEST_DAEMON")

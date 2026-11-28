@@ -509,6 +509,7 @@ impl Worker {
                 let mut changed = self.apply_edits();
                 changed |= self.poll_retired_sessions();
                 if stopping {
+                    self.daemons.cancel_dials();
                     self.refuse_queued_panes();
                     self.withdraw_files();
                     self.session.withdraw();

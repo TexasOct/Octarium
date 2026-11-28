@@ -228,6 +228,33 @@ impl ScriptedControl {
     }
 }
 
+/// A single authenticated lane that runs a test action before replying to the registry read.
+pub(crate) fn scripted_registry_daemon(
+    service: WireServiceId,
+    before_registry_reply: impl Fn() + Send + 'static,
+) -> (
+    tempfile::TempDir,
+    std::path::PathBuf,
+    thread::JoinHandle<()>,
+) {
+    scripted_daemon(service.clone(), None, move |request| {
+        let body = match request.name.as_str() {
+            octarium_wire::catalog::OPERATION_BOOTSTRAP => serde_json::to_value(WireBootstrap {
+                schema: octarium_wire::WIRE_SCHEMA_VERSION,
+                service: service.clone(),
+                capabilities: WireCapabilities::catalog(),
+            })
+            .unwrap(),
+            octarium_wire::lifecycle::OPERATION_REGISTRY_SNAPSHOT => {
+                before_registry_reply();
+                serde_json::json!({"projects": [], "workspaces": [], "workspace_naming": {}})
+            }
+            other => panic!("unexpected operation {other}"),
+        };
+        Outcome::Completed { body }
+    })
+}
+
 pub(crate) fn scripted_daemon(
     service: WireServiceId,
     hostname: Option<String>,

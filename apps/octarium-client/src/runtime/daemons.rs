@@ -3,7 +3,14 @@
 //! Each daemon keeps its own `BackendOwner`, `ServiceId`, `ReconnectState`,
 //! `LinkHealthSnapshot`, and host-scoped projects/workspaces. Projects on
 //! different daemons never merge even when paths or titles match.
-use std::sync::mpsc::SyncSender;
+use std::{
+    future::Future,
+    pin::Pin,
+    sync::mpsc::SyncSender,
+    task::{Context, Poll, Waker},
+};
+
+use tokio::task::JoinHandle;
 
 use octarium_api::{BackendId, ServiceId, snapshots::RegistrySnapshot};
 
@@ -196,6 +203,32 @@ pub(super) struct PollReport {
     pub(super) reconnected_secondary: Vec<BackendId>,
 }
 
+type DialReply = SyncSender<Result<(), String>>;
+
+struct DialAdmission {
+    reconnect: bool,
+    replies: Vec<DialReply>,
+}
+
+struct SecondaryDial {
+    attempted: ProfileRecord,
+    // A canceled blocking dial may still be running. Keep its slot until it
+    // finishes, but revoke its ability to bind or publish anything.
+    admission: Option<DialAdmission>,
+    task: JoinHandle<Result<(BackendOwner, RegistrySnapshot, ServiceId), String>>,
+}
+
+impl SecondaryDial {
+    fn cancel(&mut self, reason: &str) {
+        if let Some(admission) = self.admission.take() {
+            for reply in admission.replies {
+                let _ = reply.try_send(Err(reason.to_owned()));
+            }
+            self.task.abort();
+        }
+    }
+}
+
 /// Manages primary daemon projection metadata and any registered secondary daemons.
 #[derive(Default)]
 pub(super) struct DaemonPool {
@@ -205,6 +238,8 @@ pub(super) struct DaemonPool {
     primary_error: Option<String>,
     primary_reconnect: snapshot::ReconnectSnapshot,
     secondary: Vec<SecondaryDaemon>,
+    dials: Vec<SecondaryDial>,
+    stopping: bool,
     dirty: bool,
 }
 
@@ -331,6 +366,15 @@ impl DaemonPool {
             removed.disconnect(true);
         }
         self.secondary = next;
+        for dial in &mut self.dials {
+            if !self
+                .secondary
+                .iter()
+                .any(|sec| sec.record == dial.attempted)
+            {
+                dial.cancel(&ProfileError::Conflict.to_string());
+            }
+        }
         self.dirty = true;
 
         let ids: Vec<ProfileId> = self
@@ -345,26 +389,30 @@ impl DaemonPool {
             .map(|sec| sec.record.id.clone())
             .collect();
         for id in ids {
-            let _ = self.connect_secondary(&id, primary, false);
+            let _ = self.start_secondary(&id, primary, None, false);
         }
     }
 
     pub(super) fn handle_command(&mut self, command: Command, primary: &BackendOwner) {
         match command {
             Command::Connect { id, result } => {
-                let outcome = self.connect_secondary(&id, primary, true);
-                let _ = result.try_send(outcome);
+                self.request_secondary(&id, primary, result);
             }
             Command::AddUrlAndConnect {
                 id,
                 label,
                 url,
                 result,
-            } => {
-                let outcome = self.add_url_and_connect(&id, label, &url, primary);
-                let _ = result.try_send(outcome);
-            }
+            } => match self.add_url(&id, label, &url, primary) {
+                Ok(()) => self.request_secondary(&id, primary, result),
+                Err(error) => {
+                    let _ = result.try_send(Err(error));
+                }
+            },
             Command::Disconnect { id } => {
+                for dial in self.dials.iter_mut().filter(|dial| dial.attempted.id == id) {
+                    dial.cancel("Daemon connection was disconnected");
+                }
                 if let Some(sec) = self.secondary.iter_mut().find(|s| s.record.id == id) {
                     sec.disconnect(true);
                     sec.error = None;
@@ -377,7 +425,7 @@ impl DaemonPool {
         }
     }
 
-    fn add_url_and_connect(
+    fn add_url(
         &mut self,
         id: &ProfileId,
         label: String,
@@ -403,7 +451,7 @@ impl DaemonPool {
             .edit(catalog.revision, edit)
             .map_err(|e| e.to_string())?;
         self.sync_catalog(primary);
-        self.connect_secondary(id, primary, true)
+        Ok(())
     }
 
     fn active_backend_used_by_other(&self, backend: &BackendId, profile_id: &ProfileId) -> bool {
@@ -429,15 +477,25 @@ impl DaemonPool {
     }
 
     fn open_connections(&self) -> usize {
-        1 + self.secondary.iter().filter(|sec| sec.connected).count()
+        1 + self.secondary.iter().filter(|sec| sec.connected).count() + self.dials.len()
     }
 
-    fn connect_secondary(
+    fn request_secondary(&mut self, id: &ProfileId, primary: &BackendOwner, reply: DialReply) {
+        if let Err(error) = self.start_secondary(id, primary, Some(&reply), false) {
+            let _ = reply.try_send(Err(error));
+        }
+    }
+
+    fn start_secondary(
         &mut self,
         id: &ProfileId,
         primary: &BackendOwner,
-        allow_first_trust: bool,
+        reply: Option<&DialReply>,
+        reconnect: bool,
     ) -> Result<(), String> {
+        if self.stopping {
+            return Err("The worker stopped before connecting".into());
+        }
         // Reload catalog in case profile was just created before the command arrived.
         let index = match self.secondary.iter().position(|sec| &sec.record.id == id) {
             Some(index) => index,
@@ -449,25 +507,67 @@ impl DaemonPool {
                     .ok_or_else(|| ProfileError::NotFound.to_string())?
             }
         };
-        if !self.secondary[index].connected && self.open_connections() >= MAX_OPEN_DAEMONS {
+        if let Some(admission) = self.dials.iter_mut().find_map(|dial| {
+            (&dial.attempted.id == id).then_some(())?;
+            dial.admission.as_mut()
+        }) {
+            admission.reconnect |= reconnect;
+            if let Some(reply) = reply {
+                if admission.replies.len() >= 16 {
+                    return Err("Too many requests are waiting for this daemon connection".into());
+                }
+                admission.replies.push(reply.clone());
+            }
+            return Ok(());
+        }
+        let sec = &mut self.secondary[index];
+        if sec.connected {
+            if sec
+                .owner
+                .as_ref()
+                .and_then(|owner| owner.control().ok())
+                .is_some_and(|control| control.client().closed_reason().is_none())
+                && let Some(backend) = sec.backend_id()
+            {
+                let result = ProfileStore::new(primary.client_directory().to_path_buf())
+                    .and_then(|store| store.validate_dial(&sec.record, backend));
+                match result {
+                    Ok(_) => {
+                        if let Some(reply) = reply {
+                            let _ = reply.try_send(Ok(()));
+                        }
+                        return Ok(());
+                    }
+                    Err(error) => {
+                        sec.disconnect(false);
+                        let message = error.to_string();
+                        self.record_dial_failure(index, &message, reconnect);
+                        return Err(message);
+                    }
+                }
+            }
+            sec.disconnect(false);
+            self.dirty = true;
+        }
+        if self.open_connections() >= MAX_OPEN_DAEMONS {
             let message = "At most 8 daemon connections may be open".to_owned();
             self.secondary[index].error = Some(message.clone());
             self.dirty = true;
             return Err(message);
         }
-        if !allow_first_trust && self.secondary[index].record.expected_backend.is_none() {
+        let attempted = self.secondary[index].record.clone();
+        if reply.is_none() && attempted.expected_backend.is_none() {
             return Err(
                 "Registration has not been verified; run daemons check or connect explicitly"
                     .into(),
             );
         }
-        let endpoint = self.secondary[index].record.configuration.endpoint.clone();
-        let expected_backend = self.secondary[index]
-            .record
+        let endpoint = &attempted.configuration.endpoint;
+        let expected_backend = attempted
             .expected_backend
             .as_ref()
             .map(|b| b.as_str().to_owned());
-        let mut owner = match &endpoint {
+        let mut owner = match endpoint {
             ProfileEndpoint::Unix { socket } => {
                 if primary
                     .local_socket()
@@ -500,37 +600,44 @@ impl DaemonPool {
                 return Err(message);
             }
         };
-        let (registry, service) = match owner.connect() {
-            Ok(ok) => ok,
-            Err(error) => {
-                self.secondary[index].disconnect(false);
-                self.secondary[index].error = Some(error.detail.clone());
-                self.dirty = true;
-                return Err(error.detail);
-            }
-        };
-        if self.active_backend_used_by_other(&service.backend, id) {
-            owner.disconnect();
-            let message = ProfileError::DuplicateBackend.to_string();
-            self.secondary[index].disconnect(false);
-            self.secondary[index].error = Some(message.clone());
-            self.dirty = true;
-            return Err(message);
+        let sec = &mut self.secondary[index];
+        let reconnect = reconnect || sec.reconnect.next_at.take().is_some();
+        sec.explicitly_disconnected = false;
+        self.dirty = true;
+        self.dials.push(SecondaryDial {
+            attempted,
+            admission: Some(DialAdmission {
+                reconnect,
+                replies: reply.cloned().into_iter().collect(),
+            }),
+            task: crate::async_runtime::spawn_blocking(move || {
+                let (registry, service) = owner.connect().map_err(|error| error.detail)?;
+                Ok((owner, registry, service))
+            }),
+        });
+        Ok(())
+    }
+
+    fn publish_secondary(
+        &mut self,
+        index: usize,
+        attempted: &ProfileRecord,
+        primary: &BackendOwner,
+        owner: BackendOwner,
+        registry: RegistrySnapshot,
+        service: ServiceId,
+    ) -> Result<BackendId, String> {
+        if self.active_backend_used_by_other(&service.backend, &attempted.id) {
+            return Err(ProfileError::DuplicateBackend.to_string());
         }
-        if self.secondary[index].record.expected_backend.is_none() {
-            let store = ProfileStore::new(primary.client_directory().to_path_buf())
-                .map_err(|e| e.to_string())?;
-            let catalog = store.load().map_err(|e| e.to_string())?;
-            let updated = store
-                .bind(catalog.revision, id, &service.backend)
-                .map_err(|e| e.to_string())?;
-            if let Some(bound) = updated.get(id) {
-                self.secondary[index].record = bound.clone();
-            }
-        }
+        let installed = ProfileStore::new(primary.client_directory().to_path_buf())
+            .and_then(|store| store.validate_dial(attempted, &service.backend))
+            .map_err(|error| error.to_string())?;
+        let backend = service.backend.clone();
         let hostname = owner.server_hostname().flatten();
         let link_health = owner.link_health();
         let sec = &mut self.secondary[index];
+        sec.record = installed;
         sec.owner = Some(owner);
         sec.cached.set(service, &registry);
         sec.hostname = hostname;
@@ -538,9 +645,69 @@ impl DaemonPool {
         sec.link_health = link_health;
         sec.reconnect.clear();
         sec.error = None;
-        sec.explicitly_disconnected = false;
         self.dirty = true;
-        Ok(())
+        Ok(backend)
+    }
+
+    fn settle_dials(&mut self, primary: &BackendOwner, waker: &Waker, report: &mut PollReport) {
+        let mut index = 0;
+        while index < self.dials.len() {
+            let Poll::Ready(result) =
+                Pin::new(&mut self.dials[index].task).poll(&mut Context::from_waker(waker))
+            else {
+                index += 1;
+                continue;
+            };
+            let dial = self.dials.swap_remove(index);
+            let Some(admission) = dial.admission else {
+                continue;
+            };
+            let current = self
+                .secondary
+                .iter()
+                .position(|sec| sec.record == dial.attempted);
+            let outcome = if let Some(current) = current {
+                let result = result
+                    .map_err(|_| "Daemon connection task did not complete".to_owned())
+                    .and_then(|result| result)
+                    .and_then(|(owner, registry, service)| {
+                        self.publish_secondary(
+                            current,
+                            &dial.attempted,
+                            primary,
+                            owner,
+                            registry,
+                            service,
+                        )
+                    });
+                match result {
+                    Ok(backend) => {
+                        if admission.reconnect {
+                            report.reconnected_secondary.push(backend);
+                        }
+                        Ok(())
+                    }
+                    Err(error) => {
+                        self.record_dial_failure(current, &error, admission.reconnect);
+                        Err(error)
+                    }
+                }
+            } else {
+                Err(ProfileError::Conflict.to_string())
+            };
+            for reply in admission.replies {
+                let _ = reply.try_send(outcome.clone());
+            }
+        }
+    }
+
+    fn record_dial_failure(&mut self, index: usize, error: &str, reconnect: bool) {
+        let sec = &mut self.secondary[index];
+        sec.error = Some(error.to_owned());
+        if reconnect && !sec.explicitly_disconnected {
+            sec.reconnect.schedule(Instant::now());
+        }
+        self.dirty = true;
     }
 
     pub(super) fn poll(
@@ -550,6 +717,7 @@ impl DaemonPool {
         primary_reconnect: &ReconnectState,
         active_backend: Option<&BackendId>,
         model: &mut Snapshot,
+        waker: &Waker,
     ) -> PollReport {
         let mut report = PollReport::default();
         let now = Instant::now();
@@ -628,30 +796,20 @@ impl DaemonPool {
                     sec.hostname = hostname;
                     self.dirty = true;
                 }
-            } else if sec.reconnect.take_due(now) {
+            } else if !self.stopping && sec.reconnect.take_due(now) {
                 reconnect_ids.push(sec.record.id.clone());
                 self.dirty = true;
             }
         }
 
         for id in reconnect_ids {
-            match self.connect_secondary(&id, primary, false) {
-                Ok(()) => {
-                    if let Some(sec) = self.secondary.iter().find(|s| s.record.id == id)
-                        && let Some(service) = &sec.cached.service
-                    {
-                        report.reconnected_secondary.push(service.backend.clone());
-                    }
-                }
-                Err(error) => {
-                    if let Some(sec) = self.secondary.iter_mut().find(|s| s.record.id == id) {
-                        sec.error = Some(error);
-                        sec.reconnect.schedule(Instant::now());
-                        self.dirty = true;
-                    }
-                }
+            if let Err(error) = self.start_secondary(&id, primary, None, true)
+                && let Some(index) = self.secondary.iter().position(|sec| sec.record.id == id)
+            {
+                self.record_dial_failure(index, &error, true);
             }
         }
+        self.settle_dials(primary, waker, &mut report);
 
         // Sync active link_health & reconnect into top-level Snapshot.
         let active_health = if let Some(backend) = active_backend {
@@ -829,13 +987,24 @@ impl DaemonPool {
     }
 
     pub(super) fn next_deadline(&self) -> Option<Instant> {
+        if self.stopping {
+            return None;
+        }
         self.secondary
             .iter()
             .filter_map(|sec| sec.reconnect.next_at)
             .min()
     }
 
+    pub(super) fn cancel_dials(&mut self) {
+        self.stopping = true;
+        for dial in &mut self.dials {
+            dial.cancel("The worker stopped before connecting");
+        }
+    }
+
     pub(super) fn disconnect_all(&mut self) {
+        self.cancel_dials();
         for sec in &mut self.secondary {
             sec.disconnect(true);
         }

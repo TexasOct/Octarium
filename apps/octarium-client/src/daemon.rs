@@ -420,7 +420,32 @@ impl ProfileStore {
             Ok(())
         })
     }
-    pub(crate) fn bind(
+    /// Validate the registration used to dial before granting the result authority.
+    /// An unrelated edit may advance the catalog without changing this record.
+    pub(crate) fn validate_dial(
+        &self,
+        attempted: &ProfileRecord,
+        backend: &BackendId,
+    ) -> Result<ProfileRecord, ProfileError> {
+        let current = self.load()?;
+        if current.get(&attempted.id) != Some(attempted) {
+            return Err(ProfileError::Conflict);
+        }
+        if let Some(expected) = &attempted.expected_backend {
+            return if expected == backend {
+                Ok(attempted.clone())
+            } else {
+                Err(ProfileError::WrongBackend)
+            };
+        }
+        // The CAS protects the window between validating and persisting first trust.
+        self.bind(current.revision, &attempted.id, backend)?
+            .get(&attempted.id)
+            .cloned()
+            .ok_or(ProfileError::Conflict)
+    }
+
+    fn bind(
         &self,
         expected_revision: u64,
         id: &ProfileId,
@@ -543,7 +568,7 @@ impl ProfileConnections {
         self.disconnect(id);
         let catalog = self.store.load()?;
         let record = catalog.get(id).ok_or(ProfileError::NotFound)?;
-        let result = self.open(&catalog, record);
+        let result = self.open(record);
         if result
             .as_ref()
             .is_err_and(|error| !matches!(error, ProfileError::Unsupported))
@@ -552,11 +577,7 @@ impl ProfileConnections {
         }
         result
     }
-    fn open(
-        &mut self,
-        catalog: &ProfileCatalog,
-        record: &ProfileRecord,
-    ) -> Result<RegistrySnapshot, ProfileError> {
+    fn open(&mut self, record: &ProfileRecord) -> Result<RegistrySnapshot, ProfileError> {
         if self.connected.len() >= 8 {
             return Err(ProfileError::Invalid(
                 "at most 8 daemon connections may be open",
@@ -590,28 +611,10 @@ impl ProfileConnections {
         let service = control
             .daemon_service_id()
             .map_err(ProfileError::Connection)?;
-        if record
-            .expected_backend
-            .as_ref()
-            .is_some_and(|id| id != &service.backend)
-        {
-            return Err(ProfileError::WrongBackend);
-        }
         let registry = control
             .registry_snapshot()
             .map_err(ProfileError::Connection)?;
-        // Persist first trust before publishing connection authority, and fence
-        // edits/removal made while the handshake was in progress.
-        let current = if record.expected_backend.is_none() {
-            self.store
-                .bind(catalog.revision, &record.id, &service.backend)?
-        } else {
-            self.store.load()?
-        };
-        let installed = current.get(&record.id).ok_or(ProfileError::Conflict)?;
-        if record.expected_backend.is_some() && installed != record {
-            return Err(ProfileError::Conflict);
-        }
+        let installed = self.store.validate_dial(record, &service.backend)?;
         self.connected.insert(
             record.id.clone(),
             ConnectedProfile {

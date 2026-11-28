@@ -184,6 +184,7 @@ impl Worker {
             &self.reconnect,
             active_backend.as_ref(),
             &mut self.model,
+            self.tasks.waker(),
         );
         let mut changed = report.changed;
         if let Some(observation) = &self.observation {
