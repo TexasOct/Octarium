@@ -20,9 +20,15 @@ use crate::nsh::{
 use crate::nsh::ui::shell::material;
 
 pub(super) fn style_workspace_frame(frame: View, compact: Memo<bool>) -> View {
+    let vibrancy = style::vibrancy_active();
     frame
-        .border(px(0.0))
+        .bg(style::surface_fill(style::SurfaceRole::Canvas))
+        .border_color(style::surface_edge(style::SurfaceRole::Canvas))
         .style_when(move || !compact.get(), |s| s.shadow_xs())
+        .style_when(
+            move || !compact.get() && vibrancy(),
+            |s| s.shadow(style::canvas_shadows()),
+        )
 }
 
 pub(super) fn mount(
@@ -45,20 +51,20 @@ pub(super) fn mount(
     let image_overlay = octarium_ui_text::image::ImageOverlayHost::install();
     // Window material is a GPUI-host effect: the AppKit host draws the shell solid.
     #[cfg(feature = "gpui")]
-    let (shell_background, workspace_opacity) =
-        material::mount(settings.material_preferences(), settings.is_dark());
+    let surface_mode = material::mount(settings.material_preferences());
     #[cfg(not(feature = "gpui"))]
-    let (shell_background, workspace_opacity): (View, Memo<f32>) = (
-        view()
-            .absolute()
-            .inset(px(0.0))
-            .bg(style::color(ColorRole::Shell)),
-        computed(|| 1.0),
-    );
+    let surface_mode = computed(|| style::SurfaceMode::Solid);
+    let preferences = settings.material_preferences();
+    style::install_surface_mode(surface_mode, computed(move || preferences.get().intensity));
+    let shell_background = view()
+        .absolute()
+        .inset_0()
+        .bg(style::surface_fill(style::SurfaceRole::Shell));
+    let dark = settings.is_dark();
+    let workspace_opacity = computed(move || style::canvas_opacity(surface_mode.get(), dark.get()));
     provide_context(octarium_ui_terminal::view::TerminalBackgroundOpacity(
         workspace_opacity,
     ));
-    let workspace_fill = move || style::tint(ColorRole::Pane, workspace_opacity.get());
     let ui_family = settings.font_family(FontTarget::Ui);
     let native_ui_family = settings.resolved_ui_font_family();
     use octarium_i18n::message::MessageId;
@@ -164,7 +170,6 @@ pub(super) fn mount(
                         .into_element()
                 });
                 style_workspace_frame(frame, compact)
-                    .bg(workspace_fill)
                     .child(landing)
                     .into_element()
             },
@@ -259,7 +264,7 @@ pub(super) fn mount(
                             })
                             .child(
                                 octarium_ui_surface::dock::frame(compact)
-                                    .bg(workspace_fill)
+                                    .bg(style::surface_fill(style::SurfaceRole::Canvas))
                                     .child(
                                         pages
                                             .mount(Surface::Window, SettingsPage::DESCRIPTOR.id)

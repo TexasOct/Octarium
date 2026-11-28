@@ -174,15 +174,6 @@ pub(crate) fn navigation(
                 .pb(px(6.0))
                 .pl(px(dimension::SIDEBAR_HEADING_INSET_LEFT))
                 .pr(px(dimension::PROJECT_LIST_INSET_X))
-                .child(
-                    text(move || tr(MessageId::NavigatorWorkspaces))
-                        .flex_none()
-                        .modern_type(typography::PROJECT)
-                        .font_weight(weight::STRONG)
-                        .text_color(style::color(ColorRole::Muted))
-                        .truncate(),
-                )
-                .child(view().flex_1().min_w(px(2.0)))
                 .child(host_menu_pill(
                     host_status_state,
                     settings_open,
@@ -229,15 +220,9 @@ pub(crate) fn navigation(
                                     )
                                 }),
                         ),
-                ),
-        )
-        .child(
-            view()
-                .px(px(dimension::PROJECT_LIST_INSET_X))
-                .pt(px(6.0))
-                .pb(px(12.0))
+                )
                 .child(
-                    style::label_action("plus")
+                    style::ghost_label_button("plus")
                         .modern_type(typography::WORKSPACE)
                         .h(px(30.0))
                         .min_h(px(30.0))
@@ -247,13 +232,12 @@ pub(crate) fn navigation(
                         .border(px(dimension::BORDER))
                         .border_color(AdaptiveColor::TRANSPARENT)
                         .disabled_style(|s| s.opacity(1.0))
-                        .w_full()
                         .accessibility_label(move || Some(tr(MessageId::WorkspaceDraftOpen).into()))
                         .disabled(move || composing.get())
                         .selected(in_draft)
                         .selected_style(|s| {
-                            s.bg(style::selection_surface())
-                                .border_color(style::selection_border())
+                            s.bg(style::raised_surface())
+                                .border_color(style::surface_border())
                                 .text_color(style::color(ColorRole::Accent))
                         })
                         .on_press(move || {
@@ -261,7 +245,7 @@ pub(crate) fn navigation(
                                 overlay_open.set(false);
                             }
                         })
-                        .child(text(move || tr(MessageId::WorkspaceDraftOpen))),
+                        .child(text(move || tr(MessageId::WorkspaceDraftOpen)).truncate()),
                 ),
         )
         .child(when(
@@ -401,8 +385,8 @@ pub(crate) fn navigation(
                                 s.bg(style::hover_surface())
                                     .text_color(style::color(ColorRole::Text))
                                     .selected(|s| {
-                                        s.bg(style::selection_surface())
-                                            .border_color(style::selection_border())
+                                        s.bg(style::raised_surface())
+                                            .border_color(style::surface_border())
                                             .text_color(style::color(ColorRole::Text))
                                     })
                             })
@@ -411,8 +395,8 @@ pub(crate) fn navigation(
                             .disabled_style(|s| s.opacity(1.0))
                             .selected(move || !in_draft() && row.get().selected)
                             .selected_style(|s| {
-                                s.bg(style::selection_surface())
-                                    .border_color(style::selection_border())
+                                s.bg(style::raised_surface())
+                                    .border_color(style::surface_border())
                                     .text_color(style::color(ColorRole::Text))
                                     .font_weight(weight::EMPHASIS)
                             })
@@ -987,7 +971,7 @@ fn host_menu_pill(
             .h(px(26.0))
             .px(px(9.0))
             .gap(px(5.0))
-            .rounded(px(8.0))
+            .rounded(px(shape::CONTROL))
             .bg(style::surface_tint())
             .hover(|s| s.bg(style::hover_surface()))
             .tooltip(presentation::hint(hostname))
@@ -1197,16 +1181,13 @@ fn footer(
         .min_w(px(0.0))
         .tooltip(presentation::hint(move || tr(MessageId::SettingsTitle)))
         .child(
-            style::label_action("settings-2")
+            style::ghost_label_button("settings-2")
                 .modern_type(typography::PROJECT)
                 .justify_center()
                 .w_full()
                 .h(px(30.0))
                 .min_h(px(30.0))
-                .rounded(px(shape::INPUT))
-                .bg(style::surface_tint())
-                .border(px(dimension::BORDER))
-                .border_color(style::surface_border())
+                .rounded(px(shape::CONTROL))
                 .text_color(style::color(ColorRole::Body))
                 .hover(|s| {
                     s.bg(style::hover_surface())
@@ -1225,37 +1206,42 @@ fn footer(
         )
         .into_element();
     let archive_manager = archive::manager(state, settings_button, copy);
-    view().flex_col().flex_none().child(
-        view()
-            .flex_col()
-            .flex_none()
-            .gap(px(dimension::SIDEBAR_FOOTER_INSET_Y))
-            .px(px(dimension::SIDEBAR_FOOTER_INSET_X))
-            .py(px(dimension::SIDEBAR_FOOTER_INSET_Y))
-            .child(when(
-                move || {
-                    model.with(|m| {
-                        !matches!(
-                            m.status,
-                            crate::nsh::window::model::Status::Observing
-                                | crate::nsh::window::model::Status::OpeningWorkspace
-                        )
-                    })
-                },
-                move || {
-                    view().px(px(dimension::SIDEBAR_ROW_INSET_X)).child(
-                        text(move || {
-                            let status =
-                                model.with(|model| model.status.text(model.sessions.len()));
-                            copy.with(|i18n| i18n.borrow_mut().render(&status))
+    view()
+        .flex_col()
+        .flex_none()
+        .border_t(px(dimension::BORDER))
+        .border_color(style::surface_border())
+        .child(
+            view()
+                .flex_col()
+                .flex_none()
+                .gap(px(dimension::SIDEBAR_FOOTER_INSET_Y))
+                .px(px(dimension::SIDEBAR_FOOTER_INSET_X))
+                .py(px(dimension::SIDEBAR_FOOTER_INSET_Y))
+                .child(when(
+                    move || {
+                        model.with(|m| {
+                            !matches!(
+                                m.status,
+                                crate::nsh::window::model::Status::Observing
+                                    | crate::nsh::window::model::Status::OpeningWorkspace
+                            )
                         })
-                        .modern_type(typography::SIDEBAR_FOOTER)
-                        .text_color(style::color(ColorRole::Quiet)),
-                    )
-                },
-            ))
-            .child(archive_manager),
-    )
+                    },
+                    move || {
+                        view().px(px(dimension::SIDEBAR_ROW_INSET_X)).child(
+                            text(move || {
+                                let status =
+                                    model.with(|model| model.status.text(model.sessions.len()));
+                                copy.with(|i18n| i18n.borrow_mut().render(&status))
+                            })
+                            .modern_type(typography::SIDEBAR_FOOTER)
+                            .text_color(style::color(ColorRole::Quiet)),
+                        )
+                    },
+                ))
+                .child(archive_manager),
+        )
 }
 
 fn label(row: &Row, copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>) -> String {

@@ -121,6 +121,7 @@ pub(crate) fn tabs(
     let model = state.model;
     let items = pane.items();
     let selected = pane.selected();
+    let pane_active = state.is_active();
     let connection = state.connection.clone();
     let terminal_projection = state.terminal_projection;
     let activity = state.clone();
@@ -237,7 +238,7 @@ pub(crate) fn tabs(
                                     .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
                                     .style_when(
                                         move || selected.get().as_ref() == Some(&row.get().item),
-                                        |s| s.bg(style::raised_surface()),
+                                        |s| s.bg(move || if pane_active.get() { style::raised_surface() } else { style::surface_tint() }),
                                     )
                                     .style_when(
                                         move || {
@@ -259,6 +260,7 @@ pub(crate) fn tabs(
                                             style::tab()
                                                 .disabled_style(|s| s.opacity(move || style::availability_opacity(unavailable.get(), 1.0)))
                                                 .flex_shrink(1.0)
+                                                .selected_style(|s| s.bg(nsh_core::element::AdaptiveColor::TRANSPARENT).text_color(move || style::color(if pane_active.get() { ColorRole::Text } else { ColorRole::Muted })))
                                                 .selected(move || {
                                                     selected.get().as_ref() == Some(&row.get().item)
                                                 })

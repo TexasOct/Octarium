@@ -751,16 +751,13 @@ pub(super) fn manager(
             .gap(px(6.0))
             .child(
                 view().flex_1().min_w(px(0.0)).child(
-                    style::label_action("inbox")
+                    style::ghost_label_button("inbox")
                         .modern_type(typography::PROJECT)
                         .justify_center()
                         .w_full()
                         .h(px(30.0))
                         .min_h(px(30.0))
-                        .rounded(px(shape::INPUT))
-                        .bg(style::surface_tint())
-                        .border(px(dimension::BORDER))
-                        .border_color(style::surface_border())
+                        .rounded(px(shape::CONTROL))
                         .text_color(style::color(ColorRole::Body))
                         .hover(|s| {
                             s.bg(style::hover_surface())
@@ -773,8 +770,7 @@ pub(super) fn manager(
                         })
                         .selected(move || opened.get())
                         .selected_style(|s| {
-                            s.bg(style::selection_surface())
-                                .border_color(style::selection_border())
+                            s.bg(style::raised_surface())
                                 .text_color(style::color(ColorRole::Text))
                         })
                         .on_press(move || {

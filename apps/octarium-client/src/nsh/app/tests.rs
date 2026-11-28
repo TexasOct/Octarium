@@ -96,7 +96,7 @@ fn shared_workspace_keeps_card_corners_and_shadows_only_the_outer_frame() {
     assert_eq!(outer.border_radius, Points(shape::CARD));
     assert!(outer.overflow_hidden);
     for side in 0..4 {
-        assert_eq!(outer.borders.width(side), Points::ZERO);
+        assert_eq!(outer.borders.width(side), Points(dimension::BORDER));
     }
     assert_eq!(app.parents[&inspector], frame);
     let inner = &app.styles[&inspector];
@@ -218,7 +218,7 @@ fn landing_and_selected_workspace_use_the_same_inset_frame() {
     assert_eq!(outer.border_radius, Points(shape::CARD));
     assert!(outer.overflow_hidden);
     for side in 0..4 {
-        assert_eq!(outer.borders.width(side), Points::ZERO);
+        assert_eq!(outer.borders.width(side), Points(dimension::BORDER));
     }
     let shadows = &outer
         .effects

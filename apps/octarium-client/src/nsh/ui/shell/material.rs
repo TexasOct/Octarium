@@ -13,7 +13,7 @@ use nsh_core::{
     prelude::*,
 };
 use octarium_domain::settings::material::MaterialPreferences;
-use octarium_ui_theme::style::{self, ColorRole, material as tokens};
+use octarium_ui_theme::style::SurfaceMode;
 
 fn material_enabled(mode: Option<WindowMode>, reduce_transparency: bool, requested: bool) -> bool {
     requested
@@ -54,35 +54,8 @@ fn install(
     enabled
 }
 
-fn surface(enabled: Memo<bool>, preferences: Memo<MaterialPreferences>) -> View {
-    view().absolute().inset(px(0.0)).bg(move || {
-        if enabled.get() {
-            style::tint(
-                ColorRole::Shell,
-                tokens::shell_tint(preferences.get().intensity),
-            )
-        } else {
-            style::color(ColorRole::Shell)
-        }
-    })
-}
-
-fn workspace_opacity(
-    enabled: Memo<bool>,
-    preferences: Memo<MaterialPreferences>,
-    dark: Memo<bool>,
-) -> Memo<f32> {
-    computed(move || {
-        if enabled.get() {
-            tokens::workspace_tint(preferences.get().intensity, dark.get())
-        } else {
-            1.0
-        }
-    })
-}
-
-/// Install one window backdrop and share its effective mode with the reading plane.
-pub(crate) fn mount(preferences: Memo<MaterialPreferences>, dark: Memo<bool>) -> (View, Memo<f32>) {
+/// Install one window backdrop and publish its effective surface mode.
+pub(crate) fn mount(preferences: Memo<MaterialPreferences>) -> Memo<SurfaceMode> {
     // Fail closed until AppKit has supplied its accessibility setting. NSH's
     // environment exposes Reduce Motion, but not Reduce Transparency yet.
     let reduce_transparency = signal(true);
@@ -106,10 +79,13 @@ pub(crate) fn mount(preferences: Memo<MaterialPreferences>, dark: Memo<bool>) ->
         }
     });
     let enabled = install(reduce_transparency.read_only(), preferences);
-    (
-        surface(enabled, preferences),
-        workspace_opacity(enabled, preferences, dark),
-    )
+    computed(move || {
+        if enabled.get() {
+            SurfaceMode::Vibrancy
+        } else {
+            SurfaceMode::Solid
+        }
+    })
 }
 
 #[cfg(test)]

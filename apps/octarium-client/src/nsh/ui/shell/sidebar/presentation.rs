@@ -5,7 +5,9 @@ use nsh_core::prelude::*;
 use octarium_i18n::{I18n, message::MessageId};
 use octarium_ui_theme::{
     occlusion::TooltipContent,
-    style::{self, ColorRole, ModernStyled, StatusLight, dimension, space, typography, weight},
+    style::{
+        self, ColorRole, ModernStyled, StatusLight, dimension, shape, space, typography, weight,
+    },
 };
 
 use super::{
@@ -37,7 +39,7 @@ pub(super) fn view_switcher(mode: Signal<Mode>, copy: Copy) -> impl IntoElement 
             style::icon_action(icon)
                 .w(px(26.0))
                 .h(px(20.0))
-                .rounded(px(5.5))
+                .rounded(px(shape::CONTROL))
                 .selected(move || mode.get() == value)
                 .accessibility_label(move || Some(tr(copy, label).into()))
                 .on_press(move || mode.set(value)),
@@ -51,7 +53,7 @@ pub(super) fn view_switcher(mode: Signal<Mode>, copy: Copy) -> impl IntoElement 
         .gap(px(space::XXS))
         // Borderless like the footer actions: fill and hover carry the state.
         .p(px(space::XXS + dimension::BORDER))
-        .rounded(px(8.0))
+        .rounded(px(shape::CONTROL))
         .bg(style::surface_tint())
         .child(option(
             Mode::Projects,
@@ -155,7 +157,7 @@ pub(super) fn row_content(row: ReadSignal<Row>, project: bool, copy: Copy) -> im
                     })
                     .into_element()
                 } else {
-                    status_light(row, copy).into_element()
+                    view().hidden().into_element()
                 })
                 .child(
                     view()
@@ -178,6 +180,7 @@ pub(super) fn row_content(row: ReadSignal<Row>, project: bool, copy: Copy) -> im
                             .flex_none()
                             .items_center()
                             .gap(px(3.0))
+                            .child(status_light(row, copy))
                             .child(each(
                                 move || {
                                     row.with(|r| {
@@ -220,8 +223,7 @@ pub(super) fn row_content(row: ReadSignal<Row>, project: bool, copy: Copy) -> im
         .child(when(move || !project, move || metadata(row, copy)))
 }
 
-/// The row's status light in the fixed alignment slot every row keeps, so a
-/// light coming on never shifts the title. The same three states as a session
+/// The row's status light keeps a fixed slot next to the agent marks. The same three states as a session
 /// tab; the accessible name carries the meaning the light alone cannot.
 fn status_light(row: ReadSignal<Row>, copy: Copy) -> impl IntoElement {
     let light = computed(move || status(row));
