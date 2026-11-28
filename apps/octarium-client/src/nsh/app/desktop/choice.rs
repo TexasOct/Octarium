@@ -53,7 +53,7 @@ fn dialog(desktop: Desktop) -> impl IntoElement + 'static {
     };
     let quit = {
         let desktop = desktop.clone();
-        move || desktop.request_quit()
+        move || desktop.request_close_client()
     };
     let escape = cancel.clone();
     nsh_core::element::on_key_with(

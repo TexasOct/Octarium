@@ -32,7 +32,9 @@ NSH 是当前唯一的 UI 实现。本目录承载 App、窗口、页面与原�
 
 ## 运行
 
-AppKit 和 GPUI 都使用 [NSH 集成分支](https://github.com/TexasOct/nsh/tree/integration/minipi-ui-gpui)，由工作区 `Cargo.toml` 和 `Cargo.lock` 固定到同一个 Git 提交。GPUI 的原生菜单栏托盘由 Octarium 通过 `AppOptions::tray` 提供，不再使用本地 crate 补丁。
+AppKit 和 GPUI 都使用 [NSH 集成分支](https://github.com/TexasOct/nsh/tree/integration/minipi-ui-gpui)，由工作区 `Cargo.toml` 和 `Cargo.lock` 固定到同一个 Git 提交。macOS 的 AppKit 版通过 NSH 的 `desktop::set_tray` 管理原生菜单栏项；GPUI 版由 Octarium 在主线程直接管理 AppKit 状态栏项。两者复用菜单内容和操作，GPUI 后端不负责托盘。
+
+菜单栏把「关窗口」与「退出应用」分开：关闭客户端只结束窗口并让 app 转入 `Accessory`(无 Dock 图标) 的菜单栏驻留态，托盘、supervisor 与 daemon 继续运行；退出 Octarium 会先等 supervisor 结束其 worker（`shutdown_local`），再移除托盘并结束客户端。
 
 ```sh
 cargo run --locked --bin octarium                                       # 默认 NSH（AppKit）

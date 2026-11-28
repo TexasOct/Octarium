@@ -112,11 +112,11 @@ pub(super) fn run() -> ExitCode {
             title: "Octarium".into(),
             size: (1180, 780),
             components,
-            #[cfg(feature = "gpui")]
-            tray: Some(super::app::desktop::tray_host()),
             ..Default::default()
         },
     );
+    #[cfg(feature = "gpui")]
+    super::app::desktop::tray::clear();
     native::lifecycle::report();
     super::finish_preferences();
     crate::logging::finish(logging, started.elapsed(), code)

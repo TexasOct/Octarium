@@ -88,7 +88,7 @@ python3 packaging/distribute.py          # 内部 macOS arm64 .app / .dmg
 
 - 只在原生 macOS arm64 目标上构建；历史 Linux 打包流程不构成当前支持声明。
 - macOS 产物从当前工作区一起构建 `octarium`、`octarium-daemon`、`octarium-supervisor`；重复构建可用 `--output-dir target/distribution/<新目录>`。
-- macOS 包内的 GPUI 客户端先在菜单栏报告启动状态，认证连接和初始注册表就绪后才打开主窗口。关窗时在窗口内选择隐藏、退出客户端或取消；隐藏后从菜单栏或 Dock 恢复同一窗口，退出客户端不停止 daemon。打包统一使用 `--no-default-features --features gpui`。
+- macOS 包内的 GPUI 客户端先在菜单栏报告启动状态，认证连接和初始注册表就绪后才打开主窗口。关窗时在窗口内选择隐藏、关闭客户端或取消；隐藏保留 Dock 图标，关闭客户端转入只有菜单栏的驻留态。两者都不停止 daemon，退出 Octarium 才停止 supervisor 与其 worker。从菜单栏或 Dock 恢复同一窗口。打包统一使用 `--no-default-features --features gpui`。
 - 菜单栏与关窗选择由 app 侧实现，GPUI 上游只提供通用接缝，补丁里不承载 Octarium 代码。
 - 包内三个二进制按「运行中可执行文件的同目录」解析（`<bundle>/Contents/MacOS`），不受环境变量或任何持久化路径影响；部署目录只写运行时状态。
 - 启动环境每次重新发现：`PATH` 取环境值 ⊕ 安装目录推导 ⊕ 登录 shell 的 `PATH`，所以 Finder 启动也能找到用户自备的 Node 与 Pi。
