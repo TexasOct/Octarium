@@ -71,6 +71,7 @@ pub(in crate::view) fn attach(
         })),
     };
     let paints = signal([PreviewPaint::default(), PreviewPaint::default()]);
+    let names = signal([None::<String>, None]);
     let family = panel.font_family(FontTarget::File);
     panel.set_syntax_preview(Rc::new(move |dark| {
         let selected = computed(move || paints.get()[usize::from(dark)].clone());
@@ -82,7 +83,7 @@ pub(in crate::view) fn attach(
             })
             .flex_col()
             .min_w(px(0.0))
-            .rounded(px(10.0))
+            .rounded(px(style::shape::CARD))
             .border(px(dimension::BORDER))
             .border_color(style::surface_border())
             .overflow_hidden()
@@ -120,17 +121,14 @@ pub(in crate::view) fn attach(
                             ),
                     )
                     .child(
-                        view()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(5.0))
-                            .children((0..3).map(|_| {
-                                view()
-                                    .w(px(6.0))
-                                    .h(px(6.0))
-                                    .rounded_full()
-                                    .bg(style::surface_border())
-                            })),
+                        text(move || {
+                            names.with(|names| names[usize::from(dark)].clone().unwrap_or_default())
+                        })
+                        .min_w(px(0.0))
+                        .flex_shrink(1.0)
+                        .truncate()
+                        .modern_type(typography::SETTINGS_NOTE)
+                        .text_color(style::color(ColorRole::Quiet)),
                     ),
             )
             .child(
@@ -207,23 +205,24 @@ pub(in crate::view) fn attach(
                 }
                 if visible {
                     let choices = themes.get_untracked();
+                    let appearances = [
+                        SyntaxAppearance {
+                            dark: false,
+                            theme: choices.light,
+                        },
+                        SyntaxAppearance {
+                            dark: true,
+                            theme: choices.dark,
+                        },
+                    ];
+                    names.set(std::array::from_fn(|side| {
+                        catalog.theme_name(&appearances[side])
+                    }));
                     paints.set(
                         preview
                             .borrow_mut()
                             .get_or_insert_with(|| Preview::new(following.clone()))
-                            .paint(
-                                &catalog,
-                                &[
-                                    SyntaxAppearance {
-                                        dark: false,
-                                        theme: choices.light,
-                                    },
-                                    SyntaxAppearance {
-                                        dark: true,
-                                        theme: choices.dark,
-                                    },
-                                ],
-                            ),
+                            .paint(&catalog, &appearances),
                     );
                 }
             }

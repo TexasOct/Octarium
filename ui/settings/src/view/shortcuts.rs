@@ -86,26 +86,11 @@ fn row(panel: SettingsPanel, action: Shortcut) -> impl IntoElement {
                                 .flex_row()
                                 .items_center()
                                 .gap(px(3.0))
-                                .children(binding.split_whitespace().map(|part| {
-                                    view()
-                                        .flex_none()
-                                        .min_w(px(22.0))
-                                        .h(px(24.0))
-                                        .px(px(6.0))
-                                        .items_center()
-                                        .justify_center()
-                                        .rounded(px(5.0))
-                                        .bg(style::color(ColorRole::Pane))
-                                        .border(px(dimension::BORDER))
-                                        .border_b(px(2.0))
-                                        .border_color(style::surface_border())
-                                        .child(
-                                            text(part.to_owned())
-                                                .modern_type(style::typography::WORKSPACE_METADATA)
-                                                .font_family(style::typography::KEYBOARD_FAMILY)
-                                                .text_color(style::color(ColorRole::Text)),
-                                        )
-                                }))
+                                .children(
+                                    binding
+                                        .split_whitespace()
+                                        .map(|part| style::kbd(part.to_owned())),
+                                )
                                 .into_element()
                         }))
                         .child(

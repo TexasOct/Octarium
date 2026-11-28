@@ -231,6 +231,14 @@ fn group(panel: SettingsPanel, items: &'static [Page], caption: T) -> impl IntoE
                 style::settings_nav()
                     .w_full()
                     .justify_start()
+                    .selected(move || {
+                        matches!(item, Page::Language | Page::Shortcuts)
+                            && document.active.get() == Section::first(item)
+                    })
+                    .selected_style(|s| {
+                        s.bg(style::raised_surface())
+                            .text_color(style::color(ColorRole::Text))
+                    })
                     .modern_type(typography::SETTINGS_NAV)
                     .font_weight(weight::EMPHASIS)
                     .text_color(style::color(ColorRole::Body))
@@ -258,10 +266,9 @@ fn group(panel: SettingsPanel, items: &'static [Page], caption: T) -> impl IntoE
                     )
                     .child(text(move || copy.text(item.caption())).min_w(px(0.0))),
             );
-        for section in Section::ALL
-            .into_iter()
-            .filter(|section| section.page() == item)
-        {
+        for section in Section::ALL.into_iter().filter(|section| {
+            section.page() == item && !matches!(item, Page::Language | Page::Shortcuts)
+        }) {
             category = category.child(
                 style::settings_nav()
                     .justify_start()
@@ -269,16 +276,15 @@ fn group(panel: SettingsPanel, items: &'static [Page], caption: T) -> impl IntoE
                     .pl(px(10.0))
                     .pr(px(space::SM))
                     .py(px(5.0))
-                    .rounded_l(px(0.0))
-                    .rounded_r(px(style::shape::CONTROL))
-                    .border_l(px(dimension::BORDER))
-                    .border_color(style::color(ColorRole::SoftBorder))
+                    .rounded(px(style::shape::CONTROL))
+                    .border(px(dimension::BORDER))
+                    .border_color(AdaptiveColor::TRANSPARENT)
                     .modern_type(typography::SETTINGS_NOTE)
                     .text_color(style::color(ColorRole::Muted))
                     .selected(move || document.active.get() == section)
                     .selected_style(|s| {
-                        s.bg(style::selection_surface())
-                            .border_l_color(style::color(ColorRole::Accent))
+                        s.bg(style::raised_surface())
+                            .border_color(style::surface_border())
                             .text_color(style::color(ColorRole::Text))
                             .font_weight(weight::EMPHASIS)
                     })
@@ -286,8 +292,8 @@ fn group(panel: SettingsPanel, items: &'static [Page], caption: T) -> impl IntoE
                         s.bg(style::hover_surface())
                             .text_color(style::color(ColorRole::Text))
                             .selected(|s| {
-                                s.bg(style::selection_surface())
-                                    .border_l_color(style::color(ColorRole::Accent))
+                                s.bg(style::raised_surface())
+                                    .border_color(style::surface_border())
                                     .text_color(style::color(ColorRole::Text))
                             })
                     })
@@ -553,7 +559,7 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
                                 .min_w(px(dimension::CONTROL_HEIGHT * 3.0)),
                         )
                         .child(
-                            style::label_action("check")
+                            style::ghost_label_button("refresh-cw")
                                 .h(px(30.0))
                                 .min_h(px(30.0))
                                 .px(px(12.0))
@@ -571,11 +577,12 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
                                         .opacity(0.55)
                                 })
                                 .accessibility_label(move || {
-                                    Some(copy.text(T::SettingsSave).into())
+                                    Some(copy.text(T::SettingsRetrySave).into())
                                 })
-                                .disabled(move || blocked.get() || !feedback.get().can_save())
+                                .style_when(move || !feedback.get().can_save(), |s| s.hidden())
+                                .disabled(move || blocked.get())
                                 .on_press(move || save.save())
-                                .child(text(move || copy.text(T::SettingsSave))),
+                                .child(text(move || copy.text(T::SettingsRetrySave))),
                         ),
                 ),
         )

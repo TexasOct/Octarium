@@ -96,6 +96,10 @@ fn Sibling() -> impl IntoElement {
 
 #[component]
 fn Fixture() -> impl IntoElement {
+    style::install_surface_mode(
+        computed(|| style::SurfaceMode::Vibrancy),
+        computed(octarium_domain::settings::material::MaterialIntensity::default),
+    );
     TOASTS.with(|slot| slot.borrow_mut().clear());
     provide_context(super::super::SettingsFeedback(std::rc::Rc::new(
         |message, _level| {
@@ -461,16 +465,8 @@ fn unified_save_retries_original_submission_without_early_success() {
                 .any(|text| text.contains("Appearance preferences:"))
         )
     });
-    assert!(
-        !ui.labels
-            .values()
-            .any(|label| label.starts_with("Retry save"))
-    );
-    assert!(!ui.has("Retry save"));
-    assert_eq!(
-        ui.labels.values().filter(|label| *label == "Save").count(),
-        1
-    );
+    assert!(ui.has("Retry save"));
+    assert!(!ui.has("Save"));
     assert!(ui.engine(|panel| panel.feedback.get().can_save()));
     let submission = SAVED.with(|slot| *slot.borrow().last().unwrap());
     ui.engine(|panel| {
@@ -483,7 +479,7 @@ fn unified_save_retries_original_submission_without_early_success() {
     });
     assert!(ui.engine(|panel| panel.feedback.get().appearance.unsaved));
     std::fs::write(&path, original).unwrap();
-    ui.press("Save");
+    ui.press("Retry save");
     ui.poll_until(|view| {
         view.loaded && !view.appearance.unsaved && view.appearance.error.is_none()
     });
@@ -528,7 +524,7 @@ fn unified_save_recovers_unsaved_choices_from_hidden_categories() {
     std::fs::write(&path, original).unwrap();
     ui.press("Settings");
     ui.press("Fonts");
-    ui.press("Save");
+    ui.press("Retry save");
     ui.poll_until(|view| !view.can_save() && !view.fonts.flushing);
     ui.poll_until(|view| {
         [

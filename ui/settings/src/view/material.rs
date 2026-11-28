@@ -10,6 +10,9 @@ pub(super) fn controls(panel: SettingsPanel) -> impl IntoElement {
     let copy = panel.copy;
     let feedback = panel.feedback;
     let blocked = panel.interaction_blocked();
+    let vibrancy = style::vibrancy_active();
+    let unavailable =
+        computed(move || !feedback.get().preferences.materials.enabled || !vibrancy());
     let choose = panel.clone();
     let change_intensity = panel.clone();
     view()
@@ -68,6 +71,7 @@ pub(super) fn controls(panel: SettingsPanel) -> impl IntoElement {
                 .w_full()
                 .mt(px(space::SM))
                 .gap(px(space::MD))
+                .opacity(move || if unavailable.get() { 0.4_f32 } else { 1.0 })
                 .child(
                     text(move || copy.text(T::SettingsMaterialIntensity))
                         .modern_type(style::typography::SETTINGS_ROW)
@@ -83,9 +87,7 @@ pub(super) fn controls(panel: SettingsPanel) -> impl IntoElement {
                                 feedback.get().preferences.materials.intensity.percent(),
                             ))
                         })
-                        .disabled(move || {
-                            blocked.get() || !feedback.get().preferences.materials.enabled
-                        })
+                        .disabled(move || blocked.get() || unavailable.get())
                         .accessibility_label(move || {
                             Some(copy.text(T::SettingsMaterialIntensity).into())
                         })
@@ -93,11 +95,9 @@ pub(super) fn controls(panel: SettingsPanel) -> impl IntoElement {
                         .max_w(px(dimension::SETTINGS_CHOICES))
                         .ml(auto())
                         .min_w(px(0.0))
-                        .disabled_style(|s| {
-                            s.opacity(octarium_ui_theme::design::state::DISABLED_OPACITY)
-                        })
+                        .disabled_style(|s| s.opacity(1.0_f32))
                         .track_class("h-8 justify-center mx-2")
-                        .indicator_class("h-1.5 rounded-full")
+                        .indicator_class("h-1 rounded-full")
                         .indicator_style(|s| s.bg(style::color(ColorRole::Border)))
                         .range_class("rounded-full")
                         .range_style(|s| s.bg(style::color(ColorRole::Accent)))
@@ -109,7 +109,7 @@ pub(super) fn controls(panel: SettingsPanel) -> impl IntoElement {
                         // Change fires for every drag update, not just pointer release.
                         // Publishing is synchronous; the shared writer coalesces disk I/O.
                         .on_change(move |value: &SliderValue| {
-                            if blocked.get() || !feedback.get().preferences.materials.enabled {
+                            if blocked.get() || unavailable.get() {
                                 return;
                             }
                             if let SliderValue::Single(percent) = *value
@@ -142,6 +142,7 @@ pub(super) fn controls(panel: SettingsPanel) -> impl IntoElement {
                                 )
                             })
                             .modern_type(style::typography::SETTINGS_NOTE)
+                            .tabular_nums()
                             .font_family(style::typography::KEYBOARD_FAMILY)
                             .text_color(style::color(ColorRole::Body)),
                         ),

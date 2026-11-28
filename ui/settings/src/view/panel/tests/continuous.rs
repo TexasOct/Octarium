@@ -213,6 +213,9 @@ fn directory_clicks_scroll_and_manual_scroll_updates_the_selected_anchor() {
     let ids = Section::ALL.map(|section| ui.marker(section.id()));
     for section in Section::ALL {
         let label = ui.ui.engine(move |panel| {
+            if matches!(section, Section::Language | Section::Shortcuts) {
+                return panel.copy.text(section.page().caption());
+            }
             format!(
                 "{} · {}",
                 panel.copy.text(section.page().caption()),
@@ -331,7 +334,7 @@ fn deferred_and_repeated_jumps_work_without_making_scrollspy_a_directory_activat
     let (_, content, size, _) = ui.ui.core.scroll_listener(viewport).unwrap();
     assert!((ui.scrolls[&viewport].0.y.0 - (content.height.0 - size.height.0)).abs() <= 1.0);
     assert_eq!(ui.ui.engine(|panel| panel.navigation_requests().get()), 1);
-    ui.press("Language · Language");
+    ui.press("Language");
     assert_eq!(
         ui.ui.engine(|panel| panel.navigation_requests().get()),
         2,

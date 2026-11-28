@@ -714,46 +714,52 @@ fn fixed(role: ColorRole, dark: bool) -> AdaptiveColor {
     AdaptiveColor::rgb(value, value)
 }
 fn miniature(value: AppearancePreference) -> impl IntoElement {
-    let dark = value == AppearancePreference::Dark;
-    let split = value == AppearancePreference::System;
+    let pane = |dark| {
+        view()
+            .flex_row()
+            .flex_1()
+            .min_w(px(0.0))
+            .h_full()
+            .bg(fixed(ColorRole::Pane, dark))
+            .child(
+                view()
+                    .w(percentage(0.25))
+                    .h_full()
+                    .bg(fixed(ColorRole::Shell, dark)),
+            )
+            .child(
+                view()
+                    .flex_col()
+                    .flex_1()
+                    .m(px(space::XS))
+                    .gap(px(3.0))
+                    .child(
+                        view()
+                            .h(px(4.0))
+                            .rounded(px(shape::INLINE))
+                            .bg(fixed(ColorRole::Raised, dark)),
+                    )
+                    .child(
+                        view()
+                            .flex_1()
+                            .rounded(px(shape::INLINE))
+                            .bg(fixed(ColorRole::Chrome, dark))
+                            .border(px(dimension::BORDER))
+                            .border_color(fixed(ColorRole::Border, dark)),
+                    ),
+            )
+    };
     view()
         .flex_row()
         .w_full()
         .h(px(dimension::SETTINGS_MODE_PREVIEW))
         .mb(px(space::SM))
-        .border(px(dimension::BORDER))
-        .border_color(fixed(ColorRole::SoftBorder, dark))
         .rounded(px(shape::CONTROL))
-        .bg(fixed(ColorRole::Pane, dark))
-        .child(
-            view()
-                .w(if split {
-                    percentage(0.5)
-                } else {
-                    percentage(0.25)
-                })
-                .h_full()
-                .bg(fixed(ColorRole::Shell, dark)),
-        )
-        .child(
-            view()
-                .flex_1()
-                .min_w(px(0.0))
-                .h_full()
-                .bg(fixed(ColorRole::Pane, dark || split))
-                .child(when(
-                    move || !split,
-                    move || {
-                        view()
-                            .flex_1()
-                            .m(px(space::SM))
-                            .rounded(px(shape::CODE))
-                            .border(px(dimension::BORDER))
-                            .border_color(fixed(ColorRole::Border, dark))
-                            .bg(fixed(ColorRole::Chrome, dark))
-                    },
-                )),
-        )
+        .overflow_hidden()
+        .border(px(dimension::BORDER))
+        .border_color(style::surface_border())
+        .child(pane(value == AppearancePreference::Dark))
+        .children((value == AppearancePreference::System).then(|| pane(true)))
 }
 
 #[cfg(test)]

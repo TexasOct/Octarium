@@ -60,6 +60,15 @@ impl CatalogSnapshot {
         self.snapshot.detect(path, first_line)
     }
 
+    /// Name of the theme actually used, including the registry's fallback.
+    pub fn theme_name(&self, appearance: &SyntaxAppearance) -> Option<String> {
+        self.snapshot
+            .theme(appearance.dark, appearance.theme.as_deref())
+            .0
+            .name
+            .clone()
+    }
+
     /// The accepted theme's canvas color, resolved with the same missing-ID
     /// fallback as token projection. Read-only previews need an honest light or
     /// dark canvas even when the surrounding application has the opposite mode.

@@ -315,6 +315,7 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                         .max_w(percentage(1.0))
                         .min_w(px(0.0))
                         .modern_type(style::typography::SETTINGS_NOTE)
+                        .text_size(px(11.0))
                         .text_color(style::color(ColorRole::Quiet)),
                 ),
         )
