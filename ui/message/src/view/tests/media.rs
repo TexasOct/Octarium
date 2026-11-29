@@ -203,7 +203,12 @@ impl Mounted {
         let [_, r, g, b] = octarium_ui_theme::design::color(ColorRole::UserMessage)
             .light
             .to_be_bytes();
-        let color = nsh_core::Color::rgba(r, g, b, 255);
+        let color = nsh_core::Color::rgba(
+            r,
+            g,
+            b,
+            (octarium_ui_theme::design::opacity(ColorRole::UserMessage)[0] * 255.0).round() as u8,
+        );
         self.styles.iter().find_map(|(&id, style)| {
             (style.background_color == color
                 && style.corner_radius.bottom_right == Some(Points(5.0)))
@@ -269,13 +274,16 @@ fn small_media_wraps_above_the_bubble_without_replacing_focus_targets() {
     let (bubble_x, bubble_y) = mounted.origin(bubble);
     let right = bubble_x + mounted.frames[&bubble].size.width.0;
     let size = dimension::TRANSCRIPT_MEDIA_TILE;
-    let step = size + space::SM;
+    let step = size + dimension::DETAIL_GAP;
     for (column, tile) in tiles.into_iter().enumerate() {
         let frame = mounted.frames[&tile];
         assert_eq!((frame.size.width.0, frame.size.height.0), (size, size));
         assert_eq!(
             mounted.origin(tile),
-            (right - size - step * (2 - column) as f32, bubble_y - step)
+            (
+                right - size - step * (2 - column) as f32,
+                bubble_y - size - space::SM
+            )
         );
         assert!(mounted.focusable[&tile]);
         assert!(!mounted.is_inside(tile, bubble));

@@ -5,6 +5,7 @@ use base64::Engine as _;
 use image::ImageEncoder as _;
 use nsh_base::{button, dialog, theme};
 use nsh_core::prelude::*;
+use octarium_ui_theme::style::{self, dimension, shape, surface};
 
 use super::{Decoded, DecoderPermit, ImageRequest, Resolution, decode_admitted, metadata};
 
@@ -189,6 +190,7 @@ fn mount_thumbnail(
     let trigger = element_ref();
     let name = request.label().to_owned();
     let viewer_request = request.clone();
+    let transcript = available.is_some();
     let (preview, diagnostic, size) = compact_thumbnail(request, edge, available, labels);
     let display_name = computed(move || {
         if name.is_empty() {
@@ -211,6 +213,13 @@ fn mount_thumbnail(
                 .h_full()
                 .p_0()
                 .min_w(px(0.0))
+                .style_when(
+                    move || transcript,
+                    |s| {
+                        s.rounded(px(shape::MEDIA))
+                            .border_color(style::neutral(surface::MEDIA_EDGE))
+                    },
+                )
                 .accessibility_label(move || {
                     Some(
                         format!(
@@ -258,6 +267,7 @@ fn compact_thumbnail(
     Memo<(f32, f32)>,
 ) {
     let thumb = load(request, Resolution::Thumbnail);
+    let transcript = available.is_some();
     let size = computed(move || {
         let Some(available) = available else {
             return (edge, edge);
@@ -288,12 +298,16 @@ fn compact_thumbnail(
         .items_center()
         .justify_center()
         .overflow_hidden()
-        .rounded(move || theme().radius)
+        .rounded(move || {
+            if transcript {
+                px(shape::MEDIA)
+            } else {
+                theme().radius
+            }
+        })
         .child(dynamic(move || {
             thumb.with(|result| match result {
-                // The button's 1pt border is outside its image
-                // content; keep Contain inside that exact inset.
-                Some(Ok(raster)) => native_image(raster, size, native_status),
+                Some(Ok(raster)) => native_image(raster, size, native_status, transcript),
                 _ => text(diagnostic())
                     .text_sm()
                     .number_of_lines(3u32)
@@ -397,6 +411,7 @@ fn native_image(
     raster: &Arc<NativeRaster>,
     size: Memo<(f32, f32)>,
     status: Signal<NativeStatus>,
+    cover: bool,
 ) -> AnyElement {
     // The listener owns a separate Arc lease, even if the reactive state retires.
     let lease = raster.clone();
@@ -408,9 +423,25 @@ fn native_image(
             .min(1.)
     };
     image(raster.uri.clone())
-        .w(move || px(w * scale()))
-        .h(move || px(h * scale()))
-        .object_fit(ResizeMode::Contain)
+        .w(move || {
+            px(if cover {
+                (size.get().0 - 2.0 * dimension::BORDER).max(0.0)
+            } else {
+                w * scale()
+            })
+        })
+        .h(move || {
+            px(if cover {
+                (size.get().1 - 2.0 * dimension::BORDER).max(0.0)
+            } else {
+                h * scale()
+            })
+        })
+        .object_fit(if cover {
+            ResizeMode::Cover
+        } else {
+            ResizeMode::Contain
+        })
         .on_load(
             move |_: &nsh_core::Size<nsh_core::geometry::DevicePixels>| {
                 let _ = &lease;
@@ -444,7 +475,12 @@ fn raster(request: ImageRequest, resolution: Resolution, labels: Memo<ImageLabel
                     } else {
                         1024.
                     };
-                    native_image(raster, computed(move || (edge + 2., edge + 2.)), status)
+                    native_image(
+                        raster,
+                        computed(move || (edge + 2., edge + 2.)),
+                        status,
+                        false,
+                    )
                 }
             })
         }))

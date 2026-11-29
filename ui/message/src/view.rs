@@ -88,6 +88,7 @@ pub struct Reading {
     current: Memo<Vec<TranscriptRow>>,
     replies: Memo<HashMap<RowId, reply::Reply>>,
     tail: ReadSignal<Rc<RefCell<TailTracker>>>,
+    turn_breaks: Memo<std::collections::HashSet<RowId>>,
 }
 
 struct TailTracker {
@@ -130,6 +131,7 @@ impl Reading {
         let tail = signal_with(tracker, SignalEquals::Never).read_only();
         Self {
             current,
+            turn_breaks: computed(move || current.with(|rows| turn_breaks(rows))),
             replies: computed(move || {
                 let expecting =
                     flight.is_some_and(|host| host.expecting_fresh_user.get_untracked());
@@ -149,17 +151,40 @@ impl Reading {
         style_kind: RowStyle,
         copy: ViewCopy,
     ) -> AnyElement {
-        row_in_context(
-            row,
-            disclosures,
-            self.current,
-            self.replies,
-            self.tail,
-            style_kind,
-            copy,
-            computed(|| false),
-        )
+        let breaks = self.turn_breaks;
+        let id = row.get_untracked().id;
+        view()
+            .w_full()
+            .min_w(px(0.0))
+            .pb(move || {
+                px(if breaks.with(|breaks| breaks.contains(&id)) {
+                    dimension::TURN_GAP - dimension::REPLY_GAP
+                } else {
+                    0.0
+                })
+            })
+            .child(row_in_context(
+                row,
+                disclosures,
+                self.current,
+                self.replies,
+                self.tail,
+                style_kind,
+                copy,
+                computed(|| false),
+            ))
+            .into_element()
     }
+}
+
+// Charge a turn break to the preceding row. Prepending history must never
+// change the leading inset of an already visible row or shift its anchor.
+fn turn_breaks(rows: &[TranscriptRow]) -> std::collections::HashSet<RowId> {
+    let user = |row: &TranscriptRow| row.presentation == RowPresentation::User;
+    rows.windows(2)
+        .filter(|pair| user(&pair[0]) != user(&pair[1]))
+        .map(|pair| pair[0].id)
+        .collect()
 }
 
 /// NSH each keeps this owner while the source row's content signal changes.
@@ -511,10 +536,10 @@ fn standard_message(
         .style_when(
             move || is_group && !grouped.get(),
             |s| {
-                s.bg(style::surface_fill(style::SurfaceRole::Card))
+                s.bg(style::surface_fill(style::SurfaceRole::ToolGroup))
                     .border(px(dimension::BORDER))
-                    .border_color(style::surface_edge(style::SurfaceRole::Card))
-                    .rounded(px(style::shape::CONTROL))
+                    .border_color(style::surface_edge(style::SurfaceRole::ToolGroup))
+                    .rounded(px(style::shape::TOOL_GROUP))
             },
         )
         // No clipping here: the disclosure button owns its focus ring.
@@ -556,7 +581,7 @@ fn standard_message(
                 .flex_row()
                 .items_center()
                 .min_w(px(0.0))
-                .gap(px(space::XS))
+                .gap(px(space::SM))
                 .child(header::header(
                     row,
                     disclosures,
@@ -809,7 +834,7 @@ fn standard_message(
                 .flex_row()
                 .w_full()
                 .min_w(px(0.0))
-                .justify_end()
+                .justify_start()
                 .child(reply::copy_action(
                     row,
                     current,
@@ -1311,7 +1336,7 @@ fn section_body(
                 .flex_row()
                 .w_full()
                 .min_w(px(0.0))
-                .justify_end()
+                .justify_start()
                 .child(section_copy(
                     section,
                     row,

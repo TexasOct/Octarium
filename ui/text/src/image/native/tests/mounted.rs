@@ -97,7 +97,7 @@ fn transcript_thumbnail_uses_the_decoded_aspect_without_replacing_the_trigger() 
     assert_eq!((frame.size.width.0, frame.size.height.0), (128.0, 40.0));
     let raster = m.frames[&image].size;
     assert!(
-        (raster.width.0 / 4.0 - raster.height.0).abs() <= 1.0,
+        (raster.width.0 - 126.0).abs() <= 1.0 && (raster.height.0 - 38.0).abs() <= 1.0,
         "raster frame: {raster:?}"
     );
     core.set_viewport(nsh_core::Size::new(Points(60.0), Points(400.0)));

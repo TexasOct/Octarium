@@ -301,18 +301,23 @@ fn actual_external_copy_rejects_stale_source_and_nonuser_actions_stay_inside() {
         let copy = mount.labels[&label];
         if expected != "sentinel" {
             assert_eq!(
-                mount.styles[&copy].opacity, 1.0,
+                mount.styles[&copy].opacity,
+                if expected == "assistant source" {
+                    style::state::REPLY_COPY_OPACITY
+                } else {
+                    1.0
+                },
                 "nonuser action remains visible"
             );
             let (copy_x, copy_y) = mount.origin(copy);
-            let (_, text_y) = mount.origin(mount.texts[expected]);
+            let (text_x, text_y) = mount.origin(mount.texts[expected]);
             assert!(
                 copy_y >= text_y + mount.frames[&mount.texts[expected]].size.height.0,
                 "nonuser action owns a bottom slot, never a body-width right column"
             );
             assert!(
-                copy_x > 640.0 / 2.0,
-                "nonuser copy aligns to the trailing side"
+                (copy_x - text_x).abs() <= dimension::TOOL_ROW_INSET_X + dimension::BORDER,
+                "nonuser copy aligns to the reading edge"
             );
         }
         assert!(core.component_event(
@@ -352,7 +357,13 @@ fn actual_user_bubble_has_symmetric_compact_text_insets_and_external_stable_copy
             };
             let text_id = mount.texts[raw];
             let rgb = octarium_ui_theme::design::color(ColorRole::UserMessage).light;
-            let color = nsh_core::Color::rgba((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 255);
+            let color = nsh_core::Color::rgba(
+                (rgb >> 16) as u8,
+                (rgb >> 8) as u8,
+                rgb as u8,
+                (octarium_ui_theme::design::opacity(ColorRole::UserMessage)[0] * 255.0).round()
+                    as u8,
+            );
             let bubble = *mount
                 .styles
                 .iter()
@@ -545,7 +556,12 @@ fn actual_long_markdown_code_and_tool_keep_the_user_right_boundary() {
         let mut mount = Mount::default();
         mount.collect(&mut core);
         let rgb = octarium_ui_theme::design::color(ColorRole::UserMessage).light;
-        let color = nsh_core::Color::rgba((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 255);
+        let color = nsh_core::Color::rgba(
+            (rgb >> 16) as u8,
+            (rgb >> 8) as u8,
+            rgb as u8,
+            (octarium_ui_theme::design::opacity(ColorRole::UserMessage)[0] * 255.0).round() as u8,
+        );
         let bubble = *mount
             .styles
             .iter()
@@ -830,7 +846,7 @@ fn ThinkingAction() -> impl IntoElement {
 }
 
 #[test]
-fn thinking_copy_sits_in_the_trailing_action_slot() {
+fn thinking_copy_aligns_with_the_reading_edge() {
     let width = 420.0;
     let mut core = Core::new(
         ApproxTextEngine,
@@ -845,7 +861,7 @@ fn thinking_copy_sits_in_the_trailing_action_slot() {
     let text = mount.texts["thinking paragraph"];
     let (copy_x, copy_y) = mount.origin(copy);
     let (text_x, text_y) = mount.origin(text);
-    assert!(copy_x > text_x, "copy trails the thinking body");
+    assert!(copy_x <= text_x, "copy stays on the reading edge");
     assert!(
         copy_y >= text_y + mount.frames[&text].size.height.0,
         "copy sits below the thinking body"
@@ -855,7 +871,7 @@ fn thinking_copy_sits_in_the_trailing_action_slot() {
         dimension::COMPACT_CONTROL_HEIGHT
     );
     assert!(
-        copy_x + mount.frames[&copy].size.width.0 >= width - 40.0,
-        "copy aligns to the trailing right edge"
+        (copy_x - text_x).abs() <= dimension::TOOL_ROW_INSET_X + dimension::BORDER,
+        "copy aligns to the reading edge"
     );
 }

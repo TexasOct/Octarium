@@ -1,7 +1,9 @@
 //! Shared visual styles for native Markdown; never rewrites the document.
 use nsh_base::text_view::{PartStyle, TextViewStyles};
 use nsh_core::{element::StyleRefinement, prelude::*};
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, space, typography, weight};
+use octarium_ui_theme::style::{
+    self, ColorRole, ModernStyled, dimension, shape, space, typography, weight,
+};
 
 fn part(style: StyleRefinement) -> Option<PartStyle> {
     Some(nsh_core::element::Style::from(style).into())
@@ -40,14 +42,14 @@ pub fn reading_styles() -> TextViewStyles {
         heading3: part(
             base()
                 .modern_type(typography::READING_H3)
-                .mt(px(18.0))
-                .mb(px(6.0)),
+                .mt(px(space::LG))
+                .mb(px(space::XXS)),
         ),
         heading4: part(
             base()
-                .modern_type(typography::READING_H3)
-                .mt(px(18.0))
-                .mb(px(6.0)),
+                .modern_type(typography::BODY)
+                .mt(px(space::MD))
+                .mb(px(space::XXS)),
         ),
         heading5: part(base().modern_type(typography::BODY).mt(px(space::XS))),
         heading6: part(
@@ -65,9 +67,9 @@ pub fn reading_styles() -> TextViewStyles {
             base()
                 .modern_type(typography::CODE)
                 .text_size(px(11.8))
-                .bg(style::surface_tint())
-                .px(px(5.0))
-                .rounded(px(style::shape::INLINE)),
+                .bg(style::neutral(style::surface::BADGE))
+                .px(px(space::XXS))
+                .rounded(px(shape::INLINE)),
         ),
         link: part(
             base()
@@ -77,10 +79,10 @@ pub fn reading_styles() -> TextViewStyles {
         blockquote: part(
             base()
                 .ps(px(space::MD))
-                .text_color(style::color(ColorRole::Muted)),
+                .py(px(space::XS))
+                .text_color(style::color(ColorRole::Body)),
         ),
-        // NSH also applies Blockquote to alerts. Preserve the native alert
-        // tint and frame and keep its body at normal contrast.
+        // NSH applies Blockquote to alerts too. Keep their severity tint and frame.
         alert: part(
             base()
                 .ps(px(space::LG))
@@ -100,16 +102,29 @@ pub fn reading_styles() -> TextViewStyles {
         // Constrain the viewport, not the intrinsic grid tracks. The grid
         // remains scrollable out to the final column at split-pane widths.
         table_scroll: part(base().w_full().min_w(px(0.0))),
-        table_grid: part(base().border_color(style::surface_border())),
-        table_head: part(base().bg(style::color(ColorRole::Inset))),
-        table_cell: part(base().border_color(style::surface_border()).pr(px(12.0))),
+        // Give the entire grid one outline; use only horizontal rules inside.
+        table_grid: part(
+            base()
+                .rounded(px(shape::MEDIA))
+                .overflow_hidden()
+                .border(px(dimension::BORDER))
+                .border_color(style::surface_border()),
+        ),
+        table_head: part(base().bg(style::neutral(style::surface::BADGE))),
+        table_cell: part(
+            base()
+                .border_r(px(0.0))
+                .border_b_color(style::surface_border())
+                .px(px(dimension::READING_INSET_X))
+                .py(px(space::XS)),
+        ),
         table_header_cell: part(
             base()
                 .modern_type(typography::BODY)
                 .font_weight(weight::STRONG)
                 .text_color(style::color(ColorRole::Text)),
         ),
-        list_marker: part(base().text_color(style::color(ColorRole::Quiet))),
+        list_marker: part(base().text_color(style::color(ColorRole::SecondaryControl))),
         rule: part(base().border_color(style::color(ColorRole::SoftBorder))),
         ..Default::default()
     }

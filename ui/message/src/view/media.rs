@@ -3,6 +3,7 @@
 use super::*;
 
 use octarium_i18n::message::UiValue;
+use octarium_ui_theme::viewport;
 
 const INLINE_LIMIT: usize = 4;
 
@@ -25,7 +26,7 @@ pub(super) fn attachments(row: ReadSignal<TranscriptRow>, copy: ViewCopy) -> Any
         .justify_end()
         .w_full()
         .min_w(px(0.0))
-        .gap(px(space::SM))
+        .gap(px(dimension::DETAIL_GAP))
         .on_layout(move |bounds: &Bounds<Points>| width.set(Some(bounds.size.width.0)))
         .child(
             when(stacked, move || stack(items, width.read_only(), copy)).otherwise(move || {
@@ -74,7 +75,7 @@ fn stack(items: Memo<Vec<Section>>, width: ReadSignal<Option<f32>>, copy: ViewCo
                 .popup_style(|s| {
                     s.modern_menu_card().w(move || {
                         px(dimension::TRANSCRIPT_MEDIA_POPUP_WIDTH
-                            .min((window().width.0 - 2.0 * space::MD).max(0.0)))
+                            .min((viewport::size().width.0 - 2.0 * space::MD).max(0.0)))
                     })
                 })
                 .trigger(
@@ -93,7 +94,11 @@ fn stack(items: Memo<Vec<Section>>, width: ReadSignal<Option<f32>>, copy: ViewCo
                         .items_center()
                         .justify_center()
                         .gap(px(space::XS))
-                        .child(style::icon("layers").w(px(space::LG)).h(px(space::LG)))
+                        .child(
+                            style::icon("window-restore")
+                                .w(px(space::LG))
+                                .h(px(space::LG)),
+                        )
                         .child(
                             text(move || items.with(|items| items.len().to_string()))
                                 .modern_type(typography::SECONDARY),
@@ -105,7 +110,7 @@ fn stack(items: Memo<Vec<Section>>, width: ReadSignal<Option<f32>>, copy: ViewCo
                         .min_h(px(0.0))
                         .max_h(move || {
                             px(dimension::TRANSCRIPT_MEDIA_POPUP_HEIGHT
-                                .min(window().height.0 * 0.5))
+                                .min(viewport::size().height.0 * 0.5))
                         })
                         .child(view().flex_col().w_full().child(each(
                             move || items.get(),
@@ -410,7 +415,8 @@ fn file_preview(
                 .gap(px(space::MD))
                 .p(px(space::MD))
                 .w(move || {
-                    px((window().width.0 - 2.0 * space::MD).clamp(0.0, dimension::READING_MAX))
+                    px((viewport::size().width.0 - 2.0 * space::MD)
+                        .clamp(0.0, dimension::READING_MAX))
                 })
                 .child(
                     view()
@@ -434,7 +440,7 @@ fn file_preview(
                     scroll()
                         .w_full()
                         .min_h(px(0.0))
-                        .max_h(move || px(window().height.0 * 0.65))
+                        .max_h(move || px(viewport::size().height.0 * 0.65))
                         .child(
                             text(SharedString::from(file.text))
                                 .w_full()

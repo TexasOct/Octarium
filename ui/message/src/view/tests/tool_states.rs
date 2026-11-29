@@ -559,7 +559,13 @@ fn TerminalGroup(props: TerminalGroupProps, _: Scope<NoEvent>) -> impl IntoEleme
 fn role_color(role: ColorRole, dark: bool) -> nsh_core::Color {
     let pair = octarium_ui_theme::design::color(role);
     let color = if dark { pair.dark } else { pair.light };
-    nsh_core::Color::rgba((color >> 16) as u8, (color >> 8) as u8, color as u8, 255)
+    let alpha = octarium_ui_theme::design::opacity(role)[usize::from(dark)];
+    nsh_core::Color::rgba(
+        (color >> 16) as u8,
+        (color >> 8) as u8,
+        color as u8,
+        (alpha * 255.0).round() as u8,
+    )
 }
 
 #[test]

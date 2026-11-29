@@ -288,7 +288,13 @@ fn press(core: &mut Core<ApproxTextEngine>, m: &mut Mounted, id: NodeId) {
 fn color(role: ColorRole, dark: bool) -> nsh_core::Color {
     let p = octarium_ui_theme::design::color(role);
     let v = if dark { p.dark } else { p.light };
-    nsh_core::Color::rgba((v >> 16) as u8, (v >> 8) as u8, v as u8, 255)
+    let alpha = octarium_ui_theme::design::opacity(role)[usize::from(dark)];
+    nsh_core::Color::rgba(
+        (v >> 16) as u8,
+        (v >> 8) as u8,
+        v as u8,
+        (alpha * 255.0).round() as u8,
+    )
 }
 fn assert_type(m: &Mounted, prefix: &str, role: style::TypeRole) -> NodeId {
     let id = m.text(prefix);
@@ -341,7 +347,7 @@ fn grouped_expanded_items_share_one_compact_surface_and_retain_owners_and_full_c
             let group_surface = m.surface(group);
             let closed_group = &m.styles[&group_surface];
             assert!(!closed_group.background_color.is_transparent());
-            assert_eq!(closed_group.border_radius.0, style::shape::CONTROL);
+            assert_eq!(closed_group.border_radius.0, style::shape::TOOL_GROUP);
             assert!(!closed_group.overflow_hidden);
             press(&mut core, &mut m, group);
             let group_scroll = *m

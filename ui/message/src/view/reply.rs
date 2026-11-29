@@ -155,6 +155,11 @@ pub(super) fn copy_action(
                     false
                 }
             })
+            .opacity(style::state::REPLY_COPY_OPACITY)
+            .hover(|s| {
+                s.bg(style::hover_surface())
+                    .opacity(style::state::REPLY_COPY_HOVER)
+            })
             .w(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
             .h(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
             .accessibility_label(move || {

@@ -145,7 +145,11 @@ pub(super) fn header(
                 .px(px(dimension::TOOL_ROW_INSET_X))
                 .py(px(dimension::TOOL_ROW_INSET_Y))
                 .gap(px(dimension::TOOL_ROW_GAP))
-                .rounded(px(style::shape::COMPOSER_CONTROL))
+                .rounded(px(style::shape::TOOL_GROUP))
+                .style_when(
+                    move || group.get() && hovered.get(),
+                    |s| s.bg(style::neutral(style::surface::TOOL_HOVER)),
+                )
                 .modern_type(typography::TOOL)
                 .style_when(
                     move || grouped_child.get() && !open.get(),
@@ -165,7 +169,7 @@ pub(super) fn header(
                             && !grouped_child.get()
                             && !row.with(|row| row.work_footer)
                     },
-                    |s| s.bg(style::color(ColorRole::Inset)),
+                    |s| s.bg(style::surface_fill(style::SurfaceRole::ToolGroup)),
                 )
                 .text_color(move || {
                     style::color(if running.get() {
