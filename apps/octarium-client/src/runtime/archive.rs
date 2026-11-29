@@ -1,11 +1,6 @@
 //! Background archive management for the authenticated daemon registry.
 use octarium_api::snapshots::RegistryVersion;
 use octarium_domain::workspace::WorkspaceDefinition;
-use octarium_wire::{
-    catalog::WireRegistryVersion,
-    ids::{WireServiceId, WireWorkspaceKey},
-    registry::*,
-};
 
 use super::*;
 
@@ -134,28 +129,7 @@ impl Worker {
             return Err("Daemon service changed".into());
         }
         let client = control.control_client().map_err(detail)?;
-        let response: WireWorkspaceArchives = client
-            .call(
-                OPERATION_WORKSPACE_ARCHIVES,
-                serde_json::json!({"schema": octarium_wire::WIRE_SCHEMA_VERSION}),
-            )
-            .map_err(detail)?;
-        if !octarium_wire::schema_is_supported(response.schema) {
-            return Err("Unsupported workspace archives response".into());
-        }
-        let rows = response
-            .workspaces
-            .iter()
-            .map(|row| row.to_api())
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(detail)?;
-        Ok((
-            RegistryVersion {
-                generation: response.version.generation,
-                revision: response.version.revision,
-            },
-            rows,
-        ))
+        client.workspace_archives()
     }
 
     fn change_workspace_archive(
@@ -169,17 +143,6 @@ impl Worker {
         if control.daemon_service_id().map_err(detail)? != *service {
             return Err("Daemon service changed".into());
         }
-        let arguments = serde_json::to_value(WireSetWorkspaceArchived {
-            schema: octarium_wire::WIRE_SCHEMA_VERSION,
-            service: WireServiceId::from(service),
-            workspace: WireWorkspaceKey::from(key),
-            version: WireRegistryVersion {
-                generation: version.generation,
-                revision: version.revision,
-            },
-            archived,
-        })
-        .map_err(detail)?;
         let archive_guard = if archived {
             let editor = self
                 .editors
@@ -208,14 +171,12 @@ impl Worker {
         if let Some(workspace) = lane {
             workspace
                 .archive_client()
-                .call::<()>(OPERATION_SET_WORKSPACE_ARCHIVED, arguments)
-                .map_err(detail)?;
+                .set_workspace_archived(service, key, version, archived)?;
         } else {
             control
                 .control_client()
                 .map_err(detail)?
-                .call::<()>(OPERATION_SET_WORKSPACE_ARCHIVED, arguments)
-                .map_err(detail)?;
+                .set_workspace_archived(service, key, version, archived)?;
         }
         if let Some(guard) = archive_guard {
             guard.commit();

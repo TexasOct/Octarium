@@ -1,8 +1,8 @@
 //! Repository-level parity between the public palette and the visual preview.
-use octarium_ui_theme::design::{ColorRole, color};
+use octarium_ui_theme::design::{ColorRole, color, opacity};
 
 #[test]
-fn palette_matches_every_opaque_preview_role_in_both_appearances() {
+fn palette_matches_preview_roles_in_both_appearances() {
     // Compare against the visual authority, without a second table of raw RGB.
     let path = super::scanner::workspace_root().join("docs/previews/modern.html");
     let preview = super::scanner::source(&path);
@@ -49,11 +49,19 @@ fn palette_matches_every_opaque_preview_role_in_both_appearances() {
         (ColorRole::ComposerBorder, "composer-border"),
     ] {
         let pair = color(role);
-        for (css, rgb) in [(light, pair.light), (dark, pair.dark)] {
+        for ((css, rgb), alpha) in [(light, pair.light), (dark, pair.dark)]
+            .into_iter()
+            .zip(opacity(role))
+        {
             let declaration = format!("--{token}:");
             let value = css.split_once(&declaration).expect("preview token").1;
             let value = value.split_once(';').expect("preview value").0.trim();
-            assert_eq!(format!("#{rgb:06x}"), value, "{role:?}");
+            let mut expected = format!("#{rgb:06x}");
+            if alpha < 1.0 {
+                use std::fmt::Write as _;
+                write!(expected, "{:02x}", (alpha * 255.0).round() as u8).unwrap();
+            }
+            assert_eq!(expected, value, "{role:?}");
         }
     }
 }

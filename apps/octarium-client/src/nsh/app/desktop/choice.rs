@@ -7,7 +7,7 @@
 use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
 use octarium_ui_surface::dialog::{self, Action};
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, space, typography};
+use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space, typography};
 
 use super::Desktop;
 
@@ -85,7 +85,7 @@ fn dialog(desktop: Desktop) -> impl IntoElement + 'static {
                     view()
                         .flex_col()
                         .flex_none()
-                        .p(px(space::LG))
+                        .p(px(dimension::DIALOG_INSET))
                         .gap(px(space::MD))
                         .child(dialog::heading("window-close", title))
                         .child(

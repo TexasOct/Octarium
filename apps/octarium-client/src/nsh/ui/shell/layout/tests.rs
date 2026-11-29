@@ -534,3 +534,112 @@ fn compact_editor_tracks_file_navigation_and_returns_to_files_or_session() {
             .contains_key("detail:false editor:false from_inspector:false")
     );
 }
+
+/// A window-resize step the shell cannot show must not reach its consumers.
+///
+/// The AppKit host lays the whole tree out again for every step and blocks the
+/// main thread on the result, so a sub-point change of a drawer width would
+/// re-render the sidebar, the header, the scrim and every pane inset inside
+/// that round trip. The projection is a `Memo`: it propagates only when its
+/// value differs, so an identical `ShellLayout` is what keeps those steps out.
+/// The GPUI host keeps every step, which its in-process layout can afford.
+#[test]
+fn resize_steps_resolve_the_projection_per_host() {
+    use super::projection::project_layout;
+
+    let base = project_layout(1440.0);
+    let steps = [0.1, 0.25, 0.4, -0.1, -0.25];
+
+    #[cfg(not(feature = "gpui"))]
+    for step in steps {
+        assert_eq!(
+            project_layout(1440.0 + step),
+            base,
+            "a {step} step shows the same shell as 1440"
+        );
+    }
+    #[cfg(feature = "gpui")]
+    for step in steps {
+        assert_ne!(
+            project_layout(1440.0 + step),
+            base,
+            "a {step} step shows its own shell"
+        );
+    }
+    // A whole point of a drawer width is a real change on both hosts.
+    assert_ne!(project_layout(1448.0), base);
+}
+
+/// Breakpoints stay exact: a step across one switches the shell on the step
+/// that crosses it, however coarse the geometry is.
+#[test]
+fn breakpoints_resolve_on_the_exact_width() {
+    use octarium_ui_theme::design::breakpoint;
+
+    use super::projection::project_layout;
+
+    let edge = breakpoint::COMPACT;
+    assert!(
+        project_layout(edge).compact,
+        "the breakpoint itself is compact"
+    );
+    assert!(
+        !project_layout(edge + 0.1).compact,
+        "a sub-point step past the breakpoint leaves compact"
+    );
+}
+
+fn measured_bounds(width: f32) -> nsh_core::Bounds<Points> {
+    nsh_core::Bounds::new(
+        nsh_core::Point {
+            x: Points(0.0),
+            y: Points(0.0),
+        },
+        Size::new(Points(width), Points(900.0)),
+    )
+}
+
+/// The host's installed viewport is what the UI crates resolve through, so a
+/// window-derived length and the window's own size agree with the shell's own
+/// projection: the AppKit host works in whole points, the GPUI host keeps the
+/// window's value.
+#[test]
+fn the_installed_viewport_resolves_window_lengths_per_host() {
+    run_checked(|| {
+        let (_state, _layout) = fixture(1600.0);
+        #[cfg(not(feature = "gpui"))]
+        assert_eq!(
+            octarium_ui_theme::viewport::length(10.4),
+            10.0,
+            "the AppKit host resolves whole points"
+        );
+        #[cfg(feature = "gpui")]
+        assert_eq!(
+            octarium_ui_theme::viewport::length(10.4),
+            10.4,
+            "the GPUI host keeps the window's own value"
+        );
+    });
+}
+
+/// A drag is a second layout step inside one frame whose size changed; work
+/// that can land at the size a drag ends on waits for this answer instead of
+/// running per step.
+#[test]
+fn two_layout_steps_inside_a_frame_are_a_drag() {
+    run_checked(|| {
+        let (_state, layout) = fixture(1600.0);
+        layout.measured(&measured_bounds(1600.0));
+        layout.measured(&measured_bounds(1596.0));
+        #[cfg(not(feature = "gpui"))]
+        assert!(
+            octarium_ui_theme::viewport::live_resize(),
+            "a second step inside the drag window is a drag"
+        );
+        #[cfg(feature = "gpui")]
+        assert!(
+            !octarium_ui_theme::viewport::live_resize(),
+            "the GPUI host installs no drag state"
+        );
+    });
+}

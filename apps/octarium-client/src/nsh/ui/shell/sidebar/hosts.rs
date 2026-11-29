@@ -1,16 +1,15 @@
 //! Window-local editor for secondary daemon registrations.
-use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::mpsc::TryRecvError;
 
 use super::*;
 use crate::{
     daemon::{ProfileCatalog, ProfileDraft, ProfileEndpoint, ProfileRecord},
-    runtime::ProfileChange,
+    nsh::window::{HostProfilesReply as Reply, ProfileChange},
 };
 use nsh_core::keymap::When;
 use octarium_ui_surface::dialog::{self, Action};
 use octarium_ui_theme::style::space;
 
-type Reply = Receiver<Result<ProfileCatalog, String>>;
 type Locale = ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>;
 
 #[derive(Clone, PartialEq)]
@@ -30,7 +29,7 @@ pub(crate) struct HostManager {
     address: Signal<String>,
     busy: Signal<bool>,
     error: Signal<Option<String>>,
-    reply: Stored<RefCell<Option<Reply>>>,
+    reply: Stored<RefCell<Option<(Reply, bool)>>>,
 }
 
 impl HostManager {
@@ -47,8 +46,18 @@ impl HostManager {
         }
     }
 
+    pub(crate) fn add(self) {
+        if !self.open.get_untracked() {
+            self.show(Page::Add);
+            self.open.set(true);
+        }
+    }
+
     pub(super) fn open(self) {
-        self.open.set(true);
+        if !self.open.get_untracked() {
+            self.show(Page::List);
+            self.open.set(true);
+        }
     }
 
     fn show(self, page: Page) {
@@ -64,10 +73,11 @@ impl HostManager {
         self.page.set(page);
     }
 
-    fn enqueue(self, request: Result<Reply, String>) {
+    fn enqueue(self, request: Result<Reply, String>, return_to_list: bool) {
         match request {
             Ok(reply) => {
-                self.reply.with(|slot| *slot.borrow_mut() = Some(reply));
+                self.reply
+                    .with(|slot| *slot.borrow_mut() = Some((reply, return_to_list)));
                 self.busy.set(true);
                 self.error.set(None);
             }
@@ -75,13 +85,12 @@ impl HostManager {
         }
     }
 
-    fn reload(self, connection: &crate::runtime::Connection) {
-        self.show(Page::List);
+    fn reload(self, state: &ViewState) {
         self.catalog.set(None);
-        self.enqueue(connection.load_daemon_profiles());
+        self.enqueue(state.load_host_profiles(), false);
     }
 
-    fn submit(self, connection: &crate::runtime::Connection, revision: u64, page: &Page) {
+    fn submit(self, state: &ViewState, revision: u64, page: &Page) {
         if self.busy.get_untracked() {
             return;
         }
@@ -110,7 +119,7 @@ impl HostManager {
             Page::Remove(record) => Ok(ProfileChange::Remove(record.id.clone())),
         };
         match change {
-            Ok(change) => self.enqueue(connection.edit_daemon_profiles(revision, change)),
+            Ok(change) => self.enqueue(state.edit_host_profiles(revision, change), true),
             Err(error) => self.error.set(Some(error.to_string())),
         }
     }
@@ -118,18 +127,22 @@ impl HostManager {
     fn poll(self, disconnected: impl FnOnce() -> String) {
         let result = self.reply.with(|slot| {
             let mut slot = slot.borrow_mut();
-            let result = slot.as_ref()?.try_recv();
+            let (reply, return_to_list) = slot.as_ref()?;
+            let result = reply.try_recv();
             if matches!(result, Err(TryRecvError::Empty)) {
                 return None;
             }
+            let return_to_list = *return_to_list;
             slot.take();
-            Some(result)
+            Some((result, return_to_list))
         });
-        if let Some(result) = result {
+        if let Some((result, return_to_list)) = result {
             self.busy.set(false);
             match result.unwrap_or_else(|_| Err(disconnected())) {
                 Ok(catalog) => {
-                    self.show(Page::List);
+                    if return_to_list {
+                        self.show(Page::List);
+                    }
                     self.catalog.set(Some(catalog));
                 }
                 Err(error) => self.error.set(Some(error)),
@@ -160,9 +173,8 @@ pub(crate) fn modal(state: ViewState, manager: HostManager, copy: Locale) -> imp
     let name_composing = signal(false);
     let address_composing = signal(false);
     let composing = move || editor_blocked.get() || name_composing.get() || address_composing.get();
-    let connection = state.connection.clone();
     let tr = move |id| copy.with(|i| i.borrow_mut().tr(id, &[]));
-    if connection.is_some() {
+    if state.connection.is_some() {
         set_interval(std::time::Duration::from_millis(100), move || {
             manager.poll(|| tr(MessageId::NavigatorHostProfilesUnavailable));
         });
@@ -172,12 +184,12 @@ pub(crate) fn modal(state: ViewState, manager: HostManager, copy: Locale) -> imp
     when(
         move || manager.open.get(),
         move || {
-            let Some(connection) = connection.clone() else {
+            if state.connection.is_none() {
                 return view().into_element();
-            };
+            }
             name_composing.set(false);
             address_composing.set(false);
-            manager.reload(&connection);
+            manager.reload(&state);
             let dismiss = move || {
                 if !composing() && !manager.busy.get_untracked() {
                     manager.open.set(false);
@@ -195,7 +207,8 @@ pub(crate) fn modal(state: ViewState, manager: HostManager, copy: Locale) -> imp
             );
             let close = element_ref();
             let focused = stored(std::cell::Cell::new(false));
-            let reload = connection.clone();
+            let reload = state.clone();
+            let form_state = state.clone();
             let page_title = move || {
                 tr(match manager.page.get() {
                     Page::List => MessageId::NavigatorHostManage,
@@ -214,14 +227,14 @@ pub(crate) fn modal(state: ViewState, manager: HostManager, copy: Locale) -> imp
                     if !focused.with(|f| f.replace(true)) { close.focus(); }
                 })
                 .child(view().flex_row().flex_none().items_center().gap(px(space::SM))
-                    .p(px(space::LG)).border_b(px(dimension::BORDER)).border_color(style::surface_border())
+                    .px(px(dimension::DIALOG_INSET)).pt(px(dimension::DIALOG_INSET))
                     .child(dialog::heading("server", page_title).flex_1())
                     .child(dialog::close_button().element_ref(&close)
                         .accessibility_label(move || Some(tr(MessageId::NavigatorHostManagerClose).into()))
                         .disabled(move || manager.busy.get() || composing())
                         .on_press(dismiss)))
                 .child(style::quiet_scroll().flex_shrink(1.0).min_h(px(0.0)).child(
-                    view().flex_col().flex_none().p(px(space::LG)).gap(px(space::MD))
+                    view().flex_col().flex_none().px(px(dimension::DIALOG_INSET)).pb(px(dimension::DIALOG_INSET)).pt(px(space::LG)).gap(px(space::MD))
                     .child(when(move || manager.busy.get(), move || {
                         dialog::notice("loader-circle", move || tr(MessageId::NavigatorHostProfilesPending), ColorRole::Muted)
                     }))
@@ -238,10 +251,18 @@ pub(crate) fn modal(state: ViewState, manager: HostManager, copy: Locale) -> imp
                         let Some(catalog) = manager.catalog.get() else { return body; };
                         let blocked = move || manager.busy.get() || composing();
                         match page {
-                            Page::List => profile_list(body, &catalog, manager, copy, blocked),
+                            Page::List => profile_list(body, &catalog, manager, copy, blocked, &form_state),
                             Page::Add | Page::Edit(_) | Page::Remove(_) => {
-                                let connection = connection.clone();
+                                let state = form_state.clone();
                                 let revision = catalog.revision;
+                                let deleting = matches!(&page, Page::Remove(_));
+                                let unavailable = move || blocked() || (!deleting && (manager.name.get().trim().is_empty() || manager.address.get().trim().is_empty()));
+                                let submit = {
+                                    let page = page.clone();
+                                    move || {
+                                        if !unavailable() { manager.submit(&state, revision, &page); }
+                                    }
+                                };
                                 let (body, confirm) = match &page {
                                     Page::Remove(record) => (
                                         body.child(text(record.configuration.label.clone()).modern_type(typography::HEADING))
@@ -250,16 +271,15 @@ pub(crate) fn modal(state: ViewState, manager: HostManager, copy: Locale) -> imp
                                     ),
                                     _ => {
                                         let locked = matches!(&page, Page::Edit(record) if address_locked(record));
-                                        (body.child(field(copy, MessageId::NavigatorHostName, manager.name, name_composing, move || manager.busy.get()))
-                                            .child(field(copy, MessageId::NavigatorHostAddress, manager.address, address_composing, move || locked || manager.busy.get()))
+                                        (body.child(field(copy, MessageId::NavigatorHostName, manager.name, name_composing, move || manager.busy.get(), true, submit.clone()))
+                                            .child(field(copy, MessageId::NavigatorHostAddress, manager.address, address_composing, move || locked || manager.busy.get(), false, submit.clone()))
                                             .child(text(move || tr(if locked { MessageId::NavigatorHostAddressLocked } else { MessageId::NavigatorHostAddressHint }))
                                                 .modern_secondary()), MessageId::SettingsSave)
                                     }
                                 };
                                 body.child(dialog::actions()
                                     .child(action(copy, MessageId::NavigatorCancel, blocked, move || manager.show(Page::List)))
-                                    .child(action(copy, confirm, move || blocked() || (confirm == MessageId::SettingsSave && (manager.name.get().trim().is_empty() || manager.address.get().trim().is_empty())),
-                                        move || manager.submit(&connection, revision, &page))))
+                                    .child(action(copy, confirm, unavailable, submit)))
                             }
                         }
                     })))))
@@ -274,7 +294,9 @@ fn profile_list(
     manager: HostManager,
     copy: Locale,
     blocked: impl Fn() -> bool + Copy + 'static,
+    state: &ViewState,
 ) -> View {
+    let model = state.model;
     body.child(if catalog.profiles.is_empty() {
         dialog::notice(
             "server",
@@ -298,14 +320,20 @@ fn profile_list(
                     .map(|record| {
                         let edit = record.clone();
                         let remove = record.clone();
+                        let profile = record.id.clone();
+                        let online = computed(move || {
+                            model.with(|m| {
+                                m.daemons
+                                    .iter()
+                                    .any(|row| row.id.as_ref() == Some(&profile) && row.connected)
+                            })
+                        });
                         view()
                             .flex_col()
                             .gap(px(space::SM))
                             .p(px(space::MD))
-                            .rounded(px(shape::CARD))
-                            .bg(style::surface_tint())
-                            .border(px(dimension::BORDER))
-                            .border_color(style::surface_border())
+                            .rounded(px(shape::MEDIA))
+                            .bg(style::neutral(style::surface::BADGE))
                             .child(
                                 view()
                                     .flex_col()
@@ -320,6 +348,39 @@ fn profile_list(
                                         text(endpoint_text(&record.configuration.endpoint))
                                             .modern_secondary()
                                             .truncate(),
+                                    )
+                                    .child(
+                                        view()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap(px(dimension::DETAIL_GAP))
+                                            .child(
+                                                view()
+                                                    .size(px(dimension::DETAIL_GAP))
+                                                    .rounded_full()
+                                                    .bg(move || {
+                                                        style::color(if online.get() {
+                                                            ColorRole::Success
+                                                        } else {
+                                                            ColorRole::Muted
+                                                        })
+                                                    }),
+                                            )
+                                            .child(
+                                                text(move || {
+                                                    copy.with(|i| {
+                                                        i.borrow_mut().tr(
+                                                            if online.get() {
+                                                                MessageId::NavigatorHostOnline
+                                                            } else {
+                                                                MessageId::NavigatorHostOffline
+                                                            },
+                                                            &[],
+                                                        )
+                                                    })
+                                                })
+                                                .modern_secondary(),
+                                            ),
                                     ),
                             )
                             .child(
@@ -356,14 +417,29 @@ fn field(
     value: Signal<String>,
     composing: Signal<bool>,
     disabled: impl Fn() -> bool + 'static,
+    autofocus: bool,
+    submit: impl Fn() + 'static,
 ) -> impl IntoElement {
+    let field = element_ref();
+    let focused = stored(std::cell::Cell::new(false));
     let title = move || copy.with(|i| i.borrow_mut().tr(label, &[]));
     view()
         .flex_col()
         .gap(px(space::XS))
+        .on_layout(move |_: &Bounds<Points>| {
+            if autofocus && !focused.with(|state| state.replace(true)) {
+                field.focus();
+            }
+        })
         .child(text(title).modern_secondary())
         .child(
             dialog::field()
+                .element_ref(&field)
+                .on_submit(move |_: &str| {
+                    if !composing.get_untracked() {
+                        submit();
+                    }
+                })
                 .label(title)
                 .value(move || value.get())
                 .disabled(disabled)

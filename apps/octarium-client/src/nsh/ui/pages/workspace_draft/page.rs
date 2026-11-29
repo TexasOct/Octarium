@@ -20,7 +20,9 @@ pub(crate) fn page(
     let body = signal(String::new());
     let entries = signal_with(Vec::<DraftAttachment>::new(), SignalEquals::Never);
     let target = signal_with(None::<WorkspaceDraftTarget>, SignalEquals::Never);
-    let selected_project = signal_with(None::<(BackendId, ProjectId)>, SignalEquals::Never);
+    let selected_project = signal(None::<(BackendId, ProjectId)>);
+    let selected_host = signal(None::<BackendId>);
+    let project_add = signal(crate::nsh::window::DraftProjectAdd::Idle);
     let discovery = signal_with(Discovery::Idle, SignalEquals::Never);
     let confirmed_settings = signal(None::<SettingsRequest>);
     let save_error = SaveFeedback {
@@ -42,13 +44,22 @@ pub(crate) fn page(
             };
             state.draft_project.set(None);
             let row = model.with_untracked(|model| {
-                if !model.matches_registry(request, &service) {
+                if model.request != request {
                     return None;
                 }
-                model.projects.iter().find(|row| row.id == project).cloned()
+                model
+                    .draft_projects(&service)?
+                    .iter()
+                    .find(|row| row.id == project)
+                    .cloned()
             });
             if let Some(row) = row {
-                choose_project(&state, selected_project, target, dirty, row);
+                batch(|| {
+                    if choose_project(&state, selected_project, target, dirty, row, &service) {
+                        selected_host.set(Some(service.backend.clone()));
+                        edited(save_error);
+                    }
+                });
             }
         });
     }
@@ -58,25 +69,22 @@ pub(crate) fn page(
     {
         let state = state.clone();
         effect(move || {
-            if selected_project.get().is_some() {
+            if selected_project.get().is_some() || selected_host.get().is_some() {
                 return;
             }
             let row = model.with(|model| {
-                model
+                let service = model.registry_service.as_ref()?;
+                let rows = model.draft_projects(service)?;
+                let row = model
                     .selected
                     .as_ref()
                     .and_then(|key| model.workspaces.iter().find(|row| &row.key == key))
-                    .and_then(|workspace| {
-                        model
-                            .projects
-                            .iter()
-                            .find(|row| row.id == workspace.project_id)
-                    })
-                    .or_else(|| model.projects.first())
-                    .cloned()
+                    .and_then(|workspace| rows.iter().find(|row| row.id == workspace.project_id))
+                    .or_else(|| rows.first())?;
+                Some((service.clone(), row.clone()))
             });
-            if let Some(row) = row {
-                choose_project(&state, selected_project, target, dirty, row);
+            if let Some((service, row)) = row {
+                choose_project(&state, selected_project, target, dirty, row, &service);
             }
         });
     }
@@ -165,6 +173,7 @@ pub(crate) fn page(
             discovery,
             confirmed_settings,
             importing_attachments,
+            project_add,
             sending,
         },
     );
@@ -176,61 +185,25 @@ pub(crate) fn page(
         move || send(),
     );
 
-    let project_rows = model;
-    let project_select = state.clone();
     let target_view = target;
     let options = ComposerOptions {
         ui_font_family: native_ui_family,
         focus: None,
     };
 
-    let project_choices = move || {
-        let state = project_select.clone();
-        let rows = project_rows.with(|model| model.projects.clone());
-        let current = selected_project.get();
-        rows.into_iter()
-            .map(|row| {
-                let state = state.clone();
-                let choose = row.clone();
-                ComposerPickerOption {
-                    id: row.id.as_path().to_string_lossy().into_owned(),
-                    label: row.title.clone(),
-                    mark: None,
-                    description: None,
-                    tooltip: None,
-                    aria_label: None,
-                    group: None,
-                    selected: current
-                        .as_ref()
-                        .is_some_and(|(_, project)| project == &row.id),
-                    enabled: Rc::new(|| true),
-                    select: Rc::new(move || {
-                        if choose_project(
-                            &state,
-                            selected_project,
-                            target_view,
-                            dirty,
-                            choose.clone(),
-                        ) {
-                            edited(save_error);
-                        }
-                    }),
-                }
-            })
-            .collect::<Vec<_>>()
+    let pickers = super::pickers::Pickers {
+        selected_host,
+        selected_project,
+        target,
+        dirty,
+        save: save_error,
+        status: project_add,
+        sending,
     };
-    let project_label = move || {
-        let current = selected_project.get();
-        project_rows
-            .with(|model| {
-                model
-                    .projects
-                    .iter()
-                    .find(|row| current.as_ref().is_some_and(|(_, id)| id == &row.id))
-                    .map(|row| row.title.clone())
-            })
-            .unwrap_or_else(|| tr(copy, MessageId::WorkspaceDraftProject))
-    };
+    let host_label = move || pickers.host_label(model);
+    let project_label = move || pickers.project_label(model, copy);
+    let remote_path = signal(None::<ServiceId>);
+    let project_registration = pickers.registration(state.clone(), copy, remote_path);
     let choice_state = move || ChoiceState {
         target: target_view,
         save_error,
@@ -260,40 +233,7 @@ pub(crate) fn page(
     };
 
     let shortcuts = use_context::<octarium_ui_sessions::composer::view::ComposerShortcuts>();
-    let host_label = move || {
-        let backend = target_view
-            .get()
-            .map(|target| target.backend)
-            .or_else(|| selected_project.get().map(|(backend, _)| backend));
-        model.with(|model| {
-            backend
-                .as_ref()
-                .and_then(|backend| {
-                    model.daemons.iter().find(|daemon| {
-                        daemon
-                            .service
-                            .as_ref()
-                            .is_some_and(|service| &service.backend == backend)
-                    })
-                })
-                .or_else(|| model.daemons.iter().find(|daemon| daemon.primary))
-                .map(|daemon| {
-                    if !daemon.label.is_empty() {
-                        daemon.label.clone()
-                    } else {
-                        daemon.hostname.clone().unwrap_or_default()
-                    }
-                })
-                .filter(|name| !name.is_empty())
-                .or_else(|| {
-                    model
-                        .server_hostname
-                        .clone()
-                        .filter(|name| !name.is_empty())
-                })
-        })
-    };
-    let host_connected = move || model.with(|model| model.connected);
+
     let agent_kind = computed(move || {
         target_view
             .get()
@@ -361,6 +301,9 @@ pub(crate) fn page(
                         .style_when(move || progress() == 1.0, |s| s.hidden())
                         .child(
                             text(move || {
+                                if selected_project.get().is_none() {
+                                    return tr(copy, MessageId::WorkspaceDraftTitle);
+                                }
                                 let project = project_label();
                                 match host_label() {
                                     Some(host) => copy.with(|i18n| {
@@ -413,50 +356,8 @@ pub(crate) fn page(
                         } else {
                             PointerEvents::Auto
                         })
-                        .child(when(
-                            move || host_label().is_some(),
-                            move || {
-                                draft_pill()
-                                    .px(px(style::dimension::COMPOSER_PICKER_INSET_X + 2.0))
-                                    .gap(px(space::XS))
-                                    .child(
-                                        text(move || tr(copy, MessageId::NavigatorContextHost))
-                                            .modern_type(typography::COMPOSER_PICKER)
-                                            .text_color(style::color(style::ColorRole::Quiet)),
-                                    )
-                                    .child(
-                                        view()
-                                            .flex_none()
-                                            .w(px(6.0))
-                                            .h(px(6.0))
-                                            .rounded_full()
-                                            .bg(move || {
-                                                style::color(if host_connected() {
-                                                    style::ColorRole::Accent
-                                                } else {
-                                                    style::ColorRole::Muted
-                                                })
-                                            }),
-                                    )
-                                    .child(
-                                        text(move || host_label().unwrap_or_default())
-                                            .modern_type(typography::COMPOSER_PICKER)
-                                            .text_color(style::color(style::ColorRole::Body))
-                                            .truncate(),
-                                    )
-                            },
-                        ))
-                        .child(composer_pill_picker(
-                            || ComposerPickerKind::Project,
-                            copy,
-                            ComposerPickerSearch::new(),
-                            move || project_rows.with(|model| model.projects.is_empty()),
-                            project_label,
-                            project_label,
-                            project_choices,
-                            || false,
-                            || view().into_element(),
-                        ))
+                        .child(pickers.host(state.clone(), copy))
+                        .child(pickers.project(state.clone(), copy, remote_path))
                         .child(composer_pill_picker(
                             || ComposerPickerKind::Agent,
                             copy,
@@ -477,6 +378,7 @@ pub(crate) fn page(
                             },
                         )),
                 )
+                .child(project_registration)
                 .child(
                     text(move || {
                         let discovery_note = match discovery.get() {
@@ -569,19 +471,6 @@ pub(crate) fn page(
                 ),
         )
         .child(view().flex_grow(move || 1.0 - progress()).min_h(px(0.0)))
-}
-
-fn draft_pill() -> View {
-    view()
-        .flex_row()
-        .flex_none()
-        .items_center()
-        .min_h(px(style::dimension::CONTROL_HEIGHT))
-        .rounded_full()
-        .bg(style::surface_tint())
-        .border(px(style::dimension::BORDER))
-        .border_color(style::color(style::ColorRole::SoftBorder))
-        .overflow_hidden()
 }
 
 fn draft_agent_mark(

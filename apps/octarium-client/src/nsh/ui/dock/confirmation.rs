@@ -45,94 +45,25 @@ fn render_text(copy: ReadSignal<Rc<RefCell<I18n>>>, text: &UiText) -> String {
 }
 
 fn secondary_button(disabled: impl Fn() -> bool + 'static) -> nsh_base::ButtonElement {
-    nsh_base::button()
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .flex_none()
-        .h(px(dimension::CONTROL_HEIGHT))
-        .min_h(px(dimension::CONTROL_HEIGHT))
-        .px(px(12.0))
-        .gap(px(6.0))
-        .rounded(px(8.0))
-        .bg(style::color(ColorRole::Overlay))
-        .border(px(dimension::BORDER))
-        .border_color(style::surface_border())
-        .modern_type(typography::TAB)
-        .font_weight(weight::MEDIUM)
-        .text_color(style::color(ColorRole::Body))
-        .hover(|s| {
-            s.bg(style::hover_surface())
-                .text_color(style::color(ColorRole::Text))
-        })
-        .active(|s| s.bg(style::raised_surface()))
-        .disabled(disabled)
-        .disabled_style(|s| s.opacity(octarium_ui_theme::design::state::DISABLED_OPACITY))
+    dialog::text_action(|| dialog::Action::Neutral).disabled(disabled)
 }
 
 fn soft_danger_button(disabled: impl Fn() -> bool + 'static) -> nsh_base::ButtonElement {
-    nsh_base::button()
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .flex_none()
-        .h(px(dimension::CONTROL_HEIGHT))
-        .min_h(px(dimension::CONTROL_HEIGHT))
-        .px(px(12.0))
-        .gap(px(6.0))
-        .rounded(px(8.0))
-        .bg(style::color(ColorRole::DangerSurface))
-        .border(px(dimension::BORDER))
-        .border_color(style::tint(ColorRole::Danger, 0.28))
-        .modern_type(typography::TAB)
-        .font_weight(weight::MEDIUM)
-        .text_color(style::color(ColorRole::Danger))
-        .hover(|s| s.opacity(0.9))
-        .active(|s| s.opacity(0.82))
-        .disabled(disabled)
-        .disabled_style(|s| s.opacity(octarium_ui_theme::design::state::DISABLED_OPACITY))
+    dialog::text_action(|| dialog::Action::Danger).disabled(disabled)
 }
 
 fn primary_button(
     danger: impl Fn() -> bool + Copy + 'static,
     disabled: impl Fn() -> bool + 'static,
 ) -> nsh_base::ButtonElement {
-    nsh_base::button()
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .flex_none()
-        .h(px(dimension::CONTROL_HEIGHT))
-        .min_h(px(dimension::CONTROL_HEIGHT))
-        .px(px(14.0))
-        .gap(px(6.0))
-        .rounded(px(8.0))
-        .bg(move || {
-            style::color(if danger() {
-                ColorRole::Danger
-            } else {
-                ColorRole::Accent
-            })
-        })
-        .text_color(move || {
-            style::color(if danger() {
-                ColorRole::OnDanger
-            } else {
-                ColorRole::OnAccent
-            })
-        })
-        .modern_type(typography::TAB)
-        .font_weight(weight::MEDIUM)
-        .hover(move |s| {
-            if danger() {
-                s.opacity(0.9)
-            } else {
-                s.bg(style::color(ColorRole::AccentHover))
-            }
-        })
-        .active(|s| s.opacity(0.84))
-        .disabled(disabled)
-        .disabled_style(|s| s.opacity(octarium_ui_theme::design::state::DISABLED_OPACITY))
+    dialog::text_action(move || {
+        if danger() {
+            dialog::Action::Danger
+        } else {
+            dialog::Action::Primary
+        }
+    })
+    .disabled(disabled)
 }
 
 fn terminal_prompt(

@@ -8,22 +8,16 @@ pub(super) fn choose_project(
     target: Signal<Option<WorkspaceDraftTarget>>,
     dirty: Signal<bool>,
     project: ProjectRow,
+    service: &ServiceId,
 ) -> bool {
-    let backend = state.model.with_untracked(|model| {
-        (model.connected
-            && model.registry_request == Some(model.request)
-            && model.projects.iter().any(|row| row.id == project.id))
-        .then(|| {
-            model
-                .registry_service
-                .as_ref()
-                .map(|service| service.backend.clone())
-        })
-        .flatten()
-    });
-    let Some(backend) = backend else {
+    if !state.model.with_untracked(|model| {
+        model
+            .draft_projects(service)
+            .is_some_and(|rows| rows.iter().any(|row| row.id == project.id))
+    }) {
         return false;
-    };
+    }
+    let backend = service.backend.clone();
     // Persist the explicit project choice immediately, not only after settings
     // discovery succeeds; an unavailable backend then cannot leave the old
     // project in the saved payload.

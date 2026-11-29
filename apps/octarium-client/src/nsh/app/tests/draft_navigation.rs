@@ -13,6 +13,7 @@ fn DraftNavigationFixture() -> impl IntoElement {
     let pane = Pane::new(&state);
     let layout = Layout::new(&state, &pane);
     let measure = layout.clone();
+    let seed_hosts = state.model;
     let drawer = layout.navigation_overlay_open;
     let copy = signal_with(
         Rc::new(RefCell::new(octarium_i18n::I18n::new(
@@ -32,6 +33,11 @@ fn DraftNavigationFixture() -> impl IntoElement {
             nsh_base::button()
                 .accessibility_label("Show navigation")
                 .on_press(move || drawer.set(true)),
+        )
+        .child(
+            nsh_base::button()
+                .accessibility_label("Seed two hosts")
+                .on_press(move || seed_hosts.update(seed_draft_hosts)),
         )
         .child({
             let state = state.clone();
@@ -123,6 +129,106 @@ fn DraftNavigationFixture() -> impl IntoElement {
                         .child(view().flex_none().w(move || px(inspector.get()))),
                 ),
         )
+}
+
+fn seed_draft_hosts(model: &mut crate::nsh::window::model::Model) {
+    use crate::nsh::window::model::{DaemonEndpointSummary, DaemonRow, ProjectRow};
+    use octarium_api::{BackendId, ServiceId};
+    use octarium_domain::workspace::ProjectId;
+    use std::path::Path;
+
+    let project = |title: &str, root: &str| ProjectRow {
+        id: ProjectId::from_persisted_path(Path::new(root)).unwrap(),
+        title: title.into(),
+        version: None,
+    };
+    let host = |name: &str, primary, epoch, projects| {
+        let backend = BackendId::parse(name).unwrap();
+        DaemonRow {
+            id: None,
+            key: name.into(),
+            label: name.into(),
+            primary,
+            endpoint: if primary {
+                DaemonEndpointSummary::Unix {
+                    socket: "/fixture.sock".into(),
+                }
+            } else {
+                DaemonEndpointSummary::Remote {
+                    host: name.into(),
+                    port: 6767,
+                }
+            },
+            service: Some(ServiceId {
+                backend: backend.clone(),
+                epoch,
+            }),
+            hostname: None,
+            verified_backend: Some(backend),
+            connecting: false,
+            connected: true,
+            connect_supported: true,
+            member_feed: Default::default(),
+            link_health: None,
+            reconnect: Default::default(),
+            error: None,
+            registry_version: None,
+            projects,
+            workspaces: vec![],
+        }
+    };
+    let local = host(
+        "local-fixture",
+        true,
+        5,
+        vec![project("Local source", "/src/shared")],
+    );
+    let remote = host(
+        "remote-fixture",
+        false,
+        7,
+        vec![
+            project("Remote source", "/src/shared"),
+            project("Tools", "/src/build-tools"),
+        ],
+    );
+    model.connected = true;
+    model.registry_request = Some(model.request);
+    model.registry_service = local.service.clone();
+    model.projects = local.projects.clone();
+    model.daemons = vec![local, remote];
+}
+
+#[test]
+fn draft_host_switch_scopes_project_search_and_keeps_the_editor_mounted() {
+    use nsh_core::{EventKind, EventPayload};
+
+    let mut ui = MenuHarness::new(&Root::new::<DraftNavigationFixture>(|| ()), 1000.0, 900.0);
+    ui.press("Seed two hosts");
+    open_draft(&mut ui);
+    let editor = draft_editor_id(&ui);
+    ui.press("Host");
+    assert!(ui.menu_items().contains("remote-fixture"));
+    ui.press("remote-fixture");
+    ui.press("Project");
+    assert!(ui.menu_items().contains("Remote source"));
+    assert!(!ui.menu_items().contains("Local source"));
+    let search = ui.labels["Search projects"];
+    ui.core.input_changed(search, "build-tools", 1);
+    ui.core.component_event(
+        search,
+        EventKind::ChangeText,
+        &EventPayload::Text {
+            text: "build-tools".into(),
+            count: 1,
+        },
+    );
+    ui.settle();
+    assert!(ui.menu_items().contains("Tools"));
+    assert!(!ui.menu_items().contains("Remote source"));
+    assert!(ui.menu_items().contains("Add project"));
+    ui.press("Tools");
+    assert_eq!(draft_editor_id(&ui), editor);
 }
 
 fn open_draft(ui: &mut MenuHarness) {

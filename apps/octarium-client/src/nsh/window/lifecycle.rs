@@ -90,6 +90,7 @@ impl ViewState {
             page: signal(Page::Workspace),
             explicit_workspace_navigation: signal(false),
             draft_project: signal(None),
+            draft_visit: signal(0),
             draft_composing: signal(false),
             tab_activity: signal(Default::default()),
             tab_foreground: signal(true),

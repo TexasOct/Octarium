@@ -11,7 +11,24 @@ pub(super) struct ProjectRegistration {
     page: Page,
     receipt: crate::runtime::ProjectRegistration,
     added: Option<ProjectId>,
-    drawer: Signal<bool>,
+    destination: ProjectDestination,
+}
+
+#[derive(Clone, Copy)]
+enum ProjectDestination {
+    OpenDraft(Signal<bool>),
+    SelectInDraft {
+        visit: u64,
+        status: Signal<DraftProjectAdd>,
+    },
+}
+
+#[derive(Clone, Default, PartialEq)]
+pub(crate) enum DraftProjectAdd {
+    #[default]
+    Idle,
+    Pending,
+    Failed(String),
 }
 
 #[derive(Clone)]
@@ -82,13 +99,22 @@ impl ViewState {
     /// worker, which validates and registers it with the daemon. Cancelling
     /// the panel does nothing. `title` and `button` are the panel's localized
     /// copy.
-    pub(crate) fn add_project(&self, title: String, button: String, drawer: Signal<bool>) {
-        if self.navigation_blocked() || self.project_registration.borrow().is_some() {
+    pub(crate) fn pick_draft_project(
+        &self,
+        service: ServiceId,
+        title: String,
+        button: String,
+        status: Signal<DraftProjectAdd>,
+    ) {
+        if !self.can_add_draft_project(&service)
+            || status.get_untracked() == DraftProjectAdd::Pending
+        {
             return;
         }
         let state = self.clone();
         let request = self.workspace_selection.get_untracked().request();
-        let page = self.page.get_untracked();
+        let visit = self.draft_visit.get_untracked();
+        status.set(DraftProjectAdd::Pending);
         spawn(async move {
             let picked = nsh_core::element::pick_paths(
                 nsh_core::file_dialog::OpenDialog::folders()
@@ -96,21 +122,64 @@ impl ViewState {
                     .button_label(button),
             )
             .await;
+            if state.draft_visit.get_untracked() != visit
+                || state.page.get_untracked() != Page::LocalDraft
+            {
+                status.set(DraftProjectAdd::Idle);
+                return;
+            }
             match picked {
-                Ok(Some(paths)) => {
-                    if let Some(root) = paths.into_iter().next()
-                        && state.workspace_selection.get_untracked().request() == request
-                        && state.page.get_untracked() == page
-                    {
-                        state.register_project(root, drawer);
+                Ok(Some(paths))
+                    if state.workspace_selection.get_untracked().request() == request
+                        && state.can_add_draft_project(&service) =>
+                {
+                    if let Some(root) = paths.into_iter().next() {
+                        state.register_project_on(
+                            root,
+                            request,
+                            service,
+                            ProjectDestination::SelectInDraft { visit, status },
+                        );
+                    } else {
+                        status.set(DraftProjectAdd::Idle);
                     }
                 }
-                Ok(None) => {}
-                Err(error) => state.model.update(|model| {
-                    model.error = Some(format!("The folder panel failed: {error}"));
-                }),
+                Err(error) => status.set(DraftProjectAdd::Failed(error.to_string())),
+                _ => status.set(DraftProjectAdd::Idle),
             }
         });
+    }
+
+    fn can_add_draft_project(&self, service: &ServiceId) -> bool {
+        self.page.get_untracked() == Page::LocalDraft
+            && !self.navigation_blocked()
+            && self.project_registration.borrow().is_none()
+            && self
+                .model
+                .with_untracked(|model| model.draft_projects(service).is_some())
+    }
+
+    pub(crate) fn add_draft_project(
+        &self,
+        service: ServiceId,
+        root: std::path::PathBuf,
+        status: Signal<DraftProjectAdd>,
+    ) {
+        if !self.can_add_draft_project(&service)
+            || status.get_untracked() == DraftProjectAdd::Pending
+        {
+            return;
+        }
+        status.set(DraftProjectAdd::Pending);
+        self.register_project_on(
+            root,
+            self.workspace_selection.get_untracked().request(),
+            service,
+            ProjectDestination::SelectInDraft {
+                visit: self.draft_visit.get_untracked(),
+                status,
+            },
+        );
     }
 
     /// Open a linked worktree the Git pane created as an application workspace.
@@ -128,9 +197,6 @@ impl ViewState {
     }
 
     pub(super) fn register_project(&self, root: std::path::PathBuf, drawer: Signal<bool>) {
-        let Some(connection) = &self.connection else {
-            return;
-        };
         let request = self.workspace_selection.get_untracked().request();
         let Some(service) = self.model.with_untracked(|model| {
             let service = model.registry_service.as_ref()?;
@@ -143,7 +209,27 @@ impl ViewState {
         if self.navigation_blocked() || self.project_registration.borrow().is_some() {
             return;
         }
-        match connection.add_project(root, request, service.clone()) {
+        self.register_project_on(
+            root,
+            request,
+            service,
+            ProjectDestination::OpenDraft(drawer),
+        );
+    }
+
+    fn register_project_on(
+        &self,
+        root: std::path::PathBuf,
+        request: u64,
+        service: ServiceId,
+        destination: ProjectDestination,
+    ) {
+        let result = self
+            .connection
+            .as_ref()
+            .ok_or_else(|| "Connection unavailable".to_owned())
+            .and_then(|connection| connection.add_project(root, request, service.clone()));
+        match result {
             Ok(receipt) => {
                 self.project_registration.replace(Some(ProjectRegistration {
                     request,
@@ -151,10 +237,21 @@ impl ViewState {
                     page: self.page.get_untracked(),
                     receipt,
                     added: None,
-                    drawer,
+                    destination,
                 }));
             }
-            Err(error) => self.model.update(|model| model.error = Some(error)),
+            Err(error) => self.project_add_error(destination, error),
+        }
+    }
+
+    fn project_add_error(&self, destination: ProjectDestination, error: String) {
+        match destination {
+            ProjectDestination::OpenDraft(_) => {
+                self.model.update(|model| model.error = Some(error))
+            }
+            ProjectDestination::SelectInDraft { status, .. } => {
+                status.set(DraftProjectAdd::Failed(error))
+            }
         }
     }
 
@@ -164,39 +261,61 @@ impl ViewState {
         let Some(mut pending) = self.project_registration.take() else {
             return;
         };
-        if self.workspace_selection.get_untracked().request() != pending.request
+        if matches!(pending.destination, ProjectDestination::SelectInDraft { visit, .. } if visit != self.draft_visit.get_untracked())
+            || self.workspace_selection.get_untracked().request() != pending.request
             || self.page.get_untracked() != pending.page
-            || !self
-                .model
-                .with_untracked(|model| model.matches_registry(pending.request, &pending.service))
+            || !self.model.with_untracked(|model| {
+                model.request == pending.request && model.draft_projects(&pending.service).is_some()
+            })
         {
+            if let ProjectDestination::SelectInDraft { status, .. } = pending.destination {
+                status.set(DraftProjectAdd::Idle);
+            }
             return;
         }
         if pending.added.is_none() {
             match pending.receipt.try_recv() {
                 Ok(Ok(project)) => pending.added = Some(project),
                 Ok(Err(error)) => {
-                    self.model.update(|model| model.error = Some(error));
+                    self.project_add_error(pending.destination, error);
                     return;
                 }
                 Err(TryRecvError::Empty) => {}
-                Err(TryRecvError::Disconnected) => return,
+                Err(TryRecvError::Disconnected) => {
+                    self.project_add_error(
+                        pending.destination,
+                        "Project registration unavailable".into(),
+                    );
+                    return;
+                }
             }
         }
         if let Some(project) = &pending.added
-            && self
-                .model
-                .with_untracked(|model| model.projects.iter().any(|row| &row.id == project))
-            && self.open_draft(Some((
-                pending.request,
-                pending.service.clone(),
-                project.clone(),
-            )))
+            && self.model.with_untracked(|model| {
+                model
+                    .draft_projects(&pending.service)
+                    .is_some_and(|rows| rows.iter().any(|row| &row.id == project))
+            })
         {
-            pending.drawer.set(false);
-        } else {
-            self.project_registration.replace(Some(pending));
+            let selection = (pending.request, pending.service.clone(), project.clone());
+            match pending.destination {
+                ProjectDestination::OpenDraft(drawer)
+                    if self.open_draft(Some(selection.clone())) =>
+                {
+                    drawer.set(false);
+                    return;
+                }
+                ProjectDestination::SelectInDraft { status, .. } if !self.navigation_blocked() => {
+                    batch(|| {
+                        self.draft_project.set(Some(selection));
+                        status.set(DraftProjectAdd::Idle);
+                    });
+                    return;
+                }
+                _ => {}
+            }
         }
+        self.project_registration.replace(Some(pending));
     }
     pub(crate) fn workspace_creation_blocked(&self) -> Memo<bool> {
         let state = self.clone();
@@ -205,16 +324,11 @@ impl ViewState {
                 || state.workspace_creation.get().is_some()
                 || state.first_send.with(Option::is_some)
                 || state.navigation_blocked()
-                || state.model.with(|model| {
-                    !model.connected
-                        || model.registry_request != Some(model.request)
-                        || model.registry_service.is_none()
-                        || model.projects.is_empty()
-                })
+                || state.model.with(|model| !model.connected)
         })
     }
 
-    /// Submit the captured composer configuration, never just a sidebar press.
+    #[cfg(test)]
     pub(in crate::nsh) fn create_workspace(
         &self,
         project: ProjectId,
@@ -226,9 +340,6 @@ impl ViewState {
         {
             return false;
         }
-        let Some(connection) = &self.connection else {
-            return false;
-        };
         let Some((request, service)) = self.model.with_untracked(|model| {
             let service = model.registry_service.clone()?;
             model
@@ -240,6 +351,32 @@ impl ViewState {
             return false;
         };
 
+        self.create_workspace_on(request, service, project, first, animate_dock)
+    }
+
+    /// Submit the captured composer configuration on its own host.
+    pub(in crate::nsh) fn create_workspace_on(
+        &self,
+        request: u64,
+        service: ServiceId,
+        project: ProjectId,
+        first: FirstSession,
+        animate_dock: bool,
+    ) -> bool {
+        if self.page.get_untracked() != Page::LocalDraft
+            || self.workspace_creation_blocked().get_untracked()
+            || !self.model.with_untracked(|model| {
+                model.request == request
+                    && model
+                        .draft_projects(&service)
+                        .is_some_and(|rows| rows.iter().any(|row| row.id == project))
+            })
+        {
+            return false;
+        }
+        let Some(connection) = &self.connection else {
+            return false;
+        };
         let Some(title) = first.initial.name.clone() else {
             return false;
         };
@@ -271,10 +408,9 @@ impl ViewState {
                 receipt,
                 first,
             }) => {
-                if !self
-                    .model
-                    .with_untracked(|model| model.matches_registry(request, &service))
-                {
+                if !self.model.with_untracked(|model| {
+                    model.request == request && model.draft_projects(&service).is_some()
+                }) {
                     // A newer workspace selection/reconnect wins. A registered row
                     // remains in the daemon even if we no longer open it here.
                     self.workspace_creation.set(None);
@@ -365,6 +501,8 @@ impl ViewState {
         batch(|| {
             self.abandon_first_send();
             self.explicit_workspace_navigation.set(true);
+            self.draft_visit
+                .update(|visit| *visit = visit.wrapping_add(1));
             self.page.set(Page::LocalDraft);
             self.draft_project.set(project);
         });

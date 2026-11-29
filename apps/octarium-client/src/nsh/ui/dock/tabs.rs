@@ -9,17 +9,14 @@ use octarium_ui_theme::style::{
     self, ColorRole, ModernStyled, StatusLight, dimension, shape, space, typography,
 };
 
-use crate::{
-    nsh::{
-        ui::shell::layout::Layout,
-        window::{
-            ViewState,
-            model::Model,
-            pane::{item::PaneItem, projection::Pane},
-            tab_activity::Indicator,
-        },
+use crate::nsh::{
+    ui::shell::layout::Layout,
+    window::{
+        ViewState,
+        model::{Model, Outcome},
+        pane::{item::PaneItem, projection::Pane},
+        tab_activity::Indicator,
     },
-    runtime::snapshot::Outcome,
 };
 
 #[derive(Clone, PartialEq)]
@@ -234,11 +231,13 @@ pub(crate) fn tabs(
                                     .flex_shrink_0()
                                     .max_w(px(dimension::TAB_MAX))
                                     .rounded(px(shape::TAB))
+                                    .border(px(dimension::BORDER))
+                                    .border_color(nsh_core::element::AdaptiveColor::TRANSPARENT)
                                     .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
                                     .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
                                     .style_when(
                                         move || selected.get().as_ref() == Some(&row.get().item),
-                                        |s| s.bg(move || if pane_active.get() { style::raised_surface() } else { style::surface_tint() }),
+                                        |s| s.bg(style::neutral(style::surface::ACTIVE_TAB)).border_color(style::surface_border()),
                                     )
                                     .style_when(
                                         move || {

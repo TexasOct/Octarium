@@ -24,20 +24,12 @@ pub(super) fn install(
             return;
         };
         let fence = model.with(|model| {
-            if !(model.connected
-                && model.registry_request == Some(model.request)
-                && model
-                    .registry_service
-                    .as_ref()
-                    .is_some_and(|service| service.backend == backend)
-                && model.projects.iter().any(|row| row.id == project))
-            {
-                return None;
-            }
+            let service = model.draft_service(&backend)?;
             model
-                .registry_service
-                .clone()
-                .map(|service| (model.request, service))
+                .draft_projects(service)?
+                .iter()
+                .any(|row| row.id == project)
+                .then(|| (model.request, service.clone()))
         });
         let Some((request, service)) = fence else {
             effect_requested.borrow_mut().take();
@@ -104,13 +96,16 @@ pub(super) fn install(
             return;
         }
         let ready_now = model.with_untracked(|model| {
+            let service = model.draft_service(&backend);
             receipt_matches(
                 &receipt,
                 model.connected,
                 model.request,
-                model.registry_request,
-                model.registry_service.as_ref(),
-                &model.projects,
+                service.map(|_| model.request),
+                service,
+                service
+                    .and_then(|service| model.draft_projects(service))
+                    .unwrap_or_default(),
             )
         });
         if !ready_now {

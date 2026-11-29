@@ -5,11 +5,7 @@ use std::{
     time::Duration,
 };
 
-#[cfg(feature = "gpui")]
-use nsh_core::element::run_on_main_thread;
-use nsh_core::element::{blocking, spawn};
-#[cfg(not(feature = "gpui"))]
-use nsh_core::{desktop::TrayTitleRun, element::desktop::MenuItem};
+use nsh_core::element::{blocking, run_on_main_thread, spawn};
 use nsh_core::{
     desktop::{QuitMode, WindowAttributes},
     element::desktop::{self, WindowRef},
@@ -25,7 +21,6 @@ use crate::nsh::window::{
 };
 
 mod choice;
-#[cfg(feature = "gpui")]
 pub(crate) mod tray;
 
 const TRAY_TITLE: &str = "Octarium";
@@ -40,6 +35,26 @@ enum TrayAction {
     QuitService,
     /// Ends the window only: the tray, the supervisor and its worker stay.
     CloseClient,
+    NativeQuit,
+    RetryShutdown,
+    KeepRunning,
+    QuitWithoutStopping,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Quit {
+    Idle,
+    Confirming,
+    Stopping,
+    Failed,
+    Finishing,
+}
+
+#[derive(Clone, Copy)]
+enum Presentation {
+    Closed,
+    Hidden,
+    Visible,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,7 +70,8 @@ pub(super) struct Desktop {
     /// reopened by the next model update.
     opened: Rc<Cell<bool>>,
     /// A full quit is under way: its menu accepts no second request.
-    quitting: Signal<bool>,
+    quit: Signal<Quit>,
+    quit_origin: Rc<Cell<Presentation>>,
     window: Rc<RefCell<Option<WindowRef>>>,
     choice: Signal<bool>,
     tray: Rc<RefCell<Vec<TrayEntry>>>,
@@ -69,7 +85,8 @@ impl Desktop {
         let this = Self {
             open: signal(false),
             opened: Rc::default(),
-            quitting: signal(false),
+            quit: signal(Quit::Idle),
+            quit_origin: Rc::new(Cell::new(Presentation::Closed)),
             window: Rc::default(),
             choice: signal(false),
             tray: Rc::default(),
@@ -81,30 +98,26 @@ impl Desktop {
         let quit = this.clone();
         // The app's own quit (Cmd+Q, the Dock) ends everything the app started.
         desktop::on_quit_request(move || quit.request_quit_service());
+        let (send, mut receive) = tokio::sync::mpsc::unbounded_channel();
+        let native_quit = send.clone();
+        drop(run_on_main_thread(move || {
+            super::super::gpui::quit::bind(move || {
+                native_quit.send(TrayAction::NativeQuit).is_ok()
+            });
+        }));
         let desktop = this.clone();
-        #[cfg(not(feature = "gpui"))]
-        effect(move || {
-            if let Some(entries) = desktop.update_tray() {
-                desktop.publish_tray(entries);
+        spawn(async move {
+            while let Some(action) = receive.recv().await {
+                desktop.activate_tray(action);
             }
         });
-        #[cfg(feature = "gpui")]
-        {
-            let (send, mut receive) = tokio::sync::mpsc::unbounded_channel();
-            spawn(async move {
-                while let Some(action) = receive.recv().await {
-                    desktop.activate_tray(action);
-                }
-            });
-            let desktop = this.clone();
-            effect(move || {
-                if let Some(entries) = desktop.update_tray() {
-                    let send = send.clone();
-                    // AppKit owns the status item; only menu data crosses threads.
-                    drop(run_on_main_thread(move || tray::show(entries, send)));
-                }
-            });
-        }
+        let desktop = this.clone();
+        effect(move || {
+            if let Some(entries) = desktop.update_tray() {
+                let send = send.clone();
+                drop(run_on_main_thread(move || tray::show(entries, send)));
+            }
+        });
         this
     }
 
@@ -125,48 +138,42 @@ impl Desktop {
     fn update_tray(&self) -> Option<Vec<TrayEntry>> {
         let model = self.state.model;
         let status = model.with(|m| m.status.clone());
-        if model.with(ready) && !self.opened.replace(true) {
+        let quit = self.quit.get();
+        if quit == Quit::Idle && model.with(ready) && !self.opened.replace(true) {
             self.open.set(true);
         }
         let open = self.open.get();
-        let quitting = self.quitting.get();
         let copy = self.copy.get();
         let mut copy = copy.borrow_mut();
         let mut tr = |id| copy.tr(id, &[]);
-        let entries = tray_entries(open, !self.opened.get(), quitting, status, &mut tr);
+        let entries = tray_entries(open, !self.opened.get(), quit, status, &mut tr);
         tray_update(&self.tray, entries)
     }
 
-    #[cfg(not(feature = "gpui"))]
-    fn publish_tray(&self, entries: Vec<TrayEntry>) {
-        let items = entries.into_iter().map(|entry| match entry {
-            TrayEntry::Item(label, Some(action)) => {
-                let this = self.clone();
-                MenuItem::new(label).on_select(move || this.activate_tray(action))
-            }
-            TrayEntry::Item(label, None) => MenuItem::new(label).disabled(true),
-            TrayEntry::Separator => MenuItem::separator(),
-        });
-        desktop::set_tray(
-            desktop::tray()
-                .title([TrayTitleRun::new(TRAY_TITLE)])
-                .menu(items),
-        );
-    }
-
     fn activate_tray(&self, action: TrayAction) {
-        if self.quitting.get_untracked() {
-            return;
-        }
-        match action {
-            TrayAction::Open => self.show_window(),
-            TrayAction::Retry => self.state.reconnect(),
-            TrayAction::QuitService => self.request_quit_service(),
-            TrayAction::CloseClient => self.request_close_client(),
+        match (self.quit.get_untracked(), action) {
+            (_, TrayAction::NativeQuit) | (Quit::Idle, TrayAction::QuitService) => {
+                self.request_quit_service()
+            }
+            (Quit::Idle, TrayAction::Open) => self.show_window(),
+            (Quit::Idle, TrayAction::Retry) => self.state.reconnect(),
+            (Quit::Idle, TrayAction::CloseClient) => self.request_close_client(),
+            (Quit::Failed, TrayAction::RetryShutdown) => self.stop_service_and_quit(),
+            (Quit::Failed, TrayAction::KeepRunning) => self.cancel_quit(),
+            (Quit::Failed, TrayAction::QuitWithoutStopping) => self.finish_quit(),
+            _ => {}
         }
     }
 
     fn show_window(&self) {
+        if self.quit.get_untracked() == Quit::Idle {
+            self.reveal_window();
+        }
+    }
+
+    fn reveal_window(&self) {
+        self.opened.set(true);
+        drop(run_on_main_thread(tray::activate_app));
         self.open.set(true);
         if let Some(window) = self.window.borrow().clone()
             && window.state().is_some()
@@ -174,13 +181,22 @@ impl Desktop {
             window.show();
             window.focus();
         }
-        // A window opened from a resident app takes the Dock back first.
-        #[cfg(feature = "gpui")]
-        drop(run_on_main_thread(tray::activate_app));
+    }
+
+    fn presentation(&self) -> Presentation {
+        match self.window.borrow().as_ref().and_then(WindowRef::state) {
+            Some(state) if state.visible => Presentation::Visible,
+            Some(_) => Presentation::Hidden,
+            None if self.open.get_untracked() => Presentation::Visible,
+            None => Presentation::Closed,
+        }
     }
 
     fn ask_close(&self) {
-        if self.choice.get_untracked() || self.state.window_close.with_untracked(Option::is_some) {
+        if self.quit.get_untracked() != Quit::Idle
+            || self.choice.get_untracked()
+            || self.state.window_close.with_untracked(Option::is_some)
+        {
             return;
         }
         batch(|| self.choice.set(true));
@@ -203,79 +219,125 @@ impl Desktop {
     /// keep running, so reopening the window finds every session where it was.
     /// The app leaves the Dock, as a menu-bar app showing no window should.
     fn close_client(&self) {
+        self.window.borrow_mut().take();
         batch(|| {
             self.choice.set(false);
             self.open.set(false);
         });
-        #[cfg(feature = "gpui")]
-        drop(run_on_main_thread(|| tray::set_background_resident(true)));
+        drop(run_on_main_thread(tray::enter_tray_mode));
     }
 
-    /// Ends the window after the data-loss guard agrees, keeping the service.
     pub(super) fn request_close_client(&self) {
-        batch(|| self.choice.set(false));
+        if !self.open.get_untracked()
+            || self.quit.get_untracked() != Quit::Idle
+            || self.state.window_close.with_untracked(Option::is_some)
+        {
+            return;
+        }
+        let origin = self.presentation();
+        self.choice.set(false);
         let desktop = self.clone();
+        let cancelled = self.clone();
         self.state.request_window_close(
             WindowCloseKind::QuitApp,
             Rc::new(move || desktop.close_client()),
-            Rc::new(|| {}),
+            Rc::new(move || cancelled.restore_presentation(origin)),
         );
-        // The guard is rendered in the main window: a closed one shows it.
         if self.state.window_close.with_untracked(Option::is_some) {
-            self.show_window();
+            self.reveal_window();
         }
     }
 
-    /// Quits the client and stops the local service it launched.
-    ///
-    /// The request is written only after the data-loss guard agrees: a quit that
-    /// ends terminals has to ask the same question as any other close. The
-    /// supervisor ends its worker before it leaves, so waiting for it is waiting
-    /// for both; only then does the client end itself.
-    pub(super) fn request_quit_service(&self) {
-        if self.quitting.get_untracked() {
+    fn request_quit_service(&self) {
+        if self.quit.get_untracked() != Quit::Idle {
             return;
         }
-        batch(|| self.choice.set(false));
+        if self.state.window_close.with_untracked(Option::is_some) {
+            cancel_native_quit();
+            return;
+        }
+        self.quit_origin.set(self.presentation());
+        batch(|| {
+            self.quit.set(Quit::Confirming);
+            self.choice.set(false);
+        });
         let desktop = self.clone();
+        let cancelled = self.clone();
         self.state.request_window_close(
             WindowCloseKind::QuitService,
             Rc::new(move || desktop.stop_service_and_quit()),
-            Rc::new(desktop::cancel_quit_request),
+            Rc::new(move || cancelled.cancel_quit()),
         );
-        // The existing data-loss guard is rendered in the main window.
         if self.state.window_close.with_untracked(Option::is_some) {
-            self.show_window();
+            self.reveal_window();
         }
     }
 
+    fn restore_presentation(&self, origin: Presentation) {
+        match origin {
+            Presentation::Closed if self.open.get_untracked() => self.close_client(),
+            Presentation::Hidden => self.hide_window(),
+            _ => {}
+        }
+    }
+
+    fn cancel_quit(&self) {
+        cancel_native_quit();
+        batch(|| {
+            self.restore_presentation(self.quit_origin.get());
+            self.quit.set(Quit::Idle);
+        });
+    }
+
     fn stop_service_and_quit(&self) {
-        if self.quitting.get_untracked() {
+        if !matches!(self.quit.get_untracked(), Quit::Confirming | Quit::Failed) {
             return;
         }
-        self.quitting.set(true);
+        self.quit.set(Quit::Stopping);
+        let desktop = self.clone();
         let profile = crate::nsh::profile();
         spawn(async move {
-            // An attach-only profile owns no process; it answers at once.
-            let _ = blocking(move || {
+            let result = blocking(move || {
                 octarium_daemon_manager::shutdown_local(&profile, SHUTDOWN_TIMEOUT)
             })
             .await;
-            quit_client();
+            if matches!(result, Ok(Ok(()))) {
+                desktop.finish_quit();
+            } else {
+                cancel_native_quit();
+                desktop.quit.set(Quit::Failed);
+                let copy = desktop.copy.get_untracked();
+                let labels = [
+                    MessageId::WindowTrayStopFailed,
+                    MessageId::WindowTrayRetryStop,
+                    MessageId::WindowTrayKeepRunning,
+                    MessageId::WindowTrayQuitWithoutStopping,
+                ]
+                .map(|id| copy.borrow_mut().tr(id, &[]));
+                if let Ok(action) = run_on_main_thread(move || tray::shutdown_failure(labels)).await
+                {
+                    desktop.activate_tray(action);
+                }
+            }
+        });
+    }
+
+    fn finish_quit(&self) {
+        self.quit.set(Quit::Finishing);
+        spawn(async {
+            if run_on_main_thread(super::super::gpui::quit::approve)
+                .await
+                .is_ok()
+            {
+                desktop::quit();
+            }
         });
     }
 }
 
-/// Ends the client once the data-loss guard agrees, on every host.
-///
-/// The GPUI host's `quit()` only removes the window it owns and returns: the
-/// run loop stays alive for the menu bar (`QuitMode::Explicit`), so the client —
-/// which owns that application — finishes the quit itself with AppKit's own
-/// `terminate:`. The AppKit host quits through the last-window policy instead.
-pub(super) fn quit_client() {
-    desktop::quit();
-    #[cfg(feature = "gpui")]
-    drop(run_on_main_thread(tray::terminate_app));
+fn cancel_native_quit() {
+    desktop::cancel_quit_request();
+    drop(run_on_main_thread(super::super::gpui::quit::cancel));
 }
 
 /// The menu for the app's state: startup until a window opened, then the
@@ -283,16 +345,30 @@ pub(super) fn quit_client() {
 fn tray_entries(
     open: bool,
     never_opened: bool,
-    quitting: bool,
+    quit: Quit,
     status: Status,
     tr: &mut impl FnMut(MessageId) -> String,
 ) -> Vec<TrayEntry> {
     use TrayAction::*;
     use TrayEntry::{Item, Separator};
-    if quitting {
-        // One disabled line: a quit that stops the service accepts no other
-        // request while it waits for it.
-        return vec![Item(tr(MessageId::WindowTrayStopping), None)];
+    match quit {
+        Quit::Idle => {}
+        Quit::Confirming => return vec![Item(tr(MessageId::WindowTrayConfirmQuit), None)],
+        Quit::Stopping | Quit::Finishing => {
+            return vec![Item(tr(MessageId::WindowTrayStopping), None)];
+        }
+        Quit::Failed => {
+            return vec![
+                Item(tr(MessageId::WindowTrayStopFailed), None),
+                Separator,
+                Item(tr(MessageId::WindowTrayRetryStop), Some(RetryShutdown)),
+                Item(tr(MessageId::WindowTrayKeepRunning), Some(KeepRunning)),
+                Item(
+                    tr(MessageId::WindowTrayQuitWithoutStopping),
+                    Some(QuitWithoutStopping),
+                ),
+            ];
+        }
     }
     let mut items = Vec::new();
     if never_opened && !open {
@@ -310,11 +386,11 @@ fn tray_entries(
         // reporting a startup that already finished.
         items.push(Item(tr(MessageId::WindowTrayOpen), Some(Open)));
     }
-    items.extend([
-        Separator,
-        Item(tr(MessageId::WindowQuitService), Some(QuitService)),
-        Item(tr(MessageId::WindowQuitClient), Some(CloseClient)),
-    ]);
+    items.push(Separator);
+    if open {
+        items.push(Item(tr(MessageId::WindowQuitClient), Some(CloseClient)));
+    }
+    items.push(Item(tr(MessageId::WindowQuitService), Some(QuitService)));
     items
 }
 
@@ -350,39 +426,55 @@ mod tests {
     #[test]
     fn tray_offers_retry_only_after_observation_failure_before_first_open() {
         let actions = |open, never_opened, status| {
-            tray_entries(open, never_opened, false, status, &mut |_| String::new())
-                .into_iter()
-                .filter_map(|entry| match entry {
-                    TrayEntry::Item(_, action) => action,
-                    TrayEntry::Separator => None,
-                })
-                .collect::<Vec<_>>()
+            tray_entries(open, never_opened, Quit::Idle, status, &mut |_| {
+                String::new()
+            })
+            .into_iter()
+            .filter_map(|entry| match entry {
+                TrayEntry::Item(_, action) => action,
+                TrayEntry::Separator => None,
+            })
+            .collect::<Vec<_>>()
         };
         use TrayAction::*;
         assert_eq!(
             actions(false, true, Status::WorkerUnavailable),
-            [QuitService, CloseClient]
+            [QuitService]
         );
         assert_eq!(
             actions(false, true, Status::ObservationUnavailable),
-            [Retry, QuitService, CloseClient]
+            [Retry, QuitService]
         );
         assert_eq!(
             actions(true, false, Status::ObservationUnavailable),
-            [Open, QuitService, CloseClient]
+            [Open, CloseClient, QuitService]
         );
-        // A window the user closed is the menu's to open again.
         assert_eq!(
             actions(false, false, Status::Observing),
-            [Open, QuitService, CloseClient]
+            [Open, QuitService]
         );
     }
 
     #[test]
-    fn a_quit_in_progress_offers_nothing_else() {
-        let entries = tray_entries(true, false, true, Status::Observing, &mut |_| String::new());
-        assert_eq!(entries.len(), 1);
-        assert!(matches!(entries[0], TrayEntry::Item(_, None)));
+    fn quit_menu_only_accepts_recovery_actions_after_failure() {
+        let entries =
+            |quit| tray_entries(true, false, quit, Status::Observing, &mut |_| String::new());
+        for quit in [Quit::Confirming, Quit::Stopping, Quit::Finishing] {
+            assert!(matches!(
+                entries(quit).as_slice(),
+                [TrayEntry::Item(_, None)]
+            ));
+        }
+        assert!(matches!(
+            entries(Quit::Failed).as_slice(),
+            [
+                TrayEntry::Item(_, None),
+                TrayEntry::Separator,
+                TrayEntry::Item(_, Some(TrayAction::RetryShutdown)),
+                TrayEntry::Item(_, Some(TrayAction::KeepRunning)),
+                TrayEntry::Item(_, Some(TrayAction::QuitWithoutStopping)),
+            ]
+        ));
     }
 
     #[test]

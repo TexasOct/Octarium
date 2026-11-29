@@ -8,12 +8,9 @@ use octarium_sync::PoisonExt;
 use octarium_ui_theme::{design::FeedbackLevel, occlusion::Occlusion};
 
 use super::*;
-use crate::{
-    nsh::{
-        ui::notifications::Notifications,
-        window::{Page, model::Model},
-    },
-    runtime::session::{FirstPromptReceipt, FirstSession},
+use crate::nsh::{
+    ui::notifications::Notifications,
+    window::{FirstPromptReceipt, FirstSession, Page, model::Model},
 };
 
 #[derive(Clone, Copy)]
@@ -27,15 +24,20 @@ pub(super) struct Input {
     pub discovery: Signal<Discovery>,
     pub confirmed_settings: Signal<Option<SettingsRequest>>,
     pub importing_attachments: Signal<bool>,
+    pub project_add: Signal<crate::nsh::window::DraftProjectAdd>,
     pub sending: Signal<bool>,
 }
 
 type Scope = (u64, ServiceId);
 
-fn scope(model: &Model) -> Option<Scope> {
-    let service = model.registry_service.as_ref()?;
-    (service.epoch != 0 && model.matches_registry(model.request, service))
-        .then(|| (model.request, service.clone()))
+fn scope(model: &Model, target: &WorkspaceDraftTarget) -> Option<Scope> {
+    let service = model.draft_service(&target.backend)?;
+    (service.epoch != 0
+        && model
+            .draft_projects(service)?
+            .iter()
+            .any(|row| row.id == target.project))
+    .then(|| (model.request, service.clone()))
 }
 
 pub(super) fn confirmed_target(
@@ -186,11 +188,8 @@ pub(super) fn actions(
         })
     };
     let ready = move || {
-        let scope = model.with(self::scope)?;
         let target = input.target.get()?;
-        if !model.with(|model| model.projects.iter().any(|row| row.id == target.project)) {
-            return None;
-        }
+        let scope = model.with(|model| self::scope(model, &target))?;
         let initial = confirmed_target(
             &target,
             &scope,
@@ -198,7 +197,7 @@ pub(super) fn actions(
             &input.discovery.get(),
             has_images(),
         )?;
-        Some((target, initial))
+        Some((target, initial, scope))
     };
 
     let blocked = state.workspace_creation_blocked();
@@ -213,6 +212,7 @@ pub(super) fn actions(
             && !occlusion.is_some_and(Occlusion::blocked)
             && !input.sending.get()
             && !input.importing_attachments.get()
+            && input.project_add.get() != crate::nsh::window::DraftProjectAdd::Pending
             && !blocked.get()
             && !input.save.error.with(Option::is_some)
             && !(input
@@ -226,7 +226,7 @@ pub(super) fn actions(
         if !can_send.get_untracked() {
             return;
         }
-        let Some((target, mut initial)) = ready() else {
+        let Some((target, mut initial, (request, service))) = ready() else {
             return;
         };
         let payload = input.entries.with_untracked(|entries| {
@@ -254,7 +254,9 @@ pub(super) fn actions(
             }
         };
         let receipt = FirstPromptReceipt::default();
-        if state.create_workspace(
+        if state.create_workspace_on(
+            request,
+            service,
             target.project,
             FirstSession {
                 initial,

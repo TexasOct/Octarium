@@ -294,7 +294,7 @@ fn long_production_tab_has_one_tail_ellipsized_line_and_full_accessible_names() 
         "TAB_MAX bounds the complete tab plus its sibling close, not the title button alone"
     );
     assert!(close.frame.size.width.0 >= dimension::TAB_CLOSE_TARGET - 0.5);
-    assert!((tab.page.x.0 - composite.page.x.0).abs() <= 0.5);
+    assert!((tab.page.x.0 - composite.page.x.0 - dimension::BORDER).abs() <= 0.5);
     assert!(
         close.page.x.0 + close.frame.size.width.0 <= tab.page.x.0 + tab.frame.size.width.0 + 0.5,
         "close overlays the tab instead of extending the composite"
@@ -303,7 +303,8 @@ fn long_production_tab_has_one_tail_ellipsized_line_and_full_accessible_names() 
         (composite.page.x.0 + composite.frame.size.width.0
             - close.page.x.0
             - close.frame.size.width.0
-            - dimension::TAB_CLOSE_INSET)
+            - dimension::TAB_CLOSE_INSET
+            - dimension::BORDER)
             .abs()
             <= 0.5,
         "sibling close has an explicit right inset inside the selected surface"

@@ -9,11 +9,12 @@ use octarium_ui_sessions::{
 
 // Registry row contract for the existing draft and sidebar views.
 pub(in crate::nsh) use crate::runtime::snapshot::{
-    DaemonRow, ProjectRow, ReconnectSnapshot, WorkspaceGitSummary, WorkspaceRow,
+    DaemonEndpointSummary, DaemonRow, MemberFeedState, Outcome, ProjectRow, ReconnectSnapshot,
+    Snapshot, WorkspaceGitSummary, WorkspaceRow,
 };
 use crate::runtime::{
     session::history::HistoryView,
-    snapshot::{NativeTab, Snapshot, Status as ObservedStatus},
+    snapshot::{NativeTab, Status as ObservedStatus},
 };
 
 /// The connection fact the sidebar footer states. The UI renders it in the
@@ -150,6 +151,38 @@ impl Model {
             && self.request == request
             && self.registry_request == Some(request)
             && self.registry_service.as_ref() == Some(service)
+    }
+
+    /// The retained draft can target a connected host without switching the visible workspace.
+    pub(crate) fn draft_service(&self, backend: &octarium_api::BackendId) -> Option<&ServiceId> {
+        if !self.connected {
+            return None;
+        }
+        self.daemons
+            .iter()
+            .find_map(|host| {
+                host.service
+                    .as_ref()
+                    .filter(|service| host.connected && &service.backend == backend)
+            })
+            .or_else(|| {
+                self.registry_service.as_ref().filter(|service| {
+                    &service.backend == backend && self.matches_registry(self.request, service)
+                })
+            })
+    }
+
+    pub(crate) fn draft_projects(&self, service: &ServiceId) -> Option<&[ProjectRow]> {
+        if self.draft_service(&service.backend) != Some(service) {
+            return None;
+        }
+        if self.matches_registry(self.request, service) {
+            return Some(&self.projects);
+        }
+        self.daemons
+            .iter()
+            .find(|host| host.connected && host.service.as_ref() == Some(service))
+            .map(|host| host.projects.as_slice())
     }
 
     pub(crate) fn connecting(request: u64) -> Self {

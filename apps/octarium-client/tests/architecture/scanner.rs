@@ -23,8 +23,8 @@ pub(super) fn workspace_root() -> PathBuf {
 pub(super) fn member_path(member: &str) -> PathBuf {
     let name = member_dir(member);
     let root = workspace_root();
-    if name.starts_with("ui-") {
-        root.join("ui").join(name)
+    if let Some(feature) = name.strip_prefix("ui-") {
+        root.join("ui").join(feature)
     } else {
         root.join("crates").join(name)
     }

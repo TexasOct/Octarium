@@ -20,7 +20,7 @@ pub(in crate::nsh) fn workspace_landing(
 ) -> View {
     use octarium_i18n::message::MessageId;
     let model = state.model;
-    let add = state.clone();
+    let draft = state.clone();
     let drawer = layout.navigation_overlay_open;
     let select = state.clone();
     let tr = move |id| copy.with(|i18n| i18n.borrow_mut().tr(id, &[]));
@@ -61,13 +61,11 @@ pub(in crate::nsh) fn workspace_landing(
                 .child(
                     style::label_action("plus")
                         .on_press(move || {
-                            add.add_project(
-                                tr(MessageId::NavigatorAddProjectFolder),
-                                tr(MessageId::NavigatorAddProject),
-                                drawer,
-                            )
+                            if draft.open_draft(None) {
+                                drawer.set(false);
+                            }
                         })
-                        .child(text(move || tr(MessageId::NavigatorAddProject))),
+                        .child(text(move || tr(MessageId::WorkspaceDraftOpen))),
                 ),
         )
 }

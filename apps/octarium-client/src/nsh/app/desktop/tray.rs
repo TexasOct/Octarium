@@ -1,21 +1,24 @@
-//! Octarium's native menu bar item when GPUI renders the windows.
+//! Octarium's native macOS menu bar item, shared by both window hosts.
 use std::cell::RefCell;
 
 use nsh_platform_macos::{
     objc2::{
-        DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, rc::Retained, sel,
+        AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
+        rc::Retained, sel,
     },
     objc2_app_kit::{
-        NSApplication, NSApplicationActivationPolicy, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem,
+        NSAccessibility, NSAlert, NSAlertSecondButtonReturn, NSAlertThirdButtonReturn,
+        NSApplication, NSApplicationActivationPolicy, NSImage, NSMenu, NSMenuItem, NSStatusBar,
+        NSStatusItem,
     },
-    objc2_foundation::{NSObject, NSString},
+    objc2_foundation::{NSData, NSObject, NSString},
 };
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::{TRAY_TITLE, TrayAction, TrayEntry};
 
 thread_local! {
-    // AppKit objects, for the lifetime of the GPUI runner, not its window.
+    // AppKit objects for the lifetime of the standalone app, not its window.
     static SHOWN: RefCell<Option<State>> = const { RefCell::new(None) };
 }
 
@@ -51,7 +54,10 @@ pub(super) fn show(entries: Vec<TrayEntry>, send: UnboundedSender<TrayAction>) {
             let item = NSStatusBar::systemStatusBar().statusItemWithLength(-1.0);
             if let Some(button) = item.button(mtm) {
                 let title = NSString::from_str(TRAY_TITLE);
-                button.setTitle(&title);
+                let image = icon();
+                image.setAccessibilityDescription(Some(&title));
+                button.setImage(Some(&image));
+                button.setAccessibilityLabel(Some(&title));
                 button.setToolTip(Some(&title));
             }
             let menu = NSMenu::new(mtm);
@@ -69,17 +75,22 @@ pub(super) fn show(entries: Vec<TrayEntry>, send: UnboundedSender<TrayAction>) {
     });
 }
 
-pub(super) fn set_background_resident(resident: bool) {
-    let Some(mtm) = MainThreadMarker::new() else {
-        return;
-    };
-    let app = NSApplication::sharedApplication(mtm);
-    let policy = if resident {
-        NSApplicationActivationPolicy::Accessory
-    } else {
-        NSApplicationActivationPolicy::Regular
-    };
-    app.setActivationPolicy(policy);
+fn icon() -> Retained<NSImage> {
+    let bytes = include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../assets/icons/brand/octarium-tray.pdf"
+    ));
+    let data = NSData::with_bytes(bytes);
+    let image = NSImage::initWithData(NSImage::alloc(), &data)
+        .expect("embedded Octarium tray icon must be a valid image");
+    image.setTemplate(true);
+    image
+}
+
+pub(super) fn enter_tray_mode() {
+    let mtm = MainThreadMarker::new().expect("activation policy runs on the main thread");
+    NSApplication::sharedApplication(mtm)
+        .setActivationPolicy(NSApplicationActivationPolicy::Accessory);
 }
 
 pub(super) fn activate_app() {
@@ -93,22 +104,19 @@ pub(super) fn activate_app() {
     app.activateIgnoringOtherApps(true);
 }
 
-pub(super) fn terminate_app() {
-    clear();
-    let Some(mtm) = MainThreadMarker::new() else {
-        std::process::exit(0);
-    };
-    let app = NSApplication::sharedApplication(mtm);
-    // Defer `terminate:` to the next run-loop turn so AppKit does not re-enter
-    // GPUI's `App` while `Surface::drain` is still borrowing it.
-    // SAFETY: `NSApplication` inherits from `NSObject` and implements `terminate:`.
-    unsafe {
-        let _: () = msg_send![
-            &*app,
-            performSelector: sel!(terminate:),
-            withObject: Option::<&NSObject>::None,
-            afterDelay: 0.0f64
-        ];
+pub(super) fn shutdown_failure([message, retry, keep, quit]: [String; 4]) -> TrayAction {
+    let mtm = MainThreadMarker::new().expect("shutdown alert runs on the main thread");
+    let alert = NSAlert::new(mtm);
+    alert.setMessageText(&NSString::from_str(&message));
+    // Default to keeping the app alive. Retrying or quitting without stopping
+    // the service requires an explicit choice.
+    alert.addButtonWithTitle(&NSString::from_str(&keep));
+    alert.addButtonWithTitle(&NSString::from_str(&quit));
+    alert.addButtonWithTitle(&NSString::from_str(&retry));
+    match alert.runModal() {
+        response if response == NSAlertThirdButtonReturn => TrayAction::RetryShutdown,
+        response if response == NSAlertSecondButtonReturn => TrayAction::QuitWithoutStopping,
+        _ => TrayAction::KeepRunning,
     }
 }
 

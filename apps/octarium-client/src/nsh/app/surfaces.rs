@@ -247,11 +247,13 @@ pub(super) fn mount(
                                             .bottom(px(0.0))
                                             .left(px(0.0))
                                             .z_index(3)
-                                            .bg(style::color(ColorRole::Inset))
+                                            .bg(style::surface_fill(style::SurfaceRole::Popover))
                                             .border_r(px(dimension::BORDER))
-                                            .border_color(style::color(ColorRole::InputBorder))
+                                            .border_color(style::surface_edge(
+                                                style::SurfaceRole::Popover,
+                                            ))
                                             .rounded_r(px(style::shape::PANE))
-                                            .shadow_md()
+                                            .shadow(style::popover_shadows())
                                     },
                                 )
                                 .style_when(
@@ -280,13 +282,15 @@ pub(super) fn mount(
                                 })
                             })
                             .child(
-                                octarium_ui_surface::dock::frame(compact)
-                                    .bg(style::surface_fill(style::SurfaceRole::Canvas))
-                                    .child(
-                                        pages
-                                            .mount(Surface::Window, SettingsPage::DESCRIPTOR.id)
-                                            .expect("registered settings page"),
-                                    ),
+                                style_workspace_frame(
+                                    octarium_ui_surface::dock::frame(compact),
+                                    compact,
+                                )
+                                .child(
+                                    pages
+                                        .mount(Surface::Window, SettingsPage::DESCRIPTOR.id)
+                                        .expect("registered settings page"),
+                                ),
                             ),
                         )
                         .child(

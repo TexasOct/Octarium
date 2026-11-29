@@ -4,6 +4,7 @@ use octarium_ui_surface::dialog::{self, Action};
 use octarium_ui_theme::style::space;
 
 use super::*;
+use octarium_ui_theme::viewport;
 
 #[derive(Clone, Copy)]
 pub(crate) struct ArchiveModal(pub Signal<bool>);
@@ -251,7 +252,7 @@ pub(crate) fn modal(
                     dialog::card(620.0)
                         .test_id("archive-card")
                         .h(move || {
-                            let available = (window().height.0 - 2.0 * dialog::gutter()).max(0.0);
+                            let available = (viewport::size().height.0 - 2.0 * dialog::gutter()).max(0.0);
                             let natural = header_height.get()
                                 + controls_height.get()
                                 + list_height.get()
@@ -270,9 +271,7 @@ pub(crate) fn modal(
                                 .flex_none()
                                 .items_center()
                                 .gap(px(space::MD))
-                                .p(px(space::LG))
-                                .border_b(px(dimension::BORDER))
-                                .border_color(style::surface_border())
+                                .p(px(dimension::DIALOG_INSET))
                                 .on_layout(move |bounds: &Bounds<Points>| {
                                     header_height.set(bounds.size.height.0);
                                 })
@@ -358,11 +357,11 @@ pub(crate) fn modal(
                                         .items_center()
                                         .gap(px(space::SM))
                                         .px(px(space::MD))
-                                        .min_h(px(dimension::TOUCH_TARGET))
+                                        .min_h(px(dimension::DIALOG_FIELD))
                                         .rounded(px(shape::CONTROL))
-                                        .bg(style::color(ColorRole::Inset))
+                                        .bg(style::surface_fill(style::SurfaceRole::DialogField))
                                         .border(px(dimension::BORDER))
-                                        .border_color(style::surface_border())
+                                        .border_color(style::surface_edge(style::SurfaceRole::DialogField))
                                         .style_when(
                                             move || search_focused.get(),
                                             |s| s.border_color(style::selection_border()),

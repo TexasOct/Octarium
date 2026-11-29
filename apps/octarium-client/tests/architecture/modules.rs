@@ -34,10 +34,10 @@ fn exposes_public_entry(words: &[String], name: &str) -> bool {
 // the syntax crate's exact build-generated resource table are data exceptions.
 // More complex cfg expressions and out-of-line test modules need explicit review.
 fn production_include_free(input: &str) -> bool {
-    production_include_free_in(input, false)
+    production_include_free_in(input, None)
 }
 
-fn production_include_free_in(input: &str, syntax_resource_owner: bool) -> bool {
+fn production_include_free_in(input: &str, generated_file: Option<&str>) -> bool {
     let words = tokens(input);
     let code = code_only(input);
     let identifier_byte = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
@@ -67,8 +67,8 @@ fn production_include_free_in(input: &str, syntax_resource_owner: bool) -> bool 
                     let invocation = &input[offset..end];
                     (test_scopes.last().copied().unwrap_or(false)
                         && is_performance_fixture_include(invocation))
-                        || (syntax_resource_owner
-                            && is_generated_include(invocation, "OUT_DIR", "/bundled_syntax.rs"))
+                        || generated_file
+                            .is_some_and(|name| is_generated_include(invocation, "OUT_DIR", name))
                 });
                 if !allowed {
                     return false;
@@ -209,18 +209,24 @@ fn production_include_guard_allows_only_the_scoped_performance_fixture() {
 fn generated_syntax_table_exception_does_not_admit_implementation_shards() {
     let manifest = "include!(concat!(env!(\"OUT_DIR\"), \"/bundled_syntax.rs\"));";
     assert!(!production_include_free(manifest));
-    assert!(production_include_free_in(manifest, true));
+    assert!(production_include_free_in(
+        manifest,
+        Some("/bundled_syntax.rs")
+    ));
     for input in [
         "include!(\"implementation.rs\");",
         "include!(concat!(env!(\"OUT_DIR\"), \"/implementation.rs\"));",
         "include!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/bundled_syntax.rs\"));",
         "include!(concat!(env!(\"OUT_DIR\"), \"/bundled_syntax.rs\", \"/extra.rs\"));",
     ] {
-        assert!(!production_include_free_in(input, true), "{input}");
+        assert!(
+            !production_include_free_in(input, Some("/bundled_syntax.rs")),
+            "{input}"
+        );
     }
     assert!(!production_include_free_in(
         &format!("{manifest}\ninclude!(\"implementation.rs\");"),
-        true
+        Some("/bundled_syntax.rs")
     ));
 }
 
@@ -252,13 +258,23 @@ fn public_open_app_guard_requires_a_public_entry() {
 
 #[test]
 fn ui_uses_modules_without_implementation_includes() {
-    let syntax_resource_owner = member_source("octarium-ui-syntax", "bundled.rs");
+    let syntax_resources = member_source("octarium-ui-syntax", "bundled.rs");
+    let file_icons = member_source("octarium-ui-files", "view/files/icons.rs");
     for file in UI_CRATES
         .iter()
         .flat_map(|owner| rust_files(&member_source(owner, "")))
     {
         assert!(
-            production_include_free_in(&source(&file), file == syntax_resource_owner),
+            production_include_free_in(
+                &source(&file),
+                if file == syntax_resources {
+                    Some("/bundled_syntax.rs")
+                } else if file == file_icons {
+                    Some("/catppuccin.rs")
+                } else {
+                    None
+                }
+            ),
             "{} must use Rust modules, not include! implementation shards",
             file.display()
         );

@@ -314,7 +314,10 @@ fn shared_production_paths_cannot_point_back_to_features() {
             &["nsh-base", "nsh-core", "octarium-domain"],
         ),
         // Ropey shares immutable UTF-8 prefixes across published stream drafts.
-        ("octarium-domain", &["ropey", "serde", "serde_json"]),
+        (
+            "octarium-domain",
+            &["flate2", "ropey", "serde", "serde_json"],
+        ),
         // `nsh-base` only adapts the editor highlighter; `octarium-sync`
         // supplies neutral lock-poison recovery for accepted registry snapshots.
         (
@@ -338,6 +341,9 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "octarium-ui-syntax",
                 "octarium-ui-text",
                 "octarium-ui-theme",
+                "serde",
+                "serde_json",
+                "tokio",
             ],
         ),
         (
@@ -349,6 +355,12 @@ fn shared_production_paths_cannot_point_back_to_features() {
         (
             "octarium-ui-terminal",
             &[
+                "alacritty_terminal",
+                "base64",
+                "image",
+                "nsh-base",
+                "objc2",
+                "tokio",
                 "alacritty_terminal",
                 "octarium-api",
                 "octarium-domain",
@@ -380,6 +392,7 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "octarium-ui-surface",
                 "octarium-ui-syntax",
                 "octarium-ui-theme",
+                "tokio",
             ],
         ),
         (
@@ -441,6 +454,7 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "octarium-i18n",
                 "octarium-ui-text",
                 "octarium-ui-theme",
+                "serde",
                 "serde_json",
             ],
         ),

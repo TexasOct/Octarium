@@ -2,6 +2,8 @@
 mod app;
 #[cfg(target_os = "macos")]
 mod gpui;
+#[cfg(target_os = "macos")]
+pub(crate) mod host;
 #[cfg(any(target_os = "macos", test))]
 mod launch;
 #[cfg(target_os = "macos")]
@@ -165,6 +167,7 @@ pub fn run() -> std::process::ExitCode {
         },
     )
     .report();
+    app::desktop::tray::clear();
     finish_preferences();
     crate::logging::finish(logging, started.elapsed(), code)
 }

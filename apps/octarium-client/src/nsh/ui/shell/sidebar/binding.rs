@@ -94,7 +94,7 @@ impl Binding {
         &mut self,
         model: &Model,
         mode: Mode,
-        store: Option<&octarium_store::persistence::client_store::ClientStore>,
+        store: Option<&crate::nsh::window::presentation_contract::ClientStore>,
     ) -> Vec<Row> {
         self.ordered_rows_for_host(model, mode, store, None)
     }
@@ -103,7 +103,7 @@ impl Binding {
         &mut self,
         model: &Model,
         mode: Mode,
-        store: Option<&octarium_store::persistence::client_store::ClientStore>,
+        store: Option<&crate::nsh::window::presentation_contract::ClientStore>,
         host_filter: Option<&HostSelection>,
     ) -> Vec<Row> {
         let backend = model
@@ -247,18 +247,17 @@ impl Binding {
 
         // Reserved multi-host expansion: project registries from connected
         // secondary daemons alongside (or filtered from) the primary daemon.
-        let extra_daemons: Vec<&crate::runtime::snapshot::DaemonRow> =
-            if let Some(daemon) = secondary_target {
-                vec![daemon]
-            } else if host_filter.is_none() {
-                model
-                    .daemons
-                    .iter()
-                    .filter(|d| !d.primary && (!d.projects.is_empty() || !d.workspaces.is_empty()))
-                    .collect()
-            } else {
-                Vec::new()
-            };
+        let extra_daemons: Vec<_> = if let Some(daemon) = secondary_target {
+            vec![daemon]
+        } else if host_filter.is_none() {
+            model
+                .daemons
+                .iter()
+                .filter(|d| !d.primary && (!d.projects.is_empty() || !d.workspaces.is_empty()))
+                .collect()
+        } else {
+            Vec::new()
+        };
         for daemon in extra_daemons {
             let daemon_backend = daemon.service.as_ref().map(|s| s.backend.clone());
             for project in ordered_projects(&daemon.projects, mode, store, daemon_backend.as_ref())
@@ -445,14 +444,14 @@ impl Binding {
 fn ordered_projects<'a>(
     projects: &'a [crate::nsh::window::model::ProjectRow],
     mode: Mode,
-    store: Option<&octarium_store::persistence::client_store::ClientStore>,
+    store: Option<&crate::nsh::window::presentation_contract::ClientStore>,
     backend: Option<&BackendId>,
 ) -> Vec<&'a crate::nsh::window::model::ProjectRow> {
     let mut ordered: Vec<&crate::nsh::window::model::ProjectRow> = projects.iter().collect();
     if mode == Mode::Projects
         && let (Some(store), Some(backend)) = (store, backend)
     {
-        use octarium_store::persistence::client_store::Selector;
+        use crate::nsh::window::presentation_contract::Selector;
         let order = store.read(&Selector::project_order(backend.clone())).value;
         let rank: HashMap<_, _> = order
             .projects
@@ -467,12 +466,12 @@ fn ordered_projects<'a>(
 
 fn sort_workspaces_for_project(
     children: &mut Vec<&crate::nsh::window::model::WorkspaceRow>,
-    store: Option<&octarium_store::persistence::client_store::ClientStore>,
+    store: Option<&crate::nsh::window::presentation_contract::ClientStore>,
     backend: Option<&BackendId>,
     project_id: &ProjectId,
 ) {
     if let (Some(store), Some(backend)) = (store, backend) {
-        use octarium_store::persistence::client_store::{ProjectKey, Selector};
+        use crate::nsh::window::presentation_contract::{ProjectKey, Selector};
         let order = store
             .read(&Selector::order(ProjectKey {
                 backend: backend.clone(),

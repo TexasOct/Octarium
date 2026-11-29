@@ -12,7 +12,7 @@ mod tests;
 /// Drive the same row binding as the mounted sidebar with a real daemon snapshot.
 #[cfg(test)]
 pub(crate) fn assert_background_activity_row(
-    snapshot: crate::runtime::snapshot::Snapshot,
+    snapshot: crate::nsh::window::model::Snapshot,
     key: &octarium_api::WorkspaceKey,
 ) {
     let model = snapshot.into();
@@ -116,10 +116,7 @@ pub(crate) fn navigation(
     let registry_read = computed(move || {
         model.with(|model| model.connected && model.registry_request == Some(model.request))
     });
-    let add_unavailable = state.connection.is_none();
     let composing = state.composition_blocked();
-    let adding_blocked = computed(move || add_unavailable || !connected.get() || composing.get());
-    let (heading_add, empty_add) = (state.clone(), state.clone());
     let open_draft = state.clone();
     let tr = move |id: MessageId| copy.with(|i18n| i18n.borrow_mut().tr(id, &[]));
     let compact = layout.compact;
@@ -191,43 +188,11 @@ pub(crate) fn navigation(
             view()
                 .flex_row()
                 .items_center()
-                .gap(px(style::space::XS))
+                .gap(px(dimension::DETAIL_GAP))
                 .px(px(dimension::PROJECT_LIST_INSET_X))
-                .pb(px(6.0))
+                .pb(px(dimension::DETAIL_GAP))
                 .child(presentation::view_switcher(mode, copy))
                 .child(view().flex_1().min_w(px(0.0)))
-                .child(
-                    view()
-                        .tooltip(presentation::hint(move || {
-                            tr(MessageId::NavigatorAddProjectFolder)
-                        }))
-                        .child(
-                            presentation::toolbar_icon("folder-plus")
-                                .bg(style::surface_tint())
-                                .border(px(dimension::BORDER))
-                                .border_color(style::surface_border())
-                                .focus_visible(|s| s.border_color(style::color(ColorRole::Focus)))
-                                .disabled_style(|s| {
-                                    s.opacity(move || {
-                                        style::availability_opacity(
-                                            add_unavailable || !connected.get(),
-                                            1.0,
-                                        )
-                                    })
-                                })
-                                .accessibility_label(move || {
-                                    Some(tr(MessageId::NavigatorAddProjectFolder).into())
-                                })
-                                .disabled(move || adding_blocked.get())
-                                .on_press(move || {
-                                    heading_add.add_project(
-                                        tr(MessageId::NavigatorAddProjectFolder),
-                                        tr(MessageId::NavigatorAddProject),
-                                        overlay_open,
-                                    )
-                                }),
-                        ),
-                )
                 .child(
                     view().flex_shrink(1.0).min_w(px(0.0))
                     .tooltip(presentation::hint(move || tr(MessageId::WorkspaceDraftOpen)))
@@ -240,10 +205,11 @@ pub(crate) fn navigation(
                         .flex_shrink(1.0)
                         .px(px(style::space::SM))
                         .gap(px(style::space::XS))
-                        .bg(style::selection_surface())
-                        .text_color(style::color(ColorRole::Text))
+                        .bg(style::surface_tint())
+                        .text_color(style::color(ColorRole::SecondaryControl))
                         .border(px(dimension::BORDER))
-                        .border_color(style::selection_border())
+                        .border_color(style::neutral(style::surface::ACTION_EDGE))
+                        .hover(|s| s.bg(style::neutral(style::surface::ACTION_HOVER)))
                         .focus_visible(|s| s.border_color(style::color(ColorRole::Focus)))
                         .disabled_style(|s| s.opacity(1.0))
                         .accessibility_label(move || Some(tr(MessageId::WorkspaceDraftOpen).into()))
@@ -264,7 +230,6 @@ pub(crate) fn navigation(
         .child(when(
             move || empty.get(),
             move || {
-                let add = empty_add.clone();
                 dynamic(move || {
                     if connected.get() && !registry_read.get() {
                         // Still loading: keep the footer at the bottom.
@@ -274,34 +239,10 @@ pub(crate) fn navigation(
                         style::empty_state("list", &tr(MessageId::NavigatorNoWorkspaces), "")
                             .into_element()
                     } else if connected.get() {
-                        let add = add.clone();
                         style::empty_state(
                             "folder",
                             &tr(MessageId::NavigatorNoProjects),
                             &tr(MessageId::NavigatorEmptyProjects),
-                        )
-                        .child(
-                            style::label_action("plus")
-                                .disabled_style(|s| {
-                                    s.opacity(move || {
-                                        style::availability_opacity(
-                                            add_unavailable || !connected.get(),
-                                            1.0,
-                                        )
-                                    })
-                                })
-                                .accessibility_label(move || {
-                                    Some(tr(MessageId::NavigatorAddProjectFolder).into())
-                                })
-                                .disabled(move || adding_blocked.get())
-                                .on_press(move || {
-                                    add.add_project(
-                                        tr(MessageId::NavigatorAddProjectFolder),
-                                        tr(MessageId::NavigatorAddProject),
-                                        overlay_open,
-                                    )
-                                })
-                                .child(text(move || tr(MessageId::NavigatorAddProject))),
                         )
                         .into_element()
                     } else {
@@ -484,7 +425,7 @@ pub(crate) fn navigation(
                                 move || is_drag_handle.get(),
                                 |s| {
                                     s.bg(style::raised_surface())
-                                        .border_color(style::selection_border())
+                                        .border_color(style::neutral(style::surface::ACTION_EDGE))
                                         .text_color(style::color(ColorRole::Text))
                                         .shadow_md()
                                 },
@@ -847,7 +788,7 @@ enum HostAction {
     Retry,
 }
 
-fn profile_action(row: &crate::runtime::snapshot::DaemonRow) -> Option<HostAction> {
+fn profile_action(row: &crate::nsh::window::model::DaemonRow) -> Option<HostAction> {
     row.id.as_ref()?;
     if row.connected || row.connecting {
         Some(HostAction::Disconnect)
@@ -893,7 +834,7 @@ fn host_menu_entries(
             let local = d.primary
                 && matches!(
                     d.endpoint,
-                    crate::runtime::snapshot::DaemonEndpointSummary::Unix { .. }
+                    crate::nsh::window::model::DaemonEndpointSummary::Unix { .. }
                 );
             let workspaces = if d.primary && d.workspaces.is_empty() {
                 m.workspaces.len()
@@ -924,7 +865,7 @@ fn host_menu_entries(
                             .as_ref()
                             .is_some_and(|service| service.backend == key.backend)
                     }),
-                activity_stale: d.member_feed == crate::runtime::snapshot::MemberFeedState::Stale,
+                activity_stale: d.member_feed == crate::nsh::window::model::MemberFeedState::Stale,
                 action: profile_action(d),
                 workspaces,
             }
@@ -1021,7 +962,7 @@ fn host_menu_pill(
                     .retain(|(_, reply)| match reply.try_recv() {
                         Ok(Ok(())) | Err(std::sync::mpsc::TryRecvError::Disconnected) => false,
                         Ok(Err(error)) => {
-                            if error != crate::runtime::DAEMON_DISCONNECTED {
+                            if error != crate::nsh::window::DAEMON_DISCONNECTED {
                                 report_error(error);
                             }
                             false
@@ -1358,7 +1299,7 @@ fn host_menu_pill(
 /// The sidebar footer keeps non-healthy connection facts and the equal-width
 /// archive/settings pill pair, matching `.dr-foot` in the HTML reference.
 fn footer_action(icon: &str) -> nsh_base::ButtonElement {
-    style::label_action(icon)
+    style::ghost_label_button(icon)
         .modern_type(typography::PROJECT)
         .font_weight(weight::MEDIUM)
         .justify_center()
@@ -1366,11 +1307,15 @@ fn footer_action(icon: &str) -> nsh_base::ButtonElement {
         .min_w(px(0.0))
         .h(px(dimension::TOUCH_TARGET))
         .min_h(px(dimension::TOUCH_TARGET))
-        .bg(style::surface_tint())
-        .border(px(dimension::BORDER))
-        .border_color(style::surface_border())
-        .text_color(style::color(ColorRole::Body))
-        .focus_visible(|s| s.border_color(style::color(ColorRole::Focus)))
+        .text_color(style::color(ColorRole::Muted))
+        .hover(|s| {
+            s.bg(style::hover_surface())
+                .text_color(style::color(ColorRole::Text))
+        })
+        .focus_visible(|s| {
+            s.outline(px(dimension::BORDER))
+                .outline_color(style::color(ColorRole::Focus))
+        })
 }
 
 fn footer(

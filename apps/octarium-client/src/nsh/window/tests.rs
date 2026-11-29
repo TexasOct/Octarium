@@ -195,15 +195,21 @@ fn daemon_new_workspace_composer_creates_and_sends_in_the_first_session() {
         thread::sleep(Duration::from_millis(10));
     }
     let project_root = root.clone();
-    let drawer = run(&mut core, driver, move |s| {
-        let drawer = signal(true);
-        s.register_project(project_root, drawer);
-        drawer
+    let status = run(&mut core, driver, move |s| {
+        assert!(s.open_draft(None));
+        let service = s
+            .model
+            .with(|model| model.registry_service.clone())
+            .unwrap();
+        let status = signal(super::DraftProjectAdd::Idle);
+        s.add_draft_project(service, project_root, status);
+        assert!(status.get() == super::DraftProjectAdd::Pending);
+        status
     });
-    while !run(&mut core, driver, |s| s.page.get() == Page::LocalDraft) {
+    while !run(&mut core, driver, |s| s.draft_project.get().is_some()) {
         assert!(
             Instant::now() < deadline,
-            "adding a project should open the draft"
+            "adding a project should select it in the existing draft"
         );
         tick(&mut core, driver, &mut host);
         thread::sleep(Duration::from_millis(10));
@@ -215,7 +221,8 @@ fn daemon_new_workspace_composer_creates_and_sends_in_the_first_session() {
     assert!(registry.workspaces.is_empty());
     let project = registry.projects[0].id.clone();
     run(&mut core, driver, move |s| {
-        assert!(!drawer.get());
+        assert!(status.get() == super::DraftProjectAdd::Idle);
+        assert_eq!(s.page.get(), Page::LocalDraft);
         assert_eq!(s.draft_project.get().unwrap().2, project);
         assert!(s.model.get().workspaces.is_empty());
         assert!(!s.workspace_creation_blocked().get());

@@ -4,6 +4,8 @@ use octarium_i18n::message::MessageId;
 use octarium_ui_surface::drawer::resize::{DrawerSide, ResizeState, resize_grip};
 use octarium_ui_theme::{design::breakpoint, style::dimension};
 
+use crate::nsh::host;
+
 mod projection;
 use projection::{drawer_widths, project_layout};
 #[cfg(test)]
@@ -63,6 +65,9 @@ pub(crate) struct Layout {
     pub(crate) inset: Memo<f32>,
     pub(crate) gap: Memo<f32>,
     size: Signal<(f32, f32)>,
+    /// Fed by [`Layout::measured`]: whether the window is being dragged, which
+    /// work that can land at the size the drag ends on reads.
+    drag: host::Drag,
     navigation_resize: Signal<ResizeState>,
     inspector_resize: Signal<ResizeState>,
     pub(crate) navigation_trigger: ElementRef,
@@ -82,6 +87,9 @@ impl Layout {
     }
 
     fn at_size(state: &ViewState, pane: &Pane, width: f32, height: f32) -> Self {
+        // Installs this host's viewport above the shell: every window-derived
+        // length the UI asks the theme for resolves the way this host draws.
+        let drag = host::Drag::install();
         let size = signal((width, height));
         let geometry = computed(move || project_layout(size.get().0));
         let compact = computed(move || geometry.get().compact);
@@ -184,6 +192,7 @@ impl Layout {
             inset: computed(move || geometry.get().inset),
             gap: computed(move || geometry.get().gap),
             size,
+            drag,
             navigation_resize,
             inspector_resize,
             navigation_trigger: element_ref(),
@@ -198,7 +207,7 @@ impl Layout {
             let Some(store) = presentation.get() else {
                 return;
             };
-            use octarium_store::persistence::client_store::{InspectorPage, RegionId, Selector};
+            use crate::nsh::window::presentation_contract::{InspectorPage, RegionId, Selector};
             let record = key
                 .map(|k| store.read(&Selector::layout(k)).value)
                 .unwrap_or_default();
@@ -310,6 +319,10 @@ impl Layout {
     pub(crate) fn measured(&self, bounds: &Bounds<Points>) {
         let next_compact = project_layout(bounds.size.width.0).compact;
         let entering_compact = !self.compact.get_untracked() && next_compact;
+        self.drag.beat(
+            (bounds.size.width.0, bounds.size.height.0),
+            std::time::Instant::now(),
+        );
         self.size.set((bounds.size.width.0, bounds.size.height.0));
         if !next_compact {
             self.editor_from_inspector.set(false);
@@ -356,7 +369,7 @@ impl Layout {
         choice: AuxiliaryPage,
         visible: Option<bool>,
     ) -> bool {
-        use octarium_store::persistence::client_store::{InspectorPage, Patch, Selector};
+        use crate::nsh::window::presentation_contract::{InspectorPage, Patch, Selector};
         let Some(store) = state.presentation.get() else {
             return true;
         };

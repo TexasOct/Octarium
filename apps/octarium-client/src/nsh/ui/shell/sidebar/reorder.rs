@@ -6,12 +6,12 @@ use std::{
     time::Duration,
 };
 
+use crate::nsh::window::presentation_contract::{
+    Patch, ProjectKey, ProjectListOrderIntent, ProjectOrderIntent, Revision, Selector,
+};
 use nsh_core::prelude::*;
 use octarium_api::{ServiceId, WorkspaceKey, snapshots::RegistryVersion};
 use octarium_domain::workspace::ProjectId;
-use octarium_store::persistence::client_store::{
-    Patch, ProjectKey, ProjectListOrderIntent, ProjectOrderIntent, Revision, Selector,
-};
 
 use super::{Mode, Row, Target, ViewState};
 use crate::nsh::window::model::Model;
@@ -235,7 +235,7 @@ impl WorkspaceOrder {
             return Ok(false);
         };
         let before = self.visible.get(i + usize::from(after)).cloned();
-        use crate::runtime::workspace::controller::{
+        use crate::nsh::window::workspace_order::{
             ProjectScope,
             order::{Grouping, MoveWithinProject, OrderView},
         };
@@ -566,9 +566,7 @@ impl DragFlight {
     ) -> Result<bool, String> {
         let service = &self.scope.service;
         let before = visible.get(before_index).cloned();
-        use crate::runtime::workspace::controller::order::{
-            Grouping, MoveProject, ProjectListView,
-        };
+        use crate::nsh::window::workspace_order::order::{Grouping, MoveProject, ProjectListView};
         let store = state.presentation.get().ok_or("Order store unavailable")?;
         let visible_ids = visible
             .iter()

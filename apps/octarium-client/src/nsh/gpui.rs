@@ -5,6 +5,7 @@ use std::{process::ExitCode, rc::Rc, time::Instant};
 use nsh_platform_gpui::{AppOptions, AppSource, Components, Root};
 
 mod native;
+pub(super) mod quit;
 use self::native::FocusGate;
 pub(super) mod presentation;
 
@@ -106,6 +107,12 @@ pub(super) fn run() -> ExitCode {
     let focus_gate = native::FocusGate::default();
     let components = components(focus_gate.clone());
     let root = Root::new::<PresentedApp>(move || focus_gate.clone());
+    let mtm = nsh_platform_macos::objc2::MainThreadMarker::new()
+        .expect("GPUI runner must start on the main thread");
+    assert!(
+        quit::install(mtm),
+        "could not install the GPUI native quit bridge"
+    );
     let code = nsh_platform_gpui::run_app(
         AppSource::Rust(root.tokens(octarium_ui_theme::style::tokens())),
         AppOptions {
@@ -115,7 +122,7 @@ pub(super) fn run() -> ExitCode {
             ..Default::default()
         },
     );
-    #[cfg(feature = "gpui")]
+    quit::clear();
     super::app::desktop::tray::clear();
     native::lifecycle::report();
     super::finish_preferences();

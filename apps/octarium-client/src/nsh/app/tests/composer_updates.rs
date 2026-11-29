@@ -449,7 +449,11 @@ fn ordinary_edit_skin_does_not_hide_revoked_or_unavailable_controls() {
             );
             assert_eq!(
                 app.styles[&id].opacity,
-                octarium_ui_theme::design::state::DISABLED_OPACITY,
+                if id == actions[0] {
+                    1.0
+                } else {
+                    octarium_ui_theme::design::state::DISABLED_OPACITY
+                },
                 "revocation fence {fence}"
             );
         }
@@ -464,10 +468,8 @@ fn empty_draft_changes_send_appearance_once_instead_of_per_edit() {
     let [send, add] = composer_actions(&app);
     emit(&mut app, EditorKind::Changed, "", false, 0);
     assert!(app.accessibility[&send].state.disabled);
-    assert_eq!(
-        app.styles[&send].opacity,
-        octarium_ui_theme::design::state::DISABLED_OPACITY
-    );
+    let unavailable_fill = app.styles[&send].background_color;
+    assert_eq!(app.styles[&send].opacity, 1.0);
     settle_editor(&mut app);
     settle_editor(&mut app);
     // Sendability is worker authority, not guessed from the editor's text.
@@ -479,16 +481,13 @@ fn empty_draft_changes_send_appearance_once_instead_of_per_edit() {
         })
     });
     assert!(app.accessibility[&send].state.disabled);
-    assert_eq!(
-        app.styles[&send].opacity,
-        octarium_ui_theme::design::state::DISABLED_OPACITY
-    );
+    assert_eq!(app.styles[&send].background_color, unavailable_fill);
     assert!(
         !app.accessibility[&add].state.disabled,
         "empty draft still accepts attachments"
     );
     emit(&mut app, EditorKind::Changed, "x", false, 1);
-    assert_eq!(app.styles[&send].opacity, 1.0);
+    assert_ne!(app.styles[&send].background_color, unavailable_fill);
     assert!(!app.accessibility[&send].state.disabled);
     settle_editor(&mut app);
     settle_editor(&mut app);

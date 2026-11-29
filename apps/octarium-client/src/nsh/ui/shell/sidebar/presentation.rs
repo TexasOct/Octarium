@@ -36,7 +36,7 @@ pub(super) fn hint(value: impl Fn() -> String + 'static) -> TooltipContent {
 pub(super) const TOOLBAR_HEIGHT: f32 = 28.0;
 
 pub(super) fn toolbar_icon(icon: &str) -> nsh_base::ButtonElement {
-    style::icon_action(icon)
+    style::ghost_icon(icon)
         .w(px(TOOLBAR_HEIGHT))
         .h(px(TOOLBAR_HEIGHT))
 }
@@ -45,8 +45,8 @@ pub(super) fn view_switcher(mode: Signal<Mode>, copy: Copy) -> impl IntoElement 
     const INSET: f32 = space::XXS + dimension::BORDER;
     let option = move |value, icon, label| {
         view().tooltip(hint(move || tr(copy, label))).child(
-            style::icon_action(icon)
-                .w(px(26.0))
+            style::ghost_icon(icon)
+                .w(px(dimension::DIALOG_CLOSE))
                 .h(px(TOOLBAR_HEIGHT - 2.0 * INSET))
                 .rounded(px(shape::INLINE))
                 .selected(move || mode.get() == value)
@@ -63,7 +63,9 @@ pub(super) fn view_switcher(mode: Signal<Mode>, copy: Copy) -> impl IntoElement 
         .gap(px(space::XXS))
         .p(px(INSET))
         .rounded(px(shape::CONTROL))
-        .bg(style::surface_tint())
+        .bg(style::neutral(style::surface::GROOVE))
+        .border(px(dimension::BORDER))
+        .border_color(style::surface_border())
         .child(option(
             Mode::Projects,
             "folder",
@@ -188,7 +190,7 @@ pub(super) fn row_content(row: ReadSignal<Row>, project: bool, copy: Copy) -> im
                             .flex_row()
                             .flex_none()
                             .items_center()
-                            .gap(px(3.0))
+                            .gap(px(dimension::DETAIL_GAP))
                             .child(status_light(row, copy))
                             .child(each(
                                 move || {

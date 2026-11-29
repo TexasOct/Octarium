@@ -250,13 +250,13 @@ fn footer_actions_stay_aligned_and_settings_keeps_keyboard_feedback() {
         let rest = ui.styles[&settings].clone();
         assert_eq!(rest.background_color, ui.styles[&archives].background_color);
         assert_eq!(rest.border_radius, px(shape::CONTROL));
-        assert_eq!(rest.borders.widths.top, px(dimension::BORDER));
+        assert_eq!(rest.borders.widths.top, Points::ZERO);
         assert!(ui.styles[&archives].opacity < rest.opacity);
         ui.focus(settings);
         ui.core
             .set_states(settings, state::FOCUSED | state::FOCUS_VISIBLE);
         ui.settle();
-        assert_ne!(rest.borders.colors, ui.styles[&settings].borders.colors);
+        assert_ne!(rest.outline, ui.styles[&settings].outline);
         ui.press(settings_label);
         assert!(ui.texts.values().any(|text| text == "Settings opened"));
     }
@@ -597,19 +597,12 @@ fn mounted_sidebar_drag(case: DragCase) {
     assert_eq!(switcher.frame.size.height.0, height);
     let measure_button = |label: &str| core.measure(mounted.labels[label]).unwrap();
     let refresh = measure_button("Reconnect");
-    let add = measure_button("Add a project folder");
     let create = measure_button("New workspace");
-    for button in [&refresh, &add, &create] {
-        assert_eq!(button.frame.size.height.0, height);
-    }
-    assert!((add.page.y.0 - switcher.page.y.0).abs() < 0.5);
+    assert!(!mounted.labels.contains_key("Add a project folder"));
+    assert_eq!(refresh.frame.size.height.0, height);
+    assert_eq!(create.frame.size.height.0, height);
     assert!((create.page.y.0 - switcher.page.y.0).abs() < 0.5);
-    assert!(switcher.page.x + switcher.frame.size.width <= add.page.x);
-    assert!(add.page.x + add.frame.size.width < create.page.x);
-    let add_style = &mounted.view_styles[&mounted.labels["Add a project folder"]];
-    let create_style = &mounted.view_styles[&mounted.labels["New workspace"]];
-    assert_eq!(add_style.border_radius, create_style.border_radius);
-    assert_ne!(add_style.background_color, create_style.background_color);
+    assert!(switcher.page.x + switcher.frame.size.width <= create.page.x);
     assert!(
         (refresh.page.x.0 + refresh.frame.size.width.0
             - create.page.x.0

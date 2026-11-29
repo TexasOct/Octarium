@@ -181,7 +181,7 @@ pub(crate) fn titlebar(
                     model.git.overview.as_ref().and_then(|overview| {
                         let repository = overview.repository()?;
                         let status = overview.status()?;
-                        Some(crate::runtime::snapshot::WorkspaceGitSummary {
+                        Some(crate::nsh::window::model::WorkspaceGitSummary {
                             branch: status.head.branch.clone(),
                             worktree: repository.worktree_root.clone(),
                             linked_worktree: repository.git_directory
@@ -382,23 +382,21 @@ pub(crate) fn titlebar(
                                                 .items_center()
                                                 .flex_none()
                                                 .gap(px(style::space::XXS))
-                                                .px(px(style::space::XS))
-                                                .py(px(2.0))
-                                                .rounded(px(style::shape::INLINE))
-                                                .bg(style::surface_tint())
-                                                .border(px(dimension::BORDER))
-                                                .border_color(style::surface_border())
+                                                .px(px(dimension::BRANCH_INSET_X))
+                                                .py(px(style::space::XXS))
+                                                .rounded(px(style::shape::KEYCAP))
+                                                .bg(style::neutral(style::surface::BADGE))
                                                 .child(
                                                     style::icon("git-branch")
-                                                        .size(px(dimension::FILE_TREE_ICON))
-                                                        .text_color(style::color(ColorRole::Quiet)),
+                                                        .size(px(typography::BRANCH.size))
+                                                        .text_color(style::color(ColorRole::Muted)),
                                                 )
                                                 .child(
                                                     title_label(move || {
                                                         branch().unwrap_or_default()
                                                     })
-                                                    .modern_type(typography::SECONDARY)
-                                                    .text_color(style::color(ColorRole::Quiet))
+                                                    .modern_type(typography::BRANCH)
+                                                    .text_color(style::color(ColorRole::Muted))
                                                     .flex_none(),
                                                 )
                                         }
@@ -482,7 +480,7 @@ pub(crate) fn titlebar(
                 .style_when(move || compact_subscreen.get(), |s| s.hidden())
                 .child(naming_status(state.clone(), copy))
                 .child(
-                    style::icon_action("sun")
+                    style::ghost_icon("sun")
                         .disabled_style(|s| s.opacity(1.0))
                         .disabled(move || blocked.get())
                         .accessibility_label(move || Some(tr(MessageId::SettingsTheme).into()))
@@ -512,6 +510,15 @@ pub(crate) fn titlebar(
                         ))
                         .child(
                             style::disclosure_action("panel-right-open")
+                                .size(px(dimension::COMPOSER_ACTION))
+                                .hover(|s| s.bg(style::neutral(style::surface::GHOST_HOVER)))
+                                .style_when(
+                                    move || inspector_open.get(),
+                                    |s| {
+                                        s.bg(style::raised_surface())
+                                            .text_color(style::color(ColorRole::Text))
+                                    },
+                                )
                                 .disabled_style(|s| s.opacity(1.0))
                                 .element_ref(&inspector_trigger)
                                 .accessibility_state(move || AccessibilityState {

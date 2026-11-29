@@ -57,7 +57,8 @@ fn style_icon_names_have_product_drawings() {
     for file in workspace_sources() {
         let text = source(&file);
         for call in [
-            "icon(\"",
+            "style::icon(\"",
+            "style::ghost_icon(\"",
             "icon_action(\"",
             "label_action(\"",
             "disclosure_action(\"",

@@ -41,14 +41,45 @@ use octarium_api::SessionKey;
 /// Focus target persisted with the window layout. UI emits this value; only
 /// window/persistence writes it into the layout document.
 pub(crate) use octarium_store::workspaces::layout::FocusTarget;
+pub(in crate::nsh) use octarium_store::{
+    persistence::client_store as presentation_contract, workspaces::layout::SessionTabLabels,
+};
 use octarium_ui_sessions::composer::{port::SessionPort, state::ComposerSequencer};
 #[cfg(test)]
 use octarium_ui_sessions::controller::AgentIntent;
 use octarium_ui_surface::dock::tiling::{Axis, LeafId, Tiling};
 use selection::{SelectionPublication, WorkspaceSelection};
+pub(crate) use workspace::DraftProjectAdd;
 
 use self::{closing::queue::CloseQueue, pane::placement::Placements};
 use crate::runtime::{Connection, snapshot::WorkspaceRow};
+pub(in crate::nsh) use crate::runtime::{
+    DAEMON_DISCONNECTED, DraftSettingsReceipt, DraftSettingsResult, ProfileChange,
+    session::{FirstPromptReceipt, FirstSession},
+    workspace::controller::{self as workspace_order},
+};
+pub(in crate::nsh) type HostProfilesReply =
+    std::sync::mpsc::Receiver<Result<crate::daemon::ProfileCatalog, String>>;
+
+impl ViewState {
+    pub(in crate::nsh) fn load_host_profiles(&self) -> Result<HostProfilesReply, String> {
+        self.connection
+            .as_ref()
+            .ok_or("Daemon connection unavailable")?
+            .load_daemon_profiles()
+    }
+
+    pub(in crate::nsh) fn edit_host_profiles(
+        &self,
+        revision: u64,
+        change: ProfileChange,
+    ) -> Result<HostProfilesReply, String> {
+        self.connection
+            .as_ref()
+            .ok_or("Daemon connection unavailable")?
+            .edit_daemon_profiles(revision, change)
+    }
+}
 
 /// Window-owned feedback sink; the UI host supplies the concrete toast.
 pub(crate) type LinkFeedback =
@@ -83,6 +114,7 @@ pub(crate) struct ViewState {
     >,
     /// The local draft composer is the only other navigation-blocking owner.
     pub(crate) draft_composing: Signal<bool>,
+    draft_visit: Signal<u64>,
     tab_activity: Signal<tab_activity::Ledger>,
     pub(crate) tab_foreground: Signal<bool>,
     pub(crate) tab_foreground_revision: Signal<u64>,

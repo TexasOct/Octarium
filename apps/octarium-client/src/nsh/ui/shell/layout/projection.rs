@@ -1,6 +1,8 @@
 //! Pure Modern shell geometry. A breakpoint never selects or unmounts a resource.
 use octarium_ui_theme::design::{breakpoint, dimension};
 
+use crate::nsh::host;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct ShellLayout {
     pub(super) compact: bool,
@@ -14,7 +16,15 @@ pub(super) struct ShellLayout {
 
 pub(super) fn project_layout(width: f32) -> ShellLayout {
     let width = width.max(0.0);
+    // Breakpoints follow the window exactly: a step across one must switch the
+    // shell on the step that crosses it, never a point later.
     let compact = width <= breakpoint::COMPACT;
+    // Widths and insets follow [`host::shell_geometry`]: they have no meaning
+    // below a point of their own, and on the AppKit host every fractional step
+    // re-renders each consumer of this projection inside a resize round trip
+    // the main thread is blocked on. A shell that spans the window (the compact
+    // drawer and sheet) keeps the window's own width: its edges are its edges.
+    let geometry = host::shell_geometry(width);
     // The compact inspector spans the safe content width as a bottom sheet.
     // The navigation drawer leaves a tappable strip of the scrim exposed.
     let inspector_width = if compact {
@@ -22,7 +32,7 @@ pub(super) fn project_layout(width: f32) -> ShellLayout {
     } else if width <= breakpoint::INSPECTOR_OVERLAY {
         dimension::INSPECTOR_OVERLAY_WIDTH.min((width - dimension::CARD_GAP * 2.0).max(0.0))
     } else {
-        dimension::inspector_width(width)
+        dimension::inspector_width(geometry)
     };
     ShellLayout {
         compact,
@@ -30,10 +40,10 @@ pub(super) fn project_layout(width: f32) -> ShellLayout {
         navigation_width: if compact {
             width * dimension::COMPACT_NAVIGATION_WIDTH
         } else {
-            dimension::navigation_width(width)
+            dimension::navigation_width(geometry)
         },
         inspector_width,
-        inset: dimension::pane_inset(width),
+        inset: dimension::pane_inset(geometry),
         gap: if compact { 0.0 } else { dimension::CARD_GAP },
         header_height: if compact {
             dimension::WINDOW_HEADER_COMPACT
