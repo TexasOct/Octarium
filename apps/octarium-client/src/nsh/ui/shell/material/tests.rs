@@ -4,7 +4,7 @@ use nsh_core::{
     element::{Environment, Root},
     platform::{Idiom, Os},
 };
-use octarium_ui_theme::style::{self, ModernStyled, SurfaceRole, material as tokens};
+use octarium_ui_theme::style::{self, ModernStyled, SurfaceRole};
 
 use super::*;
 use crate::nsh::ui::shell::menu::tests::MenuHarness;
@@ -25,18 +25,16 @@ fn only_known_windowed_modes_enable_material() {
 
 #[test]
 fn material_attributes_do_not_change_titlebar_or_window_geometry() {
-    for enabled in [false, true] {
-        let attributes = attributes(enabled);
+    for (host, enabled, backdrop) in [
+        (Host::AppKit, false, Backdrop::None),
+        (Host::AppKit, true, Backdrop::None),
+        (Host::GpuiFast, false, Backdrop::None),
+        (Host::GpuiFast, true, Backdrop::Window),
+    ] {
+        let attributes = attributes(host, enabled);
         assert_eq!(attributes.names().len(), 2);
         assert_eq!(attributes.transparent, Some(enabled));
-        assert_eq!(
-            attributes.backdrop,
-            Some(if enabled {
-                Backdrop::Window
-            } else {
-                Backdrop::None
-            })
-        );
+        assert_eq!(attributes.backdrop, Some(backdrop));
         assert!(attributes.title_bar.is_none());
         assert!(attributes.frame.is_none());
     }
@@ -44,32 +42,26 @@ fn material_attributes_do_not_change_titlebar_or_window_geometry() {
 
 #[component]
 fn MaterialFixture() -> impl IntoElement {
+    fixture_for_host(Host::AppKit)
+}
+
+#[component]
+fn GpuiMaterialFixture() -> impl IntoElement {
+    fixture_for_host(Host::GpuiFast)
+}
+
+fn fixture_for_host(host: Host) -> impl IntoElement {
     let reduce = signal(true);
     let preferences = signal(MaterialPreferences::default());
     let live = computed(move || preferences.get());
-    let enabled = install(reduce.read_only(), live);
-    style::install_surface_mode(
-        computed(move || {
-            if enabled.get() {
-                SurfaceMode::Vibrancy
-            } else {
-                SurfaceMode::Solid
-            }
-        }),
-        computed(move || live.get().intensity),
-    );
+    let mode = surface_mode(install(host, reduce.read_only(), live));
+    style::install_surface_mode(mode, computed(move || live.get().intensity));
     view()
         .relative()
         .w_full()
         .h_full()
         .p_safe_area()
-        .child(
-            view()
-                .absolute()
-                .inset_0()
-                .bg(style::surface_fill(SurfaceRole::Shell))
-                .optional_label(Some("Shell material".into())),
-        )
+        .child(shell_background(host, mode).optional_label(Some("Shell material".into())))
         .child(
             octarium_ui_surface::dock::frame(computed(|| false))
                 .bg(style::surface_fill(SurfaceRole::Canvas))
@@ -126,7 +118,6 @@ fn environment(mode: WindowMode, dark: bool) -> Environment {
 
 #[test]
 fn shell_follows_intensity_while_canvas_keeps_its_contrast_floor() {
-    use octarium_domain::settings::material::MaterialIntensity;
     let mut app = MenuHarness::new(&Root::new::<MaterialFixture>(|| ()), 1200.0, 800.0);
     let shell = app.labels["Shell material"];
     let content = app.labels["Card material"];
@@ -136,8 +127,7 @@ fn shell_follows_intensity_while_canvas_keeps_its_contrast_floor() {
             .set_environment(environment(WindowMode::Normal, dark));
         app.settle();
         app.press("Allow transparency");
-        for percent in [0, 37, 72, 88, 100] {
-            let intensity = MaterialIntensity::new(percent).unwrap();
+        for (percent, expected) in [(0, 117), (37, 168), (72, 216), (88, 238), (100, 255)] {
             app.press(&format!("{percent}% frosting"));
             let workspace_alpha = |app: &MenuHarness| {
                 app.styles[&app.labels["Workspace material"]]
@@ -149,8 +139,6 @@ fn shell_follows_intensity_while_canvas_keeps_its_contrast_floor() {
             // Test the mode transition here; the token test checks each appearance.
             let expected_workspace = workspace_alpha(&app);
             assert!([214, 224].contains(&expected_workspace));
-            let expected =
-                (tokens::shell_opacity(tokens::shell_tint(intensity)) * 255.0).round() as u32;
             assert_eq!(alpha(&app), expected);
             app.press("Toggle material");
             assert_eq!(alpha(&app), 255);
@@ -188,16 +176,33 @@ fn shell_follows_intensity_while_canvas_keeps_its_contrast_floor() {
 }
 
 #[test]
+fn gpui_retains_the_shared_tint_curve_and_uses_no_view_backdrop() {
+    let mut app = MenuHarness::new(&Root::new::<GpuiMaterialFixture>(|| ()), 1200.0, 800.0);
+    app.core
+        .set_environment(environment(WindowMode::Normal, true));
+    app.settle();
+    app.press("Allow transparency");
+    let shell = app.labels["Shell material"];
+    for (percent, expected) in [(0, 148), (72, 225), (100, 255)] {
+        app.press(&format!("{percent}% frosting"));
+        assert_eq!(app.styles[&shell].background_color.0 & 0xff, expected);
+        assert!(app.styles[&shell].macos_backdrop.is_none());
+    }
+}
+
+#[test]
 fn fullscreen_and_accessibility_restore_solid_without_remounting_content() {
     let mut app = MenuHarness::new(&Root::new::<MaterialFixture>(|| ()), 1200.0, 800.0);
     let shell = app.labels["Shell material"];
     let content = app.labels["Card material"];
     let alpha = |app: &MenuHarness| app.styles[&shell].background_color.0 & 0xff;
+    let material_alpha = 216; // AppKit fill at the default 72%.
     assert_eq!(
         alpha(&app),
         255,
         "unknown window/accessibility starts solid"
     );
+    assert!(app.styles[&shell].macos_backdrop.is_none());
 
     for dark in [false, true] {
         app.core
@@ -206,7 +211,19 @@ fn fullscreen_and_accessibility_restore_solid_without_remounting_content() {
         app.press("Reduce transparency");
         assert_eq!(alpha(&app), 255);
         app.press("Allow transparency");
-        assert_eq!(alpha(&app), (tokens::SHELL_TINT * 255.0).round() as u32);
+        assert_eq!(alpha(&app), material_alpha);
+        let backdrop = app.styles[&shell]
+            .macos_backdrop
+            .expect("AppKit shell backdrop");
+        assert_eq!(
+            backdrop.material,
+            nsh_core::MacOsBackdropMaterial::UnderWindowBackground
+        );
+        assert_eq!(
+            backdrop.blending,
+            nsh_core::MacOsBackdropBlending::BehindWindow
+        );
+        assert_eq!(backdrop.state, nsh_core::MacOsBackdropState::Active);
 
         app.core
             .set_environment(environment(WindowMode::FullScreen, dark));
@@ -216,6 +233,7 @@ fn fullscreen_and_accessibility_restore_solid_without_remounting_content() {
             255,
             "full-screen Space must have a solid shell"
         );
+        assert!(app.styles[&shell].macos_backdrop.is_none());
         // Accessibility changes must not re-enable material inside full screen.
         app.press("Reduce transparency");
         app.press("Allow transparency");
@@ -224,9 +242,11 @@ fn fullscreen_and_accessibility_restore_solid_without_remounting_content() {
         app.core
             .set_environment(environment(WindowMode::Normal, dark));
         app.settle();
-        assert_eq!(alpha(&app), (tokens::SHELL_TINT * 255.0).round() as u32);
+        assert_eq!(alpha(&app), material_alpha);
+        assert_eq!(app.styles[&shell].macos_backdrop, Some(backdrop));
         app.press("Reduce transparency");
         assert_eq!(alpha(&app), 255);
+        assert!(app.styles[&shell].macos_backdrop.is_none());
         assert_eq!(app.labels["Shell material"], shell);
         assert_eq!(app.labels["Card material"], content);
         assert_eq!(app.styles[&content].background_color.0 & 0xff, 255);

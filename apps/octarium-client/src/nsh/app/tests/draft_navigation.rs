@@ -444,6 +444,7 @@ fn FirstSendShellFixture() -> impl IntoElement {
             SettingsPanel::new(Err("isolated first-send fixture".into())),
             copy,
             None,
+            crate::nsh::ui::shell::material::Host::AppKit,
         ))
 }
 

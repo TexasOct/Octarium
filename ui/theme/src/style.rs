@@ -12,8 +12,8 @@ mod surfaces;
 pub use progress::progress_ring;
 
 pub use surfaces::{
-    SurfaceMode, SurfaceRole, canvas_opacity, canvas_shadows, install_surface_mode,
-    popover_shadows, surface_edge, surface_fill, vibrancy_active,
+    SurfaceMode, SurfaceRole, appkit_shell_fill, canvas_opacity, canvas_shadows,
+    install_surface_mode, popover_shadows, surface_edge, surface_fill, vibrancy_active,
 };
 
 use nsh_core::{

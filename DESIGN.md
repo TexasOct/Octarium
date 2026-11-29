@@ -34,7 +34,7 @@ Octarium 是面向本地 agent 会话的桌面工作区。会话阅读与输入�
 | 样式适配与常用控件配方 | `ui/theme/src/style.rs`（`color`、`tint`、`row`、`tokens`） |
 | 字体族与系统族替换 | `ui/theme/src/fonts.rs`（偏好与继承在 `octarium-domain`） |
 | 产品图标族 | `ui/theme/src/icons.rs` + `assets/icons/` |
-| 窗口材质、遮挡与降级 | `ui/theme/src/occlusion/`、`ui/theme/src/native.rs`；窗口材质只作用于 GPUI 宿主（`nsh/ui/shell/material.rs` 由 `gpui` feature 编入） |
+| 窗口材质、遮挡与降级 | `ui/theme/src/occlusion/`、`ui/theme/src/native.rs`；`nsh/ui/shell/material.rs` 共享降级策略；AppKit 在全窗外壳视图绘制 `UnderWindowBackground`，GPUI Fast 保留窗口级模糊 |
 | 页面分栏、内容宽度、滚动区 | 各功能 crate 的视图 |
 | 状态、命令、副作用 | 功能或服务 owner，不进入样式 helper |
 
@@ -63,7 +63,7 @@ Octarium 是面向本地 agent 会话的桌面工作区。会话阅读与输入�
 - 语法高亮、图片和颜色数据沿用各自的数据 owner，不强行映射为界面色。
 - 八套预设（`Teal`、`Cyan`、`Blue`、`Indigo`、`Violet`、`Rose`、`Amber`、`Green`）
   只影响强调色，不改变表面层级。
-- 外观偏好是 `System` / `Light` / `Dark`；材质偏好是开关 + 强度（0–100），不是三档预设。
+- 外观偏好是 `System` / `Light` / `Dark`；材质偏好是开关 + 强度（0–100），不是三档预设。强度改变外壳底色覆盖率，不改变系统模糊半径。AppKit 原生背板保留系统染色，因此全窗外壳在低档和中档使用更低的覆盖率；两宿主满档都为实色，中央画布的对比度单独维持。
 
 ## 4. 间距、圆角、文字与尺寸
 

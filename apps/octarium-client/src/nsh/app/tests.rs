@@ -189,6 +189,7 @@ fn WorkspaceLandingFixture() -> impl IntoElement {
             settings,
             copy.read_only(),
             None,
+            material::Host::AppKit,
         ))
 }
 

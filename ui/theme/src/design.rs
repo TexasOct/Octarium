@@ -246,10 +246,20 @@ pub mod surfaces {
 pub mod material {
     pub const SHELL_TINT: f32 = 0.72;
     const SHELL_OPACITY_FLOOR: f32 = 0.58;
+    // AppKit retains its system tint under our fill; leave more of it visible.
+    const APPKIT_SHELL_OPACITY_FLOOR: f32 = 0.46;
 
     /// Keep foreground chrome readable over the desktop at every tint level.
     pub const fn shell_opacity(tint: f32) -> f32 {
-        SHELL_OPACITY_FLOOR + (1.0 - SHELL_OPACITY_FLOOR) * tint
+        opacity_from_floor(SHELL_OPACITY_FLOOR, tint)
+    }
+
+    pub(crate) const fn appkit_shell_opacity(tint: f32) -> f32 {
+        opacity_from_floor(APPKIT_SHELL_OPACITY_FLOOR, tint)
+    }
+
+    const fn opacity_from_floor(floor: f32, tint: f32) -> f32 {
+        floor + (1.0 - floor) * tint
     }
 
     /// The reading plane keeps a contrast floor even at minimum frosting.

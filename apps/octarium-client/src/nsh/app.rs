@@ -9,7 +9,7 @@ use nsh_core::prelude::*;
 use octarium_ui_theme::style;
 
 use crate::nsh::{
-    ui::shell::{layout::Layout, titlebar::titlebar_attributes},
+    ui::shell::{layout::Layout, material, titlebar::titlebar_attributes},
     window::{ViewState, pane::projection::Pane},
 };
 
@@ -91,6 +91,10 @@ pub(super) fn app_view(
         let state = ViewState::new(local_ready.clone());
         let (settings, copy, syntax) = preferences::install(&state, local_ready);
         let desktop = desktop::Desktop::install(&state, copy, quit_host);
+        let material_host = match quit_host {
+            desktop::QuitHost::Nsh => material::Host::AppKit,
+            desktop::QuitHost::Gpui => material::Host::GpuiFast,
+        };
         main_window(desktop.open, move || {
             desktop.bind_window();
             mount_window(
@@ -99,6 +103,7 @@ pub(super) fn app_view(
                 copy,
                 syntax.clone(),
                 desktop.close_choice().into_element(),
+                material_host,
             )
         })
     };
@@ -108,7 +113,14 @@ pub(super) fn app_view(
         let state = ViewState::new(local_ready.clone());
         install_window_close_guard(&state);
         let (settings, copy, syntax) = preferences::install(&state, local_ready);
-        mount_window(state, settings, copy, syntax, view().into_element())
+        mount_window(
+            state,
+            settings,
+            copy,
+            syntax,
+            view().into_element(),
+            material::Host::Unsupported,
+        )
     });
     window
 }
@@ -119,6 +131,7 @@ fn mount_window(
     copy: Locale,
     syntax: Option<octarium_ui_syntax::service::SyntaxService>,
     close_choice: AnyElement,
+    material_host: material::Host,
 ) -> impl IntoElement {
     let occlusion = octarium_ui_theme::occlusion::Occlusion::install();
     state.observe_tab_foreground();
@@ -131,7 +144,7 @@ fn mount_window(
     ));
     bindings::install(&state, &layout, &settings, occlusion);
     let overlays = state.clone();
-    surfaces::mount(state, layout, settings, copy, syntax)
+    surfaces::mount(state, layout, settings, copy, syntax, material_host)
         .child(crate::nsh::ui::dock::confirmation::close(
             overlays.clone(),
             copy,

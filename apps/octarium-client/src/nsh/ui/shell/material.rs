@@ -1,19 +1,25 @@
-//! One native BehindWindow material for the GPUI host, with separate shell and
-//! workspace tint coverage. Full screen, unknown window state and Reduce
-//! Transparency use a solid shell.
-//!
-//! The AppKit host has none: its transparency never took effect, so `shell.rs`
-//! compiles this module only for the `gpui` feature.
+//! Shared window material policy for AppKit and GPUI Fast. AppKit draws the
+//! backdrop on the shell view; GPUI Fast draws it at the window level. Full
+//! screen, unknown window state and Reduce Transparency use a solid shell.
 
 use std::time::Duration;
 
 use nsh_core::{
+    MacOsBackdrop, MacOsBackdropBlending, MacOsBackdropMaterial, MacOsBackdropState,
     desktop::{Backdrop, WindowAttributes, WindowMode},
     element::{desktop as window, run_on_main_thread, timer},
     prelude::*,
 };
 use octarium_domain::settings::material::MaterialPreferences;
-use octarium_ui_theme::style::SurfaceMode;
+use octarium_ui_theme::style::{self, SurfaceMode, SurfaceRole};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Host {
+    AppKit,
+    GpuiFast,
+    #[cfg(not(target_os = "macos"))]
+    Unsupported,
+}
 
 fn material_enabled(mode: Option<WindowMode>, reduce_transparency: bool, requested: bool) -> bool {
     requested
@@ -21,11 +27,11 @@ fn material_enabled(mode: Option<WindowMode>, reduce_transparency: bool, request
         && matches!(mode, Some(WindowMode::Normal | WindowMode::Maximized))
 }
 
-fn attributes(enabled: bool) -> WindowAttributes {
+fn attributes(host: Host, enabled: bool) -> WindowAttributes {
     // Incremental attributes leave titlebar, traffic lights and geometry alone.
     let mut attributes = WindowAttributes::default();
     attributes.transparent = Some(enabled);
-    attributes.backdrop = Some(if enabled {
+    attributes.backdrop = Some(if enabled && host == Host::GpuiFast {
         Backdrop::Window
     } else {
         Backdrop::None
@@ -34,6 +40,7 @@ fn attributes(enabled: bool) -> WindowAttributes {
 }
 
 fn install(
+    host: Host,
     reduce_transparency: ReadSignal<bool>,
     preferences: Memo<MaterialPreferences>,
 ) -> Memo<bool> {
@@ -47,15 +54,17 @@ fn install(
         )
     });
     effect(move || {
-        // GPUI applies the incremental attributes itself, mapping
-        // `Backdrop::Window` onto its blurred window appearance.
-        native_window.set(attributes(enabled.get()));
+        native_window.set(attributes(host, enabled.get()));
     });
     enabled
 }
 
-/// Install one window backdrop and publish its effective surface mode.
-pub(crate) fn mount(preferences: Memo<MaterialPreferences>) -> Memo<SurfaceMode> {
+/// Install the window attributes and publish the shared effective surface mode.
+pub(crate) fn mount(host: Host, preferences: Memo<MaterialPreferences>) -> Memo<SurfaceMode> {
+    #[cfg(not(target_os = "macos"))]
+    if host == Host::Unsupported {
+        return computed(|| SurfaceMode::Solid);
+    }
     // Fail closed until AppKit has supplied its accessibility setting. NSH's
     // environment exposes Reduce Motion, but not Reduce Transparency yet.
     let reduce_transparency = signal(true);
@@ -78,7 +87,10 @@ pub(crate) fn mount(preferences: Memo<MaterialPreferences>) -> Memo<SurfaceMode>
             timer(Duration::from_millis(500)).await;
         }
     });
-    let enabled = install(reduce_transparency.read_only(), preferences);
+    surface_mode(install(host, reduce_transparency.read_only(), preferences))
+}
+
+fn surface_mode(enabled: Memo<bool>) -> Memo<SurfaceMode> {
     computed(move || {
         if enabled.get() {
             SurfaceMode::Vibrancy
@@ -86,6 +98,30 @@ pub(crate) fn mount(preferences: Memo<MaterialPreferences>) -> Memo<SurfaceMode>
             SurfaceMode::Solid
         }
     })
+}
+
+/// The decorative full-window fill. AppKit samples behind it; GPUI Fast
+/// already owns the backdrop at the window level.
+pub(crate) fn shell_background(host: Host, mode: Memo<SurfaceMode>) -> View {
+    let fill: Box<dyn Fn() -> _> = if host == Host::AppKit {
+        Box::new(style::appkit_shell_fill())
+    } else {
+        Box::new(style::surface_fill(SurfaceRole::Shell))
+    };
+    view()
+        .absolute()
+        .inset_0()
+        .pointer_events(PointerEvents::None)
+        .macos_backdrop(move || {
+            (host == Host::AppKit && mode.get() == SurfaceMode::Vibrancy).then(|| {
+                let mut backdrop = MacOsBackdrop::default();
+                backdrop.material = MacOsBackdropMaterial::UnderWindowBackground;
+                backdrop.blending = MacOsBackdropBlending::BehindWindow;
+                backdrop.state = MacOsBackdropState::Active;
+                backdrop
+            })
+        })
+        .bg(move || fill())
 }
 
 #[cfg(test)]

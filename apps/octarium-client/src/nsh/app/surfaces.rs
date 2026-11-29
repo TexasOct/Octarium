@@ -11,13 +11,10 @@ use crate::nsh::{
             workspace_area, workspace_inspector_for_handoff, workspace_landing, workspace_tiles,
             workspace_visible,
         },
-        shell::{layout::Layout, sidebar, titlebar},
+        shell::{layout::Layout, material, sidebar, titlebar},
     },
     window::ViewState,
 };
-
-#[cfg(feature = "gpui")]
-use crate::nsh::ui::shell::material;
 
 pub(super) fn style_workspace_frame(frame: View, compact: Memo<bool>) -> View {
     let vibrancy = style::vibrancy_active();
@@ -37,6 +34,7 @@ pub(super) fn mount(
     settings: SettingsPanel,
     copy: Locale,
     syntax: Option<SyntaxService>,
+    material_host: material::Host,
 ) -> View {
     let layout_for_measure = layout.clone();
     let settings_open = settings.is_open();
@@ -53,17 +51,10 @@ pub(super) fn mount(
         provide_context(host_manager);
     }
     let image_overlay = octarium_ui_text::image::ImageOverlayHost::install();
-    // Window material is a GPUI-host effect: the AppKit host draws the shell solid.
-    #[cfg(feature = "gpui")]
-    let surface_mode = material::mount(settings.material_preferences());
-    #[cfg(not(feature = "gpui"))]
-    let surface_mode = computed(|| style::SurfaceMode::Solid);
     let preferences = settings.material_preferences();
+    let surface_mode = material::mount(material_host, preferences);
     style::install_surface_mode(surface_mode, computed(move || preferences.get().intensity));
-    let shell_background = view()
-        .absolute()
-        .inset_0()
-        .bg(style::surface_fill(style::SurfaceRole::Shell));
+    let shell_background = material::shell_background(material_host, surface_mode);
     let dark = settings.is_dark();
     let workspace_opacity = computed(move || style::canvas_opacity(surface_mode.get(), dark.get()));
     provide_context(octarium_ui_terminal::view::TerminalBackgroundOpacity(

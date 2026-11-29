@@ -61,7 +61,11 @@ pub fn install_surface_mode(mode: Memo<SurfaceMode>, intensity: Memo<MaterialInt
     provide_context(ShellMaterial { mode, intensity });
 }
 
-fn resolved(role: SurfaceRole, border: bool) -> impl Fn() -> AdaptiveColor + 'static {
+fn resolved(
+    role: SurfaceRole,
+    border: bool,
+    appkit_shell: bool,
+) -> impl Fn() -> AdaptiveColor + 'static {
     let material = use_context::<ShellMaterial>();
     move || {
         let mode = material
@@ -72,7 +76,13 @@ fn resolved(role: SurfaceRole, border: bool) -> impl Fn() -> AdaptiveColor + 'st
         });
         let pair = palette(mode, role, intensity);
         let [light, dark] = if border { pair.edge } else { pair.fill };
-        AdaptiveColor::new(hsla(light), hsla(dark))
+        let color = |mut paint: Paint| {
+            if appkit_shell && mode == SurfaceMode::Vibrancy {
+                paint.alpha = crate::design::material::appkit_shell_opacity(intensity);
+            }
+            hsla(paint)
+        };
+        AdaptiveColor::new(color(light), color(dark))
     }
 }
 
@@ -81,11 +91,16 @@ fn hsla(paint: Paint) -> nsh_core::color::Hsla {
 }
 
 pub fn surface_fill(role: SurfaceRole) -> impl Fn() -> AdaptiveColor + 'static {
-    resolved(role, false)
+    resolved(role, false, false)
+}
+
+/// The full-window AppKit fill, over the system-tinted native backdrop.
+pub fn appkit_shell_fill() -> impl Fn() -> AdaptiveColor + 'static {
+    resolved(SurfaceRole::Shell, false, true)
 }
 
 pub fn surface_edge(role: SurfaceRole) -> impl Fn() -> AdaptiveColor + 'static {
-    resolved(role, true)
+    resolved(role, true, false)
 }
 
 pub fn vibrancy_active() -> impl Fn() -> bool + Clone + 'static {
