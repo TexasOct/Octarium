@@ -17,37 +17,27 @@ pub(super) fn attachments(row: ReadSignal<TranscriptRow>, copy: ViewCopy) -> Any
         })
     });
     let width = signal(None::<f32>);
-    let stacked = move || {
-        items.with(|items| {
-            let count = items.len();
-            count > INLINE_LIMIT
-                || (count > 1
-                    && width.get().is_some_and(|width| {
-                        let required = dimension::TRANSCRIPT_MEDIA_TILE * count as f32
-                            + space::SM * count.saturating_sub(1) as f32;
-                        width + 0.5 < required
-                    }))
-        })
-    };
+    let stacked = move || items.with(Vec::len) > INLINE_LIMIT;
     view()
         .flex_row()
-        .items_start()
+        .items_end()
+        .flex_wrap()
         .justify_end()
         .w_full()
         .min_w(px(0.0))
         .gap(px(space::SM))
         .on_layout(move |bounds: &Bounds<Points>| width.set(Some(bounds.size.width.0)))
         .child(
-            when(stacked, move || stack(items, copy)).otherwise(move || {
+            when(stacked, move || stack(items, width.read_only(), copy)).otherwise(move || {
                 each(
                     move || items.get(),
                     |section| section.key,
                     move |section, _| {
                         when(
                             move || section.with(|s| s.file.is_some()),
-                            move || file_tile(section, copy),
+                            move || file_tile(section, width.read_only(), copy),
                         )
-                        .otherwise(move || image(section, true, copy))
+                        .otherwise(move || image(section, Some(width.read_only()), copy))
                     },
                 )
             }),
@@ -55,7 +45,7 @@ pub(super) fn attachments(row: ReadSignal<TranscriptRow>, copy: ViewCopy) -> Any
         .into_element()
 }
 
-fn stack(items: Memo<Vec<Section>>, copy: ViewCopy) -> AnyElement {
+fn stack(items: Memo<Vec<Section>>, width: ReadSignal<Option<f32>>, copy: ViewCopy) -> AnyElement {
     let trigger = element_ref();
     let selected = signal(None);
     let labels = computed(move || image_labels(copy));
@@ -74,7 +64,7 @@ fn stack(items: Memo<Vec<Section>>, copy: ViewCopy) -> AnyElement {
     let edge = dimension::TRANSCRIPT_MEDIA_TILE;
     view()
         .flex_none()
-        .w(px(edge))
+        .w(move || px(tile_width(width)))
         .h(px(edge))
         .child(
             octarium_ui_theme::occlusion::menu()
@@ -91,7 +81,7 @@ fn stack(items: Memo<Vec<Section>>, copy: ViewCopy) -> AnyElement {
                     nsh_base::button()
                         .element_ref(&trigger)
                         .accessibility_label(move || Some(count_label().into()))
-                        .w(px(edge))
+                        .w_full()
                         .h(px(edge))
                         .p(px(0.0))
                         .rounded(px(style::shape::CODE))
@@ -219,7 +209,11 @@ fn stack(items: Memo<Vec<Section>>, copy: ViewCopy) -> AnyElement {
         .into_element()
 }
 
-pub(super) fn image(section: ReadSignal<Section>, compact: bool, copy: ViewCopy) -> AnyElement {
+pub(super) fn image(
+    section: ReadSignal<Section>,
+    available: Option<ReadSignal<Option<f32>>>,
+    copy: ViewCopy,
+) -> AnyElement {
     each(
         move || {
             section.with(|section| {
@@ -235,8 +229,14 @@ pub(super) fn image(section: ReadSignal<Section>, compact: bool, copy: ViewCopy)
         move |payload, _| {
             let (key, request) = image_request(payload.get_untracked());
             let labels = move || image_labels(copy);
-            if compact {
-                image::mount_compact(key, request, dimension::TRANSCRIPT_MEDIA_TILE, labels)
+            if let Some(available) = available {
+                image::mount_transcript_thumbnail(
+                    key,
+                    request,
+                    dimension::TRANSCRIPT_MEDIA_TILE,
+                    available,
+                    labels,
+                )
             } else {
                 image::mount_with_labels(key, request, labels)
             }
@@ -310,7 +310,16 @@ fn file_title(copy: ViewCopy, name: &str) -> String {
     })
 }
 
-fn file_tile(section: ReadSignal<Section>, copy: ViewCopy) -> AnyElement {
+fn tile_width(width: ReadSignal<Option<f32>>) -> f32 {
+    let edge = dimension::TRANSCRIPT_MEDIA_TILE;
+    width.get().unwrap_or(edge).clamp(0.0, edge)
+}
+
+fn file_tile(
+    section: ReadSignal<Section>,
+    width: ReadSignal<Option<f32>>,
+    copy: ViewCopy,
+) -> AnyElement {
     each(
         move || {
             section.with(|section| {
@@ -335,7 +344,7 @@ fn file_tile(section: ReadSignal<Section>, copy: ViewCopy) -> AnyElement {
             let edge = dimension::TRANSCRIPT_MEDIA_TILE;
             view()
                 .flex_none()
-                .w(px(edge))
+                .w(move || px(tile_width(width)))
                 .h(px(edge))
                 .child(
                     nsh_base::button()

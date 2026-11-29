@@ -14,8 +14,8 @@ use image::ImageDecoder as _;
 
 mod native;
 pub use native::{
-    ImageLabels, ImageOverlayHost, compact_preview, mount, mount_compact, mount_viewer,
-    mount_with_labels,
+    ImageLabels, ImageOverlayHost, compact_preview, mount, mount_compact,
+    mount_transcript_thumbnail, mount_viewer, mount_with_labels,
 };
 
 const MAX_ENCODED_BYTES: usize = 32 * 1024 * 1024;

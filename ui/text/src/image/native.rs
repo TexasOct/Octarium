@@ -152,13 +152,33 @@ pub fn mount_with_labels(
         .into_element()
 }
 
-/// A fixed square trigger using the SAME admitted thumbnail/full-image pipeline
-/// as `mount`. The caller supplies its semantic layout dimension; no source bytes
-/// or source data URI are given to NSH. Each occurrence needs its own owner/key.
+/// A fixed square trigger using the same admitted thumbnail/full-image pipeline
+/// as `mount`. Each occurrence needs its own owner/key.
 pub fn mount_compact(
     key: impl Into<String>,
     request: ImageRequest,
     edge: f32,
+    labels: impl IntoReactive<ImageLabels>,
+) -> AnyElement {
+    mount_thumbnail(key, request, edge, None, labels)
+}
+
+/// Fit the entire thumbnail inside a bounded, aspect-aware transcript tile.
+pub fn mount_transcript_thumbnail(
+    key: impl Into<String>,
+    request: ImageRequest,
+    edge: f32,
+    available: ReadSignal<Option<f32>>,
+    labels: impl IntoReactive<ImageLabels>,
+) -> AnyElement {
+    mount_thumbnail(key, request, edge, Some(available), labels)
+}
+
+fn mount_thumbnail(
+    key: impl Into<String>,
+    request: ImageRequest,
+    edge: f32,
+    available: Option<ReadSignal<Option<f32>>>,
     labels: impl IntoReactive<ImageLabels>,
 ) -> AnyElement {
     assert!(edge.is_finite() && edge > 0.0);
@@ -169,7 +189,7 @@ pub fn mount_compact(
     let trigger = element_ref();
     let name = request.label().to_owned();
     let viewer_request = request.clone();
-    let (preview, diagnostic) = compact_thumbnail(request, edge, labels);
+    let (preview, diagnostic, size) = compact_thumbnail(request, edge, available, labels);
     let display_name = computed(move || {
         if name.is_empty() {
             labels.get().preview
@@ -179,8 +199,8 @@ pub fn mount_compact(
     });
     view()
         .key(key.clone())
-        .w(px(edge))
-        .h(px(edge))
+        .w(move || px(size.get().0))
+        .h(move || px(size.get().1))
         .flex_shrink(0.0)
         .child(
             action()
@@ -224,15 +244,30 @@ pub fn mount_compact(
 
 /// Passive thumbnail for a caller that already owns the surrounding button.
 pub fn compact_preview(request: ImageRequest, edge: f32, labels: Memo<ImageLabels>) -> AnyElement {
-    compact_thumbnail(request, edge, labels).0
+    compact_thumbnail(request, edge, None, labels).0
 }
 
 fn compact_thumbnail(
     request: ImageRequest,
     edge: f32,
+    available: Option<ReadSignal<Option<f32>>>,
     labels: Memo<ImageLabels>,
-) -> (AnyElement, impl Fn() -> String + Copy + 'static) {
+) -> (
+    AnyElement,
+    impl Fn() -> String + Copy + 'static,
+    Memo<(f32, f32)>,
+) {
     let thumb = load(request, Resolution::Thumbnail);
+    let size = computed(move || {
+        let Some(available) = available else {
+            return (edge, edge);
+        };
+        let width = available.get().unwrap_or(edge * 2.0).clamp(0.0, edge * 2.0);
+        thumb.with(|result| match result {
+            Some(Ok(raster)) => transcript_tile_size(edge, width, raster.width, raster.height),
+            _ => (width.min(edge), edge),
+        })
+    });
     let native_status = signal(NativeStatus::Loading);
     let diagnostic = move || {
         thumb.with(|result| match result {
@@ -258,7 +293,7 @@ fn compact_thumbnail(
             thumb.with(|result| match result {
                 // The button's 1pt border is outside its image
                 // content; keep Contain inside that exact inset.
-                Some(Ok(raster)) => native_image(raster, (edge - 2.0).max(0.0), native_status),
+                Some(Ok(raster)) => native_image(raster, size, native_status),
                 _ => text(diagnostic())
                     .text_sm()
                     .number_of_lines(3u32)
@@ -281,7 +316,17 @@ fn compact_thumbnail(
                 ),
         )
         .into_element();
-    (preview, diagnostic)
+    (preview, diagnostic, size)
+}
+
+fn transcript_tile_size(edge: f32, width: f32, raster_w: u32, raster_h: u32) -> (f32, f32) {
+    // Keep a generous button target even for panoramas and skinny portraits.
+    let target = edge * 0.625;
+    let fit = (width / raster_w as f32).min(edge / raster_h as f32);
+    (
+        (raster_w as f32 * fit).max(target).min(width),
+        (raster_h as f32 * fit).max(target),
+    )
 }
 
 // Local image controls have one presentation owner, with semantic NSH button
@@ -348,13 +393,23 @@ fn load(
     state
 }
 
-fn native_image(raster: &Arc<NativeRaster>, edge: f32, status: Signal<NativeStatus>) -> AnyElement {
+fn native_image(
+    raster: &Arc<NativeRaster>,
+    size: Memo<(f32, f32)>,
+    status: Signal<NativeStatus>,
+) -> AnyElement {
     // The listener owns a separate Arc lease, even if the reactive state retires.
     let lease = raster.clone();
-    let scale = (edge / raster.width.max(raster.height) as f32).min(1.);
+    let (w, h) = (raster.width as f32, raster.height as f32);
+    let scale = move || {
+        let (width, height) = size.get();
+        ((width - 2.0).max(0.0) / w)
+            .min((height - 2.0).max(0.0) / h)
+            .min(1.)
+    };
     image(raster.uri.clone())
-        .w(px(raster.width as f32 * scale))
-        .h(px(raster.height as f32 * scale))
+        .w(move || px(w * scale()))
+        .h(move || px(h * scale()))
         .object_fit(ResizeMode::Contain)
         .on_load(
             move |_: &nsh_core::Size<nsh_core::geometry::DevicePixels>| {
@@ -389,7 +444,7 @@ fn raster(request: ImageRequest, resolution: Resolution, labels: Memo<ImageLabel
                     } else {
                         1024.
                     };
-                    native_image(raster, edge, status)
+                    native_image(raster, computed(move || (edge + 2., edge + 2.)), status)
                 }
             })
         }))

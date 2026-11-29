@@ -58,6 +58,55 @@ fn Compact() -> impl IntoElement {
     compact_body()
 }
 #[component]
+fn TranscriptThumb() -> impl IntoElement {
+    let available = signal(None);
+    view()
+        .w_full()
+        .flex_col()
+        .on_layout(move |bounds: &Bounds<Points>| available.set(Some(bounds.size.width.0)))
+        .child(mount_transcript_thumbnail(
+            "transcript-thumb",
+            ImageRequest::new(
+                super::super::super::tests::png(1024, 256).into(),
+                "image/png",
+                "panorama",
+            ),
+            64.0,
+            available.read_only(),
+            labels,
+        ))
+}
+
+#[test]
+fn transcript_thumbnail_uses_the_decoded_aspect_without_replacing_the_trigger() {
+    let _lock = super::super::super::tests::TEST_LOCK.lock().unwrap();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    let (mut core, mut m) = core::<TranscriptThumb>(&runtime);
+    let (&trigger, _) = m
+        .labels
+        .iter()
+        .find(|(_, label)| label.contains("Open image · panorama"))
+        .unwrap();
+    m.pump(&mut core, |m| m.images.len() == 1);
+    let (&image, _) = m.images.iter().next().unwrap();
+    let frame = m.frames[&trigger];
+    assert_eq!((frame.size.width.0, frame.size.height.0), (128.0, 40.0));
+    let raster = m.frames[&image].size;
+    assert!(
+        (raster.width.0 / 4.0 - raster.height.0).abs() <= 1.0,
+        "raster frame: {raster:?}"
+    );
+    core.set_viewport(nsh_core::Size::new(Points(60.0), Points(400.0)));
+    m.pump(&mut core, |m| m.frames[&trigger].size.width.0 == 60.0);
+    assert!(m.focusable[&trigger] && m.images.contains_key(&image));
+    assert!(m.frames[&image].size.width.0 <= 58.5);
+}
+
+#[component]
 fn Broken() -> impl IntoElement {
     mount_compact(
         "broken",

@@ -1164,7 +1164,7 @@ fn section_body(
         stream_fade,
         copy,
     );
-    let images = media::image(section, false, copy);
+    let images = media::image(section, None, copy);
     let title = move || section.with(|s| s.label.clone());
     view()
         .flex_col()

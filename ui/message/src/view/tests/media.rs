@@ -261,7 +261,7 @@ fn mount(width: f32, count: usize) -> (Core<ApproxTextEngine>, Mounted) {
     (core, mounted)
 }
 #[test]
-fn small_media_stays_inline_above_the_bubble_and_stacks_when_width_shrinks() {
+fn small_media_wraps_above_the_bubble_without_replacing_focus_targets() {
     let (mut core, mut mounted) = mount(320.0, 3);
     let tiles = [1, 2, 3].map(|i| mounted.media(&format!("media-{i}")));
     let bubble = mounted.user_bubble().expect("text bubble");
@@ -304,8 +304,23 @@ fn small_media_stays_inline_above_the_bubble_and_stacks_when_width_shrinks() {
         }
     }
     mounted.collect(&mut core);
-    assert!(mounted.focusable[&mounted.labeled("Browse 3 images")]);
-    assert!(!mounted.frames.contains_key(&tiles[1]));
+    let bubble = mounted.user_bubble().expect("text bubble");
+    let (x, y) = mounted.origin(bubble);
+    let right = x + mounted.frames[&bubble].size.width.0;
+    let mut rows = Vec::new();
+    for (i, tile) in tiles.into_iter().enumerate() {
+        assert_eq!(mounted.media(&format!("media-{}", i + 1)), tile);
+        assert!(mounted.focusable[&tile]);
+        let (tile_x, tile_y) = mounted.origin(tile);
+        let frame = mounted.frames[&tile];
+        assert!(tile_x >= 0.0 && tile_x + frame.size.width.0 <= right + 0.5);
+        assert!(tile_y + frame.size.height.0 <= y);
+        rows.push(tile_y);
+    }
+    assert!(
+        rows[2] > rows[0],
+        "a narrow strip wraps rather than swapping targets"
+    );
 }
 
 #[test]
