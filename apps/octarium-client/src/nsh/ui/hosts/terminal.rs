@@ -15,6 +15,7 @@ pub(crate) fn retained(
     state: ViewState,
     geometry: Memo<octarium_ui_surface::dock::tiling::Projection>,
     workspace_visible: Memo<bool>,
+    compact: Memo<bool>,
     family: Memo<String>,
     copy: ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
 ) -> impl IntoElement {
@@ -200,6 +201,7 @@ pub(crate) fn retained(
                 .with_external_confirmation()
                 .with_external_input_recovery()
                 .with_visibility(move || visible.get())
+                .with_touch_keys(compact)
                 .with_font(move || TerminalFont {
                     family: Some(family.get()),
                     size: None,

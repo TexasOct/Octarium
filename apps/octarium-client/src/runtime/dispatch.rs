@@ -16,6 +16,14 @@ impl Worker {
                 ) => {
                     let _ = result.try_send(Err("The worker stopped before connecting".into()));
                 }
+                PaneIntent::Daemons(
+                    daemons::Command::LoadProfiles { result }
+                    | daemons::Command::EditProfiles { result, .. },
+                ) => {
+                    let _ = result.try_send(Err(
+                        "The worker stopped before processing the host profiles".into(),
+                    ));
+                }
                 // Dropping a queued rename completes its unsent ticket.
                 _ => {}
             }
@@ -50,8 +58,23 @@ impl Worker {
                         }
                         _ => false,
                     };
+                    // An opening workspace has no observation ServiceId yet. Use
+                    // its selected backend so removing the host also fences that open.
+                    let edited_backend =
+                        if matches!(&command, daemons::Command::EditProfiles { .. }) {
+                            self.model
+                                .selected
+                                .as_ref()
+                                .map(|key| key.backend.clone())
+                                .filter(|backend| self.daemons.owns_backend(backend))
+                        } else {
+                            None
+                        };
                     self.daemons.handle_command(command, &self.backend);
-                    if active_disconnect {
+                    if active_disconnect
+                        || edited_backend
+                            .is_some_and(|backend| !self.daemons.owns_backend(&backend))
+                    {
                         self.disconnect_selected_daemon();
                     }
                 }

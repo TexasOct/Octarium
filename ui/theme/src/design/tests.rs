@@ -131,7 +131,7 @@ fn modern_geometry_and_compatibility_names_are_explicit() {
     assert_eq!(dimension::READING, 780.0);
     assert_eq!(dimension::READING_MAX, dimension::READING);
     assert_eq!(dimension::INSPECTOR_OVERLAY_WIDTH, 285.0);
-    assert_eq!(dimension::NAVIGATION_OVERLAY, 316.0);
+    assert_eq!(dimension::COMPACT_NAVIGATION_WIDTH, 0.84);
     assert_eq!(dimension::COMPOSER_POPUP_MAX, 225.0);
     assert_eq!(dimension::COMPOSER_POPUP_MAX_HEIGHT, 400.0);
     assert_eq!(dimension::COMPOSER_POPUP_HEIGHT_FRACTION, 0.5);

@@ -1,7 +1,6 @@
 use std::{cell::RefCell, path::Path};
 
 use nsh_core::{ApproxTextEngine, Core, element::Root};
-use octarium_api::BackendId;
 use octarium_store::persistence::client_store::ClientStore;
 
 use super::*;
@@ -9,10 +8,6 @@ use crate::nsh::window::model::{Model, ProjectRow as RegistryProject};
 
 fn project_id(path: &str) -> ProjectId {
     ProjectId::from_persisted_path(Path::new(path)).unwrap()
-}
-
-fn backend() -> BackendId {
-    BackendId::parse("local").unwrap()
 }
 
 fn row_for(service: &ServiceId, request: u64, target: Target, title: &str) -> Row {
@@ -120,26 +115,33 @@ fn with_core_env(f: impl FnOnce() + 'static) {
     let _ = core.commit();
 }
 
+fn point(y: f32) -> Point<Points> {
+    Point::new(px(20.0), px(y))
+}
+
+fn context(state: &ViewState, rows: &[Row], index: usize) -> TriggerContext {
+    let projected = signal(rows.to_vec());
+    TriggerContext {
+        state: state.clone(),
+        row: signal(rows[index].clone()).read_only(),
+        mode: signal(Mode::Projects),
+        rows: computed(move || projected.get()),
+        changed: signal(0),
+        visible: computed(|| true),
+    }
+}
+
 #[test]
 fn target_index_and_displacement_match_mixed_project_heights() {
     // P0: [0, 80), P1: [80, 120), P2: [120, 220)
     let tops = vec![0.0, 80.0, 120.0];
     let bottoms = vec![80.0, 120.0, 220.0];
     let keys = vec![
-        ProjectKey {
-            backend: backend(),
-            project: project_id("/a"),
-        },
-        ProjectKey {
-            backend: backend(),
-            project: project_id("/b"),
-        },
-        ProjectKey {
-            backend: backend(),
-            project: project_id("/c"),
-        },
+        Target::Project(project_id("/a")),
+        Target::Project(project_id("/b")),
+        Target::Project(project_id("/c")),
     ];
-    let geom = compute_geometry(&keys, tops, bottoms).unwrap();
+    let geom = compute_geometry(&keys, tops, bottoms, None).unwrap();
     assert_eq!(geom.strides, vec![80.0, 40.0, 100.0]);
     assert_eq!(geom.midpoints, vec![40.0, 100.0, 170.0]);
 
@@ -151,8 +153,8 @@ fn target_index_and_displacement_match_mixed_project_heights() {
     assert_eq!(compute_target_index(0, 170.0, &geom.midpoints), 2);
 
     // When P0 moves to slot 2, P1 and P2 both shift up by P0's stride (80).
-    assert_eq!(project_displacement(0, 2, 80.0, 1), -80.0);
-    assert_eq!(project_displacement(0, 2, 80.0, 2), -80.0);
+    assert_eq!(displacement(0, 2, 80.0, 1), -80.0);
+    assert_eq!(displacement(0, 2, 80.0, 2), -80.0);
     assert_eq!(new_slot_top(0, 1, &geom.tops, &geom.strides), 40.0);
     assert_eq!(new_slot_top(0, 2, &geom.tops, &geom.strides), 140.0);
 
@@ -160,8 +162,8 @@ fn target_index_and_displacement_match_mixed_project_heights() {
     assert_eq!(compute_target_index(2, 135.0, &geom.midpoints), 2);
     assert_eq!(compute_target_index(2, 100.0, &geom.midpoints), 1);
     assert_eq!(compute_target_index(2, 40.0, &geom.midpoints), 0);
-    assert_eq!(project_displacement(2, 0, 100.0, 0), 100.0);
-    assert_eq!(project_displacement(2, 0, 100.0, 1), 100.0);
+    assert_eq!(displacement(2, 0, 100.0, 0), 100.0);
+    assert_eq!(displacement(2, 0, 100.0, 1), 100.0);
     assert_eq!(new_slot_top(2, 0, &geom.tops, &geom.strides), 0.0);
     assert_eq!(new_slot_top(2, 1, &geom.tops, &geom.strides), 80.0);
 }
@@ -171,79 +173,57 @@ fn project_drag_displaces_siblings_animates_them_and_persists_drop() {
     with_core_env(|| {
         let (_dir, state, service, projects, rows) = setup_state_with_projects();
         let targets = Targets::default();
-        let changed = signal(0_u64);
+        let cx = context(&state, &rows, 0);
+        let changed = cx.changed;
         let row_signals: Vec<_> = rows.iter().cloned().map(signal).collect();
 
         // Start dragging Project A (index 0) at y = 14.0.
         let flight =
-            ProjectFlight::begin(1, &state, &rows[0], Mode::Projects, &rows, 14.0).unwrap();
-        *targets.project_drag.flight.borrow_mut() = Some(flight);
-        targets.project_drag.sequence.set(1);
+            DragFlight::begin(1, &state, &rows[0], Mode::Projects, &rows, point(14.0)).unwrap();
+        *targets.drag.flight.borrow_mut() = Some(flight);
+        targets.drag.sequence.set(1);
 
         // Project A block: [0, 80), Project B block: [80, 160), Project C block: [160, 192).
-        targets.project_measured(
+        targets.measured(
             1,
             vec![0.0, 80.0, 160.0],
             vec![80.0, 160.0, 192.0],
-            &state,
-            Mode::Projects,
-            &rows,
-            changed,
+            None,
+            &cx,
         );
 
         // Move past Project B's midpoint (120.0), before Project C's midpoint (176.0).
-        targets.move_project_drag(130.0);
+        targets.move_drag(point(130.0));
         // Project A header and its child workspace both follow pointer delta (130 - 14 = 116).
-        assert_eq!(
-            targets.project_row_offset_y(row_signals[0].read_only()),
-            116.0
-        );
-        assert_eq!(
-            targets.project_row_offset_y(row_signals[1].read_only()),
-            116.0
-        );
-        assert!(targets.is_project_dragged(row_signals[0].read_only()));
-        assert!(targets.is_project_drag_header(row_signals[0].read_only()));
-        assert!(targets.is_project_dragged(row_signals[1].read_only()));
-        assert!(!targets.is_project_drag_header(row_signals[1].read_only()));
-        assert!(!targets.animate_project_transform(row_signals[0].read_only()));
+        assert_eq!(targets.row_offset_y(row_signals[0].read_only()), 116.0);
+        assert_eq!(targets.row_offset_y(row_signals[1].read_only()), 116.0);
+        assert!(targets.is_dragged(row_signals[0].read_only()));
+        assert!(targets.is_drag_handle(row_signals[0].read_only()));
+        assert!(targets.is_dragged(row_signals[1].read_only()));
+        assert!(!targets.is_drag_handle(row_signals[1].read_only()));
+        assert!(!targets.animate_transform(row_signals[0].read_only()));
 
         // Project B header and its child workspace shift up by -80.0 with transform transition.
-        assert_eq!(
-            targets.project_row_offset_y(row_signals[2].read_only()),
-            -80.0
-        );
-        assert_eq!(
-            targets.project_row_offset_y(row_signals[3].read_only()),
-            -80.0
-        );
-        assert!(targets.animate_project_transform(row_signals[2].read_only()));
-        assert!(targets.animate_project_transform(row_signals[3].read_only()));
+        assert_eq!(targets.row_offset_y(row_signals[2].read_only()), -80.0);
+        assert_eq!(targets.row_offset_y(row_signals[3].read_only()), -80.0);
+        assert!(targets.animate_transform(row_signals[2].read_only()));
+        assert!(targets.animate_transform(row_signals[3].read_only()));
 
         // Project C stays at 0.0 until crossed.
-        assert_eq!(
-            targets.project_row_offset_y(row_signals[4].read_only()),
-            0.0
-        );
-        assert!(targets.animate_project_transform(row_signals[4].read_only()));
+        assert_eq!(targets.row_offset_y(row_signals[4].read_only()), 0.0);
+        assert!(targets.animate_transform(row_signals[4].read_only()));
 
         // Drop at y = 130.0 -> Project A moves after Project B (index 1).
-        targets.release_project_drag(130.0, &state, Mode::Projects, &rows, changed);
+        targets.release_drag(point(130.0), &cx);
         assert_eq!(changed.get_untracked(), 1);
-        assert_eq!(targets.project_drag.displacement.get_untracked(), None);
+        assert_eq!(targets.drag.displacement.get_untracked(), None);
 
         // On the drop commit frame, Project B snapped cleanly to 0 without double-shift,
         // and Project A starts its settle from (0 + 116) - 80 = +36.0 with animating=false.
-        assert_eq!(
-            targets.project_row_offset_y(row_signals[2].read_only()),
-            0.0
-        );
-        assert!(!targets.animate_project_transform(row_signals[2].read_only()));
-        assert_eq!(
-            targets.project_row_offset_y(row_signals[0].read_only()),
-            36.0
-        );
-        assert!(!targets.animate_project_transform(row_signals[0].read_only()));
+        assert_eq!(targets.row_offset_y(row_signals[2].read_only()), 0.0);
+        assert!(!targets.animate_transform(row_signals[2].read_only()));
+        assert_eq!(targets.row_offset_y(row_signals[0].read_only()), 36.0);
+        assert!(!targets.animate_transform(row_signals[0].read_only()));
 
         // Persisted order in ClientStore is now [B, A, C].
         let saved = state
@@ -289,66 +269,61 @@ fn delayed_release_and_obsolete_nonce_and_external_invalidation_behave_safely() 
     with_core_env(|| {
         let (_dir, state, service, projects, rows) = setup_state_with_projects();
         let targets = Targets::default();
-        let changed = signal(0_u64);
+        let cx = context(&state, &rows, 0);
+        let changed = cx.changed;
 
         // Start drag #1 and release before measurement arrives.
         let flight1 =
-            ProjectFlight::begin(1, &state, &rows[0], Mode::Projects, &rows, 10.0).unwrap();
-        *targets.project_drag.flight.borrow_mut() = Some(flight1);
-        targets.project_drag.sequence.set(1);
-        targets.release_project_drag(185.0, &state, Mode::Projects, &rows, changed);
+            DragFlight::begin(1, &state, &rows[0], Mode::Projects, &rows, point(10.0)).unwrap();
+        *targets.drag.flight.borrow_mut() = Some(flight1);
+        targets.drag.sequence.set(1);
+        targets.release_drag(point(185.0), &cx);
 
         // Start drag #2 (superseding drag #1); stale measurement #1 must be ignored.
         let flight2 =
-            ProjectFlight::begin(2, &state, &rows[0], Mode::Projects, &rows, 10.0).unwrap();
-        *targets.project_drag.flight.borrow_mut() = Some(flight2);
-        targets.project_drag.sequence.set(2);
-        targets.project_measured(
+            DragFlight::begin(2, &state, &rows[0], Mode::Projects, &rows, point(10.0)).unwrap();
+        *targets.drag.flight.borrow_mut() = Some(flight2);
+        targets.drag.sequence.set(2);
+        targets.measured(
             1,
             vec![0.0, 80.0, 160.0],
             vec![80.0, 160.0, 192.0],
-            &state,
-            Mode::Projects,
-            &rows,
-            changed,
+            None,
+            &cx,
         );
         assert_eq!(changed.get_untracked(), 0);
-        assert!(targets.project_drag.flight.borrow().is_some());
+        assert!(targets.drag.flight.borrow().is_some());
 
         // Resolve drag #2, displace B, then switch to Activity mode -> cancels cleanly.
-        targets.project_measured(
+        targets.measured(
             2,
             vec![0.0, 80.0, 160.0],
             vec![80.0, 160.0, 192.0],
-            &state,
-            Mode::Projects,
-            &rows,
-            changed,
+            None,
+            &cx,
         );
-        targets.move_project_drag(130.0);
-        assert!(targets.project_drag.displacement.get_untracked().is_some());
+        targets.move_drag(point(130.0));
+        assert!(targets.drag.displacement.get_untracked().is_some());
         targets.reconcile_active_drag(&state, Mode::Activity, &rows, false);
-        assert!(targets.project_drag.flight.borrow().is_none());
-        assert_eq!(targets.project_drag.displacement.get_untracked(), None);
-        let settle = targets.project_drag.settle.get_untracked().unwrap();
+        assert!(targets.drag.flight.borrow().is_none());
+        assert_eq!(targets.drag.displacement.get_untracked(), None);
+        let settle = targets.drag.settle.get_untracked().unwrap();
         assert!(settle.animating);
         assert!(settle.settle_siblings);
         assert_eq!(settle.offset_y, 0.0);
 
         // Now test delayed release completing on measurement resolution.
         let flight3 =
-            ProjectFlight::begin(3, &state, &rows[0], Mode::Projects, &rows, 10.0).unwrap();
-        *targets.project_drag.flight.borrow_mut() = Some(flight3);
-        targets.project_drag.sequence.set(3);
-        targets.release_project_drag(185.0, &state, Mode::Projects, &rows, changed);
-        targets.project_measured(
+            DragFlight::begin(3, &state, &rows[0], Mode::Projects, &rows, point(10.0)).unwrap();
+        *targets.drag.flight.borrow_mut() = Some(flight3);
+        targets.drag.sequence.set(3);
+        targets.release_drag(point(185.0), &cx);
+        targets.measured(
             3,
             vec![0.0, 80.0, 160.0],
             vec![80.0, 160.0, 192.0],
-            &state,
-            Mode::Projects,
-            &rows,
-            changed,
+            None,
+            &cx,
         );
         assert_eq!(changed.get_untracked(), 1);
         let saved = state

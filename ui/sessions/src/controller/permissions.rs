@@ -408,7 +408,7 @@ impl SessionController {
                 } else if let Some(decision) = decision {
                     decision.status.clone()
                 } else if ready {
-                    "Choose a response explicitly. No approval is selected by default.".into()
+                    String::new()
                 } else if client.permission_request.is_some() {
                     "Registering permission response capability…".into()
                 } else {

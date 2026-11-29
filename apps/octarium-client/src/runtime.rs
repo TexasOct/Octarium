@@ -44,6 +44,7 @@ use crate::{ClientControl, RemoteWorkspace};
 
 pub(crate) mod archive;
 mod daemons;
+pub(crate) use daemons::ProfileChange;
 
 pub(crate) const DAEMON_DISCONNECTED: &str = "Daemon connection was disconnected";
 mod dispatch;
@@ -406,6 +407,38 @@ struct Worker {
 impl Connection {
     pub(crate) fn wake_worker(&self) {
         self.worker_notify.notify_one();
+    }
+
+    pub(crate) fn load_daemon_profiles(
+        &self,
+    ) -> Result<Receiver<Result<crate::daemon::ProfileCatalog, String>>, String> {
+        self.daemon_profiles(|result| daemons::Command::LoadProfiles { result })
+    }
+
+    pub(crate) fn edit_daemon_profiles(
+        &self,
+        revision: u64,
+        change: ProfileChange,
+    ) -> Result<Receiver<Result<crate::daemon::ProfileCatalog, String>>, String> {
+        self.daemon_profiles(|result| daemons::Command::EditProfiles {
+            revision,
+            change,
+            result,
+        })
+    }
+
+    fn daemon_profiles(
+        &self,
+        command: impl FnOnce(
+            mpsc::SyncSender<Result<crate::daemon::ProfileCatalog, String>>,
+        ) -> daemons::Command,
+    ) -> Result<Receiver<Result<crate::daemon::ProfileCatalog, String>>, String> {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        self.panes
+            .try_send(PaneIntent::Daemons(command(sender)))
+            .map_err(|_| "Daemon command mailbox busy or unavailable".to_string())?;
+        self.wake_worker();
+        Ok(receiver)
     }
 
     /// Connect a registered daemon profile inside the worker without touching UI threads.

@@ -249,6 +249,14 @@ fn standard_message(
     });
     let alert = computed(move || row.with(|row| row.alert));
     let child_grouped = computed(move || grouped.get() || row.with(|row| row.group));
+    let last_section = computed(move || {
+        row.with(|row| {
+            row.sections
+                .iter()
+                .rfind(|s| has_section_content(s))
+                .map(|s| s.key)
+        })
+    });
     let sections = each(
         move || {
             row.with(|row| {
@@ -280,14 +288,18 @@ fn standard_message(
                 }) && section
                     .with(|s| s.presentation == SectionPresentation::Code && !s.text.is_empty())
             });
+            let last = computed(move || last_section.get() == Some(section.with(|s| s.key)));
             view()
                 .flex_col()
                 .w_full()
                 .min_w(px(0.0))
-                .style_when(move || compact.get(), |s| s.rounded(px(style::shape::CODE)))
                 .style_when(
                     move || compact.get() && !payload.get(),
-                    |s| s.px(px(space::SM)).py(px(space::XS)),
+                    |s| {
+                        s.rounded(px(style::shape::CODE))
+                            .px(px(space::SM))
+                            .py(px(space::XS))
+                    },
                 )
                 .style_when(
                     move || compact.get() && !payload.get() && position.get() % 2 == 1,
@@ -308,6 +320,7 @@ fn standard_message(
                     copy,
                     payload,
                     compact,
+                    last,
                     allow_initial_fade,
                 ))
         },
@@ -574,11 +587,7 @@ fn standard_message(
                 .gap(px(space::XS))
                 .style_when(
                     move || compact.get(),
-                    |s| {
-                        s.modern_type(typography::TOOL_COMMAND)
-                            .gap(px(0.0))
-                            .bg(style::color(ColorRole::Pane))
-                    },
+                    |s| s.modern_type(typography::TOOL_COMMAND).gap(px(0.0)),
                 )
                 .child(
                     text(move || row.with(|row| row.summary.clone()))
@@ -1052,6 +1061,7 @@ fn user_message(
                                         copy,
                                         computed(|| false),
                                         computed(|| false),
+                                        computed(|| true),
                                         false,
                                     ))
                                 },
@@ -1107,6 +1117,7 @@ fn section_body(
     copy: ViewCopy,
     payload: Memo<bool>,
     compact: Memo<bool>,
+    last: Memo<bool>,
     allow_initial_fade: bool,
 ) -> AnyElement {
     let key = section.get_untracked().key;
@@ -1176,8 +1187,10 @@ fn section_body(
             move || compact.get(),
             |s| s.modern_type(typography::TOOL_COMMAND).gap(px(space::XXS)),
         )
-        // Technical payloads own their title and body fills. Other sections
-        // retain their existing single inset and source actions.
+        // A technical payload is a single surface: only its outside edges
+        // are rounded. The toolbar/body join has neither a gap nor a radius.
+        .style_when(move || payload.get(), |s| s.gap(px(0.0)))
+        // Other sections retain their existing inset and source actions.
         .style_when(
             move || {
                 !inset_code.get()
@@ -1213,7 +1226,10 @@ fn section_body(
                     .px(px(space::SM))
                     .py(px(space::XXS))
                     .bg(style::color(ColorRole::Chrome))
-                    .rounded_t(px(style::shape::CODE))
+                    .style_when(
+                        move || !compact.get(),
+                        |s| s.rounded_t(px(style::shape::CODE)),
+                    )
                     .child(
                         text(move || {
                             let title = title();
@@ -1225,7 +1241,9 @@ fn section_body(
                         })
                         .modern_secondary()
                         .flex_grow(1.0)
-                        .min_w(px(0.0)),
+                        .flex_shrink(1.0)
+                        .min_w(px(0.0))
+                        .truncate(),
                     )
                     .child(
                         view()
@@ -1271,6 +1289,7 @@ fn section_body(
         .child(
             view()
                 .flex_col()
+                .w_full()
                 .min_w(px(0.0))
                 .style_when(
                     move || payload.get(),
@@ -1278,8 +1297,11 @@ fn section_body(
                         s.px(px(space::SM))
                             .py(px(space::XS))
                             .bg(style::color(ColorRole::Pane))
-                            .rounded_b(px(style::shape::CODE))
                     },
+                )
+                .style_when(
+                    move || payload.get() && (!compact.get() || last.get()),
+                    |s| s.rounded_b(px(style::shape::CODE)),
                 )
                 .child(reading)
                 .child(images),

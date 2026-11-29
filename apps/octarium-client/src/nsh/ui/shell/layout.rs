@@ -334,7 +334,7 @@ impl Layout {
             }
         })
     }
-    /// A compact detail replaces the conversation instead of sitting beside it.
+    /// The compact inspector overlays the conversation instead of sitting beside it.
     /// The titlebar turns its navigation toggle into Back while this holds.
     pub(crate) fn compact_detail(&self) -> Memo<bool> {
         let compact = self.compact;
@@ -442,6 +442,16 @@ impl Layout {
             self.show_auxiliary(state, self.last_auxiliary.get_untracked());
         }
     }
+    pub(crate) fn dismiss_navigation(&self, state: &ViewState) {
+        if self.compact.get_untracked()
+            && self.navigation_overlay_open.get_untracked()
+            && !state.navigation_blocked()
+        {
+            self.navigation_overlay_open.set(false);
+            self.navigation_trigger.focus();
+        }
+    }
+
     pub(crate) fn toggle_navigation(&self, state: &ViewState) {
         if state.navigation_blocked() {
             return;
@@ -582,8 +592,7 @@ impl Layout {
             return;
         }
         if self.compact.get_untracked() && self.navigation_overlay_open.get_untracked() {
-            self.navigation_overlay_open.set(false);
-            self.navigation_trigger.focus();
+            self.dismiss_navigation(state);
         } else {
             self.dismiss_inspector(state);
         }

@@ -501,16 +501,125 @@ fn multi_daemon_pool_keeps_host_projects_separate_and_isolates_failures() {
                 .is_some_and(|service| service.backend == ws_b.backend)
     });
 
-    // Shutting down daemon B marks only B as disconnected/reconnecting while A stays healthy.
-    daemon_b.0.take().unwrap().shutdown();
-    let b_lost = wait_snapshot(&connection, |model| {
+    // A label edit preserves both the pin and the selected observation.
+    let catalog = connection
+        .load_daemon_profiles()
+        .unwrap()
+        .recv_timeout(Duration::from_secs(10))
+        .unwrap()
+        .unwrap();
+    let record = catalog.get(&remote_id).unwrap();
+    let mut configuration = record.configuration.clone();
+    configuration.label = "Renamed B".into();
+    let edited = connection
+        .edit_daemon_profiles(
+            catalog.revision,
+            ProfileChange::Update(remote_id.clone(), configuration),
+        )
+        .unwrap()
+        .recv_timeout(Duration::from_secs(10))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        edited.get(&remote_id).unwrap().expected_backend.as_ref(),
+        Some(&ws_b.backend)
+    );
+    wait_snapshot(&connection, |model| {
         model
-            .daemons
-            .iter()
-            .find(|d| d.id.as_ref() == Some(&remote_id))
-            .is_some_and(|d| !d.connected && d.error.is_some())
+            .daemon_for_backend(&ws_b.backend)
+            .is_some_and(|row| row.connected && row.label == "Renamed B")
+            && model.status == Status::Observing
+            && model.selected.as_ref() == Some(&ws_b)
     });
-    assert!(b_lost.daemon_for_backend(&ws_a.backend).unwrap().connected);
+
+    // Removing the selected host withdraws its observation, without touching either daemon.
+    connection
+        .edit_daemon_profiles(edited.revision, ProfileChange::Remove(remote_id.clone()))
+        .unwrap()
+        .recv_timeout(Duration::from_secs(10))
+        .unwrap()
+        .unwrap();
+    let after_remove = wait_snapshot(&connection, |model| {
+        model.daemons.len() == 1
+            && model.selected.as_ref() == Some(&ws_b)
+            && model.status == Status::ObservationUnavailable
+            && model.service.is_none()
+            && model
+                .registry_service
+                .as_ref()
+                .is_none_or(|service| service.backend != ws_b.backend)
+            && !model.member_activity.contains_key(&ws_b)
+    });
+    assert!(
+        after_remove
+            .daemon_for_backend(&ws_a.backend)
+            .unwrap()
+            .connected
+    );
+    assert!(control_b.registry().is_ok());
+    daemon_b.0.take().unwrap().shutdown();
+    connection.stop();
+}
+
+#[test]
+fn host_profile_crud_works_offline_and_refuses_stale_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let client = dir.path().join("client");
+    let socket = dir.path().join("offline.sock");
+    let connection = Connection::start_isolated(socket, client.clone()).unwrap();
+    let timeout = Duration::from_secs(10);
+    let empty = connection
+        .load_daemon_profiles()
+        .unwrap()
+        .recv_timeout(timeout)
+        .unwrap()
+        .unwrap();
+    assert!(empty.profiles.is_empty());
+    let draft = ProfileDraft::from_url("Offline host", "tcp://127.0.0.1:32123").unwrap();
+    let added = connection
+        .edit_daemon_profiles(empty.revision, ProfileChange::Add(draft))
+        .unwrap()
+        .recv_timeout(timeout)
+        .unwrap()
+        .unwrap();
+    let record = &added.profiles[0];
+    let id = record.id.clone();
+    assert!(record.expected_backend.is_none());
+    wait_snapshot(&connection, |model| {
+        model.daemons.iter().any(|row| {
+            row.id.as_ref() == Some(&id)
+                && !row.connected
+                && !row.connecting
+                && row.connect_supported
+        })
+    });
+    let edited = connection
+        .edit_daemon_profiles(
+            added.revision,
+            ProfileChange::Update(
+                id.clone(),
+                ProfileDraft::from_url("Edited", "tcp://127.0.0.1:32124").unwrap(),
+            ),
+        )
+        .unwrap()
+        .recv_timeout(timeout)
+        .unwrap()
+        .unwrap();
+    assert_eq!(edited.get(&id).unwrap().configuration.label, "Edited");
+    let stale = connection
+        .edit_daemon_profiles(added.revision, ProfileChange::Remove(id.clone()))
+        .unwrap()
+        .recv_timeout(timeout)
+        .unwrap();
+    assert_eq!(stale.unwrap_err(), ProfileError::Conflict.to_string());
+    let removed = connection
+        .edit_daemon_profiles(edited.revision, ProfileChange::Remove(id))
+        .unwrap()
+        .recv_timeout(timeout)
+        .unwrap()
+        .unwrap();
+    assert!(removed.profiles.is_empty());
+    assert_eq!(ProfileStore::new(client).unwrap().load().unwrap(), removed);
     connection.stop();
 }
 

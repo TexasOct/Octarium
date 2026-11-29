@@ -1,5 +1,6 @@
 //! Workspace archive actions and unified multi-host archive modal.
 use octarium_api::{ServiceId, WorkspaceKey, snapshots::RegistryVersion};
+use octarium_ui_surface::dialog::{self, Action};
 use octarium_ui_theme::style::space;
 
 use super::*;
@@ -229,73 +230,38 @@ pub(crate) fn modal(
         move || opened.get(),
         move || {
             let state = state.clone();
-            let focus_node = search_ref;
-            view()
-                .absolute()
-                .inset_0()
-                .z_index(40)
-                .items_center()
-                .justify_center()
-                .p(move || {
-                    px(
-                        if window().width.0 <= octarium_ui_theme::design::breakpoint::COMPACT {
-                            12.0
-                        } else {
-                            24.0
-                        },
-                    )
-                })
+            let blocked_dismiss = move || blocked.get() || search_composing.get();
+            let dismiss = move || {
+                if !blocked_dismiss() {
+                    opened.set(false);
+                }
+            };
+            search_composing.set(false);
+            let first_layout = std::cell::Cell::new(true);
+            dialog::overlay(40)
+                .test_id("archive-dialog")
+                .label(move || SharedString::from(tr(MessageId::NavigatorDaemonArchives)))
                 .child(when(|| true, octarium_ui_theme::occlusion::modal))
                 .child(
-                    nsh_base::button()
+                    dialog::backdrop()
                         .element_ref(&scrim_region)
-                        .accessibility_label(move || Some(tr(MessageId::SessionListClose).into()))
-                        .absolute()
-                        .inset_0()
-                        .bg(style::modal_scrim())
-                        .on_press(move || opened.set(false)),
+                        .on_press(dismiss),
                 )
                 .child(
-                    view()
-                        .relative()
-                        .flex_col()
-                        .w(move || {
-                            let pad = if window().width.0
-                                <= octarium_ui_theme::design::breakpoint::COMPACT
-                            {
-                                24.0
-                            } else {
-                                48.0
-                            };
-                            px(620.0_f32.min((window().width.0 - pad).max(260.0)))
-                        })
+                    dialog::card(620.0)
+                        .test_id("archive-card")
                         .h(move || {
-                            let pad = if window().width.0
-                                <= octarium_ui_theme::design::breakpoint::COMPACT
-                            {
-                                24.0
-                            } else {
-                                48.0
-                            };
-                            let max_h = 600.0_f32.min((window().height.0 - pad).max(240.0));
-                            let min_h = 360.0_f32.min(max_h);
+                            let available = (window().height.0 - 2.0 * dialog::gutter()).max(0.0);
                             let natural = header_height.get()
                                 + controls_height.get()
                                 + list_height.get()
                                 + 2.0 * dimension::BORDER;
-                            px(natural.clamp(min_h, max_h))
+                            px(natural.min(available.min(600.0)))
                         })
                         .element_ref(&card_region)
-                        .modern_overlay_card()
-                        .bg(style::color(ColorRole::Overlay))
-                        .border(px(dimension::BORDER))
-                        .border_color(style::surface_border())
-                        .rounded(px(14.0))
-                        .shadow_md()
-                        .overflow_hidden()
                         .on_layout(move |_: &Bounds<Points>| {
-                            if opened.get_untracked() && !search_focused.get_untracked() {
-                                focus_node.focus();
+                            if opened.get_untracked() && first_layout.replace(false) {
+                                search_ref.focus();
                             }
                         })
                         .child(
@@ -303,29 +269,20 @@ pub(crate) fn modal(
                                 .flex_row()
                                 .flex_none()
                                 .items_center()
-                                .gap(px(10.0))
-                                .px(px(16.0))
-                                .pt(px(14.0))
-                                .pb(px(10.0))
+                                .gap(px(space::MD))
+                                .p(px(space::LG))
                                 .border_b(px(dimension::BORDER))
                                 .border_color(style::surface_border())
                                 .on_layout(move |bounds: &Bounds<Points>| {
                                     header_height.set(bounds.size.height.0);
                                 })
+                                .child(dialog::marker("inbox"))
                                 .child(
-                                    style::icon("inbox")
-                                        .w(px(16.0))
-                                        .h(px(16.0))
-                                        .text_color(style::color(ColorRole::Muted)),
-                                )
-                                .child(
-                                    text(move || tr(MessageId::NavigatorDaemonArchives))
-                                        .modern_type(typography::PROJECT)
-                                        .font_weight(weight::STRONG)
-                                        .text_color(style::color(ColorRole::Text)),
-                                )
-                                .child(
-                                    text(move || {
+                                    view().flex_col().flex_1().min_w(px(0.0))
+                                    .child(text(move || tr(MessageId::NavigatorDaemonArchives))
+                                        .modern_type(typography::HEADING)
+                                        .font_weight(weight::STRONG))
+                                    .child(text(move || {
                                         let fallback = tr(MessageId::CoreUnavailable);
                                         let host = match host_filter.get() {
                                             Some(key) => model.with(|m| {
@@ -371,33 +328,25 @@ pub(crate) fn modal(
                                     })
                                     .modern_type(typography::WORKSPACE_METADATA)
                                     .text_color(style::color(ColorRole::Quiet))
-                                    .flex_shrink(1.0)
                                     .min_w(px(0.0))
-                                    .truncate(),
+                                    .truncate()),
                                 )
-                                .child(view().flex_1().min_w(px(8.0)))
                                 .child(
-                                    style::icon_action("close")
-                                        .w(px(28.0))
-                                        .h(px(28.0))
-                                        .rounded(px(8.0))
-                                        .bg(style::surface_tint())
-                                        .border(px(dimension::BORDER))
-                                        .border_color(style::surface_border())
+                                    dialog::close_button()
+                                        .disabled(blocked_dismiss)
                                         .accessibility_label(move || {
                                             Some(tr(MessageId::SessionListClose).into())
                                         })
-                                        .on_press(move || opened.set(false)),
+                                        .on_press(dismiss),
                                 ),
                         )
                         .child(
                             view()
                                 .flex_col()
                                 .flex_none()
-                                .gap(px(10.0))
-                                .px(px(16.0))
-                                .pt(px(12.0))
-                                .pb(px(10.0))
+                                .gap(px(space::SM))
+                                .px(px(space::LG))
+                                .py(px(space::MD))
                                 .border_b(px(dimension::BORDER))
                                 .border_color(style::surface_border())
                                 .on_layout(move |bounds: &Bounds<Points>| {
@@ -407,11 +356,11 @@ pub(crate) fn modal(
                                     view()
                                         .flex_row()
                                         .items_center()
-                                        .gap(px(8.0))
-                                        .px(px(10.0))
-                                        .py(px(6.0))
+                                        .gap(px(space::SM))
+                                        .px(px(space::MD))
+                                        .min_h(px(dimension::TOUCH_TARGET))
                                         .rounded(px(shape::CONTROL))
-                                        .bg(style::surface_tint())
+                                        .bg(style::color(ColorRole::Inset))
                                         .border(px(dimension::BORDER))
                                         .border_color(style::surface_border())
                                         .style_when(
@@ -439,7 +388,10 @@ pub(crate) fn modal(
                                                     search_composing.set(ev.composing);
                                                 })
                                                 .on_focus(move || search_focused.set(true))
-                                                .on_blur(move || search_focused.set(false))
+                                                .on_blur(move || {
+                                                    search_focused.set(false);
+                                                    search_composing.set(false);
+                                                })
                                                 .flex_1()
                                                 .min_w(px(0.0))
                                                 .bg(nsh_core::element::AdaptiveColor::TRANSPARENT)
@@ -456,8 +408,8 @@ pub(crate) fn modal(
                                     let mut bar = view()
                                         .flex_row()
                                         .items_center()
-                                        .flex_wrap()
-                                        .gap(px(6.0))
+                                        .flex_none()
+                                        .gap(px(space::XS))
                                         .child(archive_host_chip(
                                             None,
                                             tr(MessageId::NavigatorHostAll),
@@ -478,7 +430,7 @@ pub(crate) fn modal(
                                             move || host_filter.set(Some(select_key.clone())),
                                         ));
                                     }
-                                    bar.into_element()
+                                    style::quiet_scroll_x().w_full().min_w(px(0.0)).child(bar)
                                 })),
                         )
                         .child(
@@ -487,8 +439,8 @@ pub(crate) fn modal(
                                     .flex_col()
                                     .flex_none()
                                     .w_full()
-                                    .px(px(16.0))
-                                    .py(px(12.0))
+                                    .px(px(space::LG))
+                                    .py(px(space::MD))
                                     .on_layout(move |bounds: &Bounds<Points>| {
                                         list_height.set(bounds.size.height.0);
                                     })
@@ -496,18 +448,15 @@ pub(crate) fn modal(
                                     let fallback = tr(MessageId::CoreUnavailable);
                                     let ( _, entries, loading, error) =
                                         model.with(|m| collect_archive_state(m, &fallback));
-                                    let mut content = view().flex_col().gap(px(4.0));
+                                    let mut content = view().flex_col().gap(px(space::SM));
                                     if loading {
                                         return content
-                                            .child(
-                                                text(tr(MessageId::NavigatorArchiveLoading))
-                                                    .modern_secondary(),
-                                            )
+                                            .child(dialog::notice("loader-circle", move || tr(MessageId::NavigatorArchiveLoading), ColorRole::Muted))
                                             .into_element();
                                     }
+                                    let failed = error.is_some();
                                     if let Some(error) = error {
-                                        content =
-                                            content.child(text(error).modern_secondary());
+                                        content = content.child(dialog::notice("alert-circle", move || error.clone(), ColorRole::Danger));
                                     }
                                     let needle = query.get().trim().to_lowercase();
                                     let selected_host = host_filter.get();
@@ -526,14 +475,13 @@ pub(crate) fn modal(
                                         })
                                         .collect();
                                     if filtered.is_empty() {
-                                        return content
-                                            .py(px(28.0))
-                                            .items_center()
-                                            .child(
-                                                text(tr(MessageId::NavigatorArchiveEmpty))
-                                                    .modern_secondary(),
-                                            )
-                                            .into_element();
+                                        if failed { return content.into_element(); }
+                                        let (icon, message) = if !needle.is_empty() || selected_host.is_some() {
+                                            ("search", MessageId::NavigatorArchiveNoMatches)
+                                        } else {
+                                            ("inbox", MessageId::NavigatorArchiveEmpty)
+                                        };
+                                        return content.child(dialog::notice(icon, move || tr(message), ColorRole::Muted)).into_element();
                                     }
                                     for entry in filtered {
                                         let restore = state.clone();
@@ -547,11 +495,13 @@ pub(crate) fn modal(
                                             view()
                                                 .flex_row()
                                                 .items_center()
-                                                .gap(px(12.0))
-                                                .px(px(10.0))
-                                                .py(px(8.0))
-                                                .rounded(px(shape::CONTROL))
-                                                .hover(|s| s.bg(style::hover_surface()))
+                                                .flex_wrap()
+                                                .gap(px(space::SM))
+                                                .p(px(space::MD))
+                                                .rounded(px(shape::CARD))
+                                                .bg(style::surface_tint())
+                                                .border(px(dimension::BORDER))
+                                                .border_color(style::surface_border())
                                                 .child(
                                                     view()
                                                         .flex_col()
@@ -619,16 +569,7 @@ pub(crate) fn modal(
                                                         ),
                                                 )
                                                 .child(
-                                                    style::label_action("undo-2")
-                                                        .flex_none()
-                                                        .modern_type(typography::WORKSPACE_METADATA)
-                                                        .h(px(26.0))
-                                                        .min_h(px(26.0))
-                                                        .px(px(10.0))
-                                                        .rounded(px(7.0))
-                                                        .bg(style::surface_tint())
-                                                        .border(px(dimension::BORDER))
-                                                        .border_color(style::surface_border())
+                                                    dialog::action("undo-2", Action::Neutral)
                                                         .disabled(move || {
                                                             !host_online || blocked.get()
                                                         })
@@ -673,10 +614,11 @@ fn archive_host_chip(
     nsh_base::button()
         .flex_row()
         .items_center()
-        .gap(px(5.0))
-        .h(px(24.0))
-        .px(px(9.0))
-        .rounded(px(999.0))
+        .flex_none()
+        .gap(px(space::XS))
+        .h(px(dimension::CONTROL_HEIGHT))
+        .px(px(space::SM))
+        .rounded_full()
         .bg(style::surface_tint())
         .border(px(dimension::BORDER))
         .border_color(style::surface_border())
@@ -748,31 +690,15 @@ pub(super) fn manager(
         view()
             .flex_row()
             .items_center()
-            .gap(px(6.0))
+            .gap(px(space::SM))
             .child(
                 view().flex_1().min_w(px(0.0)).child(
-                    style::ghost_label_button("inbox")
-                        .modern_type(typography::PROJECT)
-                        .justify_center()
-                        .w_full()
-                        .h(px(30.0))
-                        .min_h(px(30.0))
-                        .rounded(px(shape::CONTROL))
-                        .text_color(style::color(ColorRole::Body))
-                        .hover(|s| {
-                            s.bg(style::hover_surface())
-                                .text_color(style::color(ColorRole::Text))
-                        })
-                        .active(|s| s.bg(style::raised_surface()))
+                    footer_action("inbox")
                         .disabled(move || unavailable.get() || blocked.get())
                         .disabled_style(|s| {
                             s.opacity(move || style::availability_opacity(unavailable.get(), 1.0))
                         })
                         .selected(move || opened.get())
-                        .selected_style(|s| {
-                            s.bg(style::raised_surface())
-                                .text_color(style::color(ColorRole::Text))
-                        })
                         .on_press(move || {
                             if opened.get_untracked() {
                                 opened.set(false);

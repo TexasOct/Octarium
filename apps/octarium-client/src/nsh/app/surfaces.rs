@@ -48,6 +48,10 @@ pub(super) fn mount(
     });
     let archive_open = signal(false);
     provide_context(sidebar::archive::ArchiveModal(archive_open));
+    let host_manager = sidebar::hosts::HostManager::new();
+    if state.connection.is_some() {
+        provide_context(host_manager);
+    }
     let image_overlay = octarium_ui_text::image::ImageOverlayHost::install();
     // Window material is a GPUI-host effect: the AppKit host draws the shell solid.
     #[cfg(feature = "gpui")]
@@ -193,6 +197,16 @@ pub(super) fn mount(
                 .flex_1()
                 .min_w(px(0.0))
                 .min_h(px(0.0))
+                .style_when(
+                    move || compact.get(),
+                    |s| {
+                        // The outer shell already reserves the bottom safe area.
+                        s.pb(|| {
+                            (nsh_core::element::keyboard_height() - safe_area().bottom)
+                                .max(Points::ZERO)
+                        })
+                    },
+                )
                 .on_layout(move |bounds: &Bounds<Points>| layout_for_measure.measured(bounds))
                 .child(titlebar::titlebar(
                     state.clone(),
@@ -206,6 +220,9 @@ pub(super) fn mount(
                     let compact = panel_layout.compact;
                     let navigation_visible = panel_layout.navigation_visible;
                     let navigation_width = panel_layout.navigation_width;
+                    let navigation_overlay = panel_layout.navigation_overlay_open;
+                    let scrim_layout = panel_layout.clone();
+                    let scrim_state = panel_state.clone();
                     // Sidebar and WorkspaceArea are siblings. WorkspaceArea owns
                     // the shared workspace frame; overlays restyle the same nodes.
                     view()
@@ -292,8 +309,38 @@ pub(super) fn mount(
                                 .mount(Surface::Window, WORKSPACE)
                                 .expect("registered workspace page")
                         }))
+                        .child(when(
+                            move || {
+                                compact.get() && navigation_overlay.get() && !settings_open.get()
+                            },
+                            move || {
+                                let layout = scrim_layout.clone();
+                                let state = scrim_state.clone();
+                                let blocked = state.clone();
+                                octarium_ui_surface::window::overlay_scrim(
+                                    move || {
+                                        copy.with(|i18n| {
+                                            i18n.borrow_mut().tr(
+                                                octarium_i18n::message::MessageId::ShellHideSidebar,
+                                                &[],
+                                            )
+                                        })
+                                    },
+                                    move || layout.dismiss_navigation(&state),
+                                )
+                                .element_ref(&octarium_ui_theme::occlusion::region(|| true))
+                                .test_id("compact-navigation-scrim")
+                                .disabled(move || blocked.navigation_blocked())
+                                .z_index(2)
+                            },
+                        ))
                 }),
         )
-        .child(sidebar::archive::modal(modal_state, archive_open, copy))
+        .child(sidebar::archive::modal(
+            modal_state.clone(),
+            archive_open,
+            copy,
+        ))
+        .child(sidebar::hosts::modal(modal_state, host_manager, copy))
         .child(image_overlay.view())
 }

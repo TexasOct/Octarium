@@ -248,6 +248,7 @@ pub(in crate::nsh) fn workspace_tiles(
         state.clone(),
         projection,
         workspace_visible,
+        layout.compact,
         terminal_family,
         copy,
     ));

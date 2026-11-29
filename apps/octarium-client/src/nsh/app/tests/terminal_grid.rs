@@ -77,6 +77,7 @@ struct Fixture {
     controller: TerminalController,
     scope: TerminalScope,
     opener: Arc<Opener>,
+    touch_keys: bool,
 }
 
 thread_local! {
@@ -87,16 +88,83 @@ thread_local! {
 #[component]
 fn GridFixture() -> impl IntoElement {
     let fixture = FIXTURE.with(|fixture| fixture.borrow_mut().take()).unwrap();
-    let leaf = TerminalLeaf::new(fixture.controller, fixture.scope, fixture.opener).with_focus(
-        octarium_ui_terminal::view::TerminalFocus {
+    let touch_keys = fixture.touch_keys;
+    let leaf = TerminalLeaf::new(fixture.controller, fixture.scope, fixture.opener)
+        .with_focus(octarium_ui_terminal::view::TerminalFocus {
             register: Rc::new(|focus| SINK.with(|sink| *sink.borrow_mut() = Some(focus))),
             focused: Rc::new(|| {}),
             is_focused: Rc::new(|| true),
             content_focused: Rc::new(|| true),
-        },
-    );
-    let copy: octarium_ui_terminal::view::TerminalPageCopy = Rc::new(|_| String::new());
+        })
+        .with_touch_keys(computed(move || touch_keys));
+    let locale = RefCell::new(octarium_i18n::I18n::new(Default::default()));
+    let copy: octarium_ui_terminal::view::TerminalPageCopy = Rc::new(move |message| {
+        octarium_ui_terminal::view::localize_terminal_page_text(&mut locale.borrow_mut(), message)
+    });
     terminal_body(leaf, None, copy)
+}
+
+#[test]
+fn compact_terminal_touch_keys_write_to_the_same_pty() {
+    let lane = Arc::new(Lane::default());
+    let controller = TerminalController::start().unwrap();
+    let scope = TerminalScope::new(
+        WorkspaceKey {
+            backend: BackendId::parse("local").unwrap(),
+            workspace: WorkspaceId::new(),
+        },
+        std::env::temp_dir(),
+        WorkspaceTerminalId::new(),
+    );
+    let opener = Arc::new(Opener(lane.clone()));
+    controller.launch(1, scope.clone(), opener.clone()).unwrap();
+    FIXTURE.with(|fixture| {
+        *fixture.borrow_mut() = Some(Fixture {
+            controller: controller.clone(),
+            scope,
+            opener,
+            touch_keys: true,
+        });
+    });
+    let mut app = MenuHarness::new(&Root::new::<GridFixture>(|| ()), 320.0, 400.0);
+    let clipboard = Arc::new(nsh_core::clipboard::MemoryClipboard::new(Some(
+        "fixture paste".into(),
+    )));
+    app.core.set_clipboard(Some(clipboard));
+    for _ in 0..160 {
+        std::thread::sleep(Duration::from_millis(10));
+        app.settle();
+        if app.labels.contains_key("Escape") && !lane.resizes.lock().unwrap().is_empty() {
+            break;
+        }
+    }
+    let keys = [
+        "Escape",
+        "Tab",
+        "Hold Control for terminal shortcuts",
+        "Up arrow",
+        "Paste into terminal",
+    ];
+    for key in keys {
+        let id = app.labels[key];
+        let bounds = app.core.measure(id).unwrap().frame;
+        assert!(
+            bounds.size.width.0 >= 36.0 && bounds.size.height.0 >= 36.0,
+            "{key}: {bounds:?}"
+        );
+        app.press(key);
+    }
+    let expected: &[&[u8]] = &[b"\x1b", b"\t", b"\x1b[1;5A", b"fixture paste"];
+    for _ in 0..160 {
+        std::thread::sleep(Duration::from_millis(10));
+        app.settle();
+        if lane.writes.lock().unwrap().len() >= expected.len() {
+            break;
+        }
+    }
+    let writes = lane.writes.lock().unwrap().clone();
+    controller.dispose();
+    assert_eq!(writes, expected);
 }
 
 #[test]
@@ -128,6 +196,7 @@ fn in_tree_grid_renders_the_pty_text() {
             controller: controller.clone(),
             scope,
             opener,
+            touch_keys: false,
         })
     });
     let mut app = MenuHarness::new(&Root::new::<GridFixture>(|| ()), 640.0, 320.0);

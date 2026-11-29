@@ -16,6 +16,11 @@ The default workspace is `apps/octarium-client`. Startup registers a local daemo
 profile, starts `octarium-supervisor` on demand, then attaches to the daemon socket.
 `--socket PATH` attaches without starting anything.
 
+To register another daemon, open the host selector at the top of the left sidebar
+and choose **Manage hosts**. Add, edit, or remove a registration there; use
+**Connect** in the host menu to connect after saving. Removing a registration
+only changes this client. It does not stop the daemon or delete its data.
+
 ## Workspace layout
 
 | Path | Package(s) | Role |

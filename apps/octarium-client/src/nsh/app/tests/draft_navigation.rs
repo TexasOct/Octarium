@@ -416,6 +416,89 @@ fn first_send_shell_snaps_the_docked_inspector_but_never_opens_a_compact_drawer(
 }
 
 #[test]
+fn compact_navigation_scrim_dismisses_the_retained_drawer_and_restores_focus() {
+    let root = Root::new::<FirstSendShellFixture>(|| ());
+    let mut ui = MenuHarness::without_motion(&root, 420.0, 830.0);
+    let trigger = ui.labels["Show sidebar"];
+    ui.press("Show sidebar");
+    let scrim = ui.test_ids["compact-navigation-scrim"];
+    assert!((mounted_width(&ui, scrim) - 420.0).abs() < 0.2);
+    assert!(ui.core.component_event(
+        scrim,
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None
+    ));
+    ui.settle();
+    assert_eq!(ui.focused, Some(trigger));
+    assert_eq!(ui.labels["Show sidebar"], trigger);
+}
+
+#[test]
+fn compact_inspector_rises_from_the_bottom_and_scrim_restores_focus() {
+    let root = Root::new::<FirstSendShellFixture>(|| ());
+    let mut ui = MenuHarness::without_motion(&root, 420.0, 830.0);
+    ui.press("Send draft fixture");
+    ui.press("Observe destination fixture");
+    ui.press("Create destination tab fixture");
+    ui.press("Complete handoff fixture");
+    let trigger = ui.labels["Show tools panel"];
+    ui.press("Show tools panel");
+    let scrim = ui.test_ids["compact-inspector-scrim"];
+    let sheet = ui.test_ids["workspace-inspector-panel"];
+    let scrim = ui.core.measure(scrim).unwrap();
+    let panel = ui.core.measure(sheet).unwrap();
+    let drawer = ui.test_ids["workspace-inspector-drawer"];
+    let drawer_bounds = ui.core.measure(drawer).unwrap();
+    let height = scrim.frame.size.height.0;
+    assert!(height > 500.0);
+    assert!((panel.frame.size.height.0 - height * dimension::COMPACT_SHEET_HEIGHT).abs() < 1.0);
+    assert_eq!(drawer_bounds.frame.size, panel.frame.size);
+    assert!((panel.page.y.0 + panel.frame.size.height.0 - scrim.page.y.0 - height).abs() < 1.0);
+    let id = ui.test_ids["compact-inspector-scrim"];
+    assert!(ui.core.component_event(
+        id,
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None
+    ));
+    ui.settle();
+    assert_eq!(ui.styles[&drawer].opacity, 0.0);
+    assert_eq!(ui.focused, Some(trigger));
+}
+
+#[test]
+fn compact_keyboard_inset_replaces_the_safe_bottom_without_remounting_the_editor() {
+    use nsh_core::element::Environment;
+    let root = Root::new::<FirstSendShellFixture>(|| ());
+    for (width, expected_lift) in [(420.0, 266.0), (1200.0, 0.0)] {
+        let size = Size::new(Points(width), Points(830.0));
+        let mut ui = MenuHarness::without_motion(&root, width, size.height.0);
+        let editor = draft_editor_id(&ui);
+        let environment = |keyboard_height| Environment {
+            window: size,
+            safe_area: nsh_core::EdgeInsets {
+                bottom: Points(34.0),
+                ..Default::default()
+            },
+            keyboard_height: Points(keyboard_height),
+            reduce_motion: true,
+            ..Default::default()
+        };
+        ui.core.set_environment(environment(0.0));
+        ui.settle();
+        let center = ui.test_ids["workspace-center-lane"];
+        let height = |ui: &MenuHarness| ui.core.measure(center).unwrap().frame.size.height.0;
+        let before = height(&ui);
+        ui.core.set_environment(environment(300.0));
+        ui.settle();
+        assert!((before - height(&ui) - expected_lift).abs() < 0.2);
+        assert_eq!(draft_editor_id(&ui), editor);
+        ui.core.set_environment(environment(0.0));
+        ui.settle();
+        assert!((before - height(&ui)).abs() < 0.2);
+    }
+}
+
+#[test]
 fn actual_draft_editor_pins_navigation_until_ime_commit_and_stays_mounted() {
     use nsh_core::{EventKind, EventPayload};
     use octarium_ui_sessions::composer::{

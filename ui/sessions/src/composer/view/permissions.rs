@@ -1,6 +1,8 @@
 //! Explicit request choices; the original worker remains the receipt/no-replay owner.
 use nsh_core::prelude::*;
-use octarium_domain::session::permission::{PermissionDecision, PermissionRequest};
+use octarium_domain::session::permission::{
+    PermissionDecision, PermissionOptionKind, PermissionRequest,
+};
 use octarium_i18n::message::{MessageId, UiValue};
 use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space, typography};
 
@@ -239,105 +241,34 @@ fn permission_row<M: ComposerModel>(
     choices: Choices<M>,
 ) -> impl IntoElement {
     let copy = choices.copy;
-    let status = choices.clone();
-    // A long command is folded to one line until the reader asks for all of
-    // it: the card never grows into a scroll area of its own.
-    let expanded = signal(false);
+    let status = {
+        let choices = choices.clone();
+        computed(move || choices.status(&capture.get()))
+    };
     let title = move || capture.get().permission.request.title;
-    let long = computed(move || folds(&title()));
-    // The request is the composer's own surface family: same fill, border,
-    // corner, inner inset and type roles, so a decision reads as part of the
-    // input shelf instead of a separate debug panel. One card, one primary
-    // action: the allow option that spends the least authority is the accent
-    // and the remaining choices sit quieter on the right of the action row.
     view()
+        .test_id("composer-permission")
         .flex_col()
-        .gap(px(dimension::COMPOSER_TOOLBAR_GAP))
+        .gap(px(space::SM))
         .px(px(dimension::COMPOSER_INSET_X))
         .py(px(space::MD))
-        .rounded(px(style::shape::CARD))
+        .rounded(px(style::shape::COMPOSER))
         .border(px(dimension::BORDER))
         .border_color(style::color(ColorRole::ComposerBorder))
         .bg(style::color(ColorRole::Composer))
         .min_w(px(0.0))
-        .child(
-            view()
-                .flex_row()
-                .items_start()
-                .gap(px(space::SM))
-                .min_w(px(0.0))
-                .child(
-                    // The mark centers on the title's first line, like the
-                    // leading icon of a composer chip.
-                    view()
-                        .h(px(typography::COMPOSER.line_height))
-                        .items_center()
-                        .child(
-                            style::icon("wrench")
-                                .w(px(dimension::COMPACT_ICON))
-                                .h(px(dimension::COMPACT_ICON))
-                                .text_color(style::color(ColorRole::Muted))
-                                .accessibility_elements_hidden(true),
-                        ),
-                )
-                .child(
-                    text(title)
-                        .modern_type(typography::COMPOSER)
-                        .font_weight(style::weight::MEDIUM)
-                        .text_color(style::color(ColorRole::Text))
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .style_when(move || long.get() && !expanded.get(), |s| s.truncate()),
-                ),
-        )
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(space::XS))
-                .pl(px(dimension::COMPACT_ICON + space::SM))
-                .min_w(px(0.0))
-                .child(
-                    text(move || {
-                        let request = capture.get().permission.request;
-                        tr(
-                            copy,
-                            MessageId::ComposerPermissionMetadata,
-                            &[
-                                ("name", UiValue::Text(request.tool)),
-                                ("id", UiValue::Text(request.id)),
-                            ],
-                        )
-                    })
-                    .modern_type(typography::COMPOSER_PICKER)
-                    .text_color(style::color(ColorRole::Quiet))
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .truncate(),
-                )
-                // Metadata and status hang under the title, past the tool mark,
-                // so the card keeps one left edge instead of three. A folded
-                // command offers its own expand command on that same line.
-                .child(when(
-                    move || long.get(),
-                    move || fold_toggle(expanded, copy).into_element(),
-                )),
-        )
-        .child(
-            text(move || status.status(&capture.get()))
-                .modern_type(typography::COMPOSER_PICKER)
-                .text_color(style::color(ColorRole::Muted))
-                .pl(px(dimension::COMPACT_ICON + space::SM))
-                .min_w(px(0.0)),
-        )
+        .child(operation(title, copy))
+        .child(when(
+            move || !status.with(String::is_empty),
+            move || text(move || status.get()).modern_secondary().min_w(px(0.0)),
+        ))
         .child(
             view()
                 .flex_row()
                 .items_center()
                 .justify_end()
                 .flex_wrap()
-                .gap(px(dimension::COMPOSER_TOOLBAR_GAP))
-                .pt(px(dimension::COMPOSER_TOOLBAR_INSET_TOP))
+                .gap(px(space::SM))
                 .min_w(px(0.0))
                 .child(each(
                     move || capture.get().permission.request.options,
@@ -346,15 +277,19 @@ fn permission_row<M: ComposerModel>(
                         // Capture immutable request bytes and source for this mounted action.
                         let original = capture.get_untracked();
                         let option_id = option.get_untracked().id;
-                        let primary = allows_once(&option.get_untracked());
                         let gate_original = original.clone();
                         let gate = choices.clone();
                         let submit = choices.clone();
-                        let submit_id = option_id.clone();
-                        view().min_w(px(0.0)).child(choice_button(
+                        let icon = match option.get_untracked().kind {
+                            PermissionOptionKind::AllowOnce | PermissionOptionKind::AllowAlways => {
+                                "check"
+                            }
+                            PermissionOptionKind::RejectOnce
+                            | PermissionOptionKind::RejectAlways => "close",
+                        };
+                        choice_button(
                             move || option.get().label,
-                            move || submit_id.clone(),
-                            primary,
+                            icon,
                             move || !gate.enabled(&gate_original),
                             move || {
                                 submit.decide(
@@ -362,109 +297,163 @@ fn permission_row<M: ComposerModel>(
                                     PermissionDecision::Select(option_id.clone()),
                                 )
                             },
-                        ))
+                        )
                     },
                 )),
         )
 }
 
-/// Fold or unfold the command line of one request. Its label names the exact
-/// action, so the toggle is never just an icon.
-fn fold_toggle(expanded: Signal<bool>, copy: Translations) -> impl IntoElement {
+fn operation(title: impl Fn() -> String + Clone + 'static, copy: Translations) -> View {
+    let expanded = signal(false);
+    let long = computed({
+        let title = title.clone();
+        move || folds(&title())
+    });
     view()
-        .flex_row()
-        .items_center()
+        .flex_col()
+        .gap(px(space::XS))
         .min_w(px(0.0))
-        .child(when(
-            move || expanded.get(),
-            move || {
-                style::compact_label_action("chevron-up")
-                    .accessibility_label(move || {
-                        Some(tr(copy, MessageId::ComposerPermissionCollapse, &[]).into())
-                    })
-                    .on_press(move || expanded.set(false))
-                    .child(text(move || {
-                        tr(copy, MessageId::ComposerPermissionCollapse, &[])
-                    }))
-            },
-        ))
-        .child(when(
-            move || !expanded.get(),
-            move || {
-                style::compact_label_action("chevron-down")
-                    .accessibility_label(move || {
-                        Some(tr(copy, MessageId::ComposerPermissionExpand, &[]).into())
-                    })
-                    .on_press(move || expanded.set(true))
-                    .child(text(move || {
-                        tr(copy, MessageId::ComposerPermissionExpand, &[])
-                    }))
-            },
-        ))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .flex_wrap()
+                .gap(px(space::XS))
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(space::XS))
+                        .child(
+                            style::icon("wrench")
+                                .size(px(dimension::COMPACT_ICON))
+                                .accessibility_elements_hidden(true),
+                        )
+                        .child(
+                            text(move || tr(copy, MessageId::ComposerPermissionTitle, &[]))
+                                .modern_type(typography::COMPOSER_PICKER)
+                                .font_weight(style::weight::MEDIUM),
+                        )
+                        .text_color(style::color(ColorRole::Muted)),
+                )
+                .child(when(
+                    move || long.get(),
+                    move || fold_toggle(expanded, copy),
+                )),
+        )
+        .child(
+            view()
+                .flex_col()
+                .min_w(px(0.0))
+                .p(px(space::SM))
+                .rounded(px(style::shape::CONTROL))
+                .bg(style::color(ColorRole::Inset))
+                .border(px(dimension::BORDER))
+                .border_color(style::surface_border())
+                .child(when(move || expanded.get(), {
+                    let title = title.clone();
+                    move || {
+                        style::quiet_scroll()
+                            .max_h(px(dimension::COMPOSER_POPUP_MAX))
+                            .min_h(px(0.0))
+                            .child(command_text(title.clone()).selectable(true))
+                    }
+                }))
+                .child(when(
+                    move || !expanded.get(),
+                    move || {
+                        let title = title.clone();
+                        command_text(move || {
+                            let content = title();
+                            // A preview never visually merges two lines of a command.
+                            content.lines().next().unwrap_or_default().to_owned()
+                        })
+                        .style_when(move || long.get(), |s| s.truncate())
+                    },
+                )),
+        )
 }
 
-/// A title this long could not sit on one line beside the tool mark, so it
-/// starts folded: the card shows one line plus its own expand command instead
-/// of becoming a scroll area inside the composer.
+fn command_text(title: impl Fn() -> String + 'static) -> Text {
+    text(title)
+        .font_family("monospace")
+        .modern_type(typography::TOOL_COMMAND)
+        .text_color(style::color(ColorRole::Text))
+        .min_w(px(0.0))
+}
+
+fn fold_toggle(expanded: Signal<bool>, copy: Translations) -> impl IntoElement {
+    let label = move || {
+        tr(
+            copy,
+            if expanded.get() {
+                MessageId::ComposerPermissionCollapse
+            } else {
+                MessageId::ComposerPermissionExpand
+            },
+            &[],
+        )
+    };
+    // Keep the same button mounted across disclosure so keyboard focus stays put.
+    nsh_base::button()
+        .flex_row()
+        .items_center()
+        .min_h(px(dimension::CONTROL_HEIGHT))
+        .px(px(space::XS))
+        .gap(px(space::XS))
+        .rounded(px(style::shape::CONTROL))
+        .text_color(style::color(ColorRole::Muted))
+        .hover(|s| {
+            s.bg(style::hover_surface())
+                .text_color(style::color(ColorRole::Text))
+        })
+        .focus_visible(|s| {
+            s.outline(px(dimension::BORDER))
+                .outline_color(style::color(ColorRole::Focus))
+        })
+        .accessibility_label(move || Some(label().into()))
+        .on_press(move || expanded.update(|open| *open = !*open))
+        .child(
+            style::icon("chevron-down")
+                .size(px(dimension::COMPACT_ICON))
+                .accessibility_elements_hidden(true)
+                .style_when(
+                    move || expanded.get(),
+                    |s| s.rotate(nsh_core::geometry::Radians(std::f32::consts::PI)),
+                ),
+        )
+        .child(text(label).modern_type(typography::COMPOSER_PICKER))
+}
+
 fn folds(title: &str) -> bool {
     const ONE_LINE_CHARS: usize = 72;
     title.chars().count() > ONE_LINE_CHARS || title.contains('\n')
 }
 
-/// The plainest way to allow: the accent goes to `AllowOnce` before any
-/// standing grant, so the loudest button never buys the most authority.
-fn allows_once(option: &octarium_domain::session::permission::PermissionOption) -> bool {
-    matches!(
-        option.kind,
-        octarium_domain::session::permission::PermissionOptionKind::AllowOnce
-    )
-}
-
-/// The composer chip frame shared by every choice in one request.
-fn chip<E: ModernStyled>(frame: E) -> E {
-    frame
-        .min_h(px(dimension::COMPOSER_ACTION))
-        .rounded(px(style::shape::COMPOSER_CONTROL))
-        .px(px(space::MD))
-        .min_w(px(0.0))
-}
-
 fn choice_button(
     label: impl Fn() -> String + Clone + 'static,
-    id: impl Fn() -> String + Clone + 'static,
-    primary: bool,
+    icon: &str,
     disabled: impl Fn() -> bool + 'static,
     press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    // The option id stays the accessible name of its command; the row itself
-    // shows only the human label.
-    let name = label.clone();
-    let option = id.clone();
-    let accessible = move || format!("{} · {}", name(), option());
-    // A choice takes the composer chip's geometry — the same height, corner,
-    // inner inset and type as the model/thinking pickers — so the decision is
-    // not a second button language inside one surface.
-    let ink = typography::COMPOSER_PICKER;
-    if primary {
-        chip(style::primary_action())
-            .disabled(disabled)
-            .on_press(press)
-            .label(accessible)
-            .child(
-                text(label)
-                    .modern_type(ink)
-                    .font_weight(style::weight::MEDIUM),
-            )
-            .into_element()
-    } else {
-        chip(style::action_button())
-            .text_color(style::color(ColorRole::Muted))
-            .disabled(disabled)
-            .on_press(press)
-            .accessibility_label(move || Some(accessible().into()))
-            .child(text(label).modern_type(ink))
-            .into_element()
-    }
+    // All responses are explicit peers; never style one as preselected.
+    let accessible = label.clone();
+    style::label_action(icon)
+        .min_h(px(dimension::TOUCH_TARGET))
+        .max_w(percentage(1.0))
+        .min_w(px(0.0))
+        .px(px(space::MD))
+        .rounded(px(style::shape::COMPOSER_CONTROL))
+        .bg(style::surface_tint())
+        .border(px(dimension::BORDER))
+        .border_color(style::surface_border())
+        .text_color(style::color(ColorRole::Text))
+        .focus_visible(|s| s.border_color(style::color(ColorRole::Focus)))
+        .accessibility_label(move || Some(accessible().into()))
+        .disabled(disabled)
+        .on_press(press)
+        .child(text(label).min_w(px(0.0)).modern_type(typography::UI))
 }
 
 #[test]

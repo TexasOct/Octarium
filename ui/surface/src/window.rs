@@ -1,5 +1,34 @@
 //! Visibility and sizing for retained window pages.
 use nsh_core::prelude::*;
+use octarium_ui_theme::style;
+
+/// In-window backdrop for a retained overlay; its owner handles focus and dismissal.
+pub fn overlay_scrim(
+    label: impl Fn() -> String + 'static,
+    dismiss: impl Fn() + 'static,
+) -> nsh_base::ButtonElement {
+    nsh_base::button()
+        .absolute()
+        .inset_0()
+        .bg(style::modal_scrim())
+        .accessibility_label(move || Some(label().into()))
+        .on_press(dismiss)
+}
+
+/// Restyle an in-window retained panel as a bottom sheet without moving its children.
+/// The caller owns the overlay layer and dismissal policy.
+pub fn bottom_sheet(
+    panel: nsh_core::element::StyleRefinement,
+) -> nsh_core::element::StyleRefinement {
+    use octarium_ui_theme::style::{SurfaceRole, dimension, shape};
+
+    panel
+        .rounded_t(px(shape::SHEET))
+        .border_t(px(dimension::BORDER))
+        .border_color(style::surface_edge(SurfaceRole::Popover))
+        .bg(style::surface_fill(SurfaceRole::Popover))
+        .shadow_md()
+}
 
 /// Hide the frame while keeping its children mounted.
 pub fn retained_page(hidden: impl Fn() -> bool + 'static) -> View {

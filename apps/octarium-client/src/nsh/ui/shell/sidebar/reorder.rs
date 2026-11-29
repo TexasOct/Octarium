@@ -22,64 +22,105 @@ mod tests;
 type RowElementKey = (ServiceId, u64, Target, usize);
 
 #[derive(Clone, Debug, PartialEq)]
-struct ProjectDisplacement {
+enum Group {
+    Projects,
+    Workspaces(ProjectId),
+}
+
+impl Group {
+    fn key(&self, row: &Row) -> Option<Target> {
+        match self {
+            Self::Projects => row_project(row).map(|id| Target::Project(id.clone())),
+            Self::Workspaces(project) => match &row.target {
+                Target::Workspace(id, _) if id == project && row.diagnostic.is_none() => {
+                    Some(row.target.clone())
+                }
+                _ => None,
+            },
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct DragScope {
     service: ServiceId,
     request: u64,
-    moved: ProjectId,
+    group: Group,
+}
+
+impl DragScope {
+    fn key(&self, row: &Row) -> Option<Target> {
+        (row.service.as_ref() == Some(&self.service) && row.request == self.request)
+            .then(|| self.group.key(row))
+            .flatten()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Displacement {
+    scope: DragScope,
+    moved: Target,
     from_index: usize,
     target_index: usize,
     moved_stride: f32,
-    project_indices: Rc<HashMap<ProjectId, usize>>,
+    indices: Rc<HashMap<Target, usize>>,
 }
 
 #[derive(Clone, PartialEq)]
-struct ProjectSettle {
-    service: ServiceId,
-    request: u64,
-    project: ProjectId,
+struct Settle {
+    scope: DragScope,
+    moved: Target,
     offset_y: f32,
     animating: bool,
     settle_siblings: bool,
 }
 
-#[derive(Clone)]
-struct ProjectGeometry {
+struct Geometry {
     tops: Vec<f32>,
     bottoms: Vec<f32>,
     strides: Vec<f32>,
     midpoints: Vec<f32>,
-    project_indices: Rc<HashMap<ProjectId, usize>>,
+    indices: Rc<HashMap<Target, usize>>,
+    /// Workspace drops must remain within their original group in the drawer.
+    horizontal: Option<(f32, f32)>,
 }
 
-struct ProjectFlight {
+#[derive(PartialEq)]
+enum Order {
+    Projects {
+        visible: Vec<ProjectKey>,
+        registry: Option<RegistryVersion>,
+        revision: Revision,
+    },
+    Workspaces(WorkspaceOrder),
+}
+
+struct DragFlight {
     nonce: u64,
-    moved: ProjectKey,
-    service: ServiceId,
-    request: u64,
-    registry: Option<RegistryVersion>,
-    revision: Revision,
-    visible: Vec<ProjectKey>,
+    scope: DragScope,
+    order: Order,
+    visible: Vec<Target>,
     from_index: usize,
     start_page_y: f32,
-    last_page_y: f32,
+    last: Point<Points>,
     released: bool,
-    geometry: Option<ProjectGeometry>,
+    geometry: Option<Geometry>,
     row: Row,
 }
 
-struct ProjectDrag {
+struct Drag {
     sequence: Cell<u64>,
     settle_sequence: Cell<u64>,
-    flight: RefCell<Option<ProjectFlight>>,
+    flight: RefCell<Option<DragFlight>>,
     task: RefCell<Option<Spawned<()>>>,
     settle_task: RefCell<Option<Spawned<()>>>,
     settle_clear_task: RefCell<Option<Spawned<()>>>,
-    displacement: Signal<Option<ProjectDisplacement>>,
+    displacement: Signal<Option<Displacement>>,
     drag_delta: Signal<f32>,
-    settle: Signal<Option<ProjectSettle>>,
+    settle: Signal<Option<Settle>>,
 }
 
-impl Default for ProjectDrag {
+impl Default for Drag {
     fn default() -> Self {
         Self {
             sequence: Cell::new(0),
@@ -97,12 +138,12 @@ impl Default for ProjectDrag {
 
 #[derive(Clone, Default)]
 pub(super) struct Targets {
-    workspaces: Rc<RefCell<HashMap<WorkspaceKey, ElementRef>>>,
     row_elements: Rc<RefCell<HashMap<RowElementKey, ElementRef>>>,
-    project_drag: Rc<ProjectDrag>,
+    drag: Rc<Drag>,
 }
 
-struct Flight {
+#[derive(PartialEq)]
+struct WorkspaceOrder {
     project: ProjectKey,
     moved: WorkspaceKey,
     service: ServiceId,
@@ -112,7 +153,7 @@ struct Flight {
     visible: Vec<WorkspaceKey>,
 }
 
-impl Flight {
+impl WorkspaceOrder {
     fn begin(state: &ViewState, row: &Row, mode: Mode, rows: &[Row]) -> Option<Self> {
         if mode != Mode::Projects || state.navigation_blocked() || row.diagnostic.is_some() {
             return None;
@@ -144,7 +185,7 @@ impl Flight {
                 _ => None,
             })
             .collect::<Vec<_>>();
-        if !visible.contains(moved) {
+        if visible.len() < 2 || !visible.contains(moved) {
             return None;
         }
         let saved = state
@@ -187,15 +228,7 @@ impl Flight {
         let Some(current) = Self::begin(state, row, mode, rows) else {
             return Ok(false);
         };
-        if self.project != current.project
-            || self.moved != current.moved
-            || self.request != current.request
-            || self.service != current.service
-            || self.registry != current.registry
-            || self.visible != current.visible
-            || self.revision != current.revision
-            || hit == &self.moved
-        {
+        if self != &current || hit == &self.moved {
             return Ok(false);
         }
         let Some(i) = self.visible.iter().position(|k| k == hit) else {
@@ -287,15 +320,6 @@ fn visible_projects_for_row(row: &Row, rows: &[Row]) -> Option<(ServiceId, Vec<P
     Some((service, visible))
 }
 
-fn can_reorder_project(row: &Row, rows: &[Row]) -> bool {
-    let Target::Project(project) = &row.target else {
-        return false;
-    };
-    visible_projects_for_row(row, rows).is_some_and(|(_, visible)| {
-        visible.len() >= 2 && visible.iter().any(|k| &k.project == project)
-    })
-}
-
 fn row_project(row: &Row) -> Option<&ProjectId> {
     if row.diagnostic.is_some() {
         return None;
@@ -320,12 +344,7 @@ fn compute_target_index(from_index: usize, pointer_y: f32, midpoints: &[f32]) ->
     }
 }
 
-fn project_displacement(
-    from_index: usize,
-    target_index: usize,
-    moved_stride: f32,
-    index: usize,
-) -> f32 {
+fn displacement(from_index: usize, target_index: usize, moved_stride: f32, index: usize) -> f32 {
     if from_index < target_index && from_index < index && index <= target_index {
         -moved_stride
     } else if target_index < from_index && target_index <= index && index < from_index {
@@ -350,61 +369,110 @@ fn new_slot_top(from_index: usize, target_index: usize, tops: &[f32], strides: &
 }
 
 fn compute_geometry(
-    visible: &[ProjectKey],
+    visible: &[Target],
     tops: Vec<f32>,
     bottoms: Vec<f32>,
-) -> Option<ProjectGeometry> {
-    if tops.len() != visible.len() || bottoms.len() != visible.len() || visible.len() < 2 {
+    horizontal: Option<(f32, f32)>,
+) -> Option<Geometry> {
+    let n = visible.len();
+    if tops.len() != n
+        || bottoms.len() != n
+        || n < 2
+        || tops
+            .iter()
+            .zip(&bottoms)
+            .any(|(top, bottom)| !top.is_finite() || !bottom.is_finite() || bottom <= top)
+        || tops.windows(2).any(|pair| pair[0] >= pair[1])
+    {
         return None;
     }
-    let n = visible.len();
     let mut strides = Vec::with_capacity(n);
     let mut midpoints = Vec::with_capacity(n);
     for i in 0..n {
         let stride = if i + 1 < n {
-            (tops[i + 1] - tops[i]).max(0.0)
+            tops[i + 1] - tops[i]
         } else {
-            (bottoms[i] - tops[i]).max(0.0)
+            bottoms[i] - tops[i]
         };
         strides.push(stride);
         midpoints.push(tops[i] + stride * 0.5);
     }
-    let project_indices = Rc::new(
+    let indices = Rc::new(
         visible
             .iter()
+            .cloned()
             .enumerate()
-            .map(|(i, key)| (key.project.clone(), i))
+            .map(|(i, key)| (key, i))
             .collect(),
     );
-    Some(ProjectGeometry {
+    Some(Geometry {
         tops,
         bottoms,
         strides,
         midpoints,
-        project_indices,
+        indices,
+        horizontal,
     })
 }
 
-impl ProjectFlight {
+impl DragFlight {
     fn begin(
         nonce: u64,
         state: &ViewState,
         row: &Row,
         mode: Mode,
         rows: &[Row],
-        start_page_y: f32,
+        at: Point<Points>,
     ) -> Option<Self> {
         if mode != Mode::Projects || state.navigation_blocked() || row.diagnostic.is_some() {
             return None;
         }
-        let Target::Project(moved_id) = &row.target else {
-            return None;
+        let service = row.service.clone()?;
+        let (group, order, visible) = match &row.target {
+            Target::Project(_) => Self::project_order(state, row, rows)?,
+            Target::Workspace(project, _) => {
+                let order = WorkspaceOrder::begin(state, row, mode, rows)?;
+                let visible = order
+                    .visible
+                    .iter()
+                    .map(|key| Target::Workspace(project.clone(), key.clone()))
+                    .collect::<Vec<_>>();
+                (
+                    Group::Workspaces(project.clone()),
+                    Order::Workspaces(order),
+                    visible,
+                )
+            }
+            Target::NewWorkspace(_) => return None,
         };
+        let from_index = visible.iter().position(|key| key == &row.target)?;
+        Some(Self {
+            nonce,
+            scope: DragScope {
+                service,
+                request: row.request,
+                group,
+            },
+            order,
+            visible,
+            from_index,
+            start_page_y: at.y.0,
+            last: at,
+            released: false,
+            geometry: None,
+            row: row.clone(),
+        })
+    }
+
+    fn project_order(
+        state: &ViewState,
+        row: &Row,
+        rows: &[Row],
+    ) -> Option<(Group, Order, Vec<Target>)> {
         let (service, visible) = visible_projects_for_row(row, rows)?;
         if visible.len() < 2 {
             return None;
         }
-        let from_index = visible.iter().position(|k| &k.project == moved_id)?;
         let registry = state
             .model
             .with_untracked(|m| registry_for_row(m, row.request, &service))?;
@@ -424,29 +492,32 @@ impl ProjectFlight {
         if projected != visible {
             return None;
         }
-        Some(Self {
-            nonce,
-            moved: visible[from_index].clone(),
-            service,
-            request: row.request,
-            registry,
-            revision: saved.revision,
-            visible,
-            from_index,
-            start_page_y,
-            last_page_y: start_page_y,
-            released: false,
-            geometry: None,
-            row: row.clone(),
+        let targets = visible
+            .iter()
+            .map(|key| Target::Project(key.project.clone()))
+            .collect();
+        Some((
+            Group::Projects,
+            Order::Projects {
+                visible,
+                registry,
+                revision: saved.revision,
+            },
+            targets,
+        ))
+    }
+
+    fn current_row<'a>(&self, rows: &'a [Row]) -> Option<&'a Row> {
+        rows.iter().find(|row| {
+            row.target == self.row.target
+                && row.occurrence == self.row.occurrence
+                && self.scope.key(row).is_some()
         })
     }
 
     fn matches(&self, current: &Self) -> bool {
-        self.moved == current.moved
-            && self.service == current.service
-            && self.request == current.request
-            && self.registry == current.registry
-            && self.revision == current.revision
+        self.scope == current.scope
+            && self.order == current.order
             && self.visible == current.visible
             && self.from_index == current.from_index
     }
@@ -461,48 +532,70 @@ impl ProjectFlight {
         if target_index == self.from_index || target_index >= self.visible.len() {
             return Ok(false);
         }
-        let Some(current) = Self::begin(0, state, &self.row, mode, rows, self.start_page_y) else {
+        let Some(row) = self.current_row(rows) else {
+            return Ok(false);
+        };
+        let Some(current) = Self::begin(0, state, row, mode, rows, self.last) else {
             return Ok(false);
         };
         if !self.matches(&current) {
             return Ok(false);
         }
-        let before = if target_index > self.from_index {
-            self.visible.get(target_index + 1).cloned()
-        } else {
-            self.visible.get(target_index).cloned()
-        };
+        let after = target_index > self.from_index;
+        match &self.order {
+            Order::Workspaces(order) => {
+                order.apply(state, row, mode, rows, &order.visible[target_index], after)
+            }
+            Order::Projects {
+                visible, revision, ..
+            } => self.apply_project_move(
+                state,
+                visible,
+                *revision,
+                target_index + usize::from(after),
+            ),
+        }
+    }
+
+    fn apply_project_move(
+        &self,
+        state: &ViewState,
+        visible: &[ProjectKey],
+        revision: Revision,
+        before_index: usize,
+    ) -> Result<bool, String> {
+        let service = &self.scope.service;
+        let before = visible.get(before_index).cloned();
         use crate::runtime::workspace::controller::order::{
             Grouping, MoveProject, ProjectListView,
         };
         let store = state.presentation.get().ok_or("Order store unavailable")?;
-        let visible_ids = self
-            .visible
+        let visible_ids = visible
             .iter()
             .map(|k| k.project.clone())
             .collect::<Vec<_>>();
         let view = ProjectListView {
             grouping: Grouping::ByProject,
-            registry_backend: &self.service.backend,
+            registry_backend: &service.backend,
             visible: &visible_ids,
-            revision: current.revision.0,
+            revision: revision.0,
         };
         let plan = MoveProject {
-            backend: self.service.backend.clone(),
-            moved: self.moved.clone(),
+            backend: service.backend.clone(),
+            moved: visible[self.from_index].clone(),
             before,
-            expected_order_revision: self.revision.0,
+            expected_order_revision: revision.0,
         };
         plan.validate(&view)
             .map_err(|e| format!("Project order: {e:?}"))?;
         store
             .submit(Patch::ProjectOrder {
-                backend: self.service.backend.clone(),
-                expected: self.revision,
+                backend: service.backend.clone(),
+                expected: revision,
                 intent: ProjectListOrderIntent::Move {
                     moved: plan.moved,
                     before: plan.before,
-                    visible: self.visible.clone(),
+                    visible: visible.to_vec(),
                 },
             })
             .map_err(|e| e.to_string())?;
@@ -531,82 +624,61 @@ impl Targets {
         });
     }
 
-    pub(super) fn project_row_offset_y(&self, row: ReadSignal<Row>) -> f32 {
+    pub(super) fn row_offset_y(&self, row: ReadSignal<Row>) -> f32 {
         let current = row.get();
-        let Some(service) = &current.service else {
-            return 0.0;
-        };
-        let Some(project_id) = row_project(&current) else {
-            return 0.0;
-        };
-        if let Some(displacement) = self.project_drag.displacement.get()
-            && &displacement.service == service
-            && displacement.request == current.request
+        if let Some(d) = self.drag.displacement.get()
+            && let Some(key) = d.scope.key(&current)
         {
-            if &displacement.moved == project_id {
-                return self.project_drag.drag_delta.get();
+            if d.moved == key {
+                return self.drag.drag_delta.get();
             }
-            if let Some(&index) = displacement.project_indices.get(project_id) {
-                return project_displacement(
-                    displacement.from_index,
-                    displacement.target_index,
-                    displacement.moved_stride,
-                    index,
-                );
+            if let Some(&index) = d.indices.get(&key) {
+                return displacement(d.from_index, d.target_index, d.moved_stride, index);
             }
-            return 0.0;
         }
-        if let Some(settle) = self.project_drag.settle.get()
-            && &settle.service == service
-            && settle.request == current.request
-            && &settle.project == project_id
+        if let Some(s) = self.drag.settle.get()
+            && s.scope.key(&current).as_ref() == Some(&s.moved)
         {
-            return settle.offset_y;
+            return s.offset_y;
         }
         0.0
     }
 
-    pub(super) fn animate_project_transform(&self, row: ReadSignal<Row>) -> bool {
+    pub(super) fn animate_transform(&self, row: ReadSignal<Row>) -> bool {
         if reduce_motion() {
             return false;
         }
         let current = row.get();
-        let Some(service) = &current.service else {
-            return false;
-        };
-        let Some(project_id) = row_project(&current) else {
-            return false;
-        };
-        if let Some(displacement) = self.project_drag.displacement.get()
-            && &displacement.service == service
-            && displacement.request == current.request
+        if let Some(d) = self.drag.displacement.get()
+            && let Some(key) = d.scope.key(&current)
         {
-            return &displacement.moved != project_id;
+            return d.moved != key && d.indices.contains_key(&key);
         }
-        if let Some(settle) = self.project_drag.settle.get()
-            && &settle.service == service
-            && settle.request == current.request
-        {
-            return settle.animating && (&settle.project == project_id || settle.settle_siblings);
-        }
-        false
-    }
-
-    pub(super) fn is_project_dragged(&self, row: ReadSignal<Row>) -> bool {
-        let current = row.get();
-        let Some(service) = &current.service else {
-            return false;
-        };
-        let Some(project_id) = row_project(&current) else {
-            return false;
-        };
-        self.project_drag.displacement.get().is_some_and(|d| {
-            &d.service == service && d.request == current.request && &d.moved == project_id
+        self.drag.settle.with(|settle| {
+            settle.as_ref().is_some_and(|s| {
+                s.animating
+                    && s.scope
+                        .key(&current)
+                        .is_some_and(|key| key == s.moved || s.settle_siblings)
+            })
         })
     }
 
-    pub(super) fn is_project_drag_header(&self, row: ReadSignal<Row>) -> bool {
-        matches!(row.get().target, Target::Project(_)) && self.is_project_dragged(row)
+    pub(super) fn is_dragged(&self, row: ReadSignal<Row>) -> bool {
+        let current = row.get();
+        self.drag.displacement.with(|d| {
+            d.as_ref()
+                .is_some_and(|d| d.scope.key(&current).as_ref() == Some(&d.moved))
+        })
+    }
+
+    pub(super) fn is_drag_handle(&self, row: ReadSignal<Row>) -> bool {
+        let current = row.get();
+        self.drag.displacement.with(|d| {
+            d.as_ref().is_some_and(|d| {
+                current.target == d.moved && d.scope.key(&current).as_ref() == Some(&d.moved)
+            })
+        })
     }
 
     pub(super) fn reconcile_active_drag(
@@ -617,92 +689,77 @@ impl Targets {
         blocked: bool,
     ) {
         let valid = {
-            let flight = self.project_drag.flight.borrow();
-            let Some(flight) = flight.as_ref() else {
-                return;
-            };
-            if mode != Mode::Projects || blocked {
-                false
-            } else {
-                ProjectFlight::begin(0, state, &flight.row, mode, rows, flight.start_page_y)
-                    .is_some_and(|current| flight.matches(&current))
-            }
+            let slot = self.drag.flight.borrow();
+            let Some(flight) = slot.as_ref() else { return };
+            !blocked
+                && flight.current_row(rows).is_some_and(|row| {
+                    DragFlight::begin(0, state, row, mode, rows, flight.last)
+                        .is_some_and(|current| flight.matches(&current))
+                })
         };
         if !valid {
-            self.cancel_project_drag();
+            self.cancel_drag();
         }
     }
 
     pub(super) fn cancel(&self) {
-        self.project_drag.flight.borrow_mut().take();
-        if let Some(task) = self.project_drag.task.borrow_mut().take() {
+        self.drag.flight.borrow_mut().take();
+        if let Some(task) = self.drag.task.borrow_mut().take() {
             task.cancel();
         }
-        if let Some(task) = self.project_drag.settle_task.borrow_mut().take() {
-            task.cancel();
-        }
-        if let Some(task) = self.project_drag.settle_clear_task.borrow_mut().take() {
-            task.cancel();
-        }
+        self.clear_settle_tasks();
         batch(|| {
-            self.project_drag.displacement.set(None);
-            self.project_drag.drag_delta.set(0.0);
-            self.project_drag.settle.set(None);
+            self.drag.displacement.set(None);
+            self.drag.drag_delta.set(0.0);
+            self.drag.settle.set(None);
         });
     }
 
-    fn cancel_project_drag(&self) {
-        let Some(flight) = self.project_drag.flight.borrow_mut().take() else {
+    fn cancel_drag(&self) {
+        let Some(flight) = self.drag.flight.borrow_mut().take() else {
             return;
         };
-        if let Some(task) = self.project_drag.task.borrow_mut().take() {
+        if let Some(task) = self.drag.task.borrow_mut().take() {
             task.cancel();
         }
-        self.schedule_return_settle(flight.service, flight.request, flight.moved.project, true);
+        self.schedule_return_settle(flight.scope, flight.row.target, true);
     }
 
     fn clear_settle_tasks(&self) {
-        let next = self.project_drag.settle_sequence.get().wrapping_add(1);
-        self.project_drag.settle_sequence.set(next);
-        if let Some(task) = self.project_drag.settle_task.borrow_mut().take() {
+        let next = self.drag.settle_sequence.get().wrapping_add(1);
+        self.drag.settle_sequence.set(next);
+        if let Some(task) = self.drag.settle_task.borrow_mut().take() {
             task.cancel();
         }
-        if let Some(task) = self.project_drag.settle_clear_task.borrow_mut().take() {
+        if let Some(task) = self.drag.settle_clear_task.borrow_mut().take() {
             task.cancel();
         }
     }
 
-    fn schedule_return_settle(
-        &self,
-        service: ServiceId,
-        request: u64,
-        project: ProjectId,
-        settle_siblings: bool,
-    ) {
+    fn schedule_return_settle(&self, scope: DragScope, moved: Target, settle_siblings: bool) {
         self.clear_settle_tasks();
         if reduce_motion() {
             batch(|| {
-                self.project_drag.displacement.set(None);
-                self.project_drag.drag_delta.set(0.0);
-                self.project_drag.settle.set(None);
+                self.drag.displacement.set(None);
+                self.drag.drag_delta.set(0.0);
+                self.drag.settle.set(None);
             });
             return;
         }
-        let seq = self.project_drag.settle_sequence.get();
+        let seq = self.drag.settle_sequence.get();
         batch(|| {
-            self.project_drag.displacement.set(None);
-            self.project_drag.drag_delta.set(0.0);
-            self.project_drag.settle.set(Some(ProjectSettle {
-                service,
-                request,
-                project,
+            self.drag.displacement.set(None);
+            self.drag.drag_delta.set(0.0);
+            self.drag.settle.set(Some(Settle {
+                scope,
+                moved,
                 offset_y: 0.0,
                 animating: true,
                 settle_siblings,
             }));
         });
-        let drag = self.project_drag.clone();
-        *self.project_drag.settle_clear_task.borrow_mut() =
+        let drag = self.drag.clone();
+        *self.drag.settle_clear_task.borrow_mut() =
             Some(set_timeout(Duration::from_millis(320), move || {
                 if drag.settle_sequence.get() == seq {
                     drag.settle.set(None);
@@ -712,44 +769,41 @@ impl Targets {
 
     fn schedule_drop_settle(
         &self,
-        service: ServiceId,
-        request: u64,
-        project: ProjectId,
+        scope: DragScope,
+        moved: Target,
         start_offset: f32,
         changed: Signal<u64>,
     ) {
         self.clear_settle_tasks();
         let animate = !reduce_motion() && start_offset.abs() > 0.5;
-        let seq = self.project_drag.settle_sequence.get();
+        let seq = self.drag.settle_sequence.get();
         batch(|| {
-            self.project_drag.displacement.set(None);
-            self.project_drag.drag_delta.set(0.0);
+            self.drag.displacement.set(None);
+            self.drag.drag_delta.set(0.0);
             changed.update(|v| *v += 1);
             if animate {
-                self.project_drag.settle.set(Some(ProjectSettle {
-                    service: service.clone(),
-                    request,
-                    project: project.clone(),
+                self.drag.settle.set(Some(Settle {
+                    scope: scope.clone(),
+                    moved: moved.clone(),
                     offset_y: start_offset,
                     animating: false,
                     settle_siblings: false,
                 }));
             } else {
-                self.project_drag.settle.set(None);
+                self.drag.settle.set(None);
             }
         });
         if !animate {
             return;
         }
-        let drag = self.project_drag.clone();
-        *self.project_drag.settle_task.borrow_mut() = Some(request_animation_frame(move |_| {
+        let drag = self.drag.clone();
+        *self.drag.settle_task.borrow_mut() = Some(request_animation_frame(move |_| {
             if drag.settle_sequence.get() != seq {
                 return;
             }
-            drag.settle.set(Some(ProjectSettle {
-                service,
-                request,
-                project,
+            drag.settle.set(Some(Settle {
+                scope,
+                moved,
                 offset_y: 0.0,
                 animating: true,
                 settle_siblings: false,
@@ -764,118 +818,111 @@ impl Targets {
         }));
     }
 
-    fn start_project_drag(
-        &self,
-        state: &ViewState,
-        row: &Row,
-        mode: Mode,
-        rows: &[Row],
-        at: Point<Points>,
-        changed: Signal<u64>,
-    ) {
+    fn start_drag(&self, cx: &TriggerContext, at: Point<Points>) {
         self.cancel();
-        let Some(nonce) = self.project_drag.sequence.get().checked_add(1) else {
+        let Some(nonce) = self.drag.sequence.get().checked_add(1) else {
             return;
         };
-        self.project_drag.sequence.set(nonce);
-        let Some(flight) = ProjectFlight::begin(nonce, state, row, mode, rows, at.y.0) else {
+        self.drag.sequence.set(nonce);
+        let rows = cx.rows.get_untracked();
+        let row = cx.row.get_untracked();
+        let Some(flight) =
+            DragFlight::begin(nonce, &cx.state, &row, cx.mode.get_untracked(), &rows, at)
+        else {
             return;
         };
         let measurements = {
             let elements = self.row_elements.borrow();
             let mut pairs = Vec::with_capacity(flight.visible.len());
             for key in &flight.visible {
-                let first_el = rows.iter().find_map(|r| {
-                    if r.service.as_ref() == Some(&flight.service)
-                        && r.request == flight.request
-                        && r.diagnostic.is_none()
-                        && matches!(&r.target, Target::Project(p) if p == &key.project)
-                    {
-                        elements
-                            .get(&(
-                                flight.service.clone(),
-                                flight.request,
-                                r.target.clone(),
-                                r.occurrence,
-                            ))
-                            .copied()
-                    } else {
-                        None
-                    }
-                });
-                let last_el = rows.iter().rev().find_map(|r| {
-                    if r.service.as_ref() == Some(&flight.service)
-                        && r.request == flight.request
-                        && r.diagnostic.is_none()
-                        && row_project(r) == Some(&key.project)
-                    {
-                        elements
-                            .get(&(
-                                flight.service.clone(),
-                                flight.request,
-                                r.target.clone(),
-                                r.occurrence,
-                            ))
-                            .copied()
-                    } else {
-                        None
-                    }
-                });
-                let (Some(first_el), Some(last_el)) = (first_el, last_el) else {
+                let matches = |r: &&Row| flight.scope.key(r).as_ref() == Some(key);
+                let locate = |r: &Row| {
+                    elements
+                        .get(&(
+                            flight.scope.service.clone(),
+                            flight.scope.request,
+                            r.target.clone(),
+                            r.occurrence,
+                        ))
+                        .copied()
+                };
+                let first = rows.iter().find(matches).and_then(locate);
+                let last = rows.iter().rev().find(matches).and_then(locate);
+                let (Some(first), Some(last)) = (first, last) else {
                     return;
                 };
-                pairs.push((first_el.measure(), last_el.measure()));
+                pairs.push((first.measure(), (first != last).then(|| last.measure())));
             }
             pairs
         };
-        *self.project_drag.flight.borrow_mut() = Some(flight);
+        let workspace = matches!(flight.scope.group, Group::Workspaces(_));
+        *self.drag.flight.borrow_mut() = Some(flight);
         let targets = self.clone();
-        let state = state.clone();
-        let rows_snapshot = rows.to_vec();
-        *self.project_drag.task.borrow_mut() = Some(spawn(async move {
+        let cx = cx.clone();
+        *self.drag.task.borrow_mut() = Some(spawn(async move {
             let mut tops = Vec::with_capacity(measurements.len());
             let mut bottoms = Vec::with_capacity(measurements.len());
+            let mut left = f32::INFINITY;
+            let mut right = f32::NEG_INFINITY;
             for (first_m, last_m) in measurements {
-                let (Some(first), Some(last)) = (first_m.await, last_m.await) else {
-                    if targets
-                        .project_drag
-                        .flight
-                        .borrow()
-                        .as_ref()
-                        .is_some_and(|f| f.nonce == nonce)
-                    {
-                        targets.cancel_project_drag();
-                    }
+                let Some(first) = first_m.await else {
+                    targets.measurement_failed(nonce);
                     return;
+                };
+                let last = match last_m {
+                    Some(measure) => {
+                        let Some(last) = measure.await else {
+                            targets.measurement_failed(nonce);
+                            return;
+                        };
+                        last
+                    }
+                    None => first,
                 };
                 tops.push(first.page.y.0);
                 bottoms.push(last.page.y.0 + last.frame.size.height.0);
+                left = left.min(first.page.x.0);
+                right = right.max(first.page.x.0 + first.frame.size.width.0);
             }
-            targets.project_measured(nonce, tops, bottoms, &state, mode, &rows_snapshot, changed);
+            targets.measured(
+                nonce,
+                tops,
+                bottoms,
+                workspace.then_some((left, right)),
+                &cx,
+            );
         }));
     }
 
-    fn project_measured(
+    fn measurement_failed(&self, nonce: u64) {
+        let current = self
+            .drag
+            .flight
+            .borrow()
+            .as_ref()
+            .is_some_and(|f| f.nonce == nonce);
+        if current {
+            self.cancel_drag();
+        }
+    }
+
+    fn measured(
         &self,
         nonce: u64,
         tops: Vec<f32>,
         bottoms: Vec<f32>,
-        state: &ViewState,
-        mode: Mode,
-        rows: &[Row],
-        changed: Signal<u64>,
+        horizontal: Option<(f32, f32)>,
+        cx: &TriggerContext,
     ) {
         let finished = {
-            let mut slot = self.project_drag.flight.borrow_mut();
-            let Some(flight) = slot.as_mut() else {
+            let mut slot = self.drag.flight.borrow_mut();
+            let Some(flight) = slot.as_mut().filter(|f| f.nonce == nonce) else {
                 return;
             };
-            if flight.nonce != nonce {
-                return;
-            }
-            let Some(geometry) = compute_geometry(&flight.visible, tops, bottoms) else {
+            let Some(geometry) = compute_geometry(&flight.visible, tops, bottoms, horizontal)
+            else {
                 drop(slot);
-                self.cancel_project_drag();
+                self.cancel_drag();
                 return;
             };
             flight.geometry = Some(geometry);
@@ -887,35 +934,26 @@ impl Targets {
             }
         };
         if let Some(flight) = finished {
-            self.finish_project_drag(flight, state, mode, rows, changed);
+            self.finish_drag(flight, cx);
         }
     }
 
-    fn move_project_drag(&self, page_y: f32) {
-        let mut slot = self.project_drag.flight.borrow_mut();
-        let Some(flight) = slot.as_mut() else {
+    fn move_drag(&self, page: Point<Points>) {
+        let mut slot = self.drag.flight.borrow_mut();
+        let Some(flight) = slot.as_mut().filter(|f| !f.released) else {
             return;
         };
-        flight.last_page_y = page_y;
-        if flight.geometry.is_some() {
-            self.publish_preview(flight);
-        }
+        flight.last = page;
+        self.publish_preview(flight);
     }
 
-    fn release_project_drag(
-        &self,
-        page_y: f32,
-        state: &ViewState,
-        mode: Mode,
-        rows: &[Row],
-        changed: Signal<u64>,
-    ) {
+    fn release_drag(&self, page: Point<Points>, cx: &TriggerContext) {
         let ready = {
-            let mut slot = self.project_drag.flight.borrow_mut();
-            let Some(flight) = slot.as_mut() else {
+            let mut slot = self.drag.flight.borrow_mut();
+            let Some(flight) = slot.as_mut().filter(|f| !f.released) else {
                 return;
             };
-            flight.last_page_y = page_y;
+            flight.last = page;
             flight.released = true;
             if flight.geometry.is_some() {
                 slot.take()
@@ -924,270 +962,124 @@ impl Targets {
             }
         };
         if let Some(flight) = ready {
-            self.finish_project_drag(flight, state, mode, rows, changed);
+            self.finish_drag(flight, cx);
         }
     }
 
-    fn publish_preview(&self, flight: &ProjectFlight) {
-        let Some(geom) = &flight.geometry else {
-            return;
-        };
+    fn publish_preview(&self, flight: &DragFlight) {
+        let Some(geom) = &flight.geometry else { return };
         let delta_y = clamp_drag_delta(
-            flight.last_page_y - flight.start_page_y,
+            flight.last.y.0 - flight.start_page_y,
             flight.from_index,
             &geom.tops,
             &geom.bottoms,
         );
         let target_index =
-            compute_target_index(flight.from_index, flight.last_page_y, &geom.midpoints);
-        let next = ProjectDisplacement {
-            service: flight.service.clone(),
-            request: flight.request,
-            moved: flight.moved.project.clone(),
+            compute_target_index(flight.from_index, flight.last.y.0, &geom.midpoints);
+        let next = Displacement {
+            scope: flight.scope.clone(),
+            moved: flight.row.target.clone(),
             from_index: flight.from_index,
             target_index,
             moved_stride: geom.strides[flight.from_index],
-            project_indices: geom.project_indices.clone(),
+            indices: geom.indices.clone(),
         };
         batch(|| {
             if self
-                .project_drag
+                .drag
                 .displacement
                 .with_untracked(|d| d.as_ref() != Some(&next))
             {
-                self.project_drag.displacement.set(Some(next));
+                self.drag.displacement.set(Some(next));
             }
-            self.project_drag.drag_delta.set(delta_y);
+            self.drag.drag_delta.set(delta_y);
         });
     }
 
-    fn finish_project_drag(
-        &self,
-        flight: ProjectFlight,
-        state: &ViewState,
-        mode: Mode,
-        rows: &[Row],
-        changed: Signal<u64>,
-    ) {
-        let Some(geom) = &flight.geometry else {
-            self.schedule_return_settle(flight.service, flight.request, flight.moved.project, true);
-            return;
-        };
+    fn finish_drag(&self, flight: DragFlight, cx: &TriggerContext) {
+        let Some(geom) = &flight.geometry else { return };
         let target_index =
-            compute_target_index(flight.from_index, flight.last_page_y, &geom.midpoints);
-        if target_index == flight.from_index {
-            self.schedule_return_settle(
-                flight.service,
-                flight.request,
-                flight.moved.project,
-                false,
-            );
+            compute_target_index(flight.from_index, flight.last.y.0, &geom.midpoints);
+        let inside = geom.horizontal.is_none_or(|(left, right)| {
+            flight.last.x.0 >= left
+                && flight.last.x.0 < right
+                && flight.last.y.0 >= geom.tops[0]
+                && flight.last.y.0 < geom.bottoms[geom.bottoms.len() - 1]
+        });
+        if !inside || target_index == flight.from_index || !cx.visible.get_untracked() {
+            self.schedule_return_settle(flight.scope, flight.row.target, true);
             return;
         }
-        let clamped_dy = clamp_drag_delta(
-            flight.last_page_y - flight.start_page_y,
-            flight.from_index,
-            &geom.tops,
-            &geom.bottoms,
-        );
-        match flight.apply_move(state, mode, rows, target_index) {
+        match flight.apply_move(
+            &cx.state,
+            cx.mode.get_untracked(),
+            &cx.rows.get_untracked(),
+            target_index,
+        ) {
             Ok(true) => {
+                let delta = clamp_drag_delta(
+                    flight.last.y.0 - flight.start_page_y,
+                    flight.from_index,
+                    &geom.tops,
+                    &geom.bottoms,
+                );
                 let target_top =
                     new_slot_top(flight.from_index, target_index, &geom.tops, &geom.strides);
-                let start_offset = (geom.tops[flight.from_index] + clamped_dy) - target_top;
-                self.schedule_drop_settle(
-                    flight.service,
-                    flight.request,
-                    flight.moved.project,
-                    start_offset,
-                    changed,
-                );
+                let offset = geom.tops[flight.from_index] + delta - target_top;
+                self.schedule_drop_settle(flight.scope, flight.row.target, offset, cx.changed);
             }
-            Ok(false) => {
-                self.schedule_return_settle(
-                    flight.service,
-                    flight.request,
-                    flight.moved.project,
-                    true,
-                );
-            }
-            Err(error) => {
-                state.model.update(|m| m.error = Some(error));
-                self.schedule_return_settle(
-                    flight.service,
-                    flight.request,
-                    flight.moved.project,
-                    true,
-                );
-            }
-        }
-    }
-
-    pub(super) fn trigger(
-        &self,
-        cx: TriggerContext,
-        element: ElementRef,
-        child: impl IntoElement,
-    ) -> View {
-        let shell = view().w_full().child(child);
-        match cx.row.get_untracked().target {
-            Target::Workspace(_, key) => self.workspace_trigger(cx, element, key, shell),
-            Target::Project(_) => self.project_trigger(cx, shell),
-            Target::NewWorkspace(_) => shell,
-        }
-    }
-
-    fn workspace_trigger(
-        &self,
-        cx: TriggerContext,
-        element: ElementRef,
-        key: WorkspaceKey,
-        shell: View,
-    ) -> View {
-        let TriggerContext {
-            state,
-            row,
-            mode,
-            rows,
-            changed,
-        } = cx;
-        self.workspaces.borrow_mut().insert(key.clone(), element);
-        let workspaces = self.workspaces.clone();
-        cleanup(move || {
-            if workspaces.borrow().get(&key) == Some(&element) {
-                workspaces.borrow_mut().remove(&key);
-            }
-        });
-        let flight = Rc::new(RefCell::new(None));
-        let begin = flight.clone();
-        let release = flight.clone();
-        let start = state.clone();
-        let drag = state.clone();
-        let workspaces = self.workspaces.clone();
-        shell
-            .claim_touches(TouchClaim::on_move().ask(move |r: &ClaimRequest| {
-                let d = r.event.gesture.delta;
-                if mode.get_untracked() == Mode::Projects
-                    && !drag.navigation_blocked()
-                    && row.get_untracked().diagnostic.is_none()
-                    && drag.presentation.get().is_some()
-                    && d.y.0.abs() >= 5.
-                    && d.y.0.abs() > d.x.0.abs()
-                {
-                    r.claim()
+            result => {
+                if let Err(error) = result {
+                    cx.state.model.update(|m| m.error = Some(error));
                 }
-            }))
-            .keep_touches(true)
-            .on_responder_grant(move |_: &ResponderEvent| {
-                *begin.borrow_mut() = Flight::begin(
-                    &start,
-                    &row.get_untracked(),
-                    mode.get_untracked(),
-                    &rows.get_untracked(),
-                );
-            })
-            .on_responder_terminate(move |_: &ResponderEvent| {
-                flight.borrow_mut().take();
-            })
-            .on_responder_release(move |event: &ResponderEvent| {
-                let Some(capture) = release.borrow_mut().take() else {
-                    return;
-                };
-                let at = event.page;
-                let state = state.clone();
-                let measured = capture
-                    .visible
-                    .iter()
-                    .filter_map(|k| workspaces.borrow().get(k).map(|e| (k.clone(), e.measure())))
-                    .collect::<Vec<_>>();
-                spawn(async move {
-                    for (key, measurement) in measured {
-                        let Some(r) = measurement.await else { continue };
-                        let x = at.x.0 - r.page.x.0;
-                        let y = at.y.0 - r.page.y.0;
-                        if x >= 0.
-                            && x < r.frame.size.width.0
-                            && y >= 0.
-                            && y < r.frame.size.height.0
-                        {
-                            match capture.apply(
-                                &state,
-                                &row.get_untracked(),
-                                mode.get_untracked(),
-                                &rows.get_untracked(),
-                                &key,
-                                y >= r.frame.size.height.0 / 2.,
-                            ) {
-                                Ok(true) => changed.update(|v| *v += 1),
-                                Err(e) => state.model.update(|m| m.error = Some(e)),
-                                _ => {}
-                            }
-                            break;
-                        }
-                    }
-                });
-            })
+                self.schedule_return_settle(flight.scope, flight.row.target, true);
+            }
+        }
     }
 
-    fn project_trigger(&self, cx: TriggerContext, shell: View) -> View {
-        let TriggerContext {
-            state,
-            row,
-            mode,
-            rows,
-            changed,
-        } = cx;
-        let claim_state = state.clone();
-        let grant_targets = self.clone();
-        let grant_state = state.clone();
-        let move_targets = self.clone();
-        let release_targets = self.clone();
-        let terminate_targets = self.clone();
+    pub(super) fn trigger(&self, cx: TriggerContext, child: impl IntoElement) -> View {
+        let shell = view().w_full().child(child);
+        if matches!(cx.row.get_untracked().target, Target::NewWorkspace(_)) {
+            return shell;
+        }
+        let claim = cx.clone();
+        let grant = cx.clone();
+        let start = self.clone();
+        let track = self.clone();
+        let cancel = self.clone();
+        let release = self.clone();
         shell
             .claim_touches(TouchClaim::on_move().ask(move |r: &ClaimRequest| {
                 let d = r.event.gesture.delta;
-                if mode.get_untracked() == Mode::Projects
-                    && !claim_state.navigation_blocked()
-                    && row.get_untracked().diagnostic.is_none()
-                    && claim_state.presentation.get().is_some()
-                    && claim_state.model.with_untracked(|m| m.connected)
+                if claim.visible.get_untracked()
                     && d.y.0.abs() >= 5.0
                     && d.y.0.abs() > d.x.0.abs()
-                    && can_reorder_project(&row.get_untracked(), &rows.get_untracked())
+                    && DragFlight::begin(
+                        0,
+                        &claim.state,
+                        &claim.row.get_untracked(),
+                        claim.mode.get_untracked(),
+                        &claim.rows.get_untracked(),
+                        r.event.page,
+                    )
+                    .is_some()
                 {
                     r.claim();
                 }
             }))
             .keep_touches(true)
-            .on_responder_grant(move |event: &ResponderEvent| {
-                grant_targets.start_project_drag(
-                    &grant_state,
-                    &row.get_untracked(),
-                    mode.get_untracked(),
-                    &rows.get_untracked(),
-                    event.page,
-                    changed,
-                );
-            })
-            .on_responder_move(move |event: &ResponderEvent| {
-                move_targets.move_project_drag(event.page.y.0);
-            })
-            .on_responder_terminate(move |_: &ResponderEvent| {
-                terminate_targets.cancel_project_drag();
-            })
+            .on_responder_grant(move |event: &ResponderEvent| start.start_drag(&grant, event.page))
+            .on_responder_move(move |event: &ResponderEvent| track.move_drag(event.page))
+            .on_responder_terminate(move |_: &ResponderEvent| cancel.cancel_drag())
             .on_responder_release(move |event: &ResponderEvent| {
-                release_targets.release_project_drag(
-                    event.page.y.0,
-                    &state,
-                    mode.get_untracked(),
-                    &rows.get_untracked(),
-                    changed,
-                );
+                release.release_drag(event.page, &cx)
             })
     }
 }
 
+#[derive(Clone)]
 pub(super) struct TriggerContext {
+    pub(super) visible: Memo<bool>,
     pub(super) state: ViewState,
     pub(super) row: ReadSignal<Row>,
     pub(super) mode: Signal<Mode>,

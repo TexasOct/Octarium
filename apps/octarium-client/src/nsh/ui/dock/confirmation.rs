@@ -8,10 +8,9 @@ use octarium_i18n::{
     I18n,
     message::{MessageId, UiText, UiValue},
 };
+use octarium_ui_surface::dialog;
 use octarium_ui_terminal::view::TerminalClosePhase;
-use octarium_ui_theme::style::{
-    self, ColorRole, ModernStyled, dimension, space, typography, weight,
-};
+use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, typography, weight};
 
 use crate::nsh::window::{
     ViewState,
@@ -518,27 +517,16 @@ pub(crate) fn close(state: ViewState, copy: ReadSignal<Rc<RefCell<I18n>>>) -> im
                 );
             }
 
-            // Render as an in-window overlay inside desktop::window() instead of
-            // ViewKind::Modal, which nsh-platform-gpui 0.7 attaches to the invisible root.
-            view()
+            dialog::overlay(50)
                 .test_id("global-close-dialog")
                 .label(move || SharedString::from(title()))
                 .accessibility_description(move || SharedString::from(detail()))
-                .absolute()
-                .inset_0()
-                .z_index(50)
-                .items_center()
-                .justify_center()
-                .p(px(space::LG))
                 .child(
                     nsh_base::button()
                         .test_id("global-close-dialog-backdrop")
                         .element_ref(&scrim_region)
                         .accessibility_label(move || {
-                            Some(
-                                copy.with(|i| i.borrow_mut().tr(MessageId::NoticeCancel, &[]))
-                                    .into(),
-                            )
+                            Some(copy.with(|i| i.borrow_mut().tr(MessageId::NoticeCancel, &[])).into())
                         })
                         .absolute()
                         .inset_0()
@@ -546,31 +534,11 @@ pub(crate) fn close(state: ViewState, copy: ReadSignal<Rc<RefCell<I18n>>>) -> im
                         .on_press(move || native_cancel()),
                 )
                 .child(
-                    view()
-                        .relative()
+                    dialog::card(420.0)
                         .element_ref(&card_region)
                         .element_ref(&focus_root)
                         .focusable(true)
                         .outline(px(0.0))
-                        .modern_overlay_card()
-                        .bg(style::color(ColorRole::Overlay))
-                        .border(px(dimension::BORDER))
-                        .border_color(style::surface_border())
-                        .rounded(px(14.0))
-                        .shadow_md()
-                        .overflow_hidden()
-                        .flex_col()
-                        .w(move || {
-                            let pad = if window().width.0
-                                <= octarium_ui_theme::design::breakpoint::COMPACT
-                            {
-                                24.0
-                            } else {
-                                48.0
-                            };
-                            px(420.0_f32.min((window().width.0 - pad).max(260.0)))
-                        })
-                        .max_w(percentage(1.0))
                         .on_layout(move |_: &Bounds<Points>| {
                             if !focused.replace(true) {
                                 focus_root.focus();
@@ -656,13 +624,7 @@ pub(crate) fn close(state: ViewState, copy: ReadSignal<Rc<RefCell<I18n>>>) -> im
                                     ),
                                 )
                                 .child(
-                                    style::icon_action("close")
-                                        .w(px(28.0))
-                                        .h(px(28.0))
-                                        .rounded(px(8.0))
-                                        .bg(style::surface_tint())
-                                        .border(px(dimension::BORDER))
-                                        .border_color(style::surface_border())
+                                    dialog::close_button()
                                         .accessibility_label(move || {
                                             Some(cancel_label().into())
                                         })

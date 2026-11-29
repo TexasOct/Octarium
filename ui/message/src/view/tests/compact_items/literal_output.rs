@@ -1,4 +1,6 @@
 //! Typed canonical tool payloads use literal documents; prose keeps Markdown.
+use octarium_domain::settings::locale::SupportedLocale;
+
 use super::*;
 use crate::{
     domain::{
@@ -15,7 +17,7 @@ fn output() -> String {
         "long_log_".repeat(160)
     )
 }
-fn canonical() -> Vec<TranscriptRow> {
+fn canonical(locale: SupportedLocale) -> Vec<TranscriptRow> {
     let call = NormalizedMessage::new(
         MessageRole::Assistant,
         vec![ContentBlock::ToolCall {
@@ -72,16 +74,22 @@ fn canonical() -> Vec<TranscriptRow> {
     );
     let mut groups = ActivityGroups::default();
     groups.rebuild(&p.rows, |_| false);
-    rows::project(425, &groups, &SessionLocale::new(Default::default()), None)
+    rows::project(425, &groups, &SessionLocale::new(locale), None)
 }
 #[derive(Clone, PartialEq, Props)]
 struct LiteralProps {
     child: bool,
+    chinese: bool,
 }
 #[component]
 fn Literal(props: LiteralProps, _: Scope<NoEvent>) -> impl IntoElement {
     nsh_core::element::set_tokens(style::tokens());
-    let source = signal(canonical());
+    let locale = if props.chinese {
+        SupportedLocale::ZhCn
+    } else {
+        SupportedLocale::EnUs
+    };
+    let source = signal(canonical(locale));
     let stale = signal(false);
     let current = computed(move || {
         let mut live = source.get();
@@ -98,7 +106,7 @@ fn Literal(props: LiteralProps, _: Scope<NoEvent>) -> impl IntoElement {
     });
     let disclosures = signal(HashMap::new());
     let copy = signal_with(
-        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(locale))),
         SignalEquals::Never,
     );
     view()
@@ -129,7 +137,7 @@ fn Literal(props: LiteralProps, _: Scope<NoEvent>) -> impl IntoElement {
 }
 #[test]
 fn canonical_tool_text_uses_literal_code_not_markdown_while_assistant_keeps_markdown() {
-    let rows = canonical();
+    let rows = canonical(SupportedLocale::EnUs);
     let tool = &rows[0].children[0];
     assert_eq!(tool.activity_visual, ActivityVisual::Tool);
     assert_eq!(tool.sections[0].text.as_ref(), output());
@@ -195,7 +203,20 @@ fn assert_header_action(m: &Mounted, header: NodeId, title: NodeId, action: Node
 #[test]
 fn mounted_tool_payloads_have_distinct_regions_and_exact_literal_text_copy_and_retention() {
     for child in [false, true] {
-        for (width, dark) in [(320.0, false), (760.0, false), (320.0, true), (760.0, true)] {
+        for (width, dark, locale) in [
+            (240.0, false, SupportedLocale::EnUs),
+            (760.0, false, SupportedLocale::EnUs),
+            (240.0, true, SupportedLocale::EnUs),
+            (760.0, true, SupportedLocale::EnUs),
+            (240.0, true, SupportedLocale::ZhCn),
+            (760.0, true, SupportedLocale::ZhCn),
+        ] {
+            let mut strings = I18n::new(locale);
+            let output_title = strings.tr(MessageId::SessionOutput, &[]);
+            let input_title = strings.tr(MessageId::SessionInput, &[]);
+            let wrap_title = strings.tr(MessageId::SessionPayloadWrap, &[]);
+            let format_title = strings.tr(MessageId::SessionPayloadFormatted, &[]);
+            let copy_title = strings.tr(MessageId::SubagentsCopy, &[]);
             let mut core = Core::new(
                 ApproxTextEngine,
                 nsh_core::Size::new(Points(width), Points(7000.0)),
@@ -213,10 +234,13 @@ fn mounted_tool_payloads_have_distinct_regions_and_exact_literal_text_copy_and_r
             });
             let clipboard = std::sync::Arc::new(nsh_core::clipboard::MemoryClipboard::default());
             core.set_clipboard(Some(clipboard.clone()));
-            core.mount_root(&Root::new::<Literal>(move || LiteralProps { child }));
-            let mut m = Mounted::default();
+            core.mount_root(&Root::new::<Literal>(move || LiteralProps {
+                child,
+                chinese: locale == SupportedLocale::ZhCn,
+            }));
+            let mut m = Mounted::with_copy_label(copy_title);
             m.collect(&mut core);
-            let projected = canonical();
+            let projected = canonical(locale);
             let group = &projected[0];
             let group_header = m.header(&header::accessible_facts(group));
             press(&mut core, &mut m, group_header);
@@ -227,13 +251,13 @@ fn mounted_tool_payloads_have_distinct_regions_and_exact_literal_text_copy_and_r
             let output_label = *m
                 .texts
                 .iter()
-                .find(|(id, t)| t.text == "Output" && m.within(**id, surface))
+                .find(|(id, t)| t.text == output_title && m.within(**id, surface))
                 .unwrap()
                 .0;
             let input_label = *m
                 .texts
                 .iter()
-                .find(|(id, t)| t.text == "Input" && m.within(**id, surface))
+                .find(|(id, t)| t.text == input_title && m.within(**id, surface))
                 .unwrap()
                 .0;
             let header_fill = effective_fill(&m, header);
@@ -292,11 +316,12 @@ fn mounted_tool_payloads_have_distinct_regions_and_exact_literal_text_copy_and_r
             let output_region = m.parents[&m.parents[&output_section]];
             let input_region = m.parents[&m.parents[&input_section]];
             for (region, label) in [(output_region, output_label), (input_region, input_label)] {
-                assert_eq!(
-                    m.styles[&region].border_radius.0,
-                    style::shape::CODE,
-                    "every internal payload block has rounded corners, not only the last block"
-                );
+                let toolbar = m.parents[&label];
+                let style = &m.styles[&toolbar];
+                assert_eq!(style.border_radius.0, 0.0);
+                for radius in [style.corner_radius.top_left, style.corner_radius.top_right] {
+                    assert!(radius.is_none_or(|r| r.0 == 0.0), "flush toolbar corners");
+                }
                 assert!(
                     (m.origin(label).0 - m.origin(region).0 - space::SM).abs() < 0.2,
                     "8pt block inset"
@@ -308,6 +333,15 @@ fn mounted_tool_payloads_have_distinct_regions_and_exact_literal_text_copy_and_r
                     "payload/copy focus not clipped"
                 );
             }
+            let toolbar_end = m.origin(output_section).1 + m.frames[&output_section].size.height.0;
+            assert!(
+                (m.origin(literal).1 - toolbar_end - space::XS).abs() < 0.2,
+                "body begins immediately below its toolbar with only the reading inset"
+            );
+            assert!(
+                (m.origin(literal).0 - m.origin(output_region).0 - space::SM).abs() < 0.2,
+                "literal text uses the same horizontal inset as the toolbar"
+            );
             assert!(
                 (m.origin(output_region).1 + m.frames[&output_region].size.height.0
                     - m.origin(input_region).1)
@@ -323,9 +357,9 @@ fn mounted_tool_payloads_have_distinct_regions_and_exact_literal_text_copy_and_r
                     .expect("action label in this part's header");
                 m.parents[&text]
             };
-            let output_wrap = action(&m, output_section, "Wrap lines");
-            let input_wrap = action(&m, input_section, "Wrap lines");
-            let format = action(&m, input_section, "Formatted");
+            let output_wrap = action(&m, output_section, &wrap_title);
+            let input_wrap = action(&m, input_section, &wrap_title);
+            let format = action(&m, input_section, &format_title);
             assert_ne!(input_wrap, output_wrap);
             for (section, label, button) in [
                 (output_section, output_label, output_wrap),
@@ -341,9 +375,13 @@ fn mounted_tool_payloads_have_distinct_regions_and_exact_literal_text_copy_and_r
             assert!(
                 !m.texts
                     .iter()
-                    .any(|(&id, t)| m.within(id, output_section) && t.text == "Formatted")
+                    .any(|(&id, t)| m.within(id, output_section) && t.text == format_title)
             );
-            let raw_input = tool.sections.iter().find(|s| s.label == "Input").unwrap();
+            let raw_input = tool
+                .sections
+                .iter()
+                .find(|s| s.label == input_title)
+                .unwrap();
             assert!(
                 m.texts.iter().any(|(&id, t)| m.within(id, input_region)
                     && t.text.as_str() == raw_input.text.as_ref())
@@ -400,16 +438,11 @@ fn mounted_tool_payloads_have_distinct_regions_and_exact_literal_text_copy_and_r
             m.retired.clear();
             press(&mut core, &mut m, header);
             press(&mut core, &mut m, header);
-            core.set_viewport(nsh_core::Size::new(
-                Points(if width == 320.0 { 760.0 } else { 320.0 }),
-                Points(7000.0),
-            ));
+            let resized = if width == 240.0 { 760.0 } else { 240.0 };
+            core.set_viewport(nsh_core::Size::new(Points(resized), Points(7000.0)));
             m.collect(&mut core);
             assert!(!m.retired.contains(&literal) && !m.retired.contains(&header));
-            assert!(
-                m.origin(surface).0 + m.frames[&surface].size.width.0
-                    <= if width == 320.0 { 760.2 } else { 320.2 }
-            );
+            assert!(m.origin(surface).0 + m.frames[&surface].size.width.0 <= resized + 0.2);
             let formatted_text = raw_input.formatted.as_deref().unwrap();
             assert!(m.texts.iter().any(|(&id, t)| !m.retired.contains(&id)
                 && m.within(id, input_region)
@@ -428,6 +461,10 @@ fn mounted_tool_payloads_have_distinct_regions_and_exact_literal_text_copy_and_r
                 .iter()
                 .find(|&&id| !m.retired.contains(&id) && m.within(unwrapped, id))
                 .expect("wrap off restores the horizontal viewport");
+            assert!(
+                (m.origin(local_scroll).0 - m.origin(output_region).0 - space::SM).abs() < 0.2,
+                "unwrapped viewport keeps the same horizontal inset"
+            );
             assert!(
                 m.origin(local_scroll).0 + m.frames[&local_scroll].size.width.0
                     <= m.origin(output_region).0 + m.frames[&output_region].size.width.0

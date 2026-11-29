@@ -62,6 +62,7 @@ struct Port(
     RefCell<Vec<crate::controller::ImportAttachments>>,
     RefCell<Option<Vec<(EditAck, String)>>>,
     RefCell<Option<Vec<SendIntent>>>,
+    RefCell<Option<Vec<DecisionIntent>>>,
 );
 impl SessionPort for Port {
     fn edit(
@@ -123,8 +124,13 @@ impl SessionPort for Port {
     fn discover_commands(&self, _: u64, _: DiscoveryIntent) -> Result<(), String> {
         Ok(())
     }
-    fn decide(&self, _: u64, _: DecisionIntent) -> Result<(), String> {
-        panic!("not used")
+    fn decide(&self, _: u64, intent: DecisionIntent) -> Result<(), String> {
+        self.4
+            .borrow_mut()
+            .as_mut()
+            .expect("unexpected decision")
+            .push(intent);
+        Ok(())
     }
     fn new_agent_session(&self, _: u64, _: AgentIntent) -> Result<(), String> {
         panic!("not used")
@@ -277,6 +283,143 @@ fn action(
     core.component_event(host, EventKind::Press, &EventPayload::None);
     core.commit();
 }
+#[test]
+fn mounted_permission_shows_command_and_agent_choices_without_submitting_on_disclosure() {
+    use octarium_domain::session::permission::{
+        PermissionDecision, PermissionOption, PermissionOptionKind, PermissionRequest,
+    };
+
+    use crate::controller::{PermissionTarget, PermissionView};
+
+    const COMMAND: &str = "git status --short\ngit diff --stat";
+    const DENY: &str = "Skip this action";
+    const ALLOW: &str = "Run just this once";
+    let mut core = Core::new(ApproxTextEngine, Size::new(Points(320.0), Points(600.0)));
+    core.set_components(nsh_base::registry());
+    core.set_content_culling(false);
+    PANEL.set(true);
+    core.mount_root(&Root::new::<Fixture>(|| ()));
+    let host = core
+        .commit()
+        .unwrap()
+        .items
+        .into_iter()
+        .find_map(|item| match item {
+            MountItem::ViewProps { id, props }
+                if props.accessibility.label.as_deref() == Some("engine action") =>
+            {
+                Some(id)
+            }
+            _ => None,
+        })
+        .unwrap();
+    PANEL.set(false);
+    let (composer, model, port) = FIXTURE.take().unwrap();
+    *port.4.borrow_mut() = Some(vec![]);
+    ACTION.set(Some(Box::new(move || {
+        let proposal = composer.editor_proposal().unwrap();
+        composer.editor_event(&EditorEvent {
+            kind: EditorKind::Adopted,
+            request_id: Some(proposal.request.request_id),
+            source: Some(proposal.source),
+            authority_request: Some(proposal.authority_request),
+            current: EditorSnapshot {
+                text: proposal.request.text,
+                selection: Selection::default(),
+                editable: proposal.request.editable,
+            },
+            marked: false,
+        });
+        assert!(composer.permission_source().is_some());
+        model.update(|m| {
+            let session = m.row.key.clone();
+            m.row.permissions.push(PermissionView {
+                target: PermissionTarget {
+                    service: m.service.clone(),
+                    session,
+                    generation: 1,
+                    incarnation: Some(1),
+                    request: "internal-request-id".into(),
+                },
+                request: PermissionRequest::new(
+                    "internal-request-id".into(),
+                    "internal-tool".into(),
+                    COMMAND.into(),
+                    vec![
+                        PermissionOption::new(
+                            "deny-id".into(),
+                            DENY.into(),
+                            PermissionOptionKind::RejectOnce,
+                        ),
+                        PermissionOption::new(
+                            "allow-id".into(),
+                            ALLOW.into(),
+                            PermissionOptionKind::AllowOnce,
+                        ),
+                    ],
+                ),
+                enabled: true,
+                status: String::new(),
+            })
+        });
+    })));
+    core.component_event(host, EventKind::Press, &EventPayload::None);
+    let mut buttons = std::collections::HashMap::new();
+    let mut texts = Vec::new();
+    for item in core.commit().unwrap().items {
+        match item {
+            MountItem::ViewProps { id, props } => {
+                if let Some(label) = props.accessibility.label {
+                    if [DENY, ALLOW, "Show full command"].contains(&label.as_ref()) {
+                        assert!(!props.accessibility.state.disabled);
+                        assert!(!props.accessibility.state.selected);
+                        buttons.insert(label.to_string(), id);
+                    }
+                }
+            }
+            MountItem::Text { text, .. } => texts.push(text.text.clone()),
+            _ => {}
+        }
+    }
+    assert!(
+        texts.iter().any(|text| text == "git status --short"),
+        "mounted text: {texts:?}; buttons: {buttons:?}"
+    );
+    assert!(!texts.iter().any(|text| text.contains("internal-")
+        || text.contains("Choose a response")
+        || text.contains("git diff --stat")));
+    let deny = core.measure(buttons[DENY]).unwrap();
+    let allow = core.measure(buttons[ALLOW]).unwrap();
+    assert!(
+        deny.page.y < allow.page.y || (deny.page.y == allow.page.y && deny.page.x < allow.page.x)
+    );
+    assert!(allow.page.x + allow.frame.size.width <= Points(320.0));
+    assert!(port.4.borrow().as_ref().unwrap().is_empty());
+
+    let toggle = buttons["Show full command"];
+    core.component_event(toggle, EventKind::Press, &EventPayload::None);
+    let expanded = core.commit().unwrap();
+    assert!(expanded.items.into_iter().any(|item| match item {
+        MountItem::Text { text, .. } => text.text == COMMAND,
+        _ => false,
+    }));
+    assert!(port.4.borrow().as_ref().unwrap().is_empty());
+    core.component_event(buttons[DENY], EventKind::Press, &EventPayload::None);
+    core.commit();
+    core.component_event(buttons[DENY], EventKind::Press, &EventPayload::None);
+    core.commit();
+    let recorded = port.4.borrow();
+    let [intent] = recorded.as_ref().unwrap().as_slice() else {
+        panic!("one explicit decision")
+    };
+    assert_eq!(
+        intent.decision,
+        PermissionDecision::Select("deny-id".into())
+    );
+    assert_eq!(intent.request.title, COMMAND);
+    assert_eq!(intent.target.request, "internal-request-id");
+}
+
 #[test]
 fn temporary_settings_disable_is_not_a_diagnostic_but_explicit_errors_still_notify() {
     use octarium_api::snapshots::{SettingAction, SettingConnection, SettingControl};

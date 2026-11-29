@@ -18,7 +18,10 @@ use octarium_api::{
 
 use crate::{
     LinkHealth, LinkHealthSnapshot,
-    daemon::{ProfileEndpoint, ProfileError, ProfileId, ProfileRecord, ProfileStore},
+    daemon::{
+        ProfileCatalog, ProfileDraft, ProfileEdit, ProfileEndpoint, ProfileError, ProfileId,
+        ProfileRecord, ProfileStore,
+    },
     runtime::{snapshot::MemberFeedState, workspace::backend::MemberUpdate, *},
 };
 
@@ -43,6 +46,20 @@ pub(in crate::runtime) enum Command {
         id: ProfileId,
     },
     Reload,
+    LoadProfiles {
+        result: SyncSender<Result<ProfileCatalog, String>>,
+    },
+    EditProfiles {
+        revision: u64,
+        change: ProfileChange,
+        result: SyncSender<Result<ProfileCatalog, String>>,
+    },
+}
+
+pub(crate) enum ProfileChange {
+    Add(ProfileDraft),
+    Update(ProfileId, ProfileDraft),
+    Remove(ProfileId),
 }
 
 #[derive(Default)]
@@ -385,13 +402,40 @@ impl DaemonPool {
         let Ok(catalog) = store.load() else {
             return;
         };
-        let primary_socket = primary.local_socket();
+        self.reconcile_catalog(catalog, primary);
+
+        let ids: Vec<ProfileId> = self
+            .secondary
+            .iter()
+            .filter(|sec| {
+                !sec.connected
+                    && !sec.explicitly_disconnected
+                    && sec.record.expected_backend.is_some()
+                    && !sec.record.configuration.endpoint.is_unsupported()
+            })
+            .map(|sec| sec.record.id.clone())
+            .collect();
+        for id in ids {
+            let _ = self.start_secondary(&id, primary, None, false);
+        }
+    }
+
+    fn is_primary_endpoint(endpoint: &ProfileEndpoint, primary: &BackendOwner) -> bool {
+        matches!((endpoint, primary.local_socket()),
+            (ProfileEndpoint::Unix { socket }, Some(local)) if socket.as_path() == local)
+    }
+
+    fn editable_catalog(mut catalog: ProfileCatalog, primary: &BackendOwner) -> ProfileCatalog {
+        catalog
+            .profiles
+            .retain(|r| !Self::is_primary_endpoint(&r.configuration.endpoint, primary));
+        catalog
+    }
+
+    fn reconcile_catalog(&mut self, catalog: ProfileCatalog, primary: &BackendOwner) {
         let mut next = Vec::with_capacity(catalog.profiles.len());
         for record in catalog.profiles {
-            if matches!(
-                (&record.configuration.endpoint, primary_socket),
-                (ProfileEndpoint::Unix { socket }, Some(primary_socket)) if socket.as_path() == primary_socket
-            ) {
+            if Self::is_primary_endpoint(&record.configuration.endpoint, primary) {
                 continue;
             }
             if let Some(pos) = self
@@ -400,7 +444,12 @@ impl DaemonPool {
                 .position(|existing| existing.record.id == record.id)
             {
                 let mut existing = self.secondary.remove(pos);
-                if existing.record.revision == record.revision && existing.record == record {
+                if existing.record.configuration.endpoint == record.configuration.endpoint
+                    && existing.record.expected_backend == record.expected_backend
+                {
+                    // A label change does not revoke a live lane. An in-flight
+                    // dial is still fenced against the old record below.
+                    existing.record = record;
                     next.push(existing);
                     continue;
                 }
@@ -425,21 +474,63 @@ impl DaemonPool {
             }
         }
         self.dirty = true;
+    }
 
-        let ids: Vec<ProfileId> = self
-            .secondary
-            .iter()
-            .filter(|sec| {
-                !sec.connected
-                    && !sec.explicitly_disconnected
-                    && sec.record.expected_backend.is_some()
-                    && !sec.record.configuration.endpoint.is_unsupported()
-            })
-            .map(|sec| sec.record.id.clone())
-            .collect();
-        for id in ids {
-            let _ = self.start_secondary(&id, primary, None, false);
+    fn edit_profiles(
+        &mut self,
+        primary: &BackendOwner,
+        revision: u64,
+        change: ProfileChange,
+    ) -> Result<ProfileCatalog, ProfileError> {
+        let store = ProfileStore::new(primary.client_directory().to_path_buf())?;
+        let catalog = store.load()?;
+        if catalog.revision != revision {
+            return Err(ProfileError::Conflict);
         }
+        let check_endpoint = |endpoint: &ProfileEndpoint| {
+            if Self::is_primary_endpoint(endpoint, primary) {
+                Err(ProfileError::Invalid(
+                    "the primary host is not a secondary profile",
+                ))
+            } else {
+                Ok(())
+            }
+        };
+        let check_id = |id: &ProfileId| {
+            check_endpoint(
+                &catalog
+                    .get(id)
+                    .ok_or(ProfileError::NotFound)?
+                    .configuration
+                    .endpoint,
+            )
+        };
+        let edit = match change {
+            ProfileChange::Add(configuration) => {
+                check_endpoint(&configuration.endpoint)?;
+                let mut suffix = 0;
+                let id = loop {
+                    let id = ProfileId::parse(format!("host-{revision}-{suffix}"))?;
+                    if catalog.get(&id).is_none() {
+                        break id;
+                    }
+                    suffix += 1;
+                };
+                ProfileEdit::Add { id, configuration }
+            }
+            ProfileChange::Update(id, configuration) => {
+                check_id(&id)?;
+                check_endpoint(&configuration.endpoint)?;
+                ProfileEdit::Update { id, configuration }
+            }
+            ProfileChange::Remove(id) => {
+                check_id(&id)?;
+                ProfileEdit::Remove { id }
+            }
+        };
+        let catalog = store.edit(revision, edit)?;
+        self.reconcile_catalog(catalog.clone(), primary);
+        Ok(Self::editable_catalog(catalog, primary))
     }
 
     pub(super) fn handle_command(&mut self, command: Command, primary: &BackendOwner) {
@@ -470,6 +561,23 @@ impl DaemonPool {
             }
             Command::Reload => {
                 self.sync_catalog(primary);
+            }
+            Command::LoadProfiles { result } => {
+                let reply = ProfileStore::new(primary.client_directory().to_path_buf())
+                    .and_then(|store| store.load())
+                    .map(|catalog| Self::editable_catalog(catalog, primary))
+                    .map_err(|error| error.to_string());
+                let _ = result.try_send(reply);
+            }
+            Command::EditProfiles {
+                revision,
+                change,
+                result,
+            } => {
+                let reply = self
+                    .edit_profiles(primary, revision, change)
+                    .map_err(|error| error.to_string());
+                let _ = result.try_send(reply);
             }
         }
     }

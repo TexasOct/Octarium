@@ -36,6 +36,7 @@ pub const DRAWINGS: &[(&str, &str)] = drawings![
     "circle-gauge" => "outline/gauge.svg",
     "circle-minus" => "outline/circle-minus.svg",
     "circle-x" => "outline/circle-x.svg",
+    "clipboard" => "outline/clipboard.svg",
     "clock" => "outline/clock.svg",
     "close" => "outline/x.svg",
     "code" => "outline/code.svg",

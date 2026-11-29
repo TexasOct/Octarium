@@ -20,7 +20,7 @@ pub struct OptionItem {
 pub struct Drawer {
     pub open: Memo<bool>,
     pub overlay: Memo<bool>,
-    /// Overlay without side-panel chrome: a compact detail screen.
+    /// Bottom-sheet chrome for a compact, full-width overlay.
     pub full: Memo<bool>,
     pub width: Memo<f32>,
     pub blocked: Memo<bool>,
@@ -95,12 +95,22 @@ impl Drawer {
                         .z_index(2)
                         .bg(style::color(ColorRole::Inset))
                         .border_color(style::color(ColorRole::InputBorder))
-                        .translate_x(move || px(if open.get() { 0.0 } else { width.get() }))
+                },
+            )
+            .style_when(
+                move || overlay.get() && full.get(),
+                |s| {
+                    crate::window::bottom_sheet(s)
+                        .translate_y(move || relative(if open.get() { 0.0 } else { 1.0 }))
                 },
             )
             .style_when(
                 move || overlay.get() && !full.get(),
-                |s| s.rounded_l(px(shape::PANE)).shadow_md(),
+                |s| {
+                    s.rounded_l(px(shape::PANE))
+                        .shadow_md()
+                        .translate_x(move || px(if open.get() { 0.0 } else { width.get() }))
+                },
             )
             .style_when(
                 move || overlay.get() && !reduce_motion(),

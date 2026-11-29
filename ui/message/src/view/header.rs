@@ -252,7 +252,9 @@ pub(super) fn header(
                         )
                         .child(
                             text(move || row.with(|row| row.title.clone()))
-                                .style_when(move || notice.get(), |s| s.w_full().min_w(px(0.0)))
+                                .min_w(px(0.0))
+                                .flex_shrink(1.0)
+                                .style_when(move || notice.get(), |s| s.w_full())
                                 .style_when(
                                     move || {
                                         alert.get().is_some()
@@ -262,10 +264,8 @@ pub(super) fn header(
                                 )
                                 .style_when(
                                     move || group.get(),
-                                    // NSH text does not shrink by default;
-                                    // truncation alone cannot bound a long group
-                                    // title when the summary sibling is hidden.
-                                    |s| s.font_weight(FontWeight::MEDIUM).flex_1().min_w(px(0.0)),
+                                    // Keep the group title in the same lane when its summary is hidden.
+                                    |s| s.font_weight(FontWeight::MEDIUM).flex_1(),
                                 )
                                 .truncate(),
                         )

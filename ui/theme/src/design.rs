@@ -298,6 +298,7 @@ pub mod shape {
     pub const CONTROL: f32 = 7.0;
     pub const INPUT: f32 = CARD;
     pub const CARD: f32 = 11.0;
+    pub const DIALOG: f32 = 14.0;
     pub const TAB: f32 = CONTROL;
     pub const COMPOSER: f32 = CARD;
     pub const COMPOSER_CONTROL: f32 = CONTROL;
@@ -306,6 +307,7 @@ pub mod shape {
     pub const FULL: f32 = 999.0;
     pub const MESSAGE: f32 = CARD;
     pub const PANE: f32 = CARD;
+    pub const SHEET: f32 = 22.0;
     pub const CODE: f32 = CARD;
     pub const TAB_CLOSE: f32 = 3.75;
     pub const SEGMENTED: f32 = CONTROL;
@@ -536,6 +538,7 @@ pub mod dimension {
     pub const FOCUS_RING: f32 = 2.0;
     /// Height of a standard control (button, field, row action).
     pub const CONTROL_HEIGHT: f32 = 32.0;
+    pub const TOUCH_TARGET: f32 = 36.0;
     /// Height of an action in a dense metadata toolbar.
     pub const COMPACT_CONTROL_HEIGHT: f32 = 24.0;
     /// A product icon drawn inside controls and rows.
@@ -549,6 +552,7 @@ pub mod dimension {
     pub const WINDOW_HEADER: f32 = CONTROL_HEIGHT + TITLEBAR_ACTION_PADDING * 2.0;
     pub const WINDOW_HEADER_COMPACT: f32 = 48.0;
     pub const PANE_HEADER: f32 = 38.0;
+    pub const COMPACT_SHEET_HEIGHT: f32 = 0.86;
     pub const CARD_GAP: f32 = 6.0;
     pub const READING: f32 = 780.0;
     /// Compatibility spelling; not deprecated while downstream code migrates
@@ -558,7 +562,7 @@ pub mod dimension {
     /// composer surface share one left/right boundary.
     pub const READING_INSET_X: f32 = 12.0;
     pub const INSPECTOR_OVERLAY_WIDTH: f32 = 285.0;
-    pub const NAVIGATION_OVERLAY: f32 = 316.0;
+    pub const COMPACT_NAVIGATION_WIDTH: f32 = 0.84;
     /// User-resizable desktop drawers; the reading area absorbs window shrink.
     pub const NAVIGATION_MIN: f32 = 180.0;
     pub const NAVIGATION_MAX: f32 = 360.0;

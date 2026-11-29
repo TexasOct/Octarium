@@ -1,6 +1,7 @@
 //! Retained, Backend-scoped workspace navigation over the shared disclosure owner.
 pub(crate) mod archive;
 mod binding;
+pub(crate) mod hosts;
 mod model;
 mod presentation;
 mod reorder;
@@ -70,6 +71,13 @@ pub(crate) fn navigation(
     let disclosure_revision = signal(0_u64);
     let mode = signal(Mode::Projects);
     let host_filter = signal::<Option<binding::HostSelection>>(None);
+    effect(move || {
+        if let Some(selected) = host_filter.get()
+            && !model.with(|model| model.daemons.iter().any(|row| row.key == selected.key))
+        {
+            host_filter.set(None);
+        }
+    });
     let projection = binding.clone();
     let targets = reorder::Targets::default();
     let cleanup_targets = targets.clone();
@@ -89,10 +97,11 @@ pub(crate) fn navigation(
     });
     let reconcile_targets = targets.clone();
     let reconcile_state = state.clone();
+    let visible = layout.navigation_visible;
     effect(move || {
         let current_mode = mode.get();
         let current_rows = rows.get();
-        let blocked = reconcile_state.navigation_blocked();
+        let blocked = reconcile_state.navigation_blocked() || !visible.get();
         reconcile_targets.reconcile_active_drag(
             &reconcile_state,
             current_mode,
@@ -115,7 +124,6 @@ pub(crate) fn navigation(
     let tr = move |id: MessageId| copy.with(|i18n| i18n.borrow_mut().tr(id, &[]));
     let compact = layout.compact;
     let width = layout.navigation_width;
-    let visible = layout.navigation_visible;
     let overlay_open = layout.navigation_overlay_open;
     let host_status_state = state.clone();
     view()
@@ -152,9 +160,9 @@ pub(crate) fn navigation(
                     .bottom(px(0.0))
                     .left(px(0.0))
                     .z_index(3)
-                    .bg(style::color(ColorRole::Inset))
+                    .bg(style::surface_fill(style::SurfaceRole::Shell))
                     .border_r(px(dimension::BORDER))
-                    .border_color(style::color(ColorRole::InputBorder))
+                    .border_color(style::surface_edge(style::SurfaceRole::Shell))
                     .rounded_r(px(shape::PANE))
                     .shadow_md()
                     .translate_x(move || px(if visible.get() { 0.0 } else { -width.get() }))
@@ -175,7 +183,6 @@ pub(crate) fn navigation(
                 .px(px(dimension::PROJECT_LIST_INSET_X))
                 .child(host_menu_pill(
                     host_status_state,
-                    settings_open,
                     host_filter,
                     copy,
                 )),
@@ -184,7 +191,7 @@ pub(crate) fn navigation(
             view()
                 .flex_row()
                 .items_center()
-                .gap(px(4.0))
+                .gap(px(style::space::XS))
                 .px(px(dimension::PROJECT_LIST_INSET_X))
                 .pb(px(6.0))
                 .child(presentation::view_switcher(mode, copy))
@@ -196,6 +203,10 @@ pub(crate) fn navigation(
                         }))
                         .child(
                             presentation::toolbar_icon("folder-plus")
+                                .bg(style::surface_tint())
+                                .border(px(dimension::BORDER))
+                                .border_color(style::surface_border())
+                                .focus_visible(|s| s.border_color(style::color(ColorRole::Focus)))
                                 .disabled_style(|s| {
                                     s.opacity(move || {
                                         style::availability_opacity(
@@ -218,24 +229,28 @@ pub(crate) fn navigation(
                         ),
                 )
                 .child(
-                    style::ghost_label_button("plus")
+                    view().flex_shrink(1.0).min_w(px(0.0))
+                    .tooltip(presentation::hint(move || tr(MessageId::WorkspaceDraftOpen)))
+                    .child(style::label_action("plus")
                         .modern_type(typography::WORKSPACE)
+                        .font_weight(weight::MEDIUM)
                         .h(px(presentation::TOOLBAR_HEIGHT))
                         .min_h(px(presentation::TOOLBAR_HEIGHT))
                         .min_w(px(0.0))
                         .flex_shrink(1.0)
-                        .px(px(8.0))
-                        .gap(px(6.0))
-                        .bg(style::surface_tint())
+                        .px(px(style::space::SM))
+                        .gap(px(style::space::XS))
+                        .bg(style::selection_surface())
+                        .text_color(style::color(ColorRole::Text))
                         .border(px(dimension::BORDER))
-                        .border_color(style::surface_border())
+                        .border_color(style::selection_border())
+                        .focus_visible(|s| s.border_color(style::color(ColorRole::Focus)))
                         .disabled_style(|s| s.opacity(1.0))
                         .accessibility_label(move || Some(tr(MessageId::WorkspaceDraftOpen).into()))
                         .disabled(move || composing.get())
                         .selected(in_draft)
                         .selected_style(|s| {
                             s.bg(style::raised_surface())
-                                .border_color(style::surface_border())
                                 .text_color(style::color(ColorRole::Accent))
                         })
                         .on_press(move || {
@@ -243,7 +258,7 @@ pub(crate) fn navigation(
                                 overlay_open.set(false);
                             }
                         })
-                        .child(text(move || tr(MessageId::WorkspaceDraftOpen)).truncate()),
+                        .child(text(move || tr(MessageId::WorkspaceDraftOpen)).min_w(px(0.0)).truncate())),
                 ),
         )
         .child(when(
@@ -328,15 +343,14 @@ pub(crate) fn navigation(
                         let row_el = element_ref();
                         targets.register_row(row, row_el);
                         let offset_targets = targets.clone();
-                        let offset_y = computed(move || offset_targets.project_row_offset_y(row));
+                        let offset_y = computed(move || offset_targets.row_offset_y(row));
                         let anim_targets = targets.clone();
                         let animate_transform =
-                            computed(move || anim_targets.animate_project_transform(row));
+                            computed(move || anim_targets.animate_transform(row));
                         let dragged_targets = targets.clone();
-                        let is_dragged = computed(move || dragged_targets.is_project_dragged(row));
-                        let header_targets = targets.clone();
-                        let is_drag_header =
-                            computed(move || header_targets.is_project_drag_header(row));
+                        let is_dragged = computed(move || dragged_targets.is_dragged(row));
+                        let handle_targets = targets.clone();
+                        let is_drag_handle = computed(move || handle_targets.is_drag_handle(row));
                         let hovered = signal(false);
                         let row_button = button()
                             .element_ref(&trigger)
@@ -467,7 +481,7 @@ pub(crate) fn navigation(
                                 },
                             ))
                             .style_when(
-                                move || is_drag_header.get(),
+                                move || is_drag_handle.get(),
                                 |s| {
                                     s.bg(style::raised_surface())
                                         .border_color(style::selection_border())
@@ -482,8 +496,8 @@ pub(crate) fn navigation(
                                 mode,
                                 rows,
                                 changed: disclosure_revision,
+                                visible,
                             },
-                            trigger,
                             row_button,
                         );
                         let row_button = rename_menu(state.clone(), row, trigger, row_button, copy);
@@ -807,7 +821,7 @@ fn host_pill(
     state: ViewState,
     copy: ReadSignal<std::rc::Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
 ) -> impl IntoElement {
-    host_menu_pill(state, signal(false), signal(None), copy)
+    host_menu_pill(state, signal(None), copy)
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -839,7 +853,10 @@ fn profile_action(row: &crate::runtime::snapshot::DaemonRow) -> Option<HostActio
         Some(HostAction::Disconnect)
     } else if !row.connect_supported {
         None
-    } else if row.error.is_some() || row.reconnect.active || row.reconnect.exhausted {
+    } else if row.reconnect.active
+        || row.reconnect.exhausted
+        || (row.error.is_some() && row.verified_backend.is_some())
+    {
         Some(HostAction::Retry)
     } else {
         Some(HostAction::Connect)
@@ -971,7 +988,6 @@ fn host_menu_row(
 
 fn host_menu_pill(
     state: ViewState,
-    settings_open: Signal<bool>,
     host_filter: Signal<Option<binding::HostSelection>>,
     copy: ReadSignal<std::rc::Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
 ) -> impl IntoElement {
@@ -1033,8 +1049,17 @@ fn host_menu_pill(
             }
         })
     };
-    let host_trigger = view()
+    let manage = use_context::<hosts::HostManager>();
+    let open = signal(false);
+    effect(move || {
+        if composing.get() && open.get() {
+            open.set(false);
+        }
+    });
+    let host_trigger = button()
         .test_id("sidebar-host-trigger")
+        .accessibility_label(move || Some(tr(MessageId::NavigatorHostMenuTitle).into()))
+        .disabled(move || composing.get())
         .flex_row()
         .items_center()
         .w_full()
@@ -1048,7 +1073,6 @@ fn host_menu_pill(
         .border(px(dimension::BORDER))
         .border_color(style::surface_border())
         .hover(|s| s.bg(style::hover_surface()))
-        .tooltip(presentation::hint(hostname))
         .child(
             view()
                 .flex_row()
@@ -1111,13 +1135,18 @@ fn host_menu_pill(
                 .text_color(style::color(ColorRole::Quiet)),
         );
     let host_menu_height = signal(None::<f32>);
-    let host_menu = octarium_ui_theme::occlusion::context_menu(|_| {})
+    let host_menu = octarium_ui_theme::occlusion::menu()
+        .open(move || Some(open.get()))
+        .on_open_change(move |event: &nsh_base::MenuEvent| {
+            if let nsh_base::MenuEvent::OpenChange(next, _) = event {
+                open.set(*next && !composing.get_untracked());
+            }
+        })
         .margin(Points(dimension::COMPOSER_POPUP_VIEWPORT_INSET / 2.0))
         .popup_style(move |s| {
             octarium_ui_surface::menu::fit_menu_popup_style(s, host_menu_height, 244.0, 340.0)
         })
         .trigger(host_trigger)
-        .child(when(|| true, octarium_ui_theme::occlusion::modal))
         .child(
             octarium_ui_surface::menu::fit_menu_body(host_menu_height)
                 .child(
@@ -1291,10 +1320,12 @@ fn host_menu_pill(
                         "settings-2",
                         tr(MessageId::NavigatorHostManage),
                     )
-                    .disabled(move || composing.get())
+                    .disabled(move || composing.get() || manage.is_none())
                     .on_select(move || {
-                        if !composing.get() {
-                            settings_open.set(true);
+                        if !composing.get_untracked()
+                            && let Some(manage) = manage
+                        {
+                            manage.open();
                         }
                     })
                 })),
@@ -1326,6 +1357,22 @@ fn host_menu_pill(
 
 /// The sidebar footer keeps non-healthy connection facts and the equal-width
 /// archive/settings pill pair, matching `.dr-foot` in the HTML reference.
+fn footer_action(icon: &str) -> nsh_base::ButtonElement {
+    style::label_action(icon)
+        .modern_type(typography::PROJECT)
+        .font_weight(weight::MEDIUM)
+        .justify_center()
+        .w_full()
+        .min_w(px(0.0))
+        .h(px(dimension::TOUCH_TARGET))
+        .min_h(px(dimension::TOUCH_TARGET))
+        .bg(style::surface_tint())
+        .border(px(dimension::BORDER))
+        .border_color(style::surface_border())
+        .text_color(style::color(ColorRole::Body))
+        .focus_visible(|s| s.border_color(style::color(ColorRole::Focus)))
+}
+
 fn footer(
     state: ViewState,
     settings_open: Signal<bool>,
@@ -1339,19 +1386,7 @@ fn footer(
         .min_w(px(0.0))
         .tooltip(presentation::hint(move || tr(MessageId::SettingsTitle)))
         .child(
-            style::ghost_label_button("settings-2")
-                .modern_type(typography::PROJECT)
-                .justify_center()
-                .w_full()
-                .h(px(30.0))
-                .min_h(px(30.0))
-                .rounded(px(shape::CONTROL))
-                .text_color(style::color(ColorRole::Body))
-                .hover(|s| {
-                    s.bg(style::hover_surface())
-                        .text_color(style::color(ColorRole::Text))
-                })
-                .active(|s| s.bg(style::raised_surface()))
+            footer_action("settings-2")
                 .disabled_style(|s| s.opacity(1.0))
                 .accessibility_label(move || Some(tr(MessageId::SettingsTitle).into()))
                 .disabled(move || composing.get())

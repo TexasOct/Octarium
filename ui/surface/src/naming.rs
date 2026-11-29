@@ -1,15 +1,10 @@
 //! Presentation only. Operation owners supply validation, custody and guarded actions.
 use std::{cell::Cell, rc::Rc};
 
-use nsh_core::{
-    AccessibilityRole,
-    element::{SubmitBehavior, input},
-    keymap::When,
-    prelude::*,
-};
-use octarium_ui_theme::style::{
-    self, ColorRole, ModernStyled, dimension, shape, space, typography,
-};
+use nsh_core::{element::SubmitBehavior, keymap::When, prelude::*};
+use octarium_ui_theme::style::{self, ColorRole, ModernStyled, space};
+
+use crate::dialog;
 
 mod inline;
 pub use inline::inline_naming;
@@ -145,50 +140,25 @@ pub fn naming_dialog(
     let card_region = octarium_ui_theme::occlusion::region(|| true);
     let laid_out = Cell::new(false);
 
-    // In NSH GPUI 0.7, ViewKind::Modal attaches to the app surface root,
-    // not the content of desktop::window(). Keep this overlay in that content.
-    view()
+    dialog::overlay(50)
         .test_id("shared-naming-dialog")
-        .role(AccessibilityRole::Dialog)
         .label({
             let title = title.clone();
             move || SharedString::from(title())
         })
-        .absolute()
-        .inset_0()
-        .z_index(50)
-        .items_center()
-        .justify_center()
-        .p(px(space::LG))
         .child(
-            view()
+            dialog::backdrop()
                 .test_id("shared-naming-backdrop")
                 .element_ref(&scrim_region)
-                .focusable(false)
-                .absolute()
-                .inset_0()
-                .bg(style::modal_scrim())
                 .on_press({
                     let request_dismiss = request_dismiss.clone();
                     move || request_dismiss()
                 }),
         )
         .child(
-            view()
+            dialog::card(420.0)
                 .test_id("shared-naming-card")
-                .relative()
                 .element_ref(&card_region)
-                .modern_overlay_card()
-                .bg(style::color(ColorRole::Overlay))
-                .border_color(style::surface_border())
-                .rounded(px(14.0))
-                .shadow_md()
-                .flex_col()
-                .w(px(420.0))
-                .max_w(percentage(1.0))
-                .max_h(percentage(1.0))
-                .min_h(px(0.0))
-                .overflow_hidden()
                 .on_layout({
                     let current = current.clone();
                     move |_: &Bounds<Points>| {
@@ -212,30 +182,7 @@ pub fn naming_dialog(
                                 .min_w(px(0.0))
                                 .p(px(space::LG))
                                 .gap(px(space::MD))
-                                .child(
-                                    view()
-                                        .flex_row()
-                                        .items_center()
-                                        .gap(px(space::SM))
-                                        .child(
-                                            view()
-                                                .flex_none()
-                                                .size(px(dimension::CONTROL_HEIGHT))
-                                                .items_center()
-                                                .justify_center()
-                                                .rounded(px(shape::CONTROL))
-                                                .bg(style::color(ColorRole::Inset))
-                                                .child(style::icon("pencil")),
-                                        )
-                                        .child(
-                                            text({
-                                                let title = title.clone();
-                                                move || title()
-                                            })
-                                            .min_w(px(0.0))
-                                            .modern_type(typography::HEADING),
-                                        ),
-                                )
+                                .child(dialog::heading("pencil", move || title()))
                                 .child(
                                     view()
                                         .flex_col()
@@ -243,7 +190,7 @@ pub fn naming_dialog(
                                         .gap(px(space::XS))
                                         .child(text(field_label.clone()).modern_secondary())
                                         .child(
-                                            input()
+                                            dialog::field()
                                                 .test_id("shared-name-input")
                                                 .label(field_label)
                                                 .element_ref(&input_ref)
@@ -295,19 +242,6 @@ pub fn naming_dialog(
                                                             confirm();
                                                         }
                                                     }
-                                                })
-                                                .modern_type(typography::UI)
-                                                .text_color(style::color(ColorRole::Text))
-                                                .w_full()
-                                                .min_w(px(0.0))
-                                                .min_h(px(dimension::CONTROL_HEIGHT))
-                                                .p(px(space::SM))
-                                                .bg(style::color(ColorRole::Inset))
-                                                .border(px(dimension::BORDER))
-                                                .border_color(style::color(ColorRole::InputBorder))
-                                                .rounded(px(shape::INPUT))
-                                                .focus(|s| {
-                                                    s.border_color(style::color(ColorRole::Accent))
                                                 }),
                                         ),
                                 )
@@ -327,13 +261,9 @@ pub fn naming_dialog(
                                     .text_color(move || style::color(status().1)),
                                 )
                                 .child(
-                                    view()
-                                        .flex_row()
-                                        .justify_end()
-                                        .flex_wrap()
-                                        .gap(px(space::SM))
+                                    dialog::actions()
                                         .child(
-                                            style::label_action("close")
+                                            dialog::action("close", dialog::Action::Neutral)
                                                 .element_ref(&dismiss_ref)
                                                 .accessibility_label({
                                                     let label = dismiss_label.clone();
@@ -344,7 +274,7 @@ pub fn naming_dialog(
                                                 .child(text(move || dismiss_label())),
                                         )
                                         .child(
-                                            style::label_action("refresh-cw")
+                                            dialog::action("refresh-cw", dialog::Action::Neutral)
                                                 .element_ref(&check_ref)
                                                 .accessibility_label({
                                                     let label = check_label.clone();
@@ -368,30 +298,8 @@ pub fn naming_dialog(
                                                 .child(text(move || check_label())),
                                         )
                                         .child(
-                                            nsh_base::button()
+                                            dialog::action("check", dialog::Action::Primary)
                                                 .element_ref(&confirm_ref)
-                                                .flex_row()
-                                                .items_center()
-                                                .justify_center()
-                                                .flex_none()
-                                                .min_h(px(dimension::CONTROL_HEIGHT))
-                                                .px(px(space::MD))
-                                                .rounded(px(shape::CONTROL))
-                                                .modern_type(typography::UI)
-                                                .bg(style::color(ColorRole::Accent))
-                                                .text_color(style::color(ColorRole::OnAccent))
-                                                .hover(|s| {
-                                                    s.bg(style::color(ColorRole::AccentHover))
-                                                })
-                                                .focus_visible(|s| {
-                                                    s.outline(px(dimension::BORDER)).outline_color(
-                                                        style::color(ColorRole::Accent),
-                                                    )
-                                                })
-                                                .disabled_style(|s| {
-                                                    s.bg(style::color(ColorRole::Raised))
-                                                        .text_color(style::color(ColorRole::Quiet))
-                                                })
                                                 .accessibility_label({
                                                     let label = confirm_label.clone();
                                                     move || Some(label().into())

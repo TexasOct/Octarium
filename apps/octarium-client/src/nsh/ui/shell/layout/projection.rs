@@ -15,9 +15,8 @@ pub(super) struct ShellLayout {
 pub(super) fn project_layout(width: f32) -> ShellLayout {
     let width = width.max(0.0);
     let compact = width <= breakpoint::COMPACT;
-    // A compact detail is a screen, not a side panel: it takes the window and
-    // its Back lives in the titlebar. The workspace drawer keeps a 24pt gutter
-    // so the conversation stays visible behind the edge.
+    // The compact inspector spans the safe content width as a bottom sheet.
+    // The navigation drawer leaves a tappable strip of the scrim exposed.
     let inspector_width = if compact {
         width
     } else if width <= breakpoint::INSPECTOR_OVERLAY {
@@ -29,7 +28,7 @@ pub(super) fn project_layout(width: f32) -> ShellLayout {
         compact,
         inspector_overlay: width <= breakpoint::INSPECTOR_OVERLAY,
         navigation_width: if compact {
-            dimension::NAVIGATION_OVERLAY.min((width - dimension::CARD_GAP * 4.0).max(0.0))
+            width * dimension::COMPACT_NAVIGATION_WIDTH
         } else {
             dimension::navigation_width(width)
         },
@@ -166,7 +165,10 @@ mod tests {
                 }
             );
             if width <= 560.0 {
-                assert_eq!(layout.navigation_width, (width - 24.0).clamp(0.0, 316.0));
+                assert_eq!(
+                    layout.navigation_width,
+                    width * dimension::COMPACT_NAVIGATION_WIDTH
+                );
                 assert_eq!(layout.inspector_width, width);
             } else {
                 assert!(layout.navigation_width <= 262.5);
@@ -187,7 +189,7 @@ mod tests {
             drawer_widths(1600.0, desired.0, desired.1, true, true),
             (350.0, 460.0)
         );
-        assert_eq!(drawer_widths(500.0, None, None, true, true), (316.0, 500.0));
+        assert_eq!(drawer_widths(500.0, None, None, true, true), (420.0, 500.0));
         assert_eq!(
             drawer_widths(f32::NAN, Some(f32::INFINITY), None, true, true),
             (0.0, 0.0)

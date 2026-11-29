@@ -124,6 +124,17 @@ pub fn terminal_body(
                     .as_ref()
                     .map(|focus| focus.content_focused.clone()),
             });
+            let touch_keys = leaf.touch_keys.unwrap_or_else(|| computed(|| false));
+            let running = computed(move || {
+                status.with(|status| {
+                    status
+                        .as_ref()
+                        .is_some_and(|s| s.state == TerminalState::Running)
+                }) && failure_id.get().is_none()
+                    && !shell_composing.is_some_and(|s| s.get())
+            });
+            let keys_grid = grid.clone();
+            let keys_copy = copy.clone();
             // Inset the measured grid, image layer, and pointer overlay together.
             view()
                 .flex_col()
@@ -132,6 +143,10 @@ pub fn terminal_body(
                 .min_h(px(0.0))
                 .p(px(super::super::presentation::GRID_INSET))
                 .child(grid.view())
+                .child(when(
+                    move || touch_keys.get() && show_grid.get(),
+                    move || keys_grid.touch_keys(running, keys_copy.clone()),
+                ))
                 .into_element()
         }
         Some(worker) => {

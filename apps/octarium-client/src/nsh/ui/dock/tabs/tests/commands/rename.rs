@@ -40,7 +40,8 @@ fn inactive_context_rename_opens_only_the_captured_session_without_activation_or
         open(&mut ui, "a", keyboard);
         assert!(!ui.accessibility[&ui.labels["Rename…"]].state.disabled);
         ui.press("Rename…");
-        assert_eq!(ui.modals.len(), 1);
+        assert!(ui.has_test_id("shared-naming-dialog"));
+        assert!(ui.modals.is_empty(), "rename stays inside the app window");
         let input = *ui.inputs.keys().next().expect("production naming field");
         assert_eq!(ui.input_values[&input], "a");
         run(&mut ui, |state| {
@@ -61,7 +62,7 @@ fn inactive_context_rename_opens_only_the_captured_session_without_activation_or
             assert!(state.closes.get_untracked().requests.is_empty());
         });
         ui.press("Cancel");
-        assert!(ui.modals.is_empty());
+        assert!(!ui.has_test_id("shared-naming-dialog"));
     }
 }
 
@@ -87,7 +88,7 @@ fn queued_rename_menu_callback_refuses_replaced_authority_incarnation_or_agent()
         ui.core
             .component_event(rename, EventKind::Press, &EventPayload::None);
         ui.settle();
-        assert!(ui.modals.is_empty());
+        assert!(!ui.has_test_id("shared-naming-dialog"));
         run(&mut ui, |state| {
             assert!(state.naming.get_untracked().is_none());
             assert_eq!(

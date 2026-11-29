@@ -137,10 +137,18 @@ struct Mounted {
     scrolls: HashSet<NodeId>,
     vertical_scrolls: HashSet<NodeId>,
     copy_nodes: HashSet<NodeId>,
+    copy_label: Option<String>,
     drawn_canvases: HashSet<NodeId>,
     stroke_colors: HashMap<NodeId, nsh_core::Color>,
 }
 impl Mounted {
+    fn with_copy_label(label: String) -> Self {
+        Self {
+            copy_label: Some(label),
+            ..Self::default()
+        }
+    }
+
     fn collect(&mut self, core: &mut Core<ApproxTextEngine>) {
         if let Some(batch) = core.commit() {
             for item in batch.items {
@@ -207,7 +215,10 @@ impl Mounted {
         }
     }
     fn label(&mut self, id: NodeId, label: String) {
-        if label == I18n::new(Default::default()).tr(MessageId::SubagentsCopy, &[]) {
+        let copy_label = self
+            .copy_label
+            .get_or_insert_with(|| I18n::new(Default::default()).tr(MessageId::SubagentsCopy, &[]));
+        if label == *copy_label {
             self.copy_nodes.insert(id);
         }
         self.labels.retain(|_, node| *node != id);
@@ -328,11 +339,10 @@ fn grouped_expanded_items_share_one_compact_surface_and_retain_owners_and_full_c
             m.collect(&mut core);
             let group = m.header("chain");
             let group_surface = m.surface(group);
-            assert!(
-                m.styles
-                    .get(&group_surface)
-                    .is_none_or(|s| s.background_color.is_transparent())
-            );
+            let closed_group = &m.styles[&group_surface];
+            assert!(!closed_group.background_color.is_transparent());
+            assert_eq!(closed_group.border_radius.0, style::shape::CONTROL);
+            assert!(!closed_group.overflow_hidden);
             press(&mut core, &mut m, group);
             let group_scroll = *m
                 .vertical_scrolls

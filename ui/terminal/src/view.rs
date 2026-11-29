@@ -122,6 +122,7 @@ pub struct TerminalLeaf {
     external_confirmation: bool,
     external_input_recovery: bool,
     visible: Option<Rc<dyn Fn() -> bool>>,
+    touch_keys: Option<Memo<bool>>,
     focus: Option<TerminalFocus>,
     file_open: Option<octarium_ui_text::markdown::FileOpenSink>,
 }
@@ -137,6 +138,7 @@ impl TerminalLeaf {
             external_confirmation: false,
             external_input_recovery: false,
             visible: None,
+            touch_keys: None,
             focus: None,
             file_open: None,
         }
@@ -171,6 +173,11 @@ impl TerminalLeaf {
     /// continue parsing and settling operations, but produce no display frames.
     pub fn with_visibility(mut self, visible: impl Fn() -> bool + 'static) -> Self {
         self.visible = Some(Rc::new(visible));
+        self
+    }
+    /// Show touch shortcuts in the retained terminal when the shell is compact.
+    pub fn with_touch_keys(mut self, visible: Memo<bool>) -> Self {
+        self.touch_keys = Some(visible);
         self
     }
     pub fn with_font(mut self, font: impl Fn() -> TerminalFont + 'static) -> Self {

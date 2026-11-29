@@ -1,11 +1,148 @@
 mod rename;
 
-use std::collections::{HashMap, HashSet};
+#[component]
+fn HostMenuFixture() -> impl IntoElement {
+    let state = ViewState::fixture_unavailable();
+    let copy = signal_with(
+        Rc::new(RefCell::new(octarium_i18n::I18n::new(
+            SupportedLocale::EnUs,
+        ))),
+        SignalEquals::Never,
+    );
+    host_pill(state, copy.read_only())
+}
+
+#[test]
+fn host_selector_opens_on_primary_press_and_closes_on_escape() {
+    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+    let mut ui = MenuHarness::without_motion(&Root::new::<HostMenuFixture>(|| ()), 450.0, 500.0);
+    assert!(!ui.has_menu());
+    ui.press("Show hosts");
+    assert!(ui.has_menu());
+    assert!(ui.menu_items().contains("All hosts"));
+    assert!(ui.menu_items().contains("Manage hosts"));
+    ui.key("escape");
+    assert!(!ui.has_menu());
+    ui.focus(ui.labels["Show hosts"]);
+    ui.settle();
+    ui.key("down");
+    assert!(ui.has_menu());
+}
+
+use std::{
+    collections::{HashMap, HashSet},
+    time::{Duration, Instant},
+};
 
 use nsh_core::{ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, element::Root};
 use octarium_domain::settings::locale::SupportedLocale;
 
 use crate::nsh::{ui::shell::sidebar::*, window::model::Status};
+
+thread_local! {
+    static HOST_CONNECTION: RefCell<Option<crate::runtime::Connection>> = const { RefCell::new(None) };
+}
+
+#[component]
+fn HostManagerFixture() -> impl IntoElement {
+    let state = ViewState::fixture(HOST_CONNECTION.with(|slot| slot.borrow_mut().take().unwrap()));
+    let copy = signal_with(
+        Rc::new(RefCell::new(octarium_i18n::I18n::new(
+            SupportedLocale::EnUs,
+        ))),
+        SignalEquals::Never,
+    )
+    .read_only();
+    let manager = hosts::HostManager::new();
+    provide_context(manager);
+    view()
+        .w_full()
+        .h_full()
+        .child(host_pill(state.clone(), copy))
+        .child(hosts::modal(state, manager, copy))
+}
+
+#[test]
+fn host_menu_manage_adds_edits_and_confirms_local_removal() {
+    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+    let dir = tempfile::Builder::new()
+        .prefix("hosts-ui-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let storage = dir.path().join("client");
+    let connection = crate::runtime::Connection::start_isolated(
+        dir.path().join("offline.sock"),
+        storage.clone(),
+    )
+    .unwrap();
+    HOST_CONNECTION.with(|slot| slot.replace(Some(connection)));
+    let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    let _guard = clock.enter();
+    let mut ui = MenuHarness::without_motion(&Root::new::<HostManagerFixture>(|| ()), 700.0, 500.0);
+    let store = crate::daemon::ProfileStore::new(storage).unwrap();
+    fn wait_for(
+        clock: &nsh_core::time::Clock,
+        ui: &mut MenuHarness,
+        ready: impl Fn(&MenuHarness) -> bool,
+    ) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !ready(ui) {
+            assert!(
+                Instant::now() < deadline,
+                "host UI deadline; labels: {:?}",
+                ui.labels
+            );
+            std::thread::sleep(Duration::from_millis(5));
+            clock.advance_to(clock.now() + Duration::from_millis(100));
+            ui.settle();
+        }
+    }
+    fn change(ui: &mut MenuHarness, label: &str, text: &str) {
+        let node = ui.labels[label];
+        ui.core.input_changed(node, text, 1);
+        assert!(ui.core.component_event(
+            node,
+            EventKind::ChangeText,
+            &EventPayload::Text {
+                text: text.into(),
+                count: 1
+            }
+        ));
+        ui.settle();
+    }
+    ui.press("Show hosts");
+    ui.press("Manage hosts");
+    assert!(ui.has_test_id("host-manager"));
+    wait_for(&clock, &mut ui, |ui| ui.labels.contains_key("Add host"));
+    ui.press("Add host");
+    change(&mut ui, "Display name", "New node");
+    change(&mut ui, "Address", "tcp://127.0.0.1:32123");
+    ui.press("Save");
+    wait_for(&clock, &mut ui, |ui| {
+        ui.inputs.is_empty() && ui.labels.contains_key("Edit host")
+    });
+    assert_eq!(
+        store.load().unwrap().profiles[0].configuration.label,
+        "New node"
+    );
+    ui.press("Edit host");
+    change(&mut ui, "Display name", "Renamed node");
+    ui.press("Save");
+    wait_for(&clock, &mut ui, |ui| {
+        ui.inputs.is_empty() && ui.labels.contains_key("Delete host")
+    });
+    assert_eq!(
+        store.load().unwrap().profiles[0].configuration.label,
+        "Renamed node"
+    );
+    ui.press("Delete host");
+    assert_eq!(store.load().unwrap().profiles.len(), 1);
+    ui.press("Cancel");
+    ui.press("Delete host");
+    ui.press("Delete host");
+    wait_for(&clock, &mut ui, |ui| !ui.labels.contains_key("Delete host"));
+    assert!(store.load().unwrap().profiles.is_empty());
+}
 
 #[component]
 fn Fixture() -> impl IntoElement {
@@ -46,6 +183,85 @@ fn Fixture() -> impl IntoElement {
                 }),
         )
 }
+#[derive(Clone, PartialEq, Props)]
+struct FooterActionsFixtureProps {
+    chinese: bool,
+}
+
+#[component]
+fn FooterActionsFixture(props: FooterActionsFixtureProps) -> impl IntoElement {
+    let locale = if props.chinese {
+        SupportedLocale::ZhCn
+    } else {
+        SupportedLocale::EnUs
+    };
+    let copy = signal_with(
+        Rc::new(RefCell::new(octarium_i18n::I18n::new(locale))),
+        SignalEquals::Never,
+    );
+    let settings_open = signal(false);
+    view()
+        .child(footer(
+            ViewState::fixture_unavailable(),
+            settings_open,
+            copy.read_only(),
+        ))
+        .child(when(
+            move || settings_open.get(),
+            || text("Settings opened"),
+        ))
+}
+
+#[test]
+fn footer_actions_stay_aligned_and_settings_keeps_keyboard_feedback() {
+    use nsh_core::{AccessibilityRole, platform::Appearance, tailwind::state};
+
+    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+
+    for (width, chinese, appearance, archives_label, settings_label) in [
+        (240.0, true, Appearance::Dark, "归档", "设置"),
+        (300.0, false, Appearance::Light, "Archives", "Settings"),
+    ] {
+        let root = Root::new::<FooterActionsFixture>(move || FooterActionsFixtureProps { chinese });
+        let mut ui = MenuHarness::without_motion(&root, width, 500.0);
+        ui.core.set_appearance(appearance);
+        ui.settle();
+        let settings = ui.labels[settings_label];
+        let archive_text = *ui
+            .texts
+            .iter()
+            .find(|(_, text)| *text == archives_label)
+            .unwrap()
+            .0;
+        let archives = std::iter::successors(Some(archive_text), |id| ui.parents.get(id).copied())
+            .find(|id| {
+                ui.accessibility
+                    .get(id)
+                    .is_some_and(|a| a.role == AccessibilityRole::Button)
+            })
+            .expect("archives is a semantic button");
+        let a = ui.core.measure(archives).unwrap();
+        let b = ui.core.measure(settings).unwrap();
+        assert_eq!(a.frame.size, b.frame.size);
+        assert_eq!(a.frame.size.height, px(dimension::TOUCH_TARGET));
+        assert_eq!(a.page.y, b.page.y);
+        assert!(a.page.x + a.frame.size.width < b.page.x);
+        assert!(b.page.x + b.frame.size.width <= px(width));
+        let rest = ui.styles[&settings].clone();
+        assert_eq!(rest.background_color, ui.styles[&archives].background_color);
+        assert_eq!(rest.border_radius, px(shape::CONTROL));
+        assert_eq!(rest.borders.widths.top, px(dimension::BORDER));
+        assert!(ui.styles[&archives].opacity < rest.opacity);
+        ui.focus(settings);
+        ui.core
+            .set_states(settings, state::FOCUSED | state::FOCUS_VISIBLE);
+        ui.settle();
+        assert_ne!(rest.borders.colors, ui.styles[&settings].borders.colors);
+        ui.press(settings_label);
+        assert!(ui.texts.values().any(|text| text == "Settings opened"));
+    }
+}
+
 #[test]
 fn observing_footer_omits_routine_count_but_keeps_reconnect_and_failure() {
     let mut core = Core::new(
@@ -147,23 +363,53 @@ fn observing_footer_omits_routine_count_but_keeps_reconnect_and_failure() {
 
 #[test]
 fn mounted_sidebar_project_drag_animates_sibling_displacement_and_persists_order() {
+    mounted_sidebar_drag(DragCase::Project);
+}
+
+#[test]
+fn mounted_sidebar_workspace_drag_makes_room_only_in_its_own_project() {
+    mounted_sidebar_drag(DragCase::Workspace);
+}
+
+#[test]
+fn mounted_sidebar_workspace_drag_reduced_motion_tracks_without_spring() {
+    mounted_sidebar_drag(DragCase::ReducedMotion);
+}
+
+#[test]
+fn mounted_sidebar_workspace_drop_on_another_project_returns_without_reordering() {
+    mounted_sidebar_drag(DragCase::OutsideProject);
+}
+
+enum DragCase {
+    Project,
+    Workspace,
+    ReducedMotion,
+    OutsideProject,
+}
+
+fn mounted_sidebar_drag(case: DragCase) {
     use nsh_core::{
         PointerType, TouchEvent, TouchPhase, TouchPoint, TransformKind, TransitionProps, ViewStyle,
         geometry::Point,
     };
     use octarium_domain::workspace::{ProjectId, WorkspaceId};
-    use octarium_store::persistence::client_store::{ClientStore, Selector};
+    use octarium_store::persistence::client_store::{ClientStore, ProjectKey, Selector};
 
     use crate::nsh::{
         ui::shell::layout::Layout,
         window::{model::ProjectRow as RegistryProject, pane::projection::Pane},
     };
 
+    let workspace = !matches!(case, DragCase::Project);
+    let reduce_motion = matches!(case, DragCase::ReducedMotion);
+    let outside = matches!(case, DragCase::OutsideProject);
     let dir = tempfile::tempdir().unwrap();
     let store = ClientStore::open(dir.path()).unwrap();
 
     let (mut snapshot, _) = crate::runtime::rename::tests::model();
-    let ws_a = snapshot.workspaces.pop().unwrap();
+    let mut ws_a = snapshot.workspaces.pop().unwrap();
+    ws_a.title = "Workspace A".into();
     let p_a = ws_a.project_id.clone();
     let p_b = ProjectId::from_persisted_path(std::path::Path::new("/project-b")).unwrap();
     let p_c = ProjectId::from_persisted_path(std::path::Path::new("/project-c")).unwrap();
@@ -185,9 +431,15 @@ fn mounted_sidebar_project_drag_animates_sibling_displacement_and_persists_order
         },
     ];
     let mut ws_b = ws_a.clone();
-    ws_b.project_id = p_b.clone();
+    ws_b.title = "Workspace B".into();
+    ws_b.project_id = if workspace { p_a.clone() } else { p_b.clone() };
     ws_b.key.workspace = WorkspaceId::parse("ws-b").unwrap();
+    let workspace_order = vec![ws_b.key.workspace.clone(), ws_a.key.workspace.clone()];
     snapshot.workspaces = vec![ws_a, ws_b];
+    snapshot.registry_version = Some(octarium_api::snapshots::RegistryVersion {
+        generation: "sidebar-drag".into(),
+        revision: 1,
+    });
     snapshot.connected = true;
     snapshot.registry_request = Some(snapshot.request);
     let backend = snapshot.registry_service.as_ref().unwrap().backend.clone();
@@ -206,6 +458,7 @@ fn mounted_sidebar_project_drag_animates_sibling_displacement_and_persists_order
         state.model.set(snapshot.into());
         let pane = Pane::new(&state.for_leaf(0));
         let layout = Layout::new(&state, &pane);
+        layout.navigation_overlay_open.set(true);
         let copy = signal_with(
             Rc::new(RefCell::new(octarium_i18n::I18n::new(
                 SupportedLocale::EnUs,
@@ -215,11 +468,16 @@ fn mounted_sidebar_project_drag_animates_sibling_displacement_and_persists_order
         navigation(state, layout, signal(false), copy.read_only())
     }
 
-    let mut core = Core::new(
-        ApproxTextEngine,
-        nsh_core::Size::new(Points(280.0), Points(600.0)),
-    );
+    let viewport = nsh_core::Size::new(Points(280.0), Points(600.0));
+    let mut core = Core::new(ApproxTextEngine, viewport);
     core.set_tree_order_tracking(true);
+    core.set_environment(nsh_core::element::Environment {
+        window: viewport,
+        os: nsh_core::platform::Os::MacOs,
+        idiom: nsh_core::platform::Idiom::Desktop,
+        reduce_motion,
+        ..Default::default()
+    });
     core.set_components(nsh_base::registry());
     core.mount_root(&Root::new::<SidebarFixture>(|| ()));
 
@@ -287,9 +545,22 @@ fn mounted_sidebar_project_drag_animates_sibling_displacement_and_persists_order
         mounted.apply(batch);
     }
 
-    let btn_a = mounted.labels["Collapse project Project A"];
-    let btn_b = mounted.labels["Collapse project Project B"];
-    let btn_c = mounted.labels["Collapse project Project C"];
+    let (a, b, c) = if workspace {
+        (
+            "Select workspace Workspace A",
+            "Select workspace Workspace B",
+            "Collapse project Project B",
+        )
+    } else {
+        (
+            "Collapse project Project A",
+            "Collapse project Project B",
+            "Collapse project Project C",
+        )
+    };
+    let btn_a = mounted.labels[a];
+    let btn_b = mounted.labels[b];
+    let btn_c = mounted.labels[c];
 
     // Find the shared list parent and each project's `row_wrapper` child inside it.
     let chain_a = mounted.ancestors(btn_a);
@@ -333,6 +604,12 @@ fn mounted_sidebar_project_drag_animates_sibling_displacement_and_persists_order
     }
     assert!((add.page.y.0 - switcher.page.y.0).abs() < 0.5);
     assert!((create.page.y.0 - switcher.page.y.0).abs() < 0.5);
+    assert!(switcher.page.x + switcher.frame.size.width <= add.page.x);
+    assert!(add.page.x + add.frame.size.width < create.page.x);
+    let add_style = &mounted.view_styles[&mounted.labels["Add a project folder"]];
+    let create_style = &mounted.view_styles[&mounted.labels["New workspace"]];
+    assert_eq!(add_style.border_radius, create_style.border_radius);
+    assert_ne!(add_style.background_color, create_style.background_color);
     assert!(
         (refresh.page.x.0 + refresh.frame.size.width.0
             - create.page.x.0
@@ -344,7 +621,12 @@ fn mounted_sidebar_project_drag_animates_sibling_displacement_and_persists_order
     let m_b = core.measure(wrap_b).unwrap();
     let m_c = core.measure(wrap_c).unwrap();
     let start_y = m_a.page.y.0 + m_a.frame.size.height.0 * 0.5;
-    let target_y = m_b.page.y.0 + (m_c.page.y.0 - m_b.page.y.0) * 0.75;
+    let target_y = m_b.page.y.0
+        + if workspace {
+            m_b.frame.size.height.0 * 0.75
+        } else {
+            (m_c.page.y.0 - m_b.page.y.0) * 0.75
+        };
     let x = m_a.page.x.0 + 40.0;
 
     let dispatch_touch = |core: &mut Core<ApproxTextEngine>, phase: TouchPhase, y: f32, t: f64| {
@@ -404,29 +686,79 @@ fn mounted_sidebar_project_drag_animates_sibling_displacement_and_persists_order
         "dragged project must track 1:1 without transition lag"
     );
 
-    // Project B smoothly makes room upward ("让位") with a transform spring transition!
+    // The crossed sibling makes room by the stride of the dragged entry.
     let expected_shift = -(m_b.page.y.0 - m_a.page.y.0);
     assert!(
         (mounted.translate_y(wrap_b) - expected_shift).abs() < 0.5,
-        "Project B should displace by -stride(A) ({expected_shift}), got {}",
+        "B should displace by -stride(A) ({expected_shift}), got {}",
         mounted.translate_y(wrap_b)
     );
-    assert!(
+    assert_eq!(
         mounted.view_styles[&wrap_b]
             .transition
             .is_some_and(|t| t.properties.has(TransitionProps::TRANSFORM)),
-        "displaced sibling must animate with transform transition"
+        !reduce_motion,
+        "only animate the displaced sibling when motion is enabled"
     );
     assert_eq!(mounted.translate_y(wrap_c), 0.0);
 
-    // Release -> commits reorder [B, A, C] to ClientStore and reorders Core tree.
-    dispatch_touch(&mut core, TouchPhase::End, target_y, 48.0);
+    let release_y = if outside {
+        m_c.page.y.0 + m_c.frame.size.height.0 * 0.5
+    } else {
+        target_y
+    };
+    dispatch_touch(&mut core, TouchPhase::End, release_y, 48.0);
     pump(&mut core, &mut mounted);
 
-    assert_eq!(
-        store.read(&Selector::project_order(backend)).value.projects,
-        vec![p_b, p_a, p_c]
-    );
+    if outside {
+        assert!(
+            store
+                .read(&Selector::order(ProjectKey {
+                    backend: backend.clone(),
+                    project: p_a
+                }))
+                .value
+                .workspaces
+                .is_empty()
+        );
+        assert!(
+            store
+                .read(&Selector::project_order(backend))
+                .value
+                .projects
+                .is_empty()
+        );
+        assert_eq!(mounted.translate_y(wrap_a), 0.0);
+        assert_eq!(mounted.translate_y(wrap_b), 0.0);
+        return;
+    }
+    if workspace {
+        assert_eq!(
+            store
+                .read(&Selector::order(ProjectKey {
+                    backend: backend.clone(),
+                    project: p_a
+                }))
+                .value
+                .workspaces,
+            workspace_order
+        );
+        assert!(
+            store
+                .read(&Selector::project_order(backend))
+                .value
+                .projects
+                .is_empty()
+        );
+    } else {
+        assert_eq!(
+            store.read(&Selector::project_order(backend)).value.projects,
+            vec![p_b, p_a, p_c]
+        );
+    }
+    if reduce_motion {
+        assert_eq!(mounted.translate_y(wrap_a), 0.0);
+    }
     let pos_a = mounted
         .tree_order
         .iter()
@@ -444,6 +776,6 @@ fn mounted_sidebar_project_drag_animates_sibling_displacement_and_persists_order
         .unwrap();
     assert!(
         pos_b < pos_a && pos_a < pos_c,
-        "rendered project order should be [B, A, C], got positions B={pos_b}, A={pos_a}, C={pos_c}"
+        "rendered order should be [B, A, C], got positions B={pos_b}, A={pos_a}, C={pos_c}"
     );
 }

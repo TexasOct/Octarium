@@ -3,6 +3,8 @@ use nsh_core::{
     element::Root, platform::Appearance,
 };
 
+use octarium_ui_theme::style::{dimension, shape};
+
 use super::*;
 
 const INITIAL: &str = "Old name 🐙";
@@ -127,7 +129,7 @@ fn narrow_dialog_selects_the_utf16_name_once_in_both_appearances() {
         assert!(bounds.frame.size.width.0 > 100.0 && bounds.page.x.0 >= 0.0);
         assert!(bounds.page.x.0 + bounds.frame.size.width.0 <= 320.5);
         let style = &field.styles[&id];
-        assert_eq!(style.border_radius, px(shape::INPUT));
+        assert_eq!(style.border_radius, px(shape::CONTROL));
         assert_eq!(style.borders.widths.top, px(dimension::BORDER));
         assert_eq!(
             field.selections,
@@ -164,8 +166,8 @@ fn naming_dialog_keeps_a_bounded_scrollport_for_long_cjk_status() {
     field.settle(&mut core);
     let card = core.measure(field.markers["shared-naming-card"]).unwrap();
     let viewport = core.measure(field.markers["shared-naming-scroll"]).unwrap();
-    assert!(card.page.y.0 >= space::LG - 0.5);
-    assert!(card.page.y.0 + card.frame.size.height.0 <= size.height.0 - space::LG + 0.5);
+    assert!(card.page.y.0 >= space::MD - 0.5);
+    assert!(card.page.y.0 + card.frame.size.height.0 <= size.height.0 - space::MD + 0.5);
     assert!(viewport.frame.size.height.0 > 0.0);
     assert!(
         viewport.page.y.0 + viewport.frame.size.height.0

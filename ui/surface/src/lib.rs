@@ -3,6 +3,7 @@
 use nsh_core::prelude::AnyElement;
 use octarium_i18n::message::MessageId;
 
+pub mod dialog;
 pub mod dock;
 pub mod drawer;
 pub mod menu;

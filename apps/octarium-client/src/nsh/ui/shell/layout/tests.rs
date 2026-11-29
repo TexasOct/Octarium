@@ -398,8 +398,8 @@ fn composition_blocks_workspace_and_session_navigation() {
 fn compact_details_take_the_window_and_return_through_the_titlebar() {
     run_checked(|| {
         let (state, layout) = fixture(500.0);
-        // The drawer keeps its 24pt gutter; the detail takes the window.
-        assert_eq!(layout.navigation_width.get(), 316.0);
+        // Compact navigation leaves a scrim gutter; the sheet spans the width.
+        assert_eq!(layout.navigation_width.get(), 420.0);
         assert_eq!(layout.inspector_width.get(), 500.0);
         assert!(!layout.compact_detail().get());
         layout.show_auxiliary(&state, AuxiliaryPage::Git);

@@ -15,6 +15,7 @@ In-process page contributions from feature crates to the NSH shell.
 | `notifications.rs` | shared notification surface |
 | `window.rs` | window-level chrome contract |
 | `naming.rs` | display naming helpers |
+| `dialog.rs` | in-window dialog chrome, fields, and actions; callers own focus and dismissal |
 
 ## Boundaries
 

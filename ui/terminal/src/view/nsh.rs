@@ -6,6 +6,8 @@
 //! journal into `TerminalApi::write_bytes`, and the component's `Data`/`Resize`
 //! events back through the worker. A second alacritty parse in the controller
 //! still owns status, title and OSC 52; none of that is duplicated here.
+mod touch_keys;
+
 use std::{
     cell::Cell,
     rc::Rc,

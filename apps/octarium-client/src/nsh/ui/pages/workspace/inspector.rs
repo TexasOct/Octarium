@@ -80,6 +80,9 @@ pub(in crate::nsh) fn workspace_inspector_for_handoff(
         }
     });
     let blocked = computed(move || !workspace_visible.get() || !preference.get() || opening.get());
+    let compact = layout.compact;
+    let dismiss_layout = layout.clone();
+    let dismiss_state = state.clone();
     view()
         .test_id("workspace-inspector-slot")
         .relative()
@@ -100,14 +103,43 @@ pub(in crate::nsh) fn workspace_inspector_for_handoff(
                     .z_index(2)
             },
         )
+        .child(when(
+            move || compact.get() && open.get(),
+            move || {
+                let layout = dismiss_layout.clone();
+                let state = dismiss_state.clone();
+                let disabled = state.clone();
+                octarium_ui_surface::window::overlay_scrim(
+                    move || {
+                        copy.with(|i18n| {
+                            i18n.borrow_mut()
+                                .tr(octarium_i18n::message::MessageId::ShellHideInspector, &[])
+                        })
+                    },
+                    move || layout.dismiss_inspector(&state),
+                )
+                .element_ref(&octarium_ui_theme::occlusion::region(|| true))
+                .disabled(move || blocked.get() || disabled.navigation_blocked())
+                .test_id("compact-inspector-scrim")
+            },
+        ))
         .child(
             view()
+                .test_id("workspace-inspector-panel")
                 .absolute()
                 .right(px(0.0))
                 .top(px(0.0))
                 .bottom(px(0.0))
                 .pointer_events(PointerEvents::BoxNone)
                 .w(move || px(full_width.get()))
+                .style_when(
+                    move || compact.get(),
+                    |s| {
+                        s.top(auto()).h(relative(
+                            octarium_ui_theme::style::dimension::COMPACT_SHEET_HEIGHT,
+                        ))
+                    },
+                )
                 .style_when(move || !open.get() && !overlay.get(), |s| s.hidden())
                 .child(inspector_contents(state, layout, open, blocked, copy)),
         )
