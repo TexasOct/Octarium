@@ -13,6 +13,11 @@ pub fn terminal_body(
     copy: TerminalPageCopy,
 ) -> impl IntoElement {
     let observed = observation(&leaf, attach);
+    assert!(
+        !observed.body_mounted.get(),
+        "terminal leaf body already mounted"
+    );
+    observed.body_mounted.set(true);
     let native_ref = element_ref();
     let focus = leaf.focus.clone();
     // The native grid's window focus bridge; the in-tree component registers
@@ -21,23 +26,22 @@ pub fn terminal_body(
         && !super::super::in_tree_grid()
     {
         let restore = native_ref;
+        let alive = observed.alive.clone();
         (focus.register)(Rc::new(move || {
-            restore.command("restoreFocus", serde_json::Value::Null);
-            restore.focus();
+            if alive.get() {
+                restore.command("restoreFocus", serde_json::Value::Null);
+                restore.focus();
+            }
         }));
         if crate::perf::legacy() {
             // Measurement switch only: the timer that forced a whole-scene
             // repaint every 100 ms per mounted terminal.
-            set_interval(std::time::Duration::from_millis(100), move || {
+            let timer = set_interval(Duration::from_millis(100), move || {
                 native_ref.command("observeFocus", serde_json::Value::Null)
             });
+            cleanup(move || timer.cancel());
         }
     }
-    assert!(
-        !observed.body_mounted.get(),
-        "terminal leaf body already mounted"
-    );
-    observed.body_mounted.set(true);
     let Observation {
         available,
         status,

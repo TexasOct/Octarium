@@ -519,13 +519,13 @@ impl Grid {
         ));
     }
 
-    fn setup(self: &Rc<Self>) {
+    pub(super) fn setup(self: &Rc<Self>) {
         if self.setup.replace(true) {
             return;
         }
         {
             let grid = self.clone();
-            set_interval(std::time::Duration::from_millis(16), move || {
+            let timer = set_interval(std::time::Duration::from_millis(16), move || {
                 grid.pump();
                 grid.suppress_enter
                     .set(grid.suppress_enter.get().saturating_sub(1));
@@ -568,6 +568,7 @@ impl Grid {
                     }
                 }
             });
+            cleanup(move || timer.cancel());
         }
         {
             let grid = self.clone();
@@ -581,8 +582,14 @@ impl Grid {
             });
         }
         if let Some(focus) = self.focus.as_ref() {
-            let grid = self.clone();
+            let grid = Rc::downgrade(self);
+            let alive = Rc::new(Cell::new(true));
+            let retire = alive.clone();
+            cleanup(move || retire.set(false));
             (focus.register)(Rc::new(move || {
+                let Some(grid) = grid.upgrade().filter(|_| alive.get()) else {
+                    return;
+                };
                 if let Some(api) = grid.api() {
                     api.focus();
                 }
@@ -642,7 +649,6 @@ impl Grid {
     }
 
     pub(super) fn view(self: &Rc<Self>) -> AnyElement {
-        self.setup();
         if debug_line_enabled() {
             let font = self.font();
             let metrics = metrics(&font);

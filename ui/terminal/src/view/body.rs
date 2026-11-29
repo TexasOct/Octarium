@@ -63,8 +63,15 @@ pub(super) struct Observation {
 impl Observation {
     /// The one in-tree grid of this observation, built on first render.
     pub(super) fn nsh_grid(&self, make: impl FnOnce() -> nsh::Inputs) -> Rc<nsh::Grid> {
-        let mut slot = self.grid.borrow_mut();
-        slot.get_or_insert_with(|| nsh::Grid::new(make())).clone()
+        self.owner.run(|| {
+            let grid = self
+                .grid
+                .borrow_mut()
+                .get_or_insert_with(|| nsh::Grid::new(make()))
+                .clone();
+            grid.setup();
+            grid
+        })
     }
 }
 
@@ -149,7 +156,10 @@ fn initialize(
         // A parked pane keeps custody but drains at a slower rate: nothing it
         // renders can be seen, and a hidden terminal still learns status changes.
         let parked = Cell::new(0u32);
-        set_interval(Duration::from_millis(16), move || {
+        let polling_task = set_interval(Duration::from_millis(16), move || {
+            if !observed.alive.get() {
+                return;
+            }
             crate::perf::count(crate::perf::Counter::PollTick);
             if active.get() || crate::perf::legacy() {
                 parked.set(0);
@@ -160,18 +170,17 @@ fn initialize(
                 }
             }
             #[cfg(target_os = "macos")]
-            if observed.alive.get() && crate::view::termini_enabled() && active.get() {
+            if crate::view::termini_enabled() && active.get() {
                 observed
                     .termini_tick
                     .update(|tick| *tick = tick.wrapping_add(1));
             }
-            if observed.alive.get()
-                && let Some(update) = polling.poll()
-            {
+            if let Some(update) = polling.poll() {
                 crate::perf::count(crate::perf::Counter::PollApplied);
                 observed.update(update);
             }
         });
+        cleanup(move || polling_task.cancel());
     }
     *leaf.observation.borrow_mut() = Some(observation.clone());
     observation
@@ -196,8 +205,12 @@ fn install_retirement(leaf: &TerminalLeaf, observation: &Observation) {
         .as_ref()
         .map(|worker| worker.stop_guard());
     let weak = Rc::downgrade(&leaf.observation);
+    let grid = Rc::downgrade(&observation.grid);
     cleanup(move || {
         alive.set(false);
+        if let Some(grid) = grid.upgrade() {
+            grid.borrow_mut().take();
+        }
         if let Some(pin) = shell_composing {
             // Children are freed before cleanup. Parent-owned pins still need
             // clearing; a same-owner pin has no surviving consumer.

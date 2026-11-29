@@ -3,7 +3,13 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-use nsh_core::element::reactive::{Runtime, create_root};
+use nsh_core::{
+    ApproxTextEngine, Core,
+    element::{
+        Root,
+        reactive::{Runtime, create_root},
+    },
+};
 use octarium_api::{BackendId, WorkspaceKey};
 use octarium_domain::workspace::{WorkspaceId, WorkspaceTerminalId};
 
@@ -214,6 +220,83 @@ fn status(state: TerminalState, generation: u64, can_start: bool) -> observation
         generation,
         can_start,
     }
+}
+
+thread_local! {
+    static POLLING_LEAF: RefCell<Option<TerminalLeaf>> = const { RefCell::new(None) };
+}
+
+#[component]
+fn PollingLeafFixture() -> impl IntoElement {
+    let leaf = POLLING_LEAF.take().expect("terminal fixture");
+    let _ = observation(&leaf, None);
+    view()
+}
+
+#[component]
+fn RemovePollingLeafFixture() -> impl IntoElement {
+    let mounted = signal(true);
+    view()
+        .child(
+            nsh_base::button()
+                .on_press(move || mounted.set(false))
+                .accessibility_label(Some("remove terminal".into())),
+        )
+        .child(dynamic(move || {
+            if mounted.get() {
+                PollingLeafFixture::element(()).into_element()
+            } else {
+                view().into_element()
+            }
+        }))
+}
+
+#[test]
+fn unmount_cancels_terminal_polling_without_closing_the_pty() {
+    let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    let _entered = clock.enter();
+    let (leaf, gate) = running_leaf();
+    let controller = leaf.controller.clone();
+    let mut core = Core::new(ApproxTextEngine, nsh_core::Size::new(px(400.0), px(300.0)));
+    core.set_components(nsh_base::registry());
+    POLLING_LEAF.replace(Some(leaf));
+    core.mount_root(&Root::new::<RemovePollingLeafFixture>(|| ()));
+    core.run_component_tasks();
+    let button = core
+        .commit()
+        .unwrap()
+        .items
+        .into_iter()
+        .find_map(|item| match item {
+            nsh_core::MountItem::ViewProps { id, props }
+                if props.accessibility.label.as_deref() == Some("remove terminal") =>
+            {
+                Some(id)
+            }
+            _ => None,
+        })
+        .expect("remove terminal control");
+    core.run_component_tasks();
+    assert!(
+        core.next_task_timer().is_some(),
+        "polling must remain scheduled while mounted"
+    );
+
+    assert!(core.component_event(
+        button,
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None
+    ));
+    core.commit();
+    core.run_component_tasks();
+    assert_eq!(core.next_task_timer(), None);
+    assert_eq!(gate.calls.load(Ordering::SeqCst), 0);
+    assert!(
+        controller
+            .latest()
+            .is_some_and(|v| v.state == TerminalState::Running)
+    );
+    controller.dispose();
 }
 
 #[test]

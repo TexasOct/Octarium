@@ -20,7 +20,7 @@ pub fn observe_terminal_tab_agent(
     } else {
         Duration::from_millis(200)
     };
-    set_interval(period, move || {
+    let polling = set_interval(period, move || {
         crate::perf::count(crate::perf::Counter::AgentTick);
         if let Some(view) = controller.latest()
             && agent.get_untracked() != view.agent
@@ -28,6 +28,7 @@ pub fn observe_terminal_tab_agent(
             agent.set(view.agent.clone());
         }
     });
+    cleanup(move || polling.cancel());
     computed(move || agent.get())
 }
 
