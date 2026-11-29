@@ -214,17 +214,23 @@ fn inspector_contents(
     blocked: Memo<bool>,
     copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
 ) -> View {
+    use crate::nsh::ui::shell::layout::AuxiliaryPage;
     use octarium_ui_files::view::{files::FILES_DRAWER, git::GIT_DRAWER};
     use octarium_ui_subagents::view::SUBAGENTS_DRAWER;
-    use octarium_ui_surface::{Registry, Surface};
+    use octarium_ui_surface::{Registry, Surface, drawer::Slide};
+
+    let slide = Slide::new(
+        layout.inspector_page(),
+        computed(move || open.get() && !blocked.get()),
+    );
 
     let mut pages = Registry::default();
-    register_files(&mut pages, state.clone(), layout.clone(), copy);
-    register_subagents(&mut pages, state.clone(), layout.clone(), copy);
+    register_files(&mut pages, state.clone(), copy);
+    register_subagents(&mut pages, state.clone(), copy);
     register_git(&mut pages, state.clone(), layout.clone(), copy);
 
     use octarium_ui_theme::style::ModernStyled;
-    inspector::inspector_frame(state, layout, open, blocked, copy)
+    inspector::inspector_frame(state, layout, open, blocked, slide, copy)
         .test_id("workspace-inspector-drawer")
         .child(
             view()
@@ -246,7 +252,8 @@ fn inspector_contents(
         )
         .child(
             view()
-                .flex_col()
+                .relative()
+                .overflow_hidden()
                 .flex_1()
                 .min_h(px(0.0))
                 .min_w(px(0.0))
@@ -258,11 +265,20 @@ fn inspector_contents(
                     }
                 })
                 .style_when(move || blocked.get(), |s| s.hidden())
+                .test_id("workspace-inspector-viewport")
                 .children(
-                    [FILES_DRAWER.id, SUBAGENTS_DRAWER.id, GIT_DRAWER.id].map(|id| {
-                        pages
-                            .mount(Surface::Drawer, id)
-                            .expect("registered drawer page")
+                    [
+                        (AuxiliaryPage::Files, FILES_DRAWER.id),
+                        (AuxiliaryPage::Subagents, SUBAGENTS_DRAWER.id),
+                        (AuxiliaryPage::Git, GIT_DRAWER.id),
+                    ]
+                    .map(|(page, id)| {
+                        slide.page(
+                            page.index(),
+                            pages
+                                .mount(Surface::Drawer, id)
+                                .expect("registered drawer page"),
+                        )
                     }),
                 ),
         )
@@ -272,7 +288,6 @@ fn inspector_contents(
 fn register_subagents(
     pages: &mut octarium_ui_surface::Registry,
     state: ViewState,
-    layout: Layout,
     copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
 ) {
     use octarium_ui_subagents::view::{Inspect, Scope, Source, SubagentsDrawerPage};
@@ -309,7 +324,7 @@ fn register_subagents(
     pages
         .register_drawer(move || SubagentsDrawerPage {
             source,
-            visible: layout.subagents_visible,
+            visible: computed(|| true),
             composing: computed(|| false),
             inspect: inspect.clone(),
             copy,
@@ -323,7 +338,6 @@ fn register_subagents(
 fn register_files(
     pages: &mut octarium_ui_surface::Registry,
     state: ViewState,
-    layout: Layout,
     copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
 ) {
     use octarium_i18n::message::{MessageId, UiText};
@@ -347,7 +361,7 @@ fn register_files(
             open: open.clone(),
             create: create.clone(),
             inline: inline.clone(),
-            visible: layout.files_visible,
+            visible: computed(|| true),
             copy,
         })
         .expect("the Files drawer is registered once");
@@ -376,7 +390,7 @@ fn register_git(
                 model: state.model,
                 submit: admit.clone(),
                 blocked: computed(|| false),
-                visible: layout.git_visible,
+                visible: computed(|| true),
                 copy,
             }
         })

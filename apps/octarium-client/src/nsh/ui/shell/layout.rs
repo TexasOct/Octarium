@@ -40,6 +40,12 @@ pub(crate) enum AuxiliaryPage {
     Git,
 }
 
+impl AuxiliaryPage {
+    pub(crate) fn index(self) -> usize {
+        self as usize
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Layout {
     pub(crate) compact: Memo<bool>,
@@ -393,8 +399,17 @@ impl Layout {
         }
         true
     }
+    pub(crate) fn inspector_page(&self) -> Memo<usize> {
+        let page = self.last_auxiliary;
+        computed(move || page.get().index())
+    }
+
     pub(crate) fn show_auxiliary(&self, state: &ViewState, choice: AuxiliaryPage) {
-        if state.navigation_blocked() {
+        if state.navigation_blocked()
+            || state
+                .file_naming
+                .with(|naming| naming.as_ref().is_some_and(|file| file.composing.get()))
+        {
             return;
         }
         if !self.save_auxiliary(

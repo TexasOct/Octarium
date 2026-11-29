@@ -6,6 +6,9 @@ use octarium_i18n::{I18n, message::MessageId};
 use octarium_ui_theme::style::{self, ColorRole, dimension, shape};
 
 pub mod resize;
+mod slide;
+
+pub use slide::Slide;
 
 type Locale = ReadSignal<Rc<RefCell<I18n>>>;
 
@@ -25,7 +28,7 @@ pub struct Drawer {
     pub width: Memo<f32>,
     pub blocked: Memo<bool>,
     pub segments: Vec<OptionItem>,
-    pub overflow: OptionItem,
+    pub slide: Slide,
     pub on_close: Option<Rc<dyn Fn()>>,
     pub copy: Locale,
 }
@@ -40,11 +43,12 @@ impl Drawer {
             width,
             blocked,
             segments,
-            overflow,
+            slide,
             on_close,
             copy,
         } = self;
         let has_close = on_close.is_some();
+        let portion = 1.0 / segments.len().max(1) as f32;
         view()
             .element_ref(&octarium_ui_theme::occlusion::region(move || {
                 overlay.get() && open.get()
@@ -149,18 +153,31 @@ impl Drawer {
                     }))
                     .child(
                         view()
+                            .relative()
                             .flex_row()
                             .flex_1()
                             .min_w(px(0.0))
-                            .items_center()
-                            .gap(px(dimension::SEGMENTED_GROUP_GAP))
-                            // Every page is a segment: the header has room, and a
-                            // hidden page behind an overflow is how a drawer
-                            // action gets lost.
+                            .items_stretch()
+                            .test_id("drawer-tabs")
+                            .child(
+                                view()
+                                    .absolute()
+                                    .top(px(0.0))
+                                    .bottom(px(0.0))
+                                    .left(move || relative(slide.position() * portion))
+                                    .w(relative(portion))
+                                    .rounded(px(shape::SEGMENTED))
+                                    .bg(style::neutral(style::surface::ACTIVE_TAB))
+                                    .border(px(dimension::BORDER))
+                                    .border_color(style::surface_border())
+                                    .pointer_events(PointerEvents::None)
+                                    .accessibility_elements_hidden(true)
+                                    .style_when(move || blocked.get(), |s| s.hidden())
+                                    .test_id("drawer-tab-indicator"),
+                            )
                             .children(
                                 segments
                                     .into_iter()
-                                    .chain(std::iter::once(overflow.clone()))
                                     .map(|option| segment(option, blocked, copy)),
                             ),
                     ),
@@ -171,7 +188,7 @@ impl Drawer {
 
 fn segment(option: OptionItem, blocked: Memo<bool>, copy: Locale) -> AnyElement {
     let tr = move || copy.with(|i18n| i18n.borrow_mut().tr(option.title, &[]));
-    style::equal_segment(option.icon)
+    style::sliding_segment(option.icon)
         .selected(move || option.shown.get())
         .disabled(move || blocked.get())
         .accessibility_label(move || Some(tr().into()))

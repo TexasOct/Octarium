@@ -207,6 +207,17 @@ mod tests {
     }
 
     #[test]
+    fn left_desktop_drawer_clamps_saved_width_but_compact_ignores_it() {
+        assert_eq!(
+            drawer_widths(1440.0, Some(80.0), None, true, false).0,
+            220.0
+        );
+        assert_eq!(drawer_widths(500.0, Some(80.0), None, true, false).0, 420.0);
+        let left = drawer_widths(561.0, Some(360.0), None, true, false).0;
+        assert!(561.0 - left - 12.0 >= dimension::WORKSPACE_MIN);
+    }
+
+    #[test]
     fn tiny_measurements_do_not_make_negative_geometry() {
         let layout = project_layout(-1.0);
         assert_eq!(layout.navigation_width, 0.0);

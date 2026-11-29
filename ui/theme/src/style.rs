@@ -1339,6 +1339,21 @@ pub fn equal_segment(icon: &str) -> nsh_base::ButtonElement {
         .justify_center()
 }
 
+/// Equal segment whose selection surface is painted by a shared moving indicator.
+pub fn sliding_segment(icon: &str) -> nsh_base::ButtonElement {
+    equal_segment(icon)
+        .hover(|s| {
+            s.bg(AdaptiveColor::TRANSPARENT)
+                .text_color(color(ColorRole::Text))
+        })
+        .selected_style(|s| {
+            s.bg(AdaptiveColor::TRANSPARENT)
+                .border_color(AdaptiveColor::TRANSPARENT)
+                .text_color(color(ColorRole::Text))
+                .font_weight(weight::EMPHASIS)
+        })
+}
+
 /// A real, already-bound shortcut hint. This recipe invents no key binding.
 pub fn kbd(text: impl Into<SharedString>) -> impl IntoElement {
     view()

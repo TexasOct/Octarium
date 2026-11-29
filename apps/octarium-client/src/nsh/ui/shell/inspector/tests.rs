@@ -48,6 +48,113 @@ fn inspector_git_is_a_segment_rather_than_a_hidden_overflow_entry() {
     assert!(app.labels.contains_key(&caption));
 }
 
+#[component]
+fn SlidingInspectorFixture() -> impl IntoElement {
+    let state = ViewState::fixture_unavailable();
+    let pane = Pane::new(&state);
+    let layout = Layout::new(&state, &pane);
+    let copy = signal_with(
+        Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
+        SignalEquals::Never,
+    );
+    let open = layout.inspector_open();
+    let slide = Slide::new(layout.inspector_page(), open);
+    inspector_frame(
+        state,
+        layout,
+        open,
+        computed(|| false),
+        slide,
+        copy.read_only(),
+    )
+    .h(px(400.0))
+    .child(
+        view()
+            .relative()
+            .overflow_hidden()
+            .flex_1()
+            .test_id("test-slider-viewport")
+            .children(
+                ["files-page", "subagents-page", "git-page"]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, id)| slide.page(index, text(id)).test_id(id)),
+            ),
+    )
+}
+
+#[test]
+fn inspector_pages_and_tab_indicator_share_a_relative_slide() {
+    use std::time::{Duration, SystemTime};
+
+    let clock = nsh_core::time::Clock::manual(SystemTime::UNIX_EPOCH);
+    let _entered = clock.enter();
+    let mut app = MenuHarness::new(&Root::new::<SlidingInspectorFixture>(|| ()), 1440.0, 600.0);
+    let mut i18n = I18n::new(SupportedLocale::EnUs);
+    let files = i18n.tr(FILES_DRAWER.title, &[]);
+    let subagents = i18n.tr(SUBAGENTS_DRAWER.title, &[]);
+    let git = i18n.tr(MessageId::ShellInspectorGit, &[]);
+    let step = |app: &mut MenuHarness, ms| {
+        clock.advance_to(clock.now() + Duration::from_millis(ms));
+        app.settle();
+    };
+    let geometry = |app: &MenuHarness, id: &str| {
+        let measured = app.core.measure(app.test_ids[id]).unwrap();
+        (measured.page.x.0, measured.frame.size.width.0)
+    };
+    let viewport = geometry(&app, "test-slider-viewport");
+    let indicator = geometry(&app, "drawer-tab-indicator");
+    let retained = app.test_ids["files-page"];
+    assert!(viewport.1 > 0.0 && indicator.1 > 0.0);
+
+    app.press(&subagents);
+    step(&mut app, 72);
+    let offset = (geometry(&app, "drawer-tab-indicator").0 - indicator.0) / indicator.1;
+    assert!((0.0..1.0).contains(&offset) && offset > 0.0, "{offset}");
+    let outgoing = geometry(&app, "files-page");
+    let incoming = geometry(&app, "subagents-page");
+    assert!(
+        (outgoing.0 - viewport.0 + offset * viewport.1).abs() < 4.0,
+        "outgoing={outgoing:?}, incoming={incoming:?}, viewport={viewport:?}, offset={offset}"
+    );
+    assert!((incoming.0 - outgoing.0 - viewport.1).abs() < 1.5);
+    assert!(app.accessibility[&retained].hidden);
+
+    // Retarget while sliding, including a reversal back to the initial tab.
+    app.press(&git);
+    step(&mut app, 48);
+    app.press(&files);
+    step(&mut app, 240);
+    assert_eq!(app.test_ids["files-page"], retained);
+    assert_eq!(geometry(&app, "files-page"), viewport);
+    assert_eq!(geometry(&app, "drawer-tab-indicator"), indicator);
+    let git_page = app.test_ids["git-page"];
+    assert!(app.accessibility[&git_page].hidden);
+    assert!(
+        app.core
+            .measure(git_page)
+            .is_none_or(|m| m.frame.size.width.0 == 0.0)
+    );
+    assert_eq!(app.focused, Some(app.labels[&files]));
+}
+
+#[test]
+fn inspector_with_reduced_motion_switches_without_a_clock_tick() {
+    let mut app =
+        MenuHarness::without_motion(&Root::new::<SlidingInspectorFixture>(|| ()), 1440.0, 600.0);
+    let mut i18n = I18n::new(SupportedLocale::EnUs);
+    let files = app.test_ids["files-page"];
+    app.press(&i18n.tr(MessageId::ShellInspectorGit, &[]));
+    let frame = |id: &str| app.core.measure(app.test_ids[id]).unwrap().page;
+    assert_eq!(frame("git-page"), frame("test-slider-viewport"));
+    assert!(app.accessibility[&files].hidden);
+    assert!(
+        app.core
+            .measure(files)
+            .is_none_or(|m| m.frame.size.width.0 == 0.0)
+    );
+}
+
 #[test]
 fn inspector_overlay_exposes_close_button_that_dismisses_drawer() {
     thread_local! {

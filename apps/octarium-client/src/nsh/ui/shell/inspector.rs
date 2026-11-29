@@ -5,7 +5,7 @@ use nsh_core::prelude::*;
 use octarium_i18n::{I18n, message::MessageId};
 use octarium_ui_files::view::files::FILES_DRAWER;
 use octarium_ui_subagents::view::SUBAGENTS_DRAWER;
-use octarium_ui_surface::drawer::{Drawer, OptionItem};
+use octarium_ui_surface::drawer::{Drawer, OptionItem, Slide};
 
 use crate::nsh::{
     ui::shell::layout::{AuxiliaryPage, Layout},
@@ -19,7 +19,8 @@ pub(crate) fn inspector(
     copy: ReadSignal<Rc<RefCell<I18n>>>,
 ) -> View {
     let open = layout.inspector_open();
-    inspector_frame(state, layout, open, computed(|| false), copy)
+    let slide = Slide::new(layout.inspector_page(), open);
+    inspector_frame(state, layout, open, computed(|| false), slide, copy)
 }
 
 pub(crate) fn inspector_frame(
@@ -27,6 +28,7 @@ pub(crate) fn inspector_frame(
     layout: Layout,
     open: Memo<bool>,
     blocked: Memo<bool>,
+    slide: Slide,
     copy: ReadSignal<Rc<RefCell<I18n>>>,
 ) -> View {
     let option = |page, icon, title, shown| {
@@ -59,6 +61,7 @@ pub(crate) fn inspector_frame(
         // Opening the menu doesn’t replace the editor. The page selection
         // callback above still goes through the live navigation guard.
         blocked,
+        slide,
         segments: vec![
             option(
                 AuxiliaryPage::Files,
@@ -72,13 +75,13 @@ pub(crate) fn inspector_frame(
                 SUBAGENTS_DRAWER.title,
                 layout.subagents_visible,
             ),
+            option(
+                AuxiliaryPage::Git,
+                "git-branch",
+                MessageId::ShellInspectorGit,
+                layout.git_visible,
+            ),
         ],
-        overflow: option(
-            AuxiliaryPage::Git,
-            "git-branch",
-            MessageId::ShellInspectorGit,
-            layout.git_visible,
-        ),
         on_close: Some(Rc::new(move || {
             close_layout.dismiss_inspector(&close_state);
         })),

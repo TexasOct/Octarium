@@ -637,7 +637,7 @@ pub mod dimension {
     pub const INSPECTOR_OVERLAY_WIDTH: f32 = 285.0;
     pub const COMPACT_NAVIGATION_WIDTH: f32 = 0.84;
     /// User-resizable desktop drawers; the reading area absorbs window shrink.
-    pub const NAVIGATION_MIN: f32 = 180.0;
+    pub const NAVIGATION_MIN: f32 = 220.0;
     pub const NAVIGATION_MAX: f32 = 360.0;
     pub const INSPECTOR_MIN: f32 = 210.0;
     pub const INSPECTOR_MAX: f32 = 480.0;

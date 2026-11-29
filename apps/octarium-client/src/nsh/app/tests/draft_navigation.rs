@@ -46,6 +46,8 @@ fn DraftNavigationFixture() -> impl IntoElement {
                 .on_press(move || {
                     if state.open_draft(None) {
                         drawer.set(false);
+                        // The synthetic inspector slot is only present during handoff.
+                        inspector.set(0.0);
                     }
                 })
         })
