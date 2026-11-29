@@ -794,10 +794,10 @@ impl Grid {
         let tracking = {
             let grid = self.clone();
             computed(move || {
-                // Track the frame so a mode change (entering the alternate
-                // screen, enabling the mouse) mounts or retires this layer.
+                // Only mouse reporting owns the pointer; alternate screen
+                // alone must leave selection to the terminal component.
                 grid.notice.get();
-                grid.tracking().is_some() || grid.alt_screen()
+                grid.tracking().is_some()
             })
         };
         let handler = self.clone();
@@ -819,13 +819,7 @@ impl Grid {
             };
             let wheel = {
                 let grid = handler.clone();
-                move |event: &WheelEvent| {
-                    if grid.tracking().is_some() {
-                        grid.mouse_wheel(event);
-                    } else {
-                        grid.wheel_fallback(event);
-                    }
-                }
+                move |event: &WheelEvent| grid.mouse_wheel(event)
             };
             view()
                 .absolute()
@@ -836,11 +830,13 @@ impl Grid {
                 .on_wheel(wheel)
                 .into_element()
         });
+        let grid = self.clone();
         view()
             .relative()
             .flex_1()
             .w_full()
             .min_h(px(0.0))
+            .on_wheel(move |event: &WheelEvent| grid.wheel_fallback(event))
             .child(pictures)
             .child(terminal)
             .child(overlay)
