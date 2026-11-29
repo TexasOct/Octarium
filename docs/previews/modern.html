@@ -21,15 +21,15 @@
   --shell: #191b1c;
   --canvas: #26302c; --sidebar: var(--shell); --surface: #101214;
   --chrome: #1d2022; --inset: #24282a; --raised: #31363a; --hover: #272c2f;
-  --text: #f0f1ef; --body: #d6d9d7; --muted: #b2b7b4; --quiet: #a3a9a6;
+  --text: #ffffffeb; --body: #ffffffd6; --muted: #ffffff8f; --quiet: #ffffff52;
   --shell-muted: #b2b7b4; --shell-quiet: #a3a9a6;
-  --line: #3b4145; --soft-line: #2a2f32; --input-line: #555d61;
+  --line: #ffffff0f; --soft-line: #ffffff0f; --input-line: #ffffff17;
   --window-edge: #383e42;
   --accent: #9bbfe0; --accent-surface: #273b46; --accent-border: #4f6a7c; --focus: #9bbfe0;
   --on-accent: #14232c; --success: #9bc79d; --success-surface: #253b2b; --danger: #ff9993;
   --warning: #e0b25a;
   --danger-surface: #462c2c; --code: var(--body); --scrim: #00000080;
-  --message-surface: #272b2e; --message-border: #3a4044;
+  --message-surface: #ffffff13; --message-border: #ffffff0f;
   --composer-surface: #1a1e20;
   --composer-border: #3e4549; --composer-radius: .9rem;
   --composer-shadow: 0 .3rem 1rem rgb(0 0 0 / .18);
@@ -63,15 +63,15 @@
   --shell: #f2f3f5;
   --canvas: #d5d8de; --sidebar: var(--shell); --surface: #ffffff;
   --chrome: #f9fafb; --inset: #f3f4f6; --raised: #e4e6ea; --hover: #ebedf0;
-  --text: #18191b; --body: #373a40; --muted: #5d6169; --quiet: #686c74;
+  --text: #18191b; --body: #373a40; --muted: #5d6169; --quiet: #0f172a61;
   --shell-muted: #5d6169; --shell-quiet: #686c74;
-  --line: #e0e2e7; --soft-line: #ecedf0; --input-line: #ced1d8;
+  --line: #0f172a14; --soft-line: #0f172a14; --input-line: #0f172a1c;
   --window-edge: #d5d8de;
   --accent: #0a5ca8; --accent-surface: #e8eef4; --accent-border: #a9c2d8; --focus: #0a5ca8;
   --on-accent: #ffffff; --success: #1f6a3a; --success-surface: #e7f1e8; --danger: #b03a30;
   --warning: #8a5a00;
   --danger-surface: #fbe9e6; --scrim: #00000050;
-  --message-surface: #f3f4f6; --message-border: #e4e6eb;
+  --message-surface: #0f172a0f; --message-border: #0f172a14;
   --composer-surface: #ffffff;
   --composer-border: #d5d8de;
   --composer-shadow: 0 .3rem 1rem rgb(18 22 30 / .05);
@@ -211,7 +211,13 @@ kbd { color: var(--quiet); font-size: .78rem; }
 .messages strong { color: var(--text); font-weight: 600; }
 .messages a { color: var(--accent); text-decoration: underline; text-decoration-thickness: 1px; text-decoration-color: var(--accent-border); text-underline-offset: .18em; }
 .messages a:hover { text-decoration-color: var(--accent); }
-.messages blockquote { margin: 1.4rem 0; padding: .15rem 0 .15rem 1rem; border-left: 2px solid var(--accent-border); color: var(--muted); }
+.messages blockquote { margin: 1.4rem 0; padding: .25rem 0 .25rem .75rem; border-left: 2px solid var(--soft-line); color: var(--body); }
+.messages h4 { color: var(--text); font-size: .875rem; font-weight: 600; }
+.markdown-table { overflow-x: auto; border: 1px solid var(--soft-line); border-radius: 8px; }
+.markdown-table table { width: 100%; min-width: max-content; border-collapse: collapse; text-align: left; }
+.markdown-table th, .markdown-table td { padding: .4rem .75rem; border-bottom: 1px solid var(--soft-line); }
+.markdown-table th { background: var(--surface); color: var(--text); font-weight: 600; }
+.markdown-table tbody tr:last-child td { border-bottom: 0; }
 .messages hr { border: 0; border-top: 1px solid var(--soft-line); margin: 2rem 0; }
 p { margin: 0 0 1.2rem; }
 .user-message { width: fit-content; max-width: 84%; margin: .2rem 0 1.9rem auto; background: var(--message-surface); border-radius: var(--r-large); padding: .9rem 1.1rem; color: var(--text); box-shadow: inset 0 0 0 1px var(--message-border); }
@@ -881,6 +887,15 @@ select:not([hidden]) { appearance: none; -webkit-appearance: none; background-im
             <div class="tool-list" id="window-tools"></div>
           </details>
           <p>实测 macOS 原生按钮的 frame 高度是 <code>14pt</code>，现有代码按 <code>20pt</code> 计算，所以三色按钮上偏了 3pt。我会修正这个 macOS 专用尺寸，让它们与 header 控件共用中线。</p>
+          <div class="markdown-table" role="region" aria-label="布局检查结果" tabindex="0">
+            <table>
+              <thead><tr><th scope="col">检查项</th><th scope="col">结果</th><th scope="col">说明</th></tr></thead>
+              <tbody>
+                <tr><td>窗口按钮</td><td>已对齐</td><td>以 <code>14pt</code> 为原生高度计算垂直中心。</td></tr>
+                <tr><td>窄窗口</td><td>待复核</td><td>确认标题与右侧按钮之间仍有足够空间。</td></tr>
+              </tbody>
+            </table>
+          </div>
           <details class="activity"><summary><span class="activity-mark"><svg class="icon activity-glyph" aria-hidden="true"><use href="#i-list"/></svg><svg class="icon activity-chevron activity-chevron-closed" aria-hidden="true"><use href="#i-chevron-right"/></svg><svg class="icon activity-chevron activity-chevron-open" aria-hidden="true"><use href="#i-chevron-down"/></svg></span><span>修改文件、运行命令</span><span class="activity-count">2 个操作</span></summary><div class="detail-note">更新窗口按钮尺寸，并运行对应的布局测试。</div></details>
           <div class="working"><span class="spinner" aria-hidden="true"></span><span class="working-label">正在工作</span><time>3m 14s</time></div>
         </div>

@@ -36,6 +36,26 @@ class LayoutTests(unittest.TestCase):
         self.plist(app)
         distribute.verify_layout(app)
 
+    def test_macos_rejects_extra_binary_payload(self):
+        app = self.root / "Octarium.app"
+        for name in distribute.BINARIES:
+            self.binary(f"Octarium.app/Contents/MacOS/{name}")
+        self.plist(app)
+        self.binary("Octarium.app/Contents/MacOS/mobile")
+        with self.assertRaisesRegex(RuntimeError, "Unexpected macOS bundle binary payload.*mobile"):
+            distribute.verify_layout(app)
+
+    def test_macos_rejects_mobile_library_in_resources(self):
+        app = self.root / "Octarium.app"
+        for name in distribute.BINARIES:
+            self.binary(f"Octarium.app/Contents/MacOS/{name}")
+        self.plist(app)
+        library = app / "Contents/Resources/libnsh.so"
+        library.parent.mkdir()
+        library.write_bytes(b"fixture")
+        with self.assertRaisesRegex(RuntimeError, "Unexpected macOS bundle binary payload.*libnsh"):
+            distribute.verify_layout(app)
+
     def test_missing_companion_is_rejected(self):
         app = self.root / "Octarium.app"
         self.binary("Octarium.app/Contents/MacOS/octarium")

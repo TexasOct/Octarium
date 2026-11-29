@@ -260,6 +260,7 @@ def macos(stage, binary, daemon, supervisor, release=None):
             },
             f,
         )
+    verify_layout(app)
     identity = (
         release["OCTARIUM_SIGN_IDENTITY"]
         if release
@@ -442,13 +443,25 @@ def linux(stage, binary, daemon, supervisor):
 
 def verify_layout(root):
     root = root.resolve()
+    mac_bundle = root.suffix == ".app"
+    mac_executables = root / "Contents/MacOS"
+    mac_binaries = {mac_executables / name for name in BINARIES}
+    native_payload_suffixes = {
+        ".a", ".aar", ".apk", ".app", ".dylib", ".framework", ".ipa", ".so", ".xcframework",
+    }
     for p in root.rglob("*"):
         if p.name in {"node_modules", "runtime", "auth.json", "sessions"}:
             raise RuntimeError(f"Forbidden payload: {p}")
         if p.is_symlink() and not p.resolve().is_relative_to(root):
             raise RuntimeError(f"Escaping symlink: {p}")
-    if root.suffix == ".app":
-        executables = root / "Contents/MacOS"
+        if mac_bundle and p not in mac_binaries and (
+            p.parent == mac_executables
+            or p.suffix.lower() in native_payload_suffixes
+            or (p.is_file() and os.access(p, os.X_OK))
+        ):
+            raise RuntimeError(f"Unexpected macOS bundle binary payload: {p}")
+    if mac_bundle:
+        executables = mac_executables
         with (root / "Contents/Info.plist").open("rb") as info:
             if plistlib.load(info).get("CFBundleExecutable") != BINARIES[0]:
                 raise RuntimeError("Unexpected macOS bundle executable")
