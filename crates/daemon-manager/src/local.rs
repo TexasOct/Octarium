@@ -271,32 +271,53 @@ pub(crate) fn stop(profile: &LocalProfile) -> io::Result<()> {
 /// The supervisor ends its worker and leaves on `v1 stop`, so waiting for its
 /// deployment lock is waiting for the worker too. The request is repeated while
 /// the endpoint still answers: a stop that raced a start must not leave a worker
-/// behind. Nothing is signalled here; a deployment whose supervisor never exits
-/// is reported, not killed.
+/// behind.
+///
+/// A worker whose supervisor is gone has nothing left to ask, and a quit that
+/// promises to stop the local service cannot leave it behind. Only that
+/// deployment's own worker is signalled: the exact bundled executable, listening
+/// on this deployment's endpoint. Nothing else is ever signalled.
 pub(crate) fn shutdown(profile: &LocalProfile, timeout: Duration) -> Result<(), ManagementError> {
-    if profile.launch().is_none() {
+    let launch = match profile.launch() {
         // An attach-only profile owns no process: another operator does.
-        return Ok(());
-    }
+        None => return Ok(()),
+        Some(launch) => launch,
+    };
     let directory = profile.directory()?;
     let control = directory.join("control.sock");
-    let worker = profile.socket();
+    let worker = profile.socket().to_owned();
     let lock = directory.join("supervisor.lock");
+    let own_worker = format!(
+        "{} --listen {}",
+        launch.daemon().display(),
+        worker.display()
+    );
     let deadline = Instant::now() + timeout;
+    let mut killed = false;
     loop {
         if let Ok(mut stream) = UnixStream::connect(&control) {
             let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
             let _ = stream.write_all(b"v1 stop");
             let _ = stream.shutdown(std::net::Shutdown::Write);
         }
-        if supervisor_exited(&lock) && !listening(worker) {
+        let supervised = !supervisor_exited(&lock);
+        if !supervised && listening(&worker) {
+            // One polite round, then the one that cannot be ignored: a worker
+            // may be draining a terminal, but not for the rest of the timeout.
+            signal_own_worker(&own_worker, killed);
+            killed = true;
+        } else if !supervised {
             return Ok(());
         }
         if Instant::now() >= deadline {
             return Err(ManagementError::new(
                 FailureKind::InvalidState,
                 "stop",
-                "the local supervisor or its worker did not exit in time",
+                if supervised {
+                    "the local supervisor did not exit in time"
+                } else {
+                    "a worker outside this app's supervisor still owns the endpoint"
+                },
             ));
         }
         std::thread::sleep(Duration::from_millis(20));
@@ -320,6 +341,36 @@ fn supervisor_exited(lock: &Path) -> bool {
 /// Something still accepts connections on the worker's endpoint.
 fn listening(socket: &Path) -> bool {
     UnixStream::connect(socket).is_ok()
+}
+
+/// Signals the process whose command line is exactly `command`, when there is
+/// one: `kill` after the polite round.
+///
+/// The match is the whole command line of a process that is running now, so it
+/// names this installation's worker on this deployment's endpoint. A PID from a
+/// record file would name nothing that can be checked.
+fn signal_own_worker(command: &str, kill: bool) {
+    let Ok(output) = Command::new("/bin/ps")
+        .args(["-axo", "pid=,command="])
+        .output()
+    else {
+        return;
+    };
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        let Some((pid, command_line)) = line.trim_start().split_once(' ') else {
+            continue;
+        };
+        if command_line.trim() != command {
+            continue;
+        }
+        let Ok(pid) = pid.parse::<libc::pid_t>() else {
+            continue;
+        };
+        // SAFETY: `pid` is the live process whose own command line matched.
+        unsafe {
+            libc::kill(pid, if kill { libc::SIGKILL } else { libc::SIGTERM });
+        }
+    }
 }
 pub(crate) fn observe(profile: &LocalProfile) -> Result<ManagementSnapshot, ManagementError> {
     if profile.launch().is_none() {
