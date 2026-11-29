@@ -29,6 +29,19 @@ fn inspector_git_is_a_segment_rather_than_a_hidden_overflow_entry() {
     let git = app.labels[&caption];
     // A segment carries the page icon only; the menu row carried its own too.
     assert_eq!(app.image_count(git), 1);
+    let widths = [
+        FILES_DRAWER.title,
+        SUBAGENTS_DRAWER.title,
+        MessageId::ShellInspectorGit,
+    ]
+    .map(|id| app.frames[&app.labels[&i18n.tr(id, &[])]].size.width.0);
+    assert!(
+        widths[0] > 0.0
+            && widths
+                .windows(2)
+                .all(|pair| (pair[0] - pair[1]).abs() <= 1.0),
+        "uneven inspector tabs: {widths:?}"
+    );
     app.press(&caption);
     // Activation itself is covered by the layout tests; what this pins is that
     // the Git page is mounted as a segment instead of a hidden overflow row.

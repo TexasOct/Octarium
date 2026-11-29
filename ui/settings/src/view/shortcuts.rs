@@ -1,5 +1,8 @@
 //! Live keyboard shortcuts and per-command preference edits.
-use nsh_core::{element::input, prelude::*};
+use nsh_core::{
+    element::{Composition, input},
+    prelude::*,
+};
 use octarium_domain::settings::shortcuts::{Platform, Shortcut, ShortcutError, ShortcutOverride};
 use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space};
 
@@ -46,6 +49,39 @@ fn row(panel: SettingsPanel, action: Shortcut) -> impl IntoElement {
     let edit = panel.clone();
     let unbind = panel.clone();
     let platform = Platform::current();
+    let composing = signal(false);
+    let apply = move || {
+        if blocked.get_untracked() || composing.get_untracked() {
+            return;
+        }
+        let chord = draft.with_untracked(|value| {
+            if value.trim().is_empty() {
+                return None;
+            }
+            Some(
+                value
+                    .split('+')
+                    .map(|p| p.trim().to_ascii_lowercase())
+                    .collect::<Vec<_>>()
+                    .join("-"),
+            )
+        });
+        let Some(chord) = chord else {
+            return;
+        };
+        let patch = [(action, Some(ShortcutOverride::Bound(chord)))].into();
+        let mut candidate = keys.get_untracked();
+        candidate.apply(&patch);
+        match candidate.validate(platform) {
+            Ok(()) => {
+                edit.choose_shortcuts(patch);
+                error.set(None);
+                draft.set(String::new());
+            }
+            Err(reason) => error.set(Some(reason)),
+        }
+    };
+    let submit = apply.clone();
     view()
         .flex_col()
         .gap(px(space::XS))
@@ -109,6 +145,10 @@ fn row(panel: SettingsPanel, action: Shortcut) -> impl IntoElement {
                                     draft.set(value.to_owned());
                                     error.set(None);
                                 })
+                                .on_composition_change(move |event: &Composition| {
+                                    composing.set(event.composing)
+                                })
+                                .on_submit(move |_: &str| submit())
                                 .w(px(148.0))
                                 .max_w(percentage(1.0))
                                 .h(px(28.0))
@@ -155,29 +195,11 @@ fn row(panel: SettingsPanel, action: Shortcut) -> impl IntoElement {
                                         .modern_type(style::typography::SETTINGS_NOTE),
                                 )
                                 .disabled(move || {
-                                    blocked.get() || draft.with(|v| v.trim().is_empty())
+                                    blocked.get()
+                                        || composing.get()
+                                        || draft.with(|v| v.trim().is_empty())
                                 })
-                                .on_press(move || {
-                                    let chord = draft.with_untracked(|value| {
-                                        value
-                                            .split('+')
-                                            .map(|p| p.trim().to_ascii_lowercase())
-                                            .collect::<Vec<_>>()
-                                            .join("-")
-                                    });
-                                    let patch =
-                                        [(action, Some(ShortcutOverride::Bound(chord)))].into();
-                                    let mut candidate = keys.get_untracked();
-                                    candidate.apply(&patch);
-                                    match candidate.validate(platform) {
-                                        Ok(()) => {
-                                            edit.choose_shortcuts(patch);
-                                            error.set(None);
-                                            draft.set(String::new());
-                                        }
-                                        Err(reason) => error.set(Some(reason)),
-                                    }
-                                }),
+                                .on_press(apply),
                         )
                         .child(shortcut_icon_button(
                             "ban",

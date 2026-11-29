@@ -443,13 +443,6 @@ fn tree_row<M: FilesModel>(
         .child(
             style::files_tree_row()
                 .flex_1()
-                .opacity(move || {
-                    if row.with(|row| row.1.name.starts_with('.')) {
-                        0.55_f32
-                    } else {
-                        1.0_f32
-                    }
-                })
                 .text_color(move || {
                     style::color(if selected.get() {
                         ColorRole::Text
@@ -529,6 +522,7 @@ fn tree_row<M: FilesModel>(
                     })
                     .size(px(style::dimension::FILE_TREE_ICON))
                     .text_color(move || style::color(icons::color_role(&row.get().1.kind)))
+                    .opacity(move || dot_entry_opacity(&row.get().1.name))
                     .flex_none(),
                 )
                 .child(
@@ -538,9 +532,14 @@ fn tree_row<M: FilesModel>(
                     // The pane scrolls sideways; a name is never cut to fit it,
                     // and its natural width is what makes the canvas wider.
                     .flex_none()
-                    .whitespace_nowrap(),
+                    .whitespace_nowrap()
+                    .opacity(move || dot_entry_opacity(&row.get().1.name)),
                 ),
         )
+}
+
+fn dot_entry_opacity(name: &str) -> f32 {
+    if name.starts_with('.') { 0.55 } else { 1.0 }
 }
 
 fn refresh_available<M: FilesModel>(

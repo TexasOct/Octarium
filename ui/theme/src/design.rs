@@ -183,7 +183,10 @@ pub mod surfaces {
             (Solid, Canvas) => (paint(0xffffff, 1.0), paint(0x111317, 1.0)),
             (Solid, Card) => (paint(0xf6f7f9, 1.0), paint(0x17191f, 1.0)),
             (Solid, Popover) => (paint(0xffffff, 1.0), paint(0x1e2128, 1.0)),
-            (Vibrancy, Shell) => (paint(0xf0f2f6, tint), paint(0x22242a, tint)),
+            (Vibrancy, Shell) => {
+                let alpha = super::material::shell_opacity(tint);
+                (paint(0xf0f2f6, alpha), paint(0x22242a, alpha))
+            }
             (Vibrancy, Canvas) => (paint(0xffffff, 0.88), paint(0x101216, 0.84)),
             (Vibrancy, Card) => (paint(INK_LIGHT, 0.03), paint(INK_DARK, 0.035)),
             (Vibrancy, Popover) => (paint(0xffffff, 0.95), paint(0x17191f, 0.90)),
@@ -207,6 +210,12 @@ pub mod surfaces {
 /// this translucent fill with the opaque Shell role for accessibility/full screen.
 pub mod material {
     pub const SHELL_TINT: f32 = 0.72;
+    const SHELL_OPACITY_FLOOR: f32 = 0.58;
+
+    /// Keep foreground chrome readable over the desktop at every tint level.
+    pub const fn shell_opacity(tint: f32) -> f32 {
+        SHELL_OPACITY_FLOOR + (1.0 - SHELL_OPACITY_FLOOR) * tint
+    }
 
     /// The reading plane keeps a contrast floor even at minimum frosting.
     pub const fn workspace_tint(
@@ -735,6 +744,8 @@ pub mod dimension {
     pub const FILE_TREE_ROW_INSET_X: f32 = 7.0;
     pub const FILE_TREE_ROW_RADIUS: f32 = 5.25;
     pub const FILE_TREE_ICON: f32 = 14.0;
+    /// Room for a sign and common three- to four-digit change counts.
+    pub const GIT_STAT_COLUMN: f32 = 42.0;
     pub const FILE_TREE_DEPTH: f32 = 14.0;
     /// Git trees are read, not navigated: a level costs less than in the Files
     /// tree, where the deep path is the destination.

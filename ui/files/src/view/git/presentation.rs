@@ -150,8 +150,6 @@ fn status_row(
         .child(when(move || row.get().directory, {
             let folded = folded;
             move || {
-                let name = row.get().name.clone();
-                let expanded = row.get().expanded;
                 // A folder is tinted with the strongest status below it, so a
                 // folded folder still tells the reader it holds changes.
                 let tone = move || {
@@ -171,7 +169,9 @@ fn status_row(
                     })
                     .child(
                         nsh_core::element::svg(move || {
-                            icons::source(&TreeProjectionKind::Directory, &name, expanded, false)
+                            let row = row.get();
+                            let name = row.name.rsplit('/').next().unwrap_or(&row.name);
+                            icons::source(&TreeProjectionKind::Directory, name, row.expanded, false)
                         })
                         .size(px(dimension::FILE_TREE_ICON))
                         .text_color(tone)
@@ -233,8 +233,7 @@ fn status_row(
 }
 
 /// Added and removed lines at the right edge of a file row: an icon and a count
-/// per side, tinted like the status colours. A side that is zero stays hidden,
-/// and an unmeasured file shows nothing.
+/// per side. Empty sides keep their slot so the other side never jumps columns.
 fn line_stats(
     lines: impl Fn() -> Option<octarium_api::git::GitLineStats> + Copy + 'static,
 ) -> impl IntoElement {
@@ -244,10 +243,18 @@ fn line_stats(
             .items_center()
             .flex_none()
             .gap(px(2.0))
-            .style_when(
-                move || lines().is_none_or(|l| count(l.added, l.removed) == 0),
-                |s| s.hidden(),
-            )
+            .min_w(px(dimension::GIT_STAT_COLUMN))
+            .justify_end()
+            .opacity(move || {
+                if lines().is_none_or(|l| count(l.added, l.removed) == 0) {
+                    0.0_f32
+                } else {
+                    1.0_f32
+                }
+            })
+            .accessibility_elements_hidden(move || {
+                lines().is_none_or(|l| count(l.added, l.removed) == 0)
+            })
             .child(
                 style::icon(icon)
                     .w(px(dimension::COMPACT_ICON))

@@ -149,7 +149,8 @@ fn shell_follows_intensity_while_canvas_keeps_its_contrast_floor() {
             // Test the mode transition here; the token test checks each appearance.
             let expected_workspace = workspace_alpha(&app);
             assert!([214, 224].contains(&expected_workspace));
-            let expected = (tokens::shell_tint(intensity) * 255.0).round() as u32;
+            let expected =
+                (tokens::shell_opacity(tokens::shell_tint(intensity)) * 255.0).round() as u32;
             assert_eq!(alpha(&app), expected);
             app.press("Toggle material");
             assert_eq!(alpha(&app), 255);

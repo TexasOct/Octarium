@@ -1035,75 +1035,82 @@ fn host_menu_pill(
             }
         })
     };
-    let host_trigger =
-        view()
-            .flex_row()
-            .items_center()
-            .flex_shrink(1.0)
-            .min_w(px(0.0))
-            .h(px(26.0))
-            .px(px(9.0))
-            .gap(px(5.0))
-            .rounded(px(shape::CONTROL))
-            .bg(style::surface_tint())
-            .hover(|s| s.bg(style::hover_surface()))
-            .tooltip(presentation::hint(hostname))
-            .child(
-                view()
-                    .flex_row()
-                    .items_center()
-                    .flex_none()
-                    .child(dynamic(move || {
-                        let selected = host_filter.get();
-                        let fallback = tr(MessageId::CoreUnavailable);
-                        let dots: Vec<(usize, bool)> = model.with(|m| {
-                            let entries = host_menu_entries(m, &fallback);
-                            if let Some(sel) = selected {
-                                entries
-                                    .into_iter()
-                                    .find(|e| e.key == sel.key)
-                                    .map(|e| vec![(e.idx, e.online)])
-                                    .unwrap_or_else(|| vec![(0, m.connected)])
+    let host_trigger = view()
+        .flex_row()
+        .items_center()
+        .w_full()
+        .flex_shrink(1.0)
+        .min_w(px(0.0))
+        .h(px(28.0))
+        .px(px(8.0))
+        .gap(px(5.0))
+        .rounded(px(shape::CONTROL))
+        .bg(style::surface_tint())
+        .border(px(dimension::BORDER))
+        .border_color(style::surface_border())
+        .hover(|s| s.bg(style::hover_surface()))
+        .tooltip(presentation::hint(hostname))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .flex_none()
+                .child(dynamic(move || {
+                    let selected = host_filter.get();
+                    let fallback = tr(MessageId::CoreUnavailable);
+                    let dots: Vec<(usize, bool)> = model.with(|m| {
+                        let entries = host_menu_entries(m, &fallback);
+                        if let Some(sel) = selected {
+                            entries
+                                .into_iter()
+                                .find(|e| e.key == sel.key)
+                                .map(|e| vec![(e.idx, e.online)])
+                                .unwrap_or_else(|| vec![(0, m.connected)])
+                        } else {
+                            entries
+                                .into_iter()
+                                .take(3)
+                                .map(|e| (e.idx, e.online))
+                                .collect()
+                        }
+                    });
+                    view().flex_row().items_center().gap(px(2.0)).children({
+                        let show_identity = dots.len() > 1;
+                        dots.into_iter().map(move |(idx, online)| {
+                            let tone = if show_identity {
+                                style::host_dot_color(idx)
+                            } else if online {
+                                style::color(ColorRole::Success).into()
                             } else {
-                                entries
-                                    .into_iter()
-                                    .take(3)
-                                    .map(|e| (e.idx, e.online))
-                                    .collect()
-                            }
-                        });
-                        view().flex_row().items_center().gap(px(2.0)).children(
-                            dots.into_iter().map(|(idx, online)| {
-                                view()
-                                    .flex_none()
-                                    .w(px(6.5))
-                                    .h(px(6.5))
-                                    .rounded_full()
-                                    .border(px(1.25))
-                                    .border_color(style::host_dot_color(idx))
-                                    .style_when(
-                                        move || online,
-                                        move |s| s.bg(style::host_dot_color(idx)),
-                                    )
-                            }),
-                        )
-                    })),
-            )
-            .child(
-                text(hostname)
-                    .modern_type(typography::PROJECT)
-                    .text_color(style::color(ColorRole::Body))
-                    .truncate()
-                    .flex_shrink(1.0)
-                    .min_w(px(0.0)),
-            )
-            .child(
-                style::icon("chevron-down")
-                    .flex_none()
-                    .w(px(11.0))
-                    .h(px(11.0))
-                    .text_color(style::color(ColorRole::Quiet)),
-            );
+                                style::color(ColorRole::Muted).into()
+                            };
+                            view()
+                                .flex_none()
+                                .w(px(6.5))
+                                .h(px(6.5))
+                                .rounded_full()
+                                .border(px(1.25))
+                                .border_color(tone)
+                                .style_when(move || online, move |s| s.bg(tone))
+                        })
+                    })
+                })),
+        )
+        .child(
+            text(hostname)
+                .modern_type(typography::PROJECT)
+                .text_color(style::color(ColorRole::Body))
+                .truncate()
+                .flex_1()
+                .min_w(px(0.0)),
+        )
+        .child(
+            style::icon("chevron-down")
+                .flex_none()
+                .w(px(11.0))
+                .h(px(11.0))
+                .text_color(style::color(ColorRole::Quiet)),
+        );
     let host_menu_height = signal(None::<f32>);
     let host_menu = octarium_ui_theme::occlusion::context_menu(|_| {})
         .margin(Points(dimension::COMPOSER_POPUP_VIEWPORT_INSET / 2.0))
@@ -1299,14 +1306,9 @@ fn host_menu_pill(
         .flex_shrink(1.0)
         .min_w(px(0.0))
         .gap(px(4.0))
+        .w_full()
         .text_color(style::color(ColorRole::Muted))
-        .child(
-            view()
-                .flex_shrink(1.0)
-                .min_w(px(0.0))
-                .max_w(px(164.0))
-                .child(host_menu),
-        )
+        .child(view().flex_1().min_w(px(0.0)).child(host_menu))
         .child(
             view()
                 .flex_none()

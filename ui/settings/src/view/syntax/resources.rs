@@ -121,14 +121,27 @@ pub(in crate::view) fn attach(
                             ),
                     )
                     .child(
-                        text(move || {
-                            names.with(|names| names[usize::from(dark)].clone().unwrap_or_default())
-                        })
-                        .min_w(px(0.0))
-                        .flex_shrink(1.0)
-                        .truncate()
-                        .modern_type(typography::SETTINGS_NOTE)
-                        .text_color(style::color(ColorRole::Quiet)),
+                        view()
+                            .min_w(px(0.0))
+                            .flex_shrink(1.0)
+                            .px(px(6.0))
+                            .rounded(px(style::shape::INLINE))
+                            .bg(style::surface_tint())
+                            .style_when(
+                                move || names.with(|names| names[usize::from(dark)].is_none()),
+                                |s| s.hidden(),
+                            )
+                            .child(
+                                text(move || {
+                                    names.with(|names| {
+                                        names[usize::from(dark)].clone().unwrap_or_default()
+                                    })
+                                })
+                                .min_w(px(0.0))
+                                .truncate()
+                                .modern_type(typography::SETTINGS_NOTE)
+                                .text_color(style::color(ColorRole::Muted)),
+                            ),
                     ),
             )
             .child(

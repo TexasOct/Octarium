@@ -25,8 +25,8 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
     let controls = super::controls::controls(state.clone(), copy);
     let settings = super::selectors::toolbar(state.clone(), copy);
     let context_meter = super::context_meter::meter(state.current(), copy);
-    // Independent content-sized hit regions: Agent stays left; Jump stays on
-    // the shared reading/surface right edge. No transparent full-width overlay.
+    // Content-sized hit regions keep the left-aligned agent selector and the
+    // centered jump action from intercepting the reading surface.
     let reading_controls = floating_anchor()
         .left(px(dimension::READING_INSET_X))
         .child(super::selectors::agent_selector(state.clone(), copy));
@@ -138,12 +138,13 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
         .map(|card| card.0)
         .unwrap_or_else(element_ref);
     let editor_ref = element_ref();
+    let resting_edge = style::surface_edge(style::SurfaceRole::Card);
     let editor = composer_surface()
         .border_color(move || {
             if pane_focused() {
                 style::focus_border()
             } else {
-                style::surface_border()
+                resting_edge()
             }
         })
         .element_ref(&card_ref)

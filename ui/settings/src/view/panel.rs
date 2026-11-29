@@ -655,8 +655,8 @@ impl SettingsPanel {
         let composing = self.interaction_blocked();
         style::selectable_card()
             .min_w(px(0.0))
-            .bg(style::color(ColorRole::Pane))
-            .border_color(style::color(ColorRole::SoftBorder))
+            .bg(style::surface_fill(style::SurfaceRole::Card))
+            .border_color(style::surface_edge(style::SurfaceRole::Card))
             .px(px(6.0))
             .py(px(6.0))
             .rounded(px(shape::CONTROL))

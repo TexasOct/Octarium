@@ -62,6 +62,18 @@ fn matches_caption(caption: &str, query: &str) -> bool {
         .contains(&query.trim().to_lowercase())
 }
 
+fn first_search_result(copy: Copy, query: &str) -> Option<Section> {
+    let query = query.trim();
+    if query.is_empty() {
+        return None;
+    }
+    Section::ALL.into_iter().find(|&section| {
+        section_matches(copy, section, query)
+            || (section == Section::first(section.page())
+                && matches_caption(&copy.text(section.page().caption()), query))
+    })
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -74,6 +86,8 @@ pub(super) fn sidebar(panel: SettingsPanel) -> impl IntoElement {
     let syntax_picker_open = panel.syntax_picker_open;
     let blocked = panel.interaction_blocked();
     let open = panel.is_open();
+    let document = panel.document;
+    let detail = panel.detail;
     view()
         .flex_col()
         .flex_1()
@@ -119,6 +133,15 @@ pub(super) fn sidebar(panel: SettingsPanel) -> impl IntoElement {
                         .placeholder(move || copy.text(T::SettingsSearch))
                         .value(move || search.get())
                         .on_change(move |value: &str| search.set(value.to_owned()))
+                        .on_submit(move |value: &str| {
+                            if !blocked.get()
+                                && !search_composing.get()
+                                && let Some(section) = first_search_result(copy, value)
+                            {
+                                document.jump(section);
+                                detail.set(true);
+                            }
+                        })
                         .on_composition_change(move |event: &Composition| {
                             search_composing.set(event.composing)
                         })

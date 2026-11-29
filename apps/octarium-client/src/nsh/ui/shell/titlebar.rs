@@ -383,6 +383,12 @@ pub(crate) fn titlebar(
                                                 .items_center()
                                                 .flex_none()
                                                 .gap(px(style::space::XXS))
+                                                .px(px(style::space::XS))
+                                                .py(px(2.0))
+                                                .rounded(px(style::shape::INLINE))
+                                                .bg(style::surface_tint())
+                                                .border(px(dimension::BORDER))
+                                                .border_color(style::surface_border())
                                                 .child(
                                                     style::icon("git-branch")
                                                         .size(px(dimension::FILE_TREE_ICON))

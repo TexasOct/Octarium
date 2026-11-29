@@ -30,7 +30,7 @@ pub fn composer_surface() -> View {
         .min_w(px(0.0))
         .bg(style::surface_fill(style::SurfaceRole::Card))
         .border(px(dimension::BORDER))
-        .border_color(style::surface_border())
+        .border_color(style::surface_edge(style::SurfaceRole::Card))
         .rounded(px(style::shape::COMPOSER))
 }
 

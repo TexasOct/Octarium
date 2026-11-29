@@ -493,8 +493,18 @@ fn standard_message(
         .modern_type(typography::BODY)
         .text_color(style::color(ColorRole::Body))
         .gap(px(space::XS))
-        // One surface owns header AND payload. Collapsed items and the group
-        // chain stay transparent; no clipping that would cut the focus ring.
+        // One frame owns the activity group, even while collapsed. Its
+        // children retain their own existing status and disclose behavior.
+        .style_when(
+            move || is_group && !grouped.get(),
+            |s| {
+                s.bg(style::surface_fill(style::SurfaceRole::Card))
+                    .border(px(dimension::BORDER))
+                    .border_color(style::surface_edge(style::SurfaceRole::Card))
+                    .rounded(px(style::shape::CONTROL))
+            },
+        )
+        // No clipping here: the disclosure button owns its focus ring.
         .style_when(
             move || compact.get() && (!disclosable.get() || open.get()),
             |s| {

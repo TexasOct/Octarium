@@ -1562,8 +1562,8 @@ pub fn jump_latest(
     copy: ViewCopy,
 ) -> impl IntoElement {
     let label = || MessageId::SessionJumpLatest;
-    // The composer anchors this compact circular action on the shared reading
-    // right edge; the transcript's final inset clears its floating hit region.
+    // The composer centers this circular action; the transcript's final
+    // inset clears its floating hit region.
     nsh_base::button()
         .flex_row()
         .items_center()
@@ -1575,8 +1575,8 @@ pub fn jump_latest(
         )
         .w(px(dimension::COMPOSER_ACTION))
         .h(px(dimension::COMPOSER_ACTION))
-        .rounded_full()
         .modern_popover()
+        .rounded_full()
         .text_color(style::color(ColorRole::Accent))
         .hover(|s| s.bg(style::color(ColorRole::Chrome)))
         .active(|s| s.bg(style::color(ColorRole::Raised)))

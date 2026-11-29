@@ -140,6 +140,8 @@ impl Drawer {
                     .child(
                         view()
                             .flex_row()
+                            .flex_1()
+                            .min_w(px(0.0))
                             .items_center()
                             .gap(px(dimension::SEGMENTED_GROUP_GAP))
                             // Every page is a segment: the header has room, and a
@@ -151,8 +153,7 @@ impl Drawer {
                                     .chain(std::iter::once(overflow.clone()))
                                     .map(|option| segment(option, blocked, copy)),
                             ),
-                    )
-                    .child(view().flex_1().min_w(px(0.0))),
+                    ),
             )
             .child(handle)
     }
@@ -160,11 +161,11 @@ impl Drawer {
 
 fn segment(option: OptionItem, blocked: Memo<bool>, copy: Locale) -> AnyElement {
     let tr = move || copy.with(|i18n| i18n.borrow_mut().tr(option.title, &[]));
-    style::segmented_option(option.icon)
+    style::equal_segment(option.icon)
         .selected(move || option.shown.get())
         .disabled(move || blocked.get())
         .accessibility_label(move || Some(tr().into()))
         .on_press(move || (option.select)())
-        .child(text(tr))
+        .child(text(tr).min_w(px(0.0)).truncate())
         .into_element()
 }

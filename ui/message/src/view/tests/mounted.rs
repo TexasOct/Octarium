@@ -102,6 +102,7 @@ struct Mount {
     focusable: HashMap<NodeId, bool>,
     reply_copy_nodes: std::collections::HashSet<NodeId>,
     vertical_scrolls: HashMap<NodeId, nsh_core::Size<Points>>,
+    horizontal_scrolls: HashMap<NodeId, nsh_core::Size<Points>>,
 }
 impl Mount {
     fn collect(&mut self, core: &mut Core<ApproxTextEngine>) {
@@ -124,7 +125,17 @@ impl Mount {
                     } => {
                         self.vertical_scrolls.entry(id).or_default();
                     }
+                    MountItem::ScrollConfig {
+                        id,
+                        horizontal: true,
+                        ..
+                    } => {
+                        self.horizontal_scrolls.entry(id).or_default();
+                    }
                     MountItem::ScrollContent { id, size } => {
+                        if let Some(content) = self.horizontal_scrolls.get_mut(&id) {
+                            *content = size;
+                        }
                         self.vertical_scrolls.insert(id, size);
                     }
                     MountItem::ViewProps { id, props } => {
@@ -148,6 +159,7 @@ impl Mount {
                         self.focusable.remove(&id);
                         self.reply_copy_nodes.remove(&id);
                         self.vertical_scrolls.remove(&id);
+                        self.horizontal_scrolls.remove(&id);
                         self.labels.retain(|_, node| *node != id);
                         self.texts.retain(|_, node| *node != id);
                     }
@@ -470,6 +482,55 @@ fn SharedEdges() -> impl IntoElement {
                 )
             },
         ))
+}
+
+#[component]
+fn MixedLanguageTable() -> impl IntoElement {
+    let source = format!(
+        "| 范围 | 实际改动 | 最后一列 |\n|---|---|---|\n| `{}` | 语义表面与 Markdown | 末列校验 |",
+        "ui/very_long_module_name/".repeat(30),
+    );
+    let mut message = row(1800, 11, &source);
+    message.presentation = RowPresentation::Assistant;
+    message.sections[0].kind = ReadingKind::Markdown;
+    fixture_row(message, false, false)
+}
+
+#[test]
+fn wide_mixed_language_table_has_a_local_scroll_to_the_last_column() {
+    let width = 320.0;
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(width), Points(640.0)),
+    );
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<MixedLanguageTable>(|| ()));
+    let mut mount = Mount::default();
+    mount.collect(&mut core);
+    let (&scroll, content) = mount
+        .horizontal_scrolls
+        .iter()
+        .next()
+        .expect("wide table scroller");
+    let viewport = mount.frames[&scroll].size.width.0;
+    let viewport_x = mount.origin(scroll).0;
+    assert!(viewport_x + viewport <= width + 0.2, "outer overflow");
+    let end = content.width.0 - viewport;
+    assert!(end > 0.0, "the wide table must scroll locally");
+    core.set_scroll_offset(scroll, nsh_core::Point::new(Points(end), Points(0.0)), 0);
+    mount.collect(&mut core);
+    for label in ["最后一列", "末列校验"] {
+        let cell = *mount
+            .texts
+            .get(label)
+            .unwrap_or_else(|| panic!("{label} not mounted at scroll end"));
+        let left = mount.origin(cell).0 - viewport_x - end;
+        let right = left + mount.frames[&cell].size.width.0;
+        assert!(
+            left >= -0.2 && right <= viewport + 0.2,
+            "{label}: {left}..{right} outside {viewport}"
+        );
+    }
 }
 
 #[test]

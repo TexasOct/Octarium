@@ -1034,6 +1034,55 @@ fn split_navigation_search_and_resize_keep_one_input_and_workspace() {
     SIBLING.with(|counts| assert_eq!(*counts.borrow(), (1, 0)));
 }
 
+#[test]
+fn settings_search_enter_opens_first_match_only_after_ime_commit() {
+    use nsh_core::PayloadValue;
+    let mut ui = Ui::split(Err("offline fixture".into()));
+    ui.press("Settings");
+    let search = ui.target("Find a settings category");
+    let text = EventPayload::Text {
+        text: "code".into(),
+        count: 1,
+    };
+    let set_composing = |composing| {
+        EventPayload::Map(vec![
+            ("composing", PayloadValue::Bool(composing)),
+            ("text", PayloadValue::Str(String::new())),
+        ])
+    };
+    assert!(
+        ui.core
+            .component_event(search, EventKind::ChangeText, &text)
+    );
+    ui.commit();
+    assert!(
+        ui.core
+            .component_event(search, EventKind::CompositionChange, &set_composing(true))
+    );
+    ui.commit();
+    ui.core
+        .component_event(search, EventKind::SubmitEditing, &text);
+    ui.commit();
+    assert_eq!(
+        ui.engine(|panel| panel.title().get()),
+        T::SettingsAppearance
+    );
+    assert!(
+        ui.core
+            .component_event(search, EventKind::CompositionChange, &set_composing(false))
+    );
+    ui.commit();
+    assert!(
+        ui.core
+            .component_event(search, EventKind::SubmitEditing, &text)
+    );
+    ui.commit();
+    assert_eq!(
+        ui.engine(|panel| panel.title().get()),
+        T::SettingsCodeHighlighting
+    );
+}
+
 /// Window material is a GPUI-host effect: the AppKit host neither draws one nor
 /// offers its controls.
 #[cfg(feature = "gpui")]

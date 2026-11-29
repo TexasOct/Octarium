@@ -186,6 +186,15 @@ fn surface_matrix_preserves_a_canvas_and_distinct_card_and_popover_in_each_appea
                 assert!(popover.fill[appearance].alpha > canvas.fill[appearance].alpha);
                 let low = palette(mode, SurfaceRole::Shell, 0.25).fill[appearance];
                 assert!(low.alpha < shell.fill[appearance].alpha);
+                assert!(shell.fill[appearance].alpha >= 0.88);
+                assert_eq!(
+                    palette(mode, SurfaceRole::Shell, 0.0).fill[appearance].alpha,
+                    0.58
+                );
+                assert_eq!(
+                    palette(mode, SurfaceRole::Canvas, 0.25).fill[appearance],
+                    canvas.fill[appearance]
+                );
             }
         }
     }

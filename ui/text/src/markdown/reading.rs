@@ -96,7 +96,10 @@ pub fn reading_styles() -> TextViewStyles {
                 .py(px(space::SM)),
         ),
         // Keep the native column sizing, alignment and horizontal scroller.
-        table: part(base().min_w(px(0.0)).modern_type(typography::BODY)),
+        table: part(base().w_full().min_w(px(0.0)).modern_type(typography::BODY)),
+        // Constrain the viewport, not the intrinsic grid tracks. The grid
+        // remains scrollable out to the final column at split-pane widths.
+        table_scroll: part(base().w_full().min_w(px(0.0))),
         table_grid: part(base().border_color(style::surface_border())),
         table_head: part(base().bg(style::color(ColorRole::Inset))),
         table_cell: part(base().border_color(style::surface_border()).pr(px(12.0))),
