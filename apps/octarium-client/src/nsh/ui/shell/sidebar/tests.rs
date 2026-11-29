@@ -226,6 +226,7 @@ fn mounted_sidebar_project_drag_animates_sibling_displacement_and_persists_order
     struct MountState {
         parents: HashMap<NodeId, NodeId>,
         labels: HashMap<String, NodeId>,
+        markers: HashMap<String, NodeId>,
         view_styles: HashMap<NodeId, ViewStyle>,
         tree_order: Vec<NodeId>,
     }
@@ -242,6 +243,9 @@ fn mounted_sidebar_project_drag_animates_sibling_displacement_and_persists_order
                     MountItem::ViewProps { id, props } => {
                         if let Some(label) = props.accessibility.label {
                             self.labels.insert(label.to_string(), id);
+                        }
+                        if let Some(marker) = props.test_id {
+                            self.markers.insert(marker.to_string(), id);
                         }
                     }
                     MountItem::ViewStyle { id, style } => {
@@ -275,6 +279,7 @@ fn mounted_sidebar_project_drag_animates_sibling_displacement_and_persists_order
     let mut mounted = MountState {
         parents: HashMap::new(),
         labels: HashMap::new(),
+        markers: HashMap::new(),
         view_styles: HashMap::new(),
         tree_order: Vec::new(),
     };
@@ -307,6 +312,35 @@ fn mounted_sidebar_project_drag_animates_sibling_displacement_and_persists_order
 
     // Measure actual laid-out frames in Core.
     let m_a = core.measure(wrap_a).unwrap();
+    let host = core
+        .measure(mounted.markers["sidebar-host-trigger"])
+        .unwrap();
+    let switcher = core
+        .measure(mounted.markers["sidebar-view-switcher"])
+        .unwrap();
+    assert!((host.page.x.0 - switcher.page.x.0).abs() < 0.5);
+    assert!((host.page.x.0 - m_a.page.x.0).abs() < 0.5);
+
+    let height = presentation::TOOLBAR_HEIGHT;
+    assert_eq!(host.frame.size.height.0, height);
+    assert_eq!(switcher.frame.size.height.0, height);
+    let measure_button = |label: &str| core.measure(mounted.labels[label]).unwrap();
+    let refresh = measure_button("Reconnect");
+    let add = measure_button("Add a project folder");
+    let create = measure_button("New workspace");
+    for button in [&refresh, &add, &create] {
+        assert_eq!(button.frame.size.height.0, height);
+    }
+    assert!((add.page.y.0 - switcher.page.y.0).abs() < 0.5);
+    assert!((create.page.y.0 - switcher.page.y.0).abs() < 0.5);
+    assert!(
+        (refresh.page.x.0 + refresh.frame.size.width.0
+            - create.page.x.0
+            - create.frame.size.width.0)
+            .abs()
+            < 0.5
+    );
+
     let m_b = core.measure(wrap_b).unwrap();
     let m_c = core.measure(wrap_c).unwrap();
     let start_y = m_a.page.y.0 + m_a.frame.size.height.0 * 0.5;

@@ -120,6 +120,11 @@ fn assert_metadata_layout(captions: [&str; 4]) {
             };
             let branch = measure(branch_caption);
             assert!(title.page.y.0 < branch.page.y.0);
+            // The only inset from the title to the first caption is its icon and gap.
+            assert!(
+                (branch.page.x.0 - title.page.x.0 - (11.0 + 3.0)).abs() <= 0.5,
+                "metadata leading icon is not aligned with the title at {width} pt"
+            );
             assert!(title.page.x.0 + title.frame.size.width.0 <= width + 0.5);
             let mut right = title.page.x.0;
             for (index, caption) in metadata.into_iter().enumerate() {

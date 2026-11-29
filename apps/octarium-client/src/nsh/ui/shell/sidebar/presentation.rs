@@ -33,26 +33,35 @@ pub(super) fn hint(value: impl Fn() -> String + 'static) -> TooltipContent {
     )
 }
 
+pub(super) const TOOLBAR_HEIGHT: f32 = 28.0;
+
+pub(super) fn toolbar_icon(icon: &str) -> nsh_base::ButtonElement {
+    style::icon_action(icon)
+        .w(px(TOOLBAR_HEIGHT))
+        .h(px(TOOLBAR_HEIGHT))
+}
+
 pub(super) fn view_switcher(mode: Signal<Mode>, copy: Copy) -> impl IntoElement {
+    const INSET: f32 = space::XXS + dimension::BORDER;
     let option = move |value, icon, label| {
         view().tooltip(hint(move || tr(copy, label))).child(
             style::icon_action(icon)
                 .w(px(26.0))
-                .h(px(20.0))
-                .rounded(px(shape::CONTROL))
+                .h(px(TOOLBAR_HEIGHT - 2.0 * INSET))
+                .rounded(px(shape::INLINE))
                 .selected(move || mode.get() == value)
                 .accessibility_label(move || Some(tr(copy, label).into()))
                 .on_press(move || mode.set(value)),
         )
     };
     view()
+        .test_id("sidebar-view-switcher")
         .flex_row()
         .flex_none()
         .items_center()
-        .h(px(26.0))
+        .h(px(TOOLBAR_HEIGHT))
         .gap(px(space::XXS))
-        // Borderless like the footer actions: fill and hover carry the state.
-        .p(px(space::XXS + dimension::BORDER))
+        .p(px(INSET))
         .rounded(px(shape::CONTROL))
         .bg(style::surface_tint())
         .child(option(
@@ -289,7 +298,6 @@ fn metadata(row: ReadSignal<Row>, copy: Copy) -> impl IntoElement {
         .flex_row()
         .min_w(px(0.0))
         .w_full()
-        .pl(px(17.0))
         .gap(px(5.0))
         .font_weight(weight::REGULAR)
         .child(when(has_git, move || {

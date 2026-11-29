@@ -172,8 +172,7 @@ pub(crate) fn navigation(
                 .flex_shrink_0()
                 .pt(px(4.0))
                 .pb(px(6.0))
-                .pl(px(dimension::SIDEBAR_HEADING_INSET_LEFT))
-                .pr(px(dimension::PROJECT_LIST_INSET_X))
+                .px(px(dimension::PROJECT_LIST_INSET_X))
                 .child(host_menu_pill(
                     host_status_state,
                     settings_open,
@@ -196,10 +195,7 @@ pub(crate) fn navigation(
                             tr(MessageId::NavigatorAddProjectFolder)
                         }))
                         .child(
-                            style::icon_action("folder-plus")
-                                .w(px(26.0))
-                                .h(px(26.0))
-                                .rounded(px(7.0))
+                            presentation::toolbar_icon("folder-plus")
                                 .disabled_style(|s| {
                                     s.opacity(move || {
                                         style::availability_opacity(
@@ -224,13 +220,15 @@ pub(crate) fn navigation(
                 .child(
                     style::ghost_label_button("plus")
                         .modern_type(typography::WORKSPACE)
-                        .h(px(30.0))
-                        .min_h(px(30.0))
+                        .h(px(presentation::TOOLBAR_HEIGHT))
+                        .min_h(px(presentation::TOOLBAR_HEIGHT))
+                        .min_w(px(0.0))
+                        .flex_shrink(1.0)
                         .px(px(8.0))
                         .gap(px(6.0))
-                        .rounded(px(shape::CONTROL))
+                        .bg(style::surface_tint())
                         .border(px(dimension::BORDER))
-                        .border_color(AdaptiveColor::TRANSPARENT)
+                        .border_color(style::surface_border())
                         .disabled_style(|s| s.opacity(1.0))
                         .accessibility_label(move || Some(tr(MessageId::WorkspaceDraftOpen).into()))
                         .disabled(move || composing.get())
@@ -1036,12 +1034,13 @@ fn host_menu_pill(
         })
     };
     let host_trigger = view()
+        .test_id("sidebar-host-trigger")
         .flex_row()
         .items_center()
         .w_full()
         .flex_shrink(1.0)
         .min_w(px(0.0))
-        .h(px(28.0))
+        .h(px(presentation::TOOLBAR_HEIGHT))
         .px(px(8.0))
         .gap(px(5.0))
         .rounded(px(shape::CONTROL))
@@ -1314,10 +1313,7 @@ fn host_menu_pill(
                 .flex_none()
                 .tooltip(presentation::hint(move || tr(MessageId::ShellReconnect)))
                 .child(
-                    style::icon_action("refresh-cw")
-                        .w(px(26.0))
-                        .h(px(26.0))
-                        .rounded(px(7.0))
+                    presentation::toolbar_icon("refresh-cw")
                         .disabled_style(|s| {
                             s.opacity(style::availability_opacity(reconnect_unavailable, 1.0))
                         })
