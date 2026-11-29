@@ -21,6 +21,7 @@ use crate::{
 
 mod search;
 
+use octarium_ui_theme::viewport;
 use search::ModelSearch;
 
 type ChoiceGroup = (String, Option<String>, Vec<(usize, ComposerPickerOption)>);
@@ -30,6 +31,15 @@ type LeadingSlot = (Rc<dyn Fn() -> bool>, Rc<dyn Fn() -> AnyElement>);
 struct PickerStyle {
     pill: bool,
     leading: Option<LeadingSlot>,
+    action: Option<PickerAction>,
+}
+
+#[derive(Clone)]
+pub struct PickerAction {
+    pub label: MessageId,
+    pub icon: &'static str,
+    pub enabled: Rc<dyn Fn() -> bool>,
+    pub select: Rc<dyn Fn()>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -304,6 +314,7 @@ fn selector<M: ComposerModel>(
                 }) as Rc<dyn Fn() -> AnyElement>,
             )
         }),
+        action: None,
     };
     settings_picker_with_style(
         move || scope.get().slot.into(),
@@ -557,6 +568,33 @@ pub fn composer_pill_picker(
         PickerStyle {
             pill: true,
             leading: Some((Rc::new(leading_visible), Rc::new(leading))),
+            action: None,
+        },
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn draft_target_picker(
+    kind: ComposerPickerKind,
+    copy: Translations,
+    label: impl Fn() -> String + 'static,
+    value: impl Fn() -> String + 'static,
+    inventory: impl Fn() -> Vec<ComposerPickerOption> + 'static,
+    leading: impl Fn() -> AnyElement + 'static,
+    action: PickerAction,
+) -> impl IntoElement {
+    picker_with_options(
+        move || kind,
+        copy,
+        ComposerPickerSearch::new(),
+        || false,
+        label,
+        value,
+        inventory,
+        PickerStyle {
+            pill: true,
+            leading: Some((Rc::new(|| true), Rc::new(leading))),
+            action: Some(action),
         },
     )
 }
@@ -572,12 +610,18 @@ fn picker_with_options(
     inventory: impl Fn() -> Vec<ComposerPickerOption> + 'static,
     picker_style: PickerStyle,
 ) -> impl IntoElement {
-    let PickerStyle { pill, leading } = picker_style;
+    let PickerStyle {
+        pill,
+        leading,
+        action,
+    } = picker_style;
+    let project = move || kind() == ComposerPickerKind::Project;
     let thinking = move || kind() == ComposerPickerKind::Thinking;
     let model = move || kind() == ComposerPickerKind::Model;
     let open = signal(false);
     let opening = signal(0_u64);
     let trigger = style::menu_trigger()
+        .h(px(dimension::COMPOSER_ACCESSORY))
         .accessibility_state(move || AccessibilityState {
             disabled: loading(),
             ..AccessibilityState::default()
@@ -614,6 +658,7 @@ fn picker_with_options(
                 }
             })
     };
+    let has_leading = leading.is_some();
     let trigger = if let Some((leading_visible, leading)) = leading {
         trigger.child(when(move || leading_visible(), move || leading()))
     } else {
@@ -639,7 +684,7 @@ fn picker_with_options(
                 .trigger(
                     trigger
                         .child(when(
-                            move || kind() == ComposerPickerKind::Project,
+                            move || project() && !has_leading,
                             || {
                                 style::icon("folder")
                                     .w(px(dimension::COMPOSER_THINKING_ICON))
@@ -681,8 +726,9 @@ fn picker_with_options(
                     // the inventory and reset search on every accepted reopen.
                     move |_, _| {
                         let active = move || open.get() && !loading();
-                        let search = (model()).then(|| ModelSearch::new(picker_search, active));
-                        let filter = (model()).then_some(picker_search);
+                        let search =
+                            (model() || project()).then(|| ModelSearch::new(picker_search, active));
+                        let filter = search.as_ref().map(|_| picker_search);
                         let thinking_footer = thinking();
                         let choices = inventory();
                         // Keep original order and IDs when filtering advertisements.
@@ -705,7 +751,14 @@ fn picker_with_options(
                         let empty_choices = choices.clone();
                         let mut list = picker_list(!thinking_footer);
                         if let Some(search) = &search {
-                            list = list.child(search.input(copy));
+                            list = list.child(search.input(
+                                copy,
+                                if project() {
+                                    MessageId::WorkspaceDraftProjectSearch
+                                } else {
+                                    MessageId::SessionModelSearch
+                                },
+                            ));
                         }
                         let rows = each(
                             move || {
@@ -834,38 +887,81 @@ fn picker_with_options(
                         );
                         // Thinking keeps its natural height. Agent and Model rows are the bounded
                         // scroll region; Model's field above and hint below stay pinned.
-                        if search.is_some() {
-                            list.child(scrolling_rows(
-                                view()
-                                    .flex_col()
-                                    .w_full()
-                                    .min_w(px(0.0))
-                                    .child(rows)
-                                    .child(when(
-                                        move || {
-                                            empty_choices.iter().all(|choice| {
-                                                empty_search.is_some_and(|search| {
-                                                    !search::matches(search, choice)
+                        let list = if search.is_some() {
+                            let list =
+                                list.child(scrolling_rows(
+                                    view().flex_col().w_full().min_w(px(0.0)).child(rows).child(
+                                        when(
+                                            move || {
+                                                empty_choices.iter().all(|choice| {
+                                                    empty_search.is_some_and(|search| {
+                                                        !search::matches(search, choice)
+                                                    })
                                                 })
-                                            })
-                                        },
-                                        move || {
-                                            text(move || {
-                                                tr(copy, MessageId::SessionModelsNoMatch, &[])
-                                            })
-                                            .modern_type(typography::PICKER_DETAIL)
-                                            .text_color(style::color(ColorRole::Muted))
-                                            .p(px(space::SM))
-                                        },
-                                    )),
-                            ))
-                            .child(ModelSearch::footer(copy))
+                                            },
+                                            move || {
+                                                text(move || {
+                                                    tr(
+                                                        copy,
+                                                        if project() {
+                                                            MessageId::WorkspaceDraftProjectNoMatch
+                                                        } else {
+                                                            MessageId::SessionModelsNoMatch
+                                                        },
+                                                        &[],
+                                                    )
+                                                })
+                                                .modern_type(typography::PICKER_DETAIL)
+                                                .text_color(style::color(ColorRole::Muted))
+                                                .p(px(space::SM))
+                                            },
+                                        ),
+                                    ),
+                                ));
+                            if model() {
+                                list.child(ModelSearch::footer(copy))
+                            } else {
+                                list
+                            }
                         } else if thinking_footer {
                             list.child(rows).child(ModelSearch::footer(copy))
                         } else {
                             list.child(scrolling_rows(
                                 view().flex_col().w_full().min_w(px(0.0)).child(rows),
                             ))
+                        };
+                        if let Some(action) = action.clone() {
+                            let item = element_ref();
+                            let enabled = action.enabled.clone();
+                            if let Some(search) = &search {
+                                let enabled = enabled.clone();
+                                search.register(choices.len(), item, move || enabled());
+                            }
+                            list.child(
+                                view()
+                                    .border_t(px(dimension::BORDER))
+                                    .border_color(style::surface_border())
+                                    .pt(px(space::XXS))
+                                    .child(
+                                        picker_row_ref(false, item)
+                                            .accessibility_label(Some(
+                                                tr(copy, action.label, &[]).into(),
+                                            ))
+                                            .disabled(move || !enabled())
+                                            .on_select(move || (action.select)())
+                                            .child(
+                                                text(move || tr(copy, action.label, &[]))
+                                                    .flex_1()
+                                                    .modern_type(typography::PICKER_OPTION),
+                                            )
+                                            .child(
+                                                style::icon(action.icon)
+                                                    .size(px(dimension::MENU_ICON)),
+                                            ),
+                                    ),
+                            )
+                        } else {
+                            list
                         }
                     },
                 )),
@@ -877,8 +973,9 @@ fn picker_with_options(
 fn picker_menu(kind: impl Fn() -> ComposerPickerKind + Copy + 'static) -> nsh_base::MenuElement {
     octarium_ui_theme::occlusion::menu().popup_style(move |s| {
         s.modern_menu_card().w(move || {
-            px(picker_popup_width(kind())
-                .min((window().width.0 - dimension::COMPOSER_POPUP_VIEWPORT_INSET).max(0.0)))
+            px(picker_popup_width(kind()).min(
+                (viewport::size().width.0 - dimension::COMPOSER_POPUP_VIEWPORT_INSET).max(0.0),
+            ))
         })
     })
 }
@@ -911,7 +1008,7 @@ fn row_mark(mark: &'static AgentMark) -> Svg {
 fn picker_list(bounded: bool) -> nsh_core::element::View {
     let list = view().flex_col().flex_none().min_w(px(0.0));
     if bounded {
-        list.max_h(move || px(picker_list_max_height(window().height.0)))
+        list.max_h(move || px(picker_list_max_height(viewport::size().height.0)))
     } else {
         list
     }

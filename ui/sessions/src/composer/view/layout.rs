@@ -1,6 +1,6 @@
 //! Shared composer layout, independent of draft or session state.
 use nsh_core::{element::View, prelude::*};
-use octarium_ui_theme::style::{self, dimension};
+use octarium_ui_theme::style::{self, dimension, space};
 
 use crate::composer::protocol::EditorMeasure;
 
@@ -41,7 +41,7 @@ pub fn composer_toolbar() -> View {
         .flex_none()
         .min_w(px(0.0))
         .items_center()
-        .gap(px(dimension::COMPOSER_TOOLBAR_GAP))
+        .gap(px(space::SM))
         .pt(px(dimension::COMPOSER_TOOLBAR_INSET_TOP))
         .px(px(dimension::COMPOSER_TOOLBAR_INSET_X))
         .pb(px(dimension::COMPOSER_TOOLBAR_INSET_BOTTOM))

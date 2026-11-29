@@ -161,8 +161,12 @@ fn source_editor_inner(
 }
 
 fn native_color(role: ColorRole) -> serde_json::Value {
+    let dark = dark();
     let pair = octarium_ui_theme::design::color(role);
-    serde_json::Value::from(if dark() { pair.dark } else { pair.light })
+    serde_json::json!({
+        "rgb": if dark { pair.dark } else { pair.light },
+        "alpha": octarium_ui_theme::design::opacity(role)[usize::from(dark)],
+    })
 }
 
 /// Decorative copy only; the native editor owns visibility and layout.

@@ -1017,7 +1017,7 @@ impl NativeComponent for Host {
     }
     fn set_prop(&mut self, name: &str, value: Option<&serde_json::Value>) {
         if name == "textColor"
-            && let Some(color) = value.and_then(|value| value.as_u64()).map(srgb)
+            && let Some(color) = value.and_then(srgb)
         {
             self.state.view.setTextColor(Some(&color));
             self.state.view.setInsertionPointColor(Some(&color));
@@ -1030,8 +1030,7 @@ impl NativeComponent for Host {
             self.state.view.setNeedsDisplay(true);
         }
         if name == "placeholderColor" {
-            self.state.placeholder.borrow_mut().color =
-                value.and_then(|value| value.as_u64()).map(srgb);
+            self.state.placeholder.borrow_mut().color = value.and_then(srgb);
             self.state.view.setNeedsDisplay(true);
         }
         if name == "sendShortcut" {
@@ -1062,13 +1061,21 @@ impl NativeComponent for Host {
     }
 }
 
-fn srgb(rgb: u64) -> Retained<NSColor> {
-    NSColor::colorWithSRGBRed_green_blue_alpha(
+fn srgb(value: &serde_json::Value) -> Option<Retained<NSColor>> {
+    let (rgb, alpha) = if let Some(rgb) = value.as_u64() {
+        (rgb, 1.0)
+    } else {
+        (
+            value.get("rgb")?.as_u64()?,
+            value.get("alpha")?.as_f64()?.clamp(0.0, 1.0),
+        )
+    };
+    Some(NSColor::colorWithSRGBRed_green_blue_alpha(
         ((rgb >> 16) & 255) as f64 / 255.0,
         ((rgb >> 8) & 255) as f64 / 255.0,
         (rgb & 255) as f64 / 255.0,
-        1.0,
-    )
+        alpha,
+    ))
 }
 
 /// Build the same retained editor for an alternate desktop host. The caller

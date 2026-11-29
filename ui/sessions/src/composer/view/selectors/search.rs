@@ -121,7 +121,7 @@ impl ModelSearch {
         });
     }
 
-    pub(super) fn input(&self, copy: Translations) -> impl IntoElement {
+    pub(super) fn input(&self, copy: Translations, label: MessageId) -> impl IntoElement {
         let search = self.search;
         let (query, focused, composing) = (search.query(), search.focused(), search.composing());
         // Menu focuses its trigger, never a field inside the popup: the search
@@ -163,8 +163,8 @@ impl ModelSearch {
             .child(
                 input()
                     .element_ref(&field)
-                    .label(move || tr(copy, MessageId::SessionModelSearch, &[]))
-                    .placeholder(move || tr(copy, MessageId::SessionModelSearch, &[]))
+                    .label(move || tr(copy, label, &[]))
+                    .placeholder(move || tr(copy, label, &[]))
                     .value(move || query.get())
                     // Native committed changes precede Composition(false); keep them.
                     .on_change(move |value: &str| query.set(value.to_owned()))

@@ -363,10 +363,10 @@ pub(super) fn anchor(
         .flex_col()
         .min_w(px(0.0))
         .px(px(18.0))
-        .bg(style::surface_tint())
+        .bg(style::surface_fill(style::SurfaceRole::Card))
         .border_l(px(dimension::BORDER))
         .border_r(px(dimension::BORDER))
-        .border_color(style::color(ColorRole::SoftBorder))
+        .border_color(style::surface_edge(style::SurfaceRole::Card))
         .child(content);
     if is_first {
         card = card

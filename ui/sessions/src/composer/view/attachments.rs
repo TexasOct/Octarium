@@ -149,13 +149,17 @@ pub fn composer_attachment_tray(children: impl IntoElement) -> impl IntoElement 
         .flex_none()
         .w_full()
         .min_w(px(0.0))
-        .h(px(dimension::COMPOSER_ATTACHMENT_TILE + space::SM * 2.0))
+        .h(px(dimension::COMPOSER_ATTACHMENT_TILE
+            + space::SM
+            + dimension::COMPOSER_ATTACHMENT_GAP))
         .child(
             view()
                 .flex_row()
                 .items_center()
-                .gap(px(space::XS))
-                .p(px(space::SM))
+                .gap(px(dimension::DETAIL_GAP))
+                .px(px(space::SM))
+                .pt(px(space::SM))
+                .pb(px(dimension::COMPOSER_ATTACHMENT_GAP))
                 .child(children),
         )
 }
@@ -198,7 +202,10 @@ pub fn composer_attachment_tile(
                 .element_ref(&trigger)
                 .w_full()
                 .h_full()
-                .rounded(px(style::shape::COMPOSER_CONTROL))
+                .rounded(px(style::shape::MEDIA))
+                .overflow_hidden()
+                .border(px(dimension::BORDER))
+                .border_color(style::neutral(style::surface::PREVIEW_EDGE))
                 .bg(style::color(ColorRole::Inset))
                 .accessibility_label(move || Some(metadata.get().into()))
                 .on_press(move || open.set(true))
@@ -209,7 +216,7 @@ pub fn composer_attachment_tile(
                             .w_full()
                             .h_full()
                             .object_fit(ResizeMode::Cover)
-                            .rounded(px(style::shape::COMPOSER_CONTROL))
+                            .rounded(px(style::shape::MEDIA))
                             .into_element()
                     } else {
                         let loading = matches!(attachment.content, AttachmentContent::Loading);
@@ -243,15 +250,7 @@ pub fn composer_attachment_tile(
                 .right(px(0.0))
                 .z_index(1)
                 .child(
-                    style::compact_icon_action("close")
-                        .w(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
-                        .h(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
-                        .bg(AdaptiveColor::TRANSPARENT)
-                        .opacity(0.0)
-                        .group_hover(|s| s.opacity(1.0))
-                        .hover(|s| s.bg(AdaptiveColor::TRANSPARENT).opacity(1.0))
-                        .active(|s| s.bg(AdaptiveColor::TRANSPARENT).opacity(0.75))
-                        .disabled_style(|s| s.opacity(0.0))
+                    style::attachment_remove()
                         .accessibility_label(move || {
                             Some(
                                 tr(
@@ -363,6 +362,7 @@ pub(super) fn add_button(
     unavailable: Memo<bool>,
 ) -> nsh_base::ButtonElement {
     style::icon_action_with_availability("paperclip", unavailable)
+        .size(px(dimension::COMPOSER_ACCESSORY))
         .rounded(px(style::shape::COMPOSER_CONTROL))
         .bg(AdaptiveColor::TRANSPARENT)
         .accessibility_label(move || Some(tr(copy, label, &[]).into()))

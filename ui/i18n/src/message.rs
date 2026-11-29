@@ -661,6 +661,11 @@ messages! {
     WindowTrayWorkerUnavailable,
     WindowTrayRetry,
     WindowTrayStopping,
+    WindowTrayConfirmQuit,
+    WindowTrayStopFailed,
+    WindowTrayRetryStop,
+    WindowTrayKeepRunning,
+    WindowTrayQuitWithoutStopping,
 
     // Terminal
     TerminalTitle,
@@ -764,6 +769,11 @@ messages! {
     WorkspaceDraftHint,
     WorkspaceDraftEditorLabel,
     WorkspaceDraftProject,
+    WorkspaceDraftProjectSearch,
+    WorkspaceDraftProjectNoMatch,
+    WorkspaceDraftProjectPath,
+    WorkspaceDraftProjectPathHint,
+    WorkspaceDraftProjectAdding,
     WorkspaceDraftAgent,
     WorkspaceDraftDiscoveryUnavailable,
     WorkspaceDraftUnavailable,

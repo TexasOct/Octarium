@@ -1238,7 +1238,7 @@ fn transcript_inner<Feedback: IntoElement>(
     .element_ref(&list_ref)
     .keys(move || rows.with(|rows| rows.iter().map(|row| row.id).collect::<Vec<_>>()))
     .content_padding_top(px(space::LG))
-    .row_gap(px(space::LG))
+    .row_gap(px(dimension::REPLY_GAP))
     .estimated_item_size(px(180.0))
     .empty(
         view()

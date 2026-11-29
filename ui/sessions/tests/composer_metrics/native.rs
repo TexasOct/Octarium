@@ -381,7 +381,8 @@ fn placeholder_paints_at_the_native_text_origin(mtm: MainThreadMarker) {
     let mut f = Fixture::new(mtm);
     let ink = serde_json::json!(0x334455_u32);
     f.host.set_prop("textColor", Some(&ink));
-    f.host.set_prop("placeholderColor", Some(&ink));
+    let muted = serde_json::json!({"rgb": 0x334455_u32, "alpha": 0.38});
+    f.host.set_prop("placeholderColor", Some(&muted));
     for family in [None, Some("Menlo"), Some("PingFang SC")] {
         f.family(family);
         for text in ["Aa", "测试", "Aa 测试"] {

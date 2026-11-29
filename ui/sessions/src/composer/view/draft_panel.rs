@@ -12,6 +12,7 @@ use super::{
     composer_toolbar, source_editor::source_editor_with_ref,
 };
 use crate::{composer::protocol::EditorMeasure, controller::AttachmentView};
+use octarium_ui_theme::viewport;
 
 #[cfg(test)]
 mod tests;
@@ -75,7 +76,7 @@ pub fn draft_panel_with_ref(
     let attachment_height = signal(0.0_f32);
     let toolbar_extra = signal(0.0_f32);
     let editor_height = computed(move || {
-        let height = window().height.0;
+        let height = viewport::size().height.0;
         composer_textarea_height(
             measurement.get(),
             height,

@@ -464,7 +464,7 @@ fn model_search_matches_the_reference_inset_field_and_focus_border() {
     let field_frame = app.core.measure(field).expect("search field layout");
     let input_frame = app.core.measure(input).expect("native search layout");
     assert!(
-        (field_frame.frame.size.height.0 - 34.0).abs() < 1.0,
+        (field_frame.frame.size.height.0 - 33.5).abs() <= 1.0,
         "reference 15pt line plus 8.25pt vertical padding and 1pt borders: {field_frame:?}"
     );
     assert_eq!(
@@ -627,10 +627,16 @@ fn native_search_keeps_committed_text_before_composition_end_without_stealing_ar
 
 #[test]
 fn escape_from_native_search_closes_menu_and_returns_focus_without_submission() {
+    use std::time::{Duration, SystemTime};
+
+    let clock = nsh_core::time::Clock::manual(SystemTime::UNIX_EPOCH);
+    let _entered = clock.enter();
     let (mut app, state) = mounted();
     focus_search(&mut app, &state.search_label);
     input_key(&mut app, "escape");
     assert_eq!(app.focused, Some(app.labels[&state.trigger_label]));
+    clock.advance_to(clock.now() + Duration::from_millis(250));
+    app.settle();
     assert!(!app.labels.contains_key(&state.search_label));
     assert!(state.port.0.borrow().is_empty());
 }

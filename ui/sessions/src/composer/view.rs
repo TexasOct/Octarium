@@ -29,8 +29,8 @@ pub use layout::{
 };
 pub use panel::panel;
 pub use selectors::{
-    ComposerPickerKind, ComposerPickerOption, ComposerPickerSearch, composer_picker,
-    composer_pill_picker, settings_picker,
+    ComposerPickerKind, ComposerPickerOption, ComposerPickerSearch, PickerAction, composer_picker,
+    composer_pill_picker, draft_target_picker, settings_picker,
 };
 pub use source_editor::{SourceEditor, SourceEditorEvent, source_editor};
 

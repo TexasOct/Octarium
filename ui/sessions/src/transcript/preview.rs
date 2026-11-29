@@ -113,7 +113,7 @@ pub fn captured_reading(
                             .viewport(ListViewport::Parent)
                             .element_ref(&list)
                             .estimated_item_size(px(180.0))
-                            .row_gap(px(space::LG))
+                            .row_gap(px(dimension::REPLY_GAP))
                             .on_viewable_items_change(
                                 move |_: &nsh_core::element::ViewableItems| {
                                     if !positioned.replace(true) {

@@ -55,12 +55,15 @@ fn meter_from_usage(usage: Memo<Option<ContextUsage>>, copy: Translations) -> im
         })
         .trigger(
             style::round_icon_button()
+                .border(px(dimension::BORDER))
+                .border_color(style::neutral(style::surface::ACTION_EDGE))
+                .hover(|s| s.bg(style::raised_surface()))
                 .accessibility_label(move || Some(context_label(copy, usage.get()).into()))
                 .test_id("session-context-meter")
                 .child(style::progress_ring(
                     ratio,
                     dimension::COMPOSER_CONTEXT_METER,
-                    move || status_color(ratio()),
+                    || ColorRole::Accent,
                 )),
         )
         .child(dynamic(move || {
