@@ -177,6 +177,10 @@ enum Command {
         block: bool,
         applied: Completion,
     },
+    Clear {
+        generation: u64,
+        applied: Completion,
+    },
     Scroll {
         generation: u64,
         delta: i32,
@@ -518,6 +522,17 @@ impl TerminalController {
             start,
             end,
             block,
+            applied,
+        })?;
+        Ok(result)
+    }
+
+    pub fn clear(&self, id: OperationId) -> Result<AppliedResult, String> {
+        let generation = id.generation;
+        self.fence(generation)?;
+        let (applied, result) = Completion::channel(id);
+        self.send(Command::Clear {
+            generation,
             applied,
         })?;
         Ok(result)

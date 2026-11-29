@@ -955,8 +955,40 @@ fn navigation(mtm: MainThreadMarker) {
     f.key(126, "\u{f700}", none, true);
     f.until(|f| f.lane.writes.lock().unwrap().len() == cases.len() + 1);
     assert_eq!(f.lane.writes.lock().unwrap().last().unwrap(), b"\x1bOA");
+    f.lane
+        .output
+        .lock()
+        .unwrap()
+        .extend_from_slice(b"before-clear");
+    f.until(|f| {
+        f.controller
+            .latest()
+            .and_then(|v| v.frame.clone())
+            .is_some_and(|frame| frame.cells().iter().any(|cell| cell.cell.c == 'b'))
+    });
+    let before = f.controller.latest().unwrap().sequence;
+    f.until(|f| {
+        f.frame_notice.as_ref().is_some_and(|notice| {
+            notice["sequence"]
+                .as_u64()
+                .is_some_and(|sequence| sequence >= before)
+        })
+    });
+    f.key(40, "k", NSEventModifierFlags::Command, true);
+    f.until(|f| {
+        f.controller
+            .latest()
+            .and_then(|v| v.frame.clone())
+            .is_some_and(|frame| {
+                frame
+                    .mode()
+                    .contains(alacritty_terminal::term::TermMode::APP_CURSOR)
+                    && frame.cells().iter().all(|cell| cell.cell.c == ' ')
+            })
+    });
+    assert_eq!(f.lane.writes.lock().unwrap().len(), cases.len() + 1);
     println!(
-        "navigation: restoreFocus -> NSWindow.sendEvent -> native responder -> PTY; Tab/backtab/arrows/modifiers/application cursor OK"
+        "navigation: restoreFocus -> NSWindow.sendEvent -> native responder; Tab/backtab/arrows/modifiers/application cursor and local clear OK"
     );
 }
 

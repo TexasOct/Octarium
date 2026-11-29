@@ -457,6 +457,12 @@ define_class!(
                     .map(|text| text.to_string())
                     .as_deref()
                 {
+                    Some("k") if !flags.intersects(NSEventModifierFlags::Shift | NSEventModifierFlags::Option | NSEventModifierFlags::Control) => {
+                        if !self.ivars().focus_blocked.get() {
+                            self.ivars().emit(Command::Clear);
+                        }
+                        return;
+                    }
                     Some("v") => {
                         self.paste();
                         return;

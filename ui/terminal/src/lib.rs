@@ -13,6 +13,7 @@
 //! its retained AppKit grid. The daemon owns the process: dropping an
 //! observation detaches, and only an explicit close ends it.
 mod capture;
+mod clear;
 mod executor;
 mod images;
 #[cfg(target_os = "macos")]

@@ -38,6 +38,13 @@ const MAX_BYTES: usize = 24 * 1024 * 1024;
 const MAX_IMAGES: usize = 32;
 
 impl Store {
+    pub(crate) fn clear(&self) {
+        let mut entries = self.entries.lock_or_recover();
+        let mut bytes = self.bytes.lock_or_recover();
+        entries.clear();
+        *bytes = 0;
+    }
+
     pub(crate) fn insert(
         &self,
         line: i32,

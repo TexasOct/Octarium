@@ -361,6 +361,7 @@ pub(super) struct Event {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) enum Command {
+    Clear,
     StrokeAck {
         revision: u64,
     },
@@ -454,7 +455,7 @@ impl Event {
                     height,
                 } => valid_size(*rows, *columns, *width, *height),
                 Command::Error(error) => error.len() <= MAX_ERROR,
-                Command::Dispose | Command::StrokeAck { .. } => true,
+                Command::Clear | Command::Dispose | Command::StrokeAck { .. } => true,
             }
     }
 }

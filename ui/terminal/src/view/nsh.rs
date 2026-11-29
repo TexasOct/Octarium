@@ -123,6 +123,8 @@ pub(super) struct Grid {
     stream: Option<Arc<crate::termini::Stream>>,
     epoch: Cell<u64>,
     offset: Cell<usize>,
+    consumed_clear: Cell<bool>,
+    local_clear: Rc<Cell<bool>>,
     clipboard_serial: Cell<u64>,
     focused_once: Cell<bool>,
     focus_attempts: Cell<u8>,
@@ -174,6 +176,8 @@ impl Grid {
             stream,
             epoch: Cell::new(0),
             offset: Cell::new(0),
+            consumed_clear: Cell::new(false),
+            local_clear: Rc::default(),
             clipboard_serial: Cell::new(0),
             focused_once: Cell::new(false),
             focus_attempts: Cell::new(0),
@@ -257,6 +261,7 @@ impl Grid {
         if node.is_some() && self.node.replace(node) != node {
             self.epoch.set(0);
             self.offset.set(0);
+            self.consumed_clear.set(false);
             self.sent.set(None);
             self.focus_attempts.set(0);
             self.focused_once.set(false);
@@ -265,11 +270,16 @@ impl Grid {
             // full-screen program redraw instead of waiting for the next byte.
             self.resend_resize();
         }
-        let read = stream.read(self.epoch.get(), self.offset.get());
+        let read = stream.read(
+            self.epoch.get(),
+            self.offset.get(),
+            self.consumed_clear.get(),
+        );
         let epoch = read.epoch;
         if epoch != self.epoch.get() {
             self.epoch.set(epoch);
             self.offset.set(0);
+            self.consumed_clear.set(false);
             self.sent.set(None);
             debug_line(format_args!("nsh-terminal replay epoch {epoch}"));
             api.reset();
@@ -281,6 +291,15 @@ impl Grid {
             ));
             api.write_bytes(&read.bytes);
             self.offset.set(self.offset.get() + read.bytes.len());
+            self.consumed_clear.set(false);
+        }
+        if read.clear_after {
+            // The upstream API has no local-mutation entry point. An empty
+            // local write invalidates the view; the adapter sees this flag
+            // synchronously without feeding anything to its VT parser.
+            self.local_clear.set(true);
+            api.write_bytes(&[]);
+            self.consumed_clear.set(true);
         }
     }
 
@@ -570,6 +589,25 @@ impl Grid {
                 grid.report_focus();
             }));
         }
+        let grid = self.clone();
+        effect(move || {
+            if (grid.active)() && !(grid.blocked)() && grid.terminal_focused() {
+                let grid = grid.clone();
+                on_key_with(
+                    "cmd+k",
+                    KeyOptions {
+                        when: nsh_core::keymap::When::Always,
+                        for_focus: true,
+                        ..Default::default()
+                    },
+                    move |_| {
+                        if (grid.active)() && !(grid.blocked)() && grid.terminal_focused() {
+                            grid.send(Command::Clear);
+                        }
+                    },
+                );
+            }
+        });
         // Enter with a modifier is the terminal's own key: agent input boxes
         // use Shift+Enter for a newline. The controller's encoder decides the
         // bytes from the program's modes (kitty CSI-u when negotiated, else
@@ -618,12 +656,12 @@ impl Grid {
             ));
         }
         let shell = self.shell.clone();
+        let local_clear = self.local_clear.clone();
         provide_context(TerminalEmulatorFactory::new(move |size, scrollback| {
-            Box::new(super::emulator::AlacrittyEmulator::with_shell(
-                size,
-                scrollback,
-                shell.clone(),
-            ))
+            Box::new(
+                super::emulator::AlacrittyEmulator::with_shell(size, scrollback, shell.clone())
+                    .with_local_clear(local_clear.clone()),
+            )
         }));
         let measured = self.clone();
         let metrics = computed(move || {

@@ -1011,6 +1011,69 @@ fn idle_hide_show_and_fast_toggle_force_fresh_frame_without_input_or_new_bytes()
 }
 
 #[test]
+fn local_clear_keeps_pty_modes_and_output_without_writing_to_the_pty() {
+    use crate::controller::OperationId;
+    use alacritty_terminal::term::TermMode;
+
+    let (leaf, gate) = running_leaf();
+    let controller = &leaf.controller;
+    *gate.output.lock().unwrap() =
+        b"\x1b[?1h\x1b[?2004h\x1b[?1002hbefore\x1b]2;before-clear\x07\x1b[".to_vec();
+    wait_for(|| {
+        controller.latest().is_some_and(|v| {
+            v.title == "before-clear"
+                && v.frame
+                    .as_ref()
+                    .is_some_and(|f| f.cells().iter().any(|c| c.cell.c == 'b'))
+        })
+    });
+    let id = OperationId {
+        mount: 999,
+        generation: controller.generation(),
+        epoch: 1,
+        sequence: 1,
+    };
+    let receipt = controller.clear(id).unwrap().blocking_recv().unwrap();
+    assert_eq!(receipt.id, id);
+    assert!(receipt.result.is_ok());
+    let modes = TermMode::APP_CURSOR | TermMode::BRACKETED_PASTE | TermMode::MOUSE_DRAG;
+    wait_for(|| {
+        controller
+            .latest()
+            .and_then(|v| v.frame.clone())
+            .is_some_and(|f| {
+                f.mode().contains(modes)
+                    && f.display_offset() == 0
+                    && f.cells().iter().all(|c| c.cell.c == ' ')
+            })
+    });
+
+    // Finish a CSI that started before clear. Its parameters must not turn
+    // into printable characters, and the application keeps its modes.
+    *gate.output.lock().unwrap() = b"31mZ".to_vec();
+    wait_for(|| {
+        controller
+            .latest()
+            .and_then(|v| v.frame.clone())
+            .is_some_and(|f| {
+                f.mode().contains(modes)
+                    && f.cells().iter().any(|c| c.cell.c == 'Z')
+                    && f.cells().iter().all(|c| c.cell.c == ' ' || c.cell.c == 'Z')
+            })
+    });
+    assert!(gate.writes.lock().unwrap().is_empty());
+    assert!(
+        controller
+            .clear(OperationId {
+                generation: id.generation + 1,
+                ..id
+            })
+            .is_err()
+    );
+    controller.dispose();
+}
+
+#[test]
 fn hidden_display_release_keeps_scroll_history_selection_and_original_receipt() {
     let (leaf, gate) = running_leaf();
     let controller = &leaf.controller;

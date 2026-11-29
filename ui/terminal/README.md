@@ -54,7 +54,15 @@ store under the glyphs; their placement uses screen coordinates, so they do not
 follow the component's local scrollback while it is scrolled (needs the scroll
 offset API noted below).
 
+With the terminal focused, Cmd+K clears the primary screen and its scrollback
+locally in either grid. It does not write to the PTY or reset its modes, and
+leaves a foreground application's alternate screen intact. The opt-in Termini
+bridge falls back to the native grid for that replay epoch after a clear.
+
 ### P0 backlog (needs an NSH capability check first)
+
+- **Clipboard image paste** — the default NSH grid supports text paste only.
+  Clipboard image paste is available in the native AppKit grid.
 
 These iTerm2-parity items are blocked by the current `nsh-base Terminal` /
 `nsh-core` API surface, not by the emulator:

@@ -112,7 +112,15 @@ impl Projection {
             self.failed = false;
         }
         let Some(stream) = &self.stream else { return };
-        let read = stream.read(self.epoch, self.offset);
+        let read = stream.read(self.epoch, self.offset, false);
+        // The byte-only bridge cannot replay local mutations. Use the native
+        // Alacritty frame for the rest of this journal epoch instead.
+        if read.has_clear {
+            self.clear();
+            self.epoch = read.epoch;
+            self.failed = true;
+            return;
+        }
         let (epoch, bytes) = (read.epoch, read.bytes);
         if self.epoch != epoch {
             self.clear();

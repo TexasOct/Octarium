@@ -102,6 +102,11 @@ pub(super) async fn apply(
     let id = operations.id;
     match event.command {
         Command::Dispose | Command::StrokeAck { .. } => Ok(()),
+        Command::Clear => {
+            operations
+                .completed(operations.controller.clear(operations.id)?)
+                .await
+        }
         Command::Text(text) => operations.write(text.into_bytes()).await,
         Command::Paste(text) => {
             let bytes = input_protocol::encode_paste(mode, &text);

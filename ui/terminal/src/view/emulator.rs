@@ -83,6 +83,7 @@ pub(super) struct AlacrittyEmulator {
     scrollback: usize,
     /// OSC 9/777 desktop notifications seen in the byte stream.
     notifications: u64,
+    local_clear: Option<Rc<std::cell::Cell<bool>>>,
     osc: OscScan,
     shell: Arc<Mutex<ShellState>>,
 }
@@ -107,6 +108,7 @@ impl AlacrittyEmulator {
             events,
             scrollback,
             notifications: 0,
+            local_clear: None,
             osc: OscScan::default(),
             shell: Arc::default(),
         }
@@ -121,6 +123,11 @@ impl AlacrittyEmulator {
         let mut emulator = Self::new(size, scrollback);
         emulator.shell = shell;
         emulator
+    }
+
+    pub(super) fn with_local_clear(mut self, clear: Rc<std::cell::Cell<bool>>) -> Self {
+        self.local_clear = Some(clear);
+        self
     }
 
     fn dimensions(&self) -> TerminalSize {
@@ -355,6 +362,16 @@ fn notification_of(payload: &str) -> Option<(String, String)> {
 
 impl TerminalEmulator for AlacrittyEmulator {
     fn feed(&mut self, bytes: &[u8]) {
+        if bytes.is_empty()
+            && self
+                .local_clear
+                .as_ref()
+                .is_some_and(|clear| clear.replace(false))
+        {
+            self.parser.stop_sync(&mut self.term);
+            crate::clear::primary(&mut self.term);
+            return;
+        }
         // Sniff the same bytes for desktop notifications, then parse normally.
         let mut shown = Vec::new();
         self.osc.feed(bytes, |payload| {

@@ -49,6 +49,12 @@ impl Worker {
                 runtime.select(start, end, block);
                 applied.finish(Ok(()));
             }),
+            Command::Clear {
+                generation,
+                applied,
+            } => {
+                self.with_runtime(generation, applied, Runtime::clear_applied);
+            }
             Command::Scroll {
                 generation,
                 delta,

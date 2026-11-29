@@ -264,6 +264,27 @@ fn in_tree_grid_renders_the_pty_text() {
                 .count();
             drop(written);
             if typed && erased && deleted && enters >= 2 {
+                let before_clear = lane.writes.lock().unwrap().clone();
+                assert!(app.texts.values().any(|text| text.contains("frame-2")));
+                app.key("cmd+k");
+                for _ in 0..80 {
+                    std::thread::sleep(Duration::from_millis(10));
+                    app.settle();
+                    if !app
+                        .texts
+                        .values()
+                        .any(|text| text.contains("hello-grid") || text.contains("frame-2"))
+                    {
+                        break;
+                    }
+                }
+                assert!(
+                    !app.texts
+                        .values()
+                        .any(|text| { text.contains("hello-grid") || text.contains("frame-2") }),
+                    "Cmd+K must clear the NSH viewport"
+                );
+                assert_eq!(*lane.writes.lock().unwrap(), before_clear);
                 controller.dispose();
                 return;
             }

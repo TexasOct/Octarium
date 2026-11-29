@@ -199,6 +199,7 @@ impl EventListener for TerminalEvents {
 /// One observation of a daemon-owned terminal. Dropping this stops reading; only
 /// an explicit shutdown closes the process.
 pub(super) struct Runtime {
+    clear: Sender<Completion>,
     term: Arc<Mutex<Term<TerminalEvents>>>,
     state: Arc<State>,
     input: InputSender,
@@ -243,6 +244,7 @@ impl Runtime {
     ) -> Result<Arc<Self>, TerminalStartError> {
         let size = TerminalSize::default();
         let (queue, receive) = mpsc::channel(INPUT_QUEUE);
+        let (clear, clear_receive) = mpsc::channel(INPUT_QUEUE);
         let (wake, readiness) = wait::channel();
         let output_wake = wake.clone();
         remote.set_wake(Arc::new(move || {
@@ -347,6 +349,7 @@ impl Runtime {
                             replies: &worker_replies,
                             detached: &worker_detached,
                             readiness,
+                            clear: clear_receive,
                             receive: parser_receive,
                             writer: worker_queue,
                         },
@@ -365,6 +368,7 @@ impl Runtime {
                 TerminalStartError::new("reader", "io", error.to_string())
             })?;
         Ok(Arc::new(Self {
+            clear,
             term,
             state,
             input,
@@ -430,6 +434,20 @@ impl Runtime {
         selection.update(point(end), Side::Right);
         self.term.lock_or_recover().selection = Some(selection);
         self.state.dirty.store(true, Ordering::Release);
+    }
+
+    pub(super) fn clear_applied(&self, completion: Completion) {
+        match self.clear.try_send(completion) {
+            Ok(()) => {
+                let _ = self.input.wake.notify();
+            }
+            Err(TrySendError::Full(completion)) => {
+                completion.finish(Err("Terminal clear queue is full".into()))
+            }
+            Err(TrySendError::Closed(completion)) => {
+                completion.finish(Err("Terminal observer stopped".into()))
+            }
+        }
     }
 
     pub(super) fn scroll(&self, delta: i32) {

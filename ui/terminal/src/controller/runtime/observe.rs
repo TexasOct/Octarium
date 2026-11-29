@@ -13,6 +13,7 @@ pub(super) struct Parts<'a> {
     pub(super) replies: &'a Arc<Mutex<Vec<u8>>>,
     pub(super) detached: &'a Arc<AtomicBool>,
     pub(super) readiness: wait::Wait,
+    pub(super) clear: mpsc::Receiver<Completion>,
     pub(super) receive: Option<mpsc::Receiver<Input>>,
     pub(super) writer: Option<Sender<Input>>,
 }
@@ -26,6 +27,7 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
         replies,
         detached,
         readiness,
+        mut clear,
         mut receive,
         writer,
     } = parts;
@@ -113,6 +115,24 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
             check_parser(state)?;
             state.dirty.store(true, Ordering::Release);
             parsed(remote, cursor, &parser)?;
+        }
+        // Keep clear out of the VT parser and order it after synchronized
+        // output already accepted by the parser, before the next pull.
+        if parser.sync_bytes_count() == 0 {
+            for _ in 0..INPUT_QUEUE {
+                let Ok(completion) = clear.try_recv() else {
+                    break;
+                };
+                if crate::clear::primary(&mut term.lock_or_recover()) {
+                    state.images.clear();
+                    #[cfg(target_os = "macos")]
+                    if let Some(stream) = &state.termini {
+                        stream.mark_clear();
+                    }
+                    state.dirty.store(true, Ordering::Release);
+                }
+                completion.finish(Ok(()));
+            }
         }
         // Replies must enter the FIFO before its EOF barrier.
         if !drain_replies(remote, writer.as_ref(), replies, state)? {
