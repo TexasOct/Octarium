@@ -17,8 +17,7 @@ pub fn progress_ring(
             svg(ImageSrc::svg_markup(TRACK))
                 .w_full()
                 .h_full()
-                .text_color(color(ColorRole::Quiet))
-                .opacity(0.35_f32),
+                .text_color(super::neutral(super::surface::RING_TRACK)),
         )
         .child(
             svg(move || ImageSrc::svg_markup(&ring(ratio())))

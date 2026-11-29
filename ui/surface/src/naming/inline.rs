@@ -108,9 +108,9 @@ pub fn inline_naming(
                         .min_h(px(dimension::FILE_TREE_ROW_HEIGHT))
                         .modern_type(typography::UI)
                         .text_color(style::color(ColorRole::Text))
-                        .bg(style::color(ColorRole::Inset))
+                        .bg(style::surface_fill(style::SurfaceRole::DialogField))
                         .border(px(dimension::BORDER))
-                        .border_color(style::color(ColorRole::InputBorder))
+                        .border_color(style::surface_edge(style::SurfaceRole::DialogField))
                         .focus(|s| s.border_color(style::color(ColorRole::Accent))),
                 )
                 .child(

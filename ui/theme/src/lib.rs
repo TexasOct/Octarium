@@ -7,7 +7,9 @@
 //!
 //! [`style`] maps into NSH; [`design::weight`] names its exact font weights.
 //! Neither holds reactive or window state. Application state, persisted
-//! appearance choices and business policy stay in their owners.
+//! appearance choices and business policy stay in their owners. [`viewport`] is
+//! the one exception: the host that draws describes how it resolves geometry,
+//! and the client installs that description above the shell.
 
 pub mod brand;
 pub mod design;
@@ -16,3 +18,4 @@ pub mod icons;
 pub mod native;
 pub mod occlusion;
 pub mod style;
+pub mod viewport;

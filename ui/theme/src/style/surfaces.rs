@@ -38,6 +38,19 @@ pub fn canvas_shadows() -> [nsh_core::element::BoxShadow; 2] {
     ]
 }
 
+pub fn popover_shadows() -> [nsh_core::element::BoxShadow; 2] {
+    [(3.0, 9.0, 0.14), (12.0, 30.0, 0.20)].map(|(y, blur, alpha)| nsh_core::element::BoxShadow {
+        offset_y: px(y),
+        blur: px(blur),
+        color: hsla(Paint {
+            rgb: crate::design::surface::SCRIM_DARK,
+            alpha,
+        })
+        .into(),
+        ..Default::default()
+    })
+}
+
 #[derive(Clone)]
 struct ShellMaterial {
     mode: Memo<SurfaceMode>,

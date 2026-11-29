@@ -60,14 +60,27 @@ fn tab_spacing_keeps_marks_and_title_uniform_with_independent_close_insets() {
     assert_eq!(dimension::TAB_MARK_GAP, dimension::TAB_GAP);
     assert_eq!(dimension::TAB_CLOSE_INSET, space::XS);
     assert_eq!(dimension::TAB_STATUS_DOT, space::XS);
-    assert_eq!(dimension::TAB_STATUS_GAP, space::XXS);
+    assert_eq!(dimension::TAB_STATUS_GAP, dimension::DETAIL_GAP);
     const {
-        // A light outside its mark, or further from it than the tab rhythm,
-        // would read as a second leading decoration.
-        assert!(dimension::TAB_STATUS_GAP < dimension::TAB_GAP);
         assert!(dimension::STATUS_DOT < dimension::ICON);
     }
     assert_eq!(dimension::TAB_CLOSE_TARGET, 20.0);
+}
+
+#[test]
+fn quiet_ink_and_modal_edges_are_calibrated_in_both_materials() {
+    use super::{ColorRole::*, opacity, surfaces::*};
+    assert_eq!(
+        [Text, Body, Muted, Quiet].map(|role| opacity(role)[1]),
+        [0.92, 0.84, 0.56, 0.32]
+    );
+    assert_eq!(opacity(Quiet)[0], 0.38);
+    assert_eq!(opacity(SoftBorder), [0.08, 0.06]);
+    for mode in [SurfaceMode::Solid, SurfaceMode::Vibrancy] {
+        let modal = palette(mode, SurfaceRole::Popover, 0.72);
+        assert_eq!(modal.edge.map(|paint| paint.alpha), [0.10, 0.11]);
+        assert!(modal.fill.iter().all(|paint| paint.alpha >= 0.90));
+    }
 }
 
 #[test]
@@ -147,8 +160,8 @@ fn modern_geometry_and_compatibility_names_are_explicit() {
     assert_eq!(shape::CARD, 11.0);
     assert_eq!(shape::TAB, 7.0);
     assert_eq!(shape::COMPOSER, 11.0);
-    assert_eq!(shape::COMPOSER_CONTROL, 7.0);
-    assert_eq!(shape::MESSAGE, shape::CARD);
+    assert_eq!(shape::COMPOSER_CONTROL, 6.0);
+    assert_eq!(shape::MESSAGE, 12.0);
     assert_eq!(shape::PANE, shape::CARD);
     assert_eq!(
         [
@@ -233,7 +246,7 @@ fn typography_and_weights_keep_preview_intermediate_values() {
             line_height: 22.32
         }
     );
-    assert_eq!(dimension::COMPOSER_TEXTAREA, 66.0);
+    assert_eq!(dimension::COMPOSER_TEXTAREA, 44.0);
     assert_eq!(dimension::COMPOSER_ACTION, 28.0);
     assert_eq!(dimension::STATUS_DOT, 6.0);
     assert_eq!(state::DISABLED_OPACITY, 0.45);

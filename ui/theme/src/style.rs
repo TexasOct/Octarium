@@ -12,8 +12,8 @@ mod surfaces;
 pub use progress::progress_ring;
 
 pub use surfaces::{
-    SurfaceMode, SurfaceRole, canvas_opacity, canvas_shadows, install_surface_mode, surface_edge,
-    surface_fill, vibrancy_active,
+    SurfaceMode, SurfaceRole, canvas_opacity, canvas_shadows, install_surface_mode,
+    popover_shadows, surface_edge, surface_fill, vibrancy_active,
 };
 
 use nsh_core::{
@@ -24,7 +24,7 @@ use nsh_core::{
 pub use preset::{RoleColor, install_preset};
 
 pub use crate::design::{
-    ColorRole, TypeRole, dimension, material, shape, space, typography, weight,
+    ColorRole, TypeRole, dimension, material, shape, space, state, surface, typography, weight,
 };
 
 /// Native scrolling with no scrollbar chrome. This changes indicators only;
@@ -181,6 +181,10 @@ fn translucent(light_alpha: f32, dark_alpha: f32) -> AdaptiveColor {
 }
 
 /// Subtle translucent fill for pill controls and chips, blended over any surface.
+pub fn neutral([light, dark]: [f32; 2]) -> AdaptiveColor {
+    translucent(light, dark)
+}
+
 pub fn surface_tint() -> AdaptiveColor {
     translucent(
         crate::design::surface::REST_LIGHT_ALPHA,
@@ -223,12 +227,12 @@ pub fn focus_border() -> AdaptiveColor {
 /// Dimmed full-window scrim behind modal dialogs and archive overlays.
 pub fn modal_scrim() -> AdaptiveColor {
     AdaptiveColor::new(
-        nsh_core::color::rgb(crate::design::surface::SCRIM_LIGHT)
-            .to_hsla()
-            .alpha(crate::design::surface::MODAL_SCRIM_LIGHT_ALPHA),
         nsh_core::color::rgb(crate::design::surface::SCRIM_DARK)
             .to_hsla()
-            .alpha(crate::design::surface::MODAL_SCRIM_DARK_ALPHA),
+            .alpha(crate::design::surface::MODAL_SCRIM_ALPHA),
+        nsh_core::color::rgb(crate::design::surface::SCRIM_DARK)
+            .to_hsla()
+            .alpha(crate::design::surface::MODAL_SCRIM_ALPHA),
     )
 }
 
@@ -306,8 +310,7 @@ fn tokens_for_preset(preset: Option<octarium_domain::settings::appearance::Theme
         ("sidebar-border", ColorRole::SoftBorder),
         ("sidebar-ring", ColorRole::Focus),
     ] {
-        let pair = preset::pair(role, preset);
-        theme.set_color(name, AdaptiveColor::rgb(pair.light, pair.dark));
+        theme.set_color(name, preset::adaptive(role, preset, 1.0));
     }
     theme.set_number("radius", shape::CONTROL);
     theme.into_tokens()
@@ -375,13 +378,9 @@ pub trait ModernStyled: Styled + Sized {
             .overflow_hidden()
     }
 
-    /// An opaque narrow-window overlay, not a second translucent material.
+    /// Completion previews and notifications use the same elevated material as menus.
     fn modern_overlay_card(self) -> Self {
-        self.min_w(px(0.0))
-            .bg(color(ColorRole::Inset))
-            .border(px(dimension::BORDER))
-            .border_color(color(ColorRole::InputBorder))
-            .rounded(px(shape::CARD))
+        self.min_w(px(0.0)).modern_popover()
     }
 
     /// Unified popup menu surface: overlay fill, soft border, card corner,
@@ -398,7 +397,7 @@ pub trait ModernStyled: Styled + Sized {
             .border(px(dimension::BORDER))
             .border_color(surface_edge(SurfaceRole::Popover))
             .rounded(px(shape::CARD))
-            .shadow_md()
+            .shadow(popover_shadows())
     }
     /// An inset surface inside a pane (code, tool payloads, fields).
     fn modern_inset(self) -> Self {
@@ -852,7 +851,7 @@ pub fn resize_target() -> View {
 pub fn resize_grip() -> View {
     resize_target()
         .w(px(dimension::RESIZE_HANDLE))
-        .hover(|style| style.bg(color(ColorRole::Border)))
+        .hover(|style| style.bg(focus_border()))
         .active(|style| style.bg(color(ColorRole::Accent)))
         .focus_visible(|style| style.bg(color(ColorRole::Focus)))
 }
@@ -1044,20 +1043,20 @@ pub fn tab() -> nsh_base::ButtonElement {
         .min_w(px(0.0))
         .max_w(px(dimension::TAB_MAX))
         .px(px(dimension::TAB_INSET_X))
-        .py(px(dimension::TAB_INSET_Y))
+        .h(px(dimension::COMPOSER_ACTION))
         .gap(px(dimension::TAB_GAP))
         .rounded(px(shape::TAB))
         .modern_type(typography::TAB)
-        .text_color(color(ColorRole::Quiet))
+        .text_color(color(ColorRole::Muted))
         .hover(|style| {
             style
                 .bg(AdaptiveColor::TRANSPARENT)
                 .text_color(color(ColorRole::Text))
-                .selected(|style| style.bg(raised_surface()))
+                .selected(|style| style.bg(neutral(surface::ACTIVE_TAB)))
         })
         .selected_style(|style| {
             style
-                .bg(raised_surface())
+                .bg(neutral(surface::ACTIVE_TAB))
                 .text_color(color(ColorRole::Text))
                 .font_weight(weight::EMPHASIS)
         })
@@ -1088,15 +1087,18 @@ pub fn segmented_option(icon: &str) -> nsh_base::ButtonElement {
         .gap(px(dimension::SEGMENTED_GAP))
         .rounded(px(shape::SEGMENTED))
         .modern_type(typography::SEGMENTED)
+        .border(px(dimension::BORDER))
+        .border_color(AdaptiveColor::TRANSPARENT)
         .hover(|style| {
             style
                 .bg(AdaptiveColor::TRANSPARENT)
                 .text_color(color(ColorRole::Text))
-                .selected(|style| style.bg(raised_surface()))
+                .selected(|style| style.bg(neutral(surface::ACTIVE_TAB)))
         })
         .selected_style(|style| {
             style
-                .bg(raised_surface())
+                .bg(neutral(surface::ACTIVE_TAB))
+                .border_color(surface_border())
                 .text_color(color(ColorRole::Text))
                 .font_weight(weight::EMPHASIS)
         })
@@ -1197,34 +1199,36 @@ pub fn send_action_with_status(
     unavailable: Memo<bool>,
     sending: Memo<bool>,
 ) -> nsh_base::ButtonElement {
-    let opacity = computed(move || {
-        if sending.get() {
-            1.0
-        } else {
-            availability_opacity(unavailable.get(), 1.0)
-        }
-    });
+    let ready = move || sending.get() || !unavailable.get();
     let background = move || {
-        color(if sending.get() || !unavailable.get() {
-            ColorRole::Accent
+        if ready() {
+            color(ColorRole::Accent).into()
         } else {
-            ColorRole::Hover
-        })
+            surface_tint()
+        }
     };
     let foreground = move || {
-        color(if sending.get() || !unavailable.get() {
-            ColorRole::OnAccent
+        if ready() {
+            color(ColorRole::OnAccent)
         } else {
-            ColorRole::Muted
-        })
+            color(ColorRole::Quiet)
+        }
+    };
+    let edge = move || {
+        if ready() {
+            AdaptiveColor::TRANSPARENT
+        } else {
+            neutral(crate::design::surface::ACTION_EDGE)
+        }
     };
     quiet_button()
         .w(px(dimension::COMPOSER_ACTION))
         .h(px(dimension::COMPOSER_ACTION))
         .rounded_full()
         .bg(background)
+        .border(px(dimension::BORDER))
+        .border_color(edge)
         .text_color(foreground)
-        .opacity(move || opacity.get())
         .hover(|style| {
             style
                 .bg(color(ColorRole::AccentHover))
@@ -1236,12 +1240,7 @@ pub fn send_action_with_status(
                 .text_color(color(ColorRole::OnAccent))
                 .brightness(crate::design::state::SEND_PRESSED_BRIGHTNESS)
         })
-        .disabled_style(|style| {
-            style
-                .bg(background)
-                .text_color(foreground)
-                .opacity(move || opacity.get())
-        })
+        .disabled_style(|style| style.bg(background).text_color(foreground).opacity(1.0))
         .child(dynamic(move || {
             if sending.get() {
                 icon("loader-circle")
@@ -1261,24 +1260,18 @@ pub fn send_action_with_status(
 /// The running session's stop command (C22). Caller owns whether it is shown,
 /// its accessible name and cancellation callback; no running state is created.
 pub fn stop_action() -> nsh_base::ButtonElement {
+    use crate::design::surface::{STOP_EDGE, STOP_FILL, STOP_HOVER};
     round_icon_button()
         .border(px(dimension::BORDER))
-        .border_color(AdaptiveColor::TRANSPARENT)
-        .bg(surface_tint())
-        .text_color(color(ColorRole::Muted))
-        .hover(|style| {
-            style
-                .bg(hover_surface())
-                .border_color(AdaptiveColor::TRANSPARENT)
-                .text_color(color(ColorRole::Danger))
-        })
+        .border_color(neutral(STOP_EDGE))
+        .bg(neutral(STOP_FILL))
+        .hover(|style| style.bg(neutral(STOP_HOVER)))
         .active(|style| style.bg(raised_surface()))
         .child(
             view()
-                .w(px(8.0))
-                .h(px(8.0))
-                .rounded(px(2.0))
-                .bg(color(ColorRole::Muted)),
+                .size(px(dimension::COMPOSER_STOP_MARK))
+                .rounded(px(shape::STOP_MARK))
+                .bg(color(ColorRole::StopMark)),
         )
 }
 
@@ -1289,6 +1282,37 @@ pub fn sidebar_heading_text(text: impl Into<SharedString>) -> impl IntoElement {
         .font_weight(weight::STRONG)
         .letter_spacing(px(typography::SIDEBAR_HEADING_TRACKING))
         .text_color(color(ColorRole::Quiet))
+}
+
+pub fn ghost_icon(name: &str) -> nsh_base::ButtonElement {
+    quiet_button()
+        .size(px(dimension::COMPOSER_ACTION))
+        .rounded(px(shape::CONTROL))
+        .hover(|s| {
+            s.bg(neutral(crate::design::surface::GHOST_HOVER))
+                .text_color(color(ColorRole::Text))
+        })
+        .selected_style(|s| s.bg(raised_surface()).text_color(color(ColorRole::Text)))
+        .focus_visible(|s| {
+            s.outline(px(dimension::BORDER))
+                .outline_color(color(ColorRole::Focus))
+        })
+        .child(icon(name))
+}
+
+pub fn attachment_remove() -> nsh_base::ButtonElement {
+    quiet_button()
+        .size(px(dimension::COMPOSER_REMOVE_TARGET))
+        .rounded_full()
+        .border(px(dimension::BORDER))
+        .border_color(neutral(surface::REMOVE_EDGE))
+        .bg(color(ColorRole::AttachmentRemove))
+        .text_color(color(ColorRole::AttachmentRemoveInk))
+        .hover(|s| {
+            s.bg(color(ColorRole::AttachmentRemoveHover))
+                .text_color(color(ColorRole::AttachmentRemoveInk))
+        })
+        .child(icon("close").size(px(dimension::COMPOSER_REMOVE_ICON)))
 }
 
 pub fn ghost_button() -> nsh_base::ButtonElement {

@@ -601,47 +601,95 @@ fn every_new_recipe_has_the_published_additive_signature() {
 }
 
 #[test]
-fn card_recipes_use_one_surface_border_and_silhouette() {
-    let mut core = Core::new(
-        ApproxTextEngine,
-        nsh_core::Size::new(Points(300.0), Points(300.0)),
-    );
-    core.mount_root(&Root::new::<SurfaceRecipeFixture>(|| ()));
-    let mut ids = HashMap::new();
-    let mut styles = HashMap::new();
-    for item in core.commit().unwrap().items {
-        match item {
-            MountItem::ViewProps { id, props } => {
-                if let Some(test_id) = props.test_id {
-                    ids.insert(test_id.to_string(), id);
+fn card_recipes_resolve_material_and_appearance_in_all_four_quadrants() {
+    use nsh_core::{element::Environment, platform::Appearance};
+
+    for dark in [false, true] {
+        for mode in [SurfaceMode::Solid, SurfaceMode::Vibrancy] {
+            let size = nsh_core::Size::new(Points(300.0), Points(300.0));
+            let mut core = Core::new(ApproxTextEngine, size);
+            core.set_environment(Environment {
+                dark,
+                window: size,
+                ..Default::default()
+            });
+            core.set_appearance(if dark {
+                Appearance::Dark
+            } else {
+                Appearance::Light
+            });
+            match mode {
+                SurfaceMode::Solid => {
+                    core.mount_root(&Root::new::<SolidSurfaceRecipeFixture>(|| ()))
+                }
+                SurfaceMode::Vibrancy => {
+                    core.mount_root(&Root::new::<VibrantSurfaceRecipeFixture>(|| ()))
+                }
+            };
+            let mut ids = HashMap::new();
+            let mut styles = HashMap::new();
+            for item in core.commit().unwrap().items {
+                match item {
+                    MountItem::ViewProps { id, props } => {
+                        if let Some(test_id) = props.test_id {
+                            ids.insert(test_id.to_string(), id);
+                        }
+                    }
+                    MountItem::ViewStyle { id, style } => {
+                        styles.insert(id, *style);
+                    }
+                    _ => {}
                 }
             }
-            MountItem::ViewStyle { id, style } => {
-                styles.insert(id, *style);
+            for (name, role) in [
+                ("card-recipe", SurfaceRole::Card),
+                ("menu-recipe", SurfaceRole::Popover),
+                ("overlay-recipe", SurfaceRole::Popover),
+                ("modal-recipe", SurfaceRole::Modal),
+            ] {
+                let actual = &styles[&ids[name]];
+                assert_eq!(actual.border_radius.0, shape::CARD);
+                assert!(actual.borders.is_visible());
+                let intensity = crate::design::material::shell_tint(Default::default());
+                let paint =
+                    crate::design::surfaces::palette(mode, role, intensity).fill[usize::from(dark)];
+                assert_eq!(
+                    actual.background_color,
+                    nsh_core::color::rgb(paint.rgb)
+                        .to_hsla()
+                        .alpha(paint.alpha)
+                        .into(),
+                    "{name}: {mode:?}, dark={dark}"
+                );
             }
-            _ => {}
         }
-    }
-    for (name, role) in [
-        ("card-recipe", SurfaceRole::Card),
-        ("menu-recipe", SurfaceRole::Popover),
-    ] {
-        let actual = &styles[&ids[name]];
-        assert_eq!(actual.border_radius.0, shape::CARD);
-        assert!(actual.borders.is_visible());
-        let paint = crate::design::surfaces::palette(SurfaceMode::Solid, role, 0.0).fill[0];
-        assert_eq!(
-            actual.background_color,
-            nsh_core::color::rgb(paint.rgb).to_hsla().into()
-        );
     }
 }
 
 #[component]
-fn SurfaceRecipeFixture() -> impl IntoElement {
+fn SolidSurfaceRecipeFixture() -> impl IntoElement {
+    surface_recipe_fixture(SurfaceMode::Solid)
+}
+
+#[component]
+fn VibrantSurfaceRecipeFixture() -> impl IntoElement {
+    surface_recipe_fixture(SurfaceMode::Vibrancy)
+}
+
+fn surface_recipe_fixture(mode: SurfaceMode) -> View {
+    install_surface_mode(computed(move || mode), computed(Default::default));
     view()
         .child(view().test_id("card-recipe").modern_card())
         .child(view().test_id("menu-recipe").modern_menu_card())
+        .child(view().test_id("overlay-recipe").modern_overlay_card())
+        .child(
+            view()
+                .test_id("modal-recipe")
+                .bg(surface_fill(SurfaceRole::Modal))
+                .border(px(dimension::BORDER))
+                .border_color(surface_edge(SurfaceRole::Modal))
+                .rounded(px(shape::CARD)),
+        )
 }
 
 #[test]
@@ -712,9 +760,11 @@ fn adapter_preserves_preview_colors_without_a_second_palette() {
         ColorRole::UserMessage,
     ] {
         let pair = crate::design::color(role);
+        let [light, dark] = crate::design::opacity(role);
+        let rgb = AdaptiveColor::rgb(pair.light, pair.dark);
         assert_eq!(
             AdaptiveColor::from(color(role)),
-            AdaptiveColor::rgb(pair.light, pair.dark)
+            AdaptiveColor::new(rgb.light.alpha(light), rgb.dark.alpha(dark))
         );
     }
 }
@@ -723,8 +773,9 @@ fn adapter_preserves_preview_colors_without_a_second_palette() {
 fn scrim_tokens_dim_both_light_and_dark_surfaces() {
     let modal = modal_scrim();
     let viewer = viewer_scrim();
-    assert!(modal.light.a >= 0.35 && modal.light.a < viewer.light.a);
-    assert!(modal.dark.a >= 0.55 && modal.dark.a < viewer.dark.a);
+    assert_eq!(modal.light.a, 0.48);
+    assert_eq!(modal.dark.a, 0.48);
+    assert!(modal.light.a < viewer.light.a && modal.dark.a < viewer.dark.a);
     assert!(modal.light.l < 0.2 && modal.dark.l < 0.05);
     assert!(viewer.light.l < 0.2 && viewer.dark.l < 0.05);
 }

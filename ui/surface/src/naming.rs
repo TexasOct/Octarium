@@ -180,7 +180,7 @@ pub fn naming_dialog(
                                 .flex_none()
                                 .w_full()
                                 .min_w(px(0.0))
-                                .p(px(space::LG))
+                                .p(px(style::dimension::DIALOG_INSET))
                                 .gap(px(space::MD))
                                 .child(dialog::heading("pencil", move || title()))
                                 .child(

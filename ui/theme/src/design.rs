@@ -76,6 +76,8 @@ pub enum ColorRole {
     Danger,
     OnDanger,
     DangerSurface,
+    DangerWash,
+    StopMark,
     /// Git change tint: added or untracked content.
     GitAdded,
     /// Git change tint: modified content.
@@ -90,6 +92,10 @@ pub enum ColorRole {
     WindowEdge,
     UserMessage,
     UserMessageBorder,
+    SecondaryControl,
+    AttachmentRemove,
+    AttachmentRemoveHover,
+    AttachmentRemoveInk,
     Composer,
     ComposerBorder,
 }
@@ -103,13 +109,11 @@ pub const fn color(role: ColorRole) -> ColorPair {
         ColorRole::Inset => (0xf3f4f6, 0x24282a),
         ColorRole::Raised => (0xe4e6ea, 0x31363a),
         ColorRole::Hover => (0xebedf0, 0x272c2f),
-        ColorRole::Text => (0x18191b, 0xf2f2f2),
-        ColorRole::Body => (0x373a40, 0xd9d9d9),
-        ColorRole::Muted => (0x5d6169, 0xb2b7b4),
-        ColorRole::Quiet => (0x686c74, 0xa3a9a6),
-        ColorRole::Border => (0xe0e2e7, 0x3b4145),
-        ColorRole::SoftBorder => (0xecedf0, 0x2a2f32),
-        ColorRole::InputBorder => (0xced1d8, 0x555d61),
+        ColorRole::Text => (0x18191b, 0xffffff),
+        ColorRole::Body => (0x373a40, 0xffffff),
+        ColorRole::Muted => (0x5d6169, 0xffffff),
+        ColorRole::Quiet => (0x0f172a, 0xffffff),
+        ColorRole::Border | ColorRole::SoftBorder | ColorRole::InputBorder => (0x0f172a, 0xffffff),
         ColorRole::Accent => (0x0a5ca8, 0x9bbfe0),
         // CSS filter:brightness(1.08). NSH's native effect only darkens.
         ColorRole::AccentHover => (0x0b63b5, 0xa7cef2),
@@ -123,6 +127,8 @@ pub const fn color(role: ColorRole) -> ColorPair {
         ColorRole::Danger => (0xb03a30, 0xff9993),
         ColorRole::OnDanger => (0xffffff, 0x18191b),
         ColorRole::DangerSurface => (0xfbe9e6, 0x462c2c),
+        ColorRole::DangerWash => (0xdc2626, 0xef4444),
+        ColorRole::StopMark => (0x373a40, 0xffffff),
         // Git tints are their own family: a changed path stays legible on Pane,
         // Inset and Hover in both appearances, and the four kinds read apart at
         // a glance instead of collapsing into one amber warning.
@@ -133,12 +139,33 @@ pub const fn color(role: ColorRole) -> ColorPair {
         ColorRole::GitConflict => (0xb93d0a, 0xf2915f),
         ColorRole::Overlay => (0xffffff, 0x1d2022),
         ColorRole::WindowEdge => (0xd5d8de, 0x383e42),
-        ColorRole::UserMessage => (0xf3f4f6, 0x272b2e),
-        ColorRole::UserMessageBorder => (0xe4e6eb, 0x3a4044),
+        ColorRole::UserMessage | ColorRole::UserMessageBorder => (0x0f172a, 0xffffff),
+        ColorRole::SecondaryControl => (0x373a40, 0xffffff),
+        ColorRole::AttachmentRemove => (0x0c0e12, 0x0c0e12),
+        ColorRole::AttachmentRemoveInk => (0xffffff, 0xffffff),
+        ColorRole::AttachmentRemoveHover => (0x292d35, 0x292d35),
         ColorRole::Composer => (0xffffff, 0x1a1e20),
         ColorRole::ComposerBorder => (0xd5d8de, 0x3e4549),
     };
     ColorPair { light, dark }
+}
+
+/// Existing `Muted` is secondary ink; `Quiet` is reserved for placeholders and hints.
+pub const fn opacity(role: ColorRole) -> [f32; 2] {
+    match role {
+        ColorRole::Text => [1.0, 0.92],
+        ColorRole::Body => [1.0, 0.84],
+        ColorRole::Muted => [1.0, 0.56],
+        ColorRole::Quiet => [0.38, 0.32],
+        ColorRole::Border | ColorRole::SoftBorder => [0.08, 0.06],
+        ColorRole::InputBorder => [0.11, 0.09],
+        ColorRole::UserMessage => [0.06, 0.075],
+        ColorRole::UserMessageBorder => [0.08, 0.06],
+        ColorRole::SecondaryControl => [1.0, 0.82],
+        ColorRole::AttachmentRemove => [0.82, 0.82],
+        ColorRole::StopMark => [1.0, 0.88],
+        _ => [1.0, 1.0],
+    }
 }
 
 /// Shell, canvas, card and floating-panel paints, independent of interaction ink.
@@ -158,6 +185,9 @@ pub mod surfaces {
         Canvas,
         Card,
         Popover,
+        Modal,
+        DialogField,
+        ToolGroup,
     }
 
     #[derive(Clone, Copy, Debug, PartialEq)]
@@ -177,12 +207,16 @@ pub mod surfaces {
 
     pub(crate) const fn palette(mode: SurfaceMode, role: SurfaceRole, tint: f32) -> Palette {
         use SurfaceMode::{Solid, Vibrancy};
-        use SurfaceRole::{Canvas, Card, Popover, Shell};
+        use SurfaceRole::{Canvas, Card, DialogField, Modal, Popover, Shell, ToolGroup};
         let (light, dark) = match (mode, role) {
             (Solid, Shell) => (paint(0xeceef2, 1.0), paint(0x1b1d23, 1.0)),
             (Solid, Canvas) => (paint(0xffffff, 1.0), paint(0x111317, 1.0)),
             (Solid, Card) => (paint(0xf6f7f9, 1.0), paint(0x17191f, 1.0)),
-            (Solid, Popover) => (paint(0xffffff, 1.0), paint(0x1e2128, 1.0)),
+            (Solid, Popover | Modal) => (paint(0xffffff, 1.0), paint(0x1e2128, 1.0)),
+            (Solid, DialogField) => (paint(0xf5f6f8, 1.0), paint(0x14161b, 1.0)),
+            (Vibrancy, DialogField) => (paint(INK_LIGHT, 0.035), paint(INK_DARK, 0.04)),
+            (Solid, ToolGroup) => (paint(0xf8f9fb, 1.0), paint(0x15171d, 1.0)),
+            (Vibrancy, ToolGroup) => (paint(INK_LIGHT, 0.025), paint(INK_DARK, 0.025)),
             (Vibrancy, Shell) => {
                 let alpha = super::material::shell_opacity(tint);
                 (paint(0xf0f2f6, alpha), paint(0x22242a, alpha))
@@ -190,14 +224,15 @@ pub mod surfaces {
             (Vibrancy, Canvas) => (paint(0xffffff, 0.88), paint(0x101216, 0.84)),
             (Vibrancy, Card) => (paint(INK_LIGHT, 0.03), paint(INK_DARK, 0.035)),
             (Vibrancy, Popover) => (paint(0xffffff, 0.95), paint(0x17191f, 0.90)),
+            (Vibrancy, Modal) => (paint(0xffffff, 0.98), paint(0x1e2128, 0.96)),
         };
         let (light_edge, dark_edge) = match (mode, role) {
             (_, Shell) => (0.0, 0.0),
-            (Solid, Canvas) => (0.08, 0.08),
-            (Vibrancy, Canvas) => (0.08, 0.085),
-            (Solid, Card) => (0.08, 0.065),
-            (Vibrancy, Card) => (0.08, 0.07),
-            (_, Popover) => (0.10, 0.12),
+            (_, Canvas) => (0.10, 0.11),
+            (_, Card) => (0.08, 0.06),
+            (_, Popover | Modal) => (0.10, 0.11),
+            (_, DialogField) => (0.11, 0.09),
+            (_, ToolGroup) => (0.08, 0.055),
         };
         Palette {
             fill: [light, dark],
@@ -243,21 +278,41 @@ pub mod surface {
     pub const INK_DARK: u32 = 0xffffff;
     pub const SCRIM_LIGHT: u32 = 0x0f1216;
     pub const SCRIM_DARK: u32 = 0x000000;
-    pub const MODAL_SCRIM_LIGHT_ALPHA: f32 = 0.42;
-    pub const MODAL_SCRIM_DARK_ALPHA: f32 = 0.64;
+    pub const MODAL_SCRIM_ALPHA: f32 = 0.48;
     pub const VIEWER_SCRIM_LIGHT_ALPHA: f32 = 0.72;
     pub const VIEWER_SCRIM_DARK_ALPHA: f32 = 0.84;
 
     pub const REST_LIGHT_ALPHA: f32 = 0.045;
-    pub const REST_DARK_ALPHA: f32 = 0.06;
+    pub const REST_DARK_ALPHA: f32 = 0.055;
     pub const HOVER_LIGHT_ALPHA: f32 = 0.048;
     pub const HOVER_DARK_ALPHA: f32 = 0.055;
     pub const RAISED_LIGHT_ALPHA: f32 = 0.082;
-    pub const RAISED_DARK_ALPHA: f32 = 0.095;
+    pub const RAISED_DARK_ALPHA: f32 = 0.09;
     pub const BORDER_LIGHT_ALPHA: f32 = 0.08;
-    pub const BORDER_DARK_ALPHA: f32 = 0.065;
+    pub const BORDER_DARK_ALPHA: f32 = 0.06;
     pub const FOCUS_LIGHT_ALPHA: f32 = 0.18;
-    pub const FOCUS_DARK_ALPHA: f32 = 0.16;
+    pub const FOCUS_DARK_ALPHA: f32 = 0.12;
+
+    pub const GHOST_HOVER: [f32; 2] = [0.05, 0.06];
+    pub const GROOVE: [f32; 2] = [0.035, 0.04];
+    pub const ACTION_EDGE: [f32; 2] = [0.08, 0.07];
+    pub const ACTION_HOVER: [f32; 2] = [0.07, 0.08];
+    pub const ACTIVE_TAB: [f32; 2] = [0.075, 0.085];
+    pub const BADGE: [f32; 2] = [0.045, 0.05];
+    pub const TOOL_HOVER: [f32; 2] = [0.04, 0.045];
+    pub const MEDIA_EDGE: [f32; 2] = [0.10, 0.10];
+    pub const PREVIEW_EDGE: [f32; 2] = [0.12, 0.12];
+    pub const REMOVE_EDGE: [f32; 2] = [0.15, 0.15];
+    pub const STOP_FILL: [f32; 2] = [0.06, 0.07];
+    pub const STOP_EDGE: [f32; 2] = [0.09, 0.09];
+    pub const STOP_HOVER: [f32; 2] = [0.09, 0.12];
+    pub const RING_TRACK: [f32; 2] = [0.16, 0.16];
+    pub const DANGER_FILL: f32 = 0.16;
+    pub const DANGER_HOVER: f32 = 0.24;
+    pub const DANGER_EDGE: f32 = 0.35;
+    pub const DANGER_GHOST: f32 = 0.14;
+    pub const ACCENT_SELECTED: f32 = 0.14;
+    pub const FIELD_FOCUS: f32 = 0.70;
     pub const SELECTION_FILL_ALPHA: f32 = 0.14;
     pub const SELECTION_BORDER_ALPHA: f32 = 0.36;
 
@@ -301,11 +356,14 @@ pub mod shape {
     pub const DIALOG: f32 = 14.0;
     pub const TAB: f32 = CONTROL;
     pub const COMPOSER: f32 = CARD;
-    pub const COMPOSER_CONTROL: f32 = CONTROL;
+    pub const COMPOSER_CONTROL: f32 = 6.0;
     pub const INLINE: f32 = 4.0;
     pub const KEYCAP: f32 = 5.0;
     pub const FULL: f32 = 999.0;
-    pub const MESSAGE: f32 = CARD;
+    pub const MESSAGE: f32 = 12.0;
+    pub const TOOL_GROUP: f32 = 8.0;
+    pub const MEDIA: f32 = 8.0;
+    pub const STOP_MARK: f32 = 2.0;
     pub const PANE: f32 = CARD;
     pub const SHEET: f32 = 22.0;
     pub const CODE: f32 = CARD;
@@ -340,6 +398,11 @@ pub struct TypeRole {
 
 pub mod typography {
     use super::TypeRole;
+
+    pub const BRANCH: TypeRole = TypeRole {
+        size: 11.5,
+        line_height: 15.0,
+    };
 
     pub const PICKER_OPTION: TypeRole = TypeRole {
         size: 12.9,
@@ -415,7 +478,7 @@ pub mod typography {
         line_height: 22.32,
     };
     pub const COMPOSER_HINT: TypeRole = TypeRole {
-        size: 10.5,
+        size: 11.0,
         line_height: 15.0,
     };
     pub const COMPOSER_PICKER: TypeRole = TypeRole {
@@ -583,7 +646,7 @@ pub mod dimension {
     pub const TAB_MARK_GAP: f32 = TAB_GAP;
     /// The light belongs to the mark it reports on, so it sits closer than the
     /// tab's content rhythm instead of leading a slot of its own.
-    pub const TAB_STATUS_GAP: f32 = crate::design::space::XXS;
+    pub const TAB_STATUS_GAP: f32 = 6.0;
     /// Air on either side of the sibling close target, inside the tab surface.
     pub const TAB_CLOSE_INSET: f32 = 4.0;
     pub const TAB_CLOSE_TARGET: f32 = 20.0;
@@ -604,16 +667,30 @@ pub mod dimension {
     pub const COMPOSER_ACTION: f32 = 28.0;
     pub const COMPOSER_ACTION_ICON: f32 = 15.0;
     pub const COMPOSER_AGENT_MARK: f32 = 14.0;
-    pub const COMPOSER_CONTEXT_METER: f32 = 18.0;
+    pub const COMPOSER_CONTEXT_METER: f32 = 16.0;
+    pub const COMPOSER_STOP_MARK: f32 = 8.0;
+    pub const COMPOSER_REMOVE_TARGET: f32 = 18.0;
+    pub const COMPOSER_REMOVE_ICON: f32 = 10.0;
+    pub const COMPOSER_ACCESSORY: f32 = 26.0;
+    pub const COMPOSER_ATTACHMENT_GAP: f32 = 10.0;
+    pub const DIALOG_INSET: f32 = 20.0;
+    pub const DIALOG_FIELD: f32 = 34.0;
+    pub const DIALOG_ACTION: f32 = 32.0;
+    pub const DIALOG_CLOSE: f32 = 26.0;
+    pub const TOOL_GROUP_HEIGHT: f32 = 33.0;
+    pub const TURN_GAP: f32 = 21.0;
+    pub const REPLY_GAP: f32 = 11.0;
+    pub const DETAIL_GAP: f32 = 6.0;
+    pub const FILE_TREE_HIDDEN_OPACITY: f32 = 0.55;
     /// Context tooltip content width, inside the stock tooltip frame.
     pub const COMPOSER_CONTEXT_TOOLTIP: f32 = 216.0;
     pub const COMPOSER_CONTEXT_BAR: f32 = 4.0;
     pub const STOP_ICON: f32 = 13.5;
-    pub const COMPOSER_TEXTAREA: f32 = 66.0;
+    pub const COMPOSER_TEXTAREA: f32 = 44.0;
     /// Content-driven native textarea ceiling, further limited by pane height.
     pub const COMPOSER_TEXTAREA_MAX: f32 = 240.0;
     /// Compact pending media tile; the tray adds its own focus/scroll inset.
-    pub const COMPOSER_ATTACHMENT_TILE: f32 = 64.0;
+    pub const COMPOSER_ATTACHMENT_TILE: f32 = 52.0;
     /// Sent transcript media: fixed square preview, wrapped by its message.
     pub const TRANSCRIPT_MEDIA_TILE: f32 = 64.0;
     pub const TRANSCRIPT_MEDIA_POPUP_WIDTH: f32 = 260.0;
@@ -635,8 +712,8 @@ pub mod dimension {
     pub const COMPOSER_TOOLBAR_INSET_TOP: f32 = 4.5;
     pub const COMPOSER_TOOLBAR_INSET_X: f32 = 8.0;
     pub const COMPOSER_TOOLBAR_INSET_BOTTOM: f32 = 8.0;
-    pub const USER_MESSAGE_INSET_X: f32 = 12.0;
-    pub const USER_MESSAGE_INSET_Y: f32 = 8.0;
+    pub const USER_MESSAGE_INSET_X: f32 = 14.0;
+    pub const USER_MESSAGE_INSET_Y: f32 = 9.0;
     pub const USER_MESSAGE_METADATA_HEIGHT: f32 = COMPACT_CONTROL_HEIGHT;
     pub const USER_MESSAGE_METADATA_GAP: f32 = 4.5;
     pub const WORKSPACE_ROW_MIN: f32 = 34.5;
@@ -654,6 +731,7 @@ pub mod dimension {
     pub const BRAND_INSET_X: f32 = 17.25;
     pub const BREADCRUMB_INSET_LEFT: f32 = 9.0;
     pub const BREADCRUMB_GAP: f32 = 8.25;
+    pub const BRANCH_INSET_X: f32 = 3.0;
     pub const PROJECT_LIST_INSET_X: f32 = 8.25;
     pub const SIDEBAR_ROW_INSET_X: f32 = 8.25;
     pub const SIDEBAR_ROW_INSET_Y: f32 = 6.75;
@@ -682,7 +760,7 @@ pub mod dimension {
     /// Reserves a stable trailing elapsed-time column (including minute values).
     pub const TOOL_DURATION_MIN: f32 = 54.0;
     pub const ACTIVITY_ICON: f32 = 15.0;
-    pub const TOOL_ROW_MIN: f32 = 31.0;
+    pub const TOOL_ROW_MIN: f32 = TOOL_GROUP_HEIGHT;
     /// A single expanded tool detail grows to this ceiling, then scrolls.
     /// Groups aggregate several children and get the taller ceiling below.
     pub const TOOL_GROUP_MAX: f32 = 480.0;
@@ -730,10 +808,10 @@ pub mod dimension {
     pub const QUEUE_INSET_BOTTOM: f32 = 8.25;
     pub const COMPOSER_PICKER_INSET_X: f32 = 6.75;
     pub const COMPOSER_PICKER_INSET_Y: f32 = 5.25;
-    pub const COMPOSER_PICKER_GAP: f32 = 5.25;
+    pub const COMPOSER_PICKER_GAP: f32 = 5.0;
     pub const COMPOSER_PICKER_ICON: f32 = COMPACT_ICON;
     pub const COMPOSER_HINT_INSET_TOP: f32 = 5.25;
-    pub const COMPOSER_HINT_INSET_X: f32 = 8.25;
+    pub const COMPOSER_HINT_INSET_X: f32 = COMPOSER_INSET_X;
     pub const COMPOSER_THINKING_ICON: f32 = 14.25;
     pub const INSPECTOR_HEADER_INSET_X: f32 = 10.5;
     pub const SEGMENTED_GROUP_GAP: f32 = 2.25;
@@ -744,9 +822,9 @@ pub mod dimension {
     pub const INSPECTOR_TOOLBAR_INSET_BOTTOM: f32 = 5.25;
     pub const FILE_TREE_INSET_X: f32 = 12.75;
     /// Compact Files-content geometry; the inspector shell stays Modern.
-    pub const FILE_TREE_ROW_HEIGHT: f32 = 24.5;
+    pub const FILE_TREE_ROW_HEIGHT: f32 = 26.0;
     pub const FILE_TREE_ROW_INSET_X: f32 = 7.0;
-    pub const FILE_TREE_ROW_RADIUS: f32 = 5.25;
+    pub const FILE_TREE_ROW_RADIUS: f32 = 6.0;
     pub const FILE_TREE_ICON: f32 = 14.0;
     /// Room for a sign and common three- to four-digit change counts.
     pub const GIT_STAT_COLUMN: f32 = 42.0;
@@ -867,6 +945,9 @@ pub mod breakpoint {
 pub mod state {
     pub const DISABLED_OPACITY: f32 = 0.45;
     pub const TAB_CLOSE_OPACITY: f32 = 0.6;
+    pub const REPLY_COPY_OPACITY: f32 = 0.42;
+    pub const DIALOG_PRESSED_OPACITY: f32 = 0.85;
+    pub const REPLY_COPY_HOVER: f32 = 0.9;
     pub const SEND_PRESSED_BRIGHTNESS: f32 = 0.94;
 }
 
