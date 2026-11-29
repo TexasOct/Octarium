@@ -663,6 +663,8 @@ messages! {
     WindowTrayStopping,
     WindowTrayConfirmQuit,
     WindowTrayStopFailed,
+    WindowTrayFinishFailed,
+    WindowTrayRetryQuit,
     WindowTrayRetryStop,
     WindowTrayKeepRunning,
     WindowTrayQuitWithoutStopping,

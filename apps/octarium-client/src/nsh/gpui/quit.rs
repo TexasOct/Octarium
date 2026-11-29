@@ -1,5 +1,16 @@
 //! Client-side termination bridge for the pinned GPUI macOS delegate.
-use std::{cell::RefCell, mem};
+use std::{
+    cell::RefCell,
+    ffi::c_void,
+    mem,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+use tokio::sync::oneshot;
 
 use nsh_platform_macos::{
     objc2::{
@@ -84,8 +95,78 @@ pub(in crate::nsh) fn cancel() {
     GATE.with(|gate| gate.borrow_mut().pending = false);
 }
 
-pub(in crate::nsh) fn approve() {
-    GATE.with(|gate| gate.borrow_mut().approved = true);
+/// Wait only for the queued handoff, not for macOS teardown once it starts.
+const HANDOFF_TIMEOUT: Duration = Duration::from_secs(2);
+
+unsafe extern "C" {
+    // Address of dispatch_get_main_queue(), as in the native edit handoff.
+    static _dispatch_main_q: c_void;
+    fn dispatch_async_f(
+        queue: *const c_void,
+        context: *mut c_void,
+        work: extern "C" fn(*mut c_void),
+    );
+}
+
+#[derive(Default)]
+struct Handoff(AtomicBool);
+
+impl Handoff {
+    /// Exactly one side can claim the attempt: main-queue job or timeout.
+    fn claim(&self) -> bool {
+        !self.0.swap(true, Ordering::AcqRel)
+    }
+}
+
+struct Termination {
+    handoff: Arc<Handoff>,
+    returned: oneshot::Sender<()>,
+}
+
+pub(in crate::nsh) async fn terminate() {
+    let handoff = Arc::new(Handoff::default());
+    let (returned, mut result) = oneshot::channel();
+    let job = Box::new(Termination {
+        handoff: handoff.clone(),
+        returned,
+    });
+    // SAFETY: the main queue runs this callback once; it takes back this box.
+    unsafe {
+        dispatch_async_f(
+            &raw const _dispatch_main_q,
+            Box::into_raw(job).cast(),
+            terminate_on_main,
+        )
+    };
+    if tokio::time::timeout(HANDOFF_TIMEOUT, &mut result)
+        .await
+        .is_err()
+        && !handoff.claim()
+    {
+        // macOS already owns the attempt. It must not compete with a retry.
+        let _ = result.await;
+    }
+}
+
+extern "C" fn terminate_on_main(context: *mut c_void) {
+    // SAFETY: dispatch received this exact box and calls us once.
+    let job = unsafe { Box::from_raw(context.cast::<Termination>()) };
+    if !job.handoff.claim() {
+        return;
+    }
+    if let Some(mtm) = MainThreadMarker::new() {
+        let app = NSApplication::sharedApplication(mtm);
+        // Use a fresh dispatch turn, outside any GPUI borrow. Scope the approval
+        // to this call, so a later Dock request cannot consume it if it returns.
+        GATE.with(|gate| gate.borrow_mut().approved = true);
+        app.terminate(None);
+        GATE.with(|gate| {
+            let mut gate = gate.borrow_mut();
+            gate.approved = false;
+            gate.pending = false;
+        });
+    }
+    let _ = job.returned.send(());
 }
 
 pub(super) fn clear() {
@@ -97,6 +178,16 @@ mod tests {
     use std::{cell::Cell, rc::Rc};
 
     use super::*;
+
+    #[test]
+    fn timed_out_handoff_cannot_run_late_or_affect_retry() {
+        let expired = Handoff::default();
+        assert!(expired.claim()); // timeout wins
+        let retry = Handoff::default();
+        assert!(!expired.claim()); // delayed main-queue job loses
+        assert!(retry.claim()); // new job wins
+        assert!(!retry.claim()); // timeout cannot revoke a running job
+    }
 
     #[test]
     fn native_quit_coalesces_until_cancel_or_single_approval() {

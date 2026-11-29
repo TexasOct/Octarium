@@ -71,6 +71,15 @@ fn main_window<E: IntoElements>(
 
 #[component]
 pub fn App() -> impl IntoElement {
+    app_view(
+        #[cfg(target_os = "macos")]
+        desktop::QuitHost::Nsh,
+    )
+}
+
+pub(super) fn app_view(
+    #[cfg(target_os = "macos")] quit_host: desktop::QuitHost,
+) -> impl IntoElement {
     adopt_nsh_runtime();
     octarium_ui_terminal::install_background_runtime(crate::async_runtime::runtime().clone());
     // The development host also mounts this root, without executable Root tokens.
@@ -81,7 +90,7 @@ pub fn App() -> impl IntoElement {
         let local_ready = Arc::new(AtomicBool::new(false));
         let state = ViewState::new(local_ready.clone());
         let (settings, copy, syntax) = preferences::install(&state, local_ready);
-        let desktop = desktop::Desktop::install(&state, copy);
+        let desktop = desktop::Desktop::install(&state, copy, quit_host);
         main_window(desktop.open, move || {
             desktop.bind_window();
             mount_window(

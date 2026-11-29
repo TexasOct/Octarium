@@ -37,6 +37,7 @@ enum TrayAction {
     CloseClient,
     NativeQuit,
     RetryShutdown,
+    RetryQuit,
     KeepRunning,
     QuitWithoutStopping,
 }
@@ -48,6 +49,14 @@ enum Quit {
     Stopping,
     Failed,
     Finishing,
+    FinishFailed,
+}
+
+/// Chosen by the root that is actually running, not the binary's features.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::nsh) enum QuitHost {
+    Nsh,
+    Gpui,
 }
 
 #[derive(Clone, Copy)]
@@ -71,6 +80,8 @@ pub(super) struct Desktop {
     opened: Rc<Cell<bool>>,
     /// A full quit is under way: its menu accepts no second request.
     quit: Signal<Quit>,
+    app_owner: Owner,
+    quit_host: QuitHost,
     quit_origin: Rc<Cell<Presentation>>,
     window: Rc<RefCell<Option<WindowRef>>>,
     choice: Signal<bool>,
@@ -80,12 +91,14 @@ pub(super) struct Desktop {
 }
 
 impl Desktop {
-    pub(super) fn install(state: &ViewState, copy: Locale) -> Self {
+    pub(super) fn install(state: &ViewState, copy: Locale, quit_host: QuitHost) -> Self {
         desktop::set_quit_mode(QuitMode::Explicit);
         let this = Self {
             open: signal(false),
             opened: Rc::default(),
             quit: signal(Quit::Idle),
+            app_owner: Owner::current(),
+            quit_host,
             quit_origin: Rc::new(Cell::new(Presentation::Closed)),
             window: Rc::default(),
             choice: signal(false),
@@ -99,12 +112,14 @@ impl Desktop {
         // The app's own quit (Cmd+Q, the Dock) ends everything the app started.
         desktop::on_quit_request(move || quit.request_quit_service());
         let (send, mut receive) = tokio::sync::mpsc::unbounded_channel();
-        let native_quit = send.clone();
-        drop(run_on_main_thread(move || {
-            super::super::gpui::quit::bind(move || {
-                native_quit.send(TrayAction::NativeQuit).is_ok()
-            });
-        }));
+        if quit_host == QuitHost::Gpui {
+            let native_quit = send.clone();
+            drop(run_on_main_thread(move || {
+                super::super::gpui::quit::bind(move || {
+                    native_quit.send(TrayAction::NativeQuit).is_ok()
+                });
+            }));
+        }
         let desktop = this.clone();
         spawn(async move {
             while let Some(action) = receive.recv().await {
@@ -159,7 +174,8 @@ impl Desktop {
             (Quit::Idle, TrayAction::Retry) => self.state.reconnect(),
             (Quit::Idle, TrayAction::CloseClient) => self.request_close_client(),
             (Quit::Failed, TrayAction::RetryShutdown) => self.stop_service_and_quit(),
-            (Quit::Failed, TrayAction::KeepRunning) => self.cancel_quit(),
+            (Quit::FinishFailed, TrayAction::RetryQuit) => self.finish_quit(),
+            (Quit::Failed | Quit::FinishFailed, TrayAction::KeepRunning) => self.cancel_quit(),
             (Quit::Failed, TrayAction::QuitWithoutStopping) => self.finish_quit(),
             _ => {}
         }
@@ -253,7 +269,7 @@ impl Desktop {
             return;
         }
         if self.state.window_close.with_untracked(Option::is_some) {
-            cancel_native_quit();
+            self.cancel_native_quit();
             return;
         }
         self.quit_origin.set(self.presentation());
@@ -282,7 +298,7 @@ impl Desktop {
     }
 
     fn cancel_quit(&self) {
-        cancel_native_quit();
+        self.cancel_native_quit();
         batch(|| {
             self.restore_presentation(self.quit_origin.get());
             self.quit.set(Quit::Idle);
@@ -296,7 +312,7 @@ impl Desktop {
         self.quit.set(Quit::Stopping);
         let desktop = self.clone();
         let profile = crate::nsh::profile();
-        spawn(async move {
+        spawn_quit_task(&self.app_owner, async move {
             let result = blocking(move || {
                 octarium_daemon_manager::shutdown_local(&profile, SHUTDOWN_TIMEOUT)
             })
@@ -304,7 +320,7 @@ impl Desktop {
             if matches!(result, Ok(Ok(()))) {
                 desktop.finish_quit();
             } else {
-                cancel_native_quit();
+                desktop.cancel_native_quit();
                 desktop.quit.set(Quit::Failed);
                 let copy = desktop.copy.get_untracked();
                 let labels = [
@@ -324,20 +340,31 @@ impl Desktop {
 
     fn finish_quit(&self) {
         self.quit.set(Quit::Finishing);
-        spawn(async {
-            if run_on_main_thread(super::super::gpui::quit::approve)
-                .await
-                .is_ok()
-            {
-                desktop::quit();
-            }
+        if self.quit_host == QuitHost::Nsh {
+            desktop::quit();
+            return;
+        }
+        let desktop = self.clone();
+        spawn_quit_task(&self.app_owner, async move {
+            // Returns only if the native request did not exit the process.
+            super::super::gpui::quit::terminate().await;
+            desktop.cancel_native_quit();
+            desktop.quit.set(Quit::FinishFailed);
         });
+    }
+
+    fn cancel_native_quit(&self) {
+        match self.quit_host {
+            QuitHost::Nsh => desktop::cancel_quit_request(),
+            QuitHost::Gpui => drop(run_on_main_thread(super::super::gpui::quit::cancel)),
+        }
     }
 }
 
-fn cancel_native_quit() {
-    desktop::cancel_quit_request();
-    drop(run_on_main_thread(super::super::gpui::quit::cancel));
+fn spawn_quit_task(owner: &Owner, task: impl Future<Output = ()> + 'static) {
+    // Confirming removes the dialog before invoking its callback. A task
+    // owned by that dialog would be cancelled before its first poll.
+    owner.run(|| spawn(task));
 }
 
 /// The menu for the app's state: startup until a window opened, then the
@@ -356,6 +383,14 @@ fn tray_entries(
         Quit::Confirming => return vec![Item(tr(MessageId::WindowTrayConfirmQuit), None)],
         Quit::Stopping | Quit::Finishing => {
             return vec![Item(tr(MessageId::WindowTrayStopping), None)];
+        }
+        Quit::FinishFailed => {
+            return vec![
+                Item(tr(MessageId::WindowTrayFinishFailed), None),
+                Separator,
+                Item(tr(MessageId::WindowTrayRetryQuit), Some(RetryQuit)),
+                Item(tr(MessageId::WindowTrayKeepRunning), Some(KeepRunning)),
+            ];
         }
         Quit::Failed => {
             return vec![
@@ -412,7 +447,69 @@ fn ready(model: &Model) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use nsh_core::{
+        ApproxTextEngine, Core, EventKind, EventPayload, MountItem, Points, Size, element::Root,
+    };
+
     use super::*;
+
+    #[test]
+    fn quit_task_survives_confirmation_unmount() {
+        thread_local! {
+            static WAS_DISPOSED: Cell<bool> = const { Cell::new(false) };
+            static TASK_RAN: Cell<bool> = const { Cell::new(false) };
+        }
+        #[component]
+        fn Confirmation() -> impl IntoElement {
+            use crate::nsh::window::closing::policy::{ClosePrompt, CloseRequirement};
+            use octarium_i18n::message::UiText;
+
+            let state = ViewState::fixture_unavailable();
+            let request = state.window_close;
+            let app_owner = Owner::current();
+            state.request_window_close_with(
+                CloseRequirement::Confirm(ClosePrompt::new(
+                    UiText::verbatim("Quit"),
+                    UiText::verbatim("Stop the service"),
+                )),
+                Rc::new(move || {
+                    WAS_DISPOSED.set(!Owner::current().is_live());
+                    spawn_quit_task(&app_owner, async { TASK_RAN.set(true) });
+                }),
+                Rc::new(|| {}),
+            );
+            when(
+                move || request.with(Option::is_some),
+                move || {
+                    let state = state.clone();
+                    view().on_press(move || state.confirm_window_close())
+                },
+            )
+        }
+        let mut core = Core::new(ApproxTextEngine, Size::new(Points(200.), Points(200.)));
+        core.set_components(nsh_base::registry());
+        core.mount_root(&Root::new::<Confirmation>(|| ()));
+        let confirm = core
+            .commit()
+            .unwrap()
+            .items
+            .into_iter()
+            .find_map(|item| match item {
+                MountItem::Events { id, events } if events.contains(EventKind::Press) => Some(id),
+                _ => None,
+            })
+            .expect("confirmation button");
+        assert!(core.component_event(confirm, EventKind::Press, &EventPayload::None));
+        assert!(
+            WAS_DISPOSED.get(),
+            "the callback's owner must already be gone"
+        );
+        core.run_component_tasks();
+        assert!(
+            TASK_RAN.get(),
+            "confirmed quit must still run after the dialog closes"
+        );
+    }
 
     #[test]
     fn identical_tray_content_is_not_published_twice() {
@@ -473,6 +570,26 @@ mod tests {
                 TrayEntry::Item(_, Some(TrayAction::RetryShutdown)),
                 TrayEntry::Item(_, Some(TrayAction::KeepRunning)),
                 TrayEntry::Item(_, Some(TrayAction::QuitWithoutStopping)),
+            ]
+        ));
+    }
+
+    #[test]
+    fn native_quit_failure_offers_handoff_retry_not_another_service_stop() {
+        let entries = tray_entries(
+            true,
+            false,
+            Quit::FinishFailed,
+            Status::Observing,
+            &mut |_| String::new(),
+        );
+        assert!(matches!(
+            entries.as_slice(),
+            [
+                TrayEntry::Item(_, None),
+                TrayEntry::Separator,
+                TrayEntry::Item(_, Some(TrayAction::RetryQuit)),
+                TrayEntry::Item(_, Some(TrayAction::KeepRunning)),
             ]
         ));
     }

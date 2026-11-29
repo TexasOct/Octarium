@@ -25,7 +25,7 @@ impl nsh_core::element::Component for PresentedApp {
         _: nsh_core::element::Scope<Self::Event>,
     ) -> impl nsh_core::element::IntoElement {
         presentation::install(focus_gate);
-        crate::nsh::app::app()
+        super::app::app_view(super::app::desktop::QuitHost::Gpui)
     }
 }
 

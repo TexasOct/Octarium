@@ -34,7 +34,7 @@ NSH 是当前唯一的 UI 实现。本目录承载 App、窗口、页面与原�
 
 AppKit 和 GPUI 都使用 [NSH 集成分支](https://github.com/TexasOct/nsh/tree/integration/minipi-ui-gpui)，由工作区 `Cargo.toml` 和 `Cargo.lock` 固定到同一个 Git 提交。两个 macOS 宿主共用 Octarium 在主线程管理的原生 `NSStatusItem`、单色模板图标和菜单。托盘不会随窗口或菜单 effect 一起销毁。
 
-隐藏窗口保留编辑现场和 Dock 图标。关闭窗口走现有保护，再进入 `Accessory`（无 Dock 图标）；托盘和本地服务继续运行。显式重开时恢复 `Regular`。应用菜单、Cmd+Q、Dock 和托盘的退出请求共用退出保护。AppKit 复用 NSH 的退出拦截；GPUI 在客户端给锁定的原生委托补上退出请求，不替换委托，也不改 NSH。批准后等待本地自管服务结束；失败时保留应用，可重试、留在应用或明确选择不停止服务直接退出。
+隐藏窗口保留编辑现场和 Dock 图标。关闭窗口走现有保护，再进入 `Accessory`（无 Dock 图标）；托盘和本地服务继续运行。显式重开时恢复 `Regular`。应用菜单、Cmd+Q、Dock 和托盘的退出请求共用退出保护。AppKit 复用 NSH 的退出拦截；GPUI 在客户端给锁定的原生委托补上退出请求，不替换委托，也不改 NSH。批准后等待本地自管服务结束；停服失败时保留应用，可重试、留在应用或明确选择不停止服务直接退出。AppKit 直接通过 NSH 退出；GPUI 把批准和原生退出放在同一次主线程任务中。交接在两秒内未开始，或原生退出调用返回而应用仍在运行时，托盘提供重试退出和留在应用。重试交接不重做停服。
 
 ```sh
 cargo run --locked --bin octarium                                       # 默认 NSH（AppKit）
