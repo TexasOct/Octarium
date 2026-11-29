@@ -501,7 +501,11 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
                     Section::Accent,
                     super::preset::category(panel.clone()),
                 ))
-                .children(material_section(&panel))
+                .child(anchor(
+                    &panel,
+                    Section::Material,
+                    super::material::controls(panel.clone()),
+                ))
                 .child(anchor(
                     &panel,
                     Section::UnifiedFont,
@@ -609,26 +613,4 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
                         ),
                 ),
         )
-}
-
-/// One section, when this host has the category it controls.
-///
-/// Window material only exists on macOS's GPUI host, so only that host × build
-/// offers the section; elsewhere the column skips it rather than reserving a
-/// gap for a setting nothing can change.
-#[cfg(feature = "gpui")]
-fn material_section(panel: &SettingsPanel) -> Option<AnyElement> {
-    Some(
-        anchor(
-            panel,
-            Section::Material,
-            super::material::controls(panel.clone()),
-        )
-        .into_element(),
-    )
-}
-
-#[cfg(not(feature = "gpui"))]
-fn material_section(_panel: &SettingsPanel) -> Option<AnyElement> {
-    None
 }

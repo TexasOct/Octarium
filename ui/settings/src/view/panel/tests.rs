@@ -1083,9 +1083,6 @@ fn settings_search_enter_opens_first_match_only_after_ime_commit() {
     );
 }
 
-/// Window material is a GPUI-host effect: the AppKit host neither draws one nor
-/// offers its controls.
-#[cfg(feature = "gpui")]
 #[test]
 fn material_controls_save_live_choices_and_disabling_retains_strength_and_sibling() {
     use octarium_domain::settings::material::{MaterialIntensity, MaterialPreferences};
@@ -1251,11 +1248,8 @@ fn search_marked_text_blocks_navigation_close_reset_and_titlebar_toggle() {
             .expanded
             .unwrap_or(false)
     );
-    #[cfg(feature = "gpui")]
-    {
-        ui.press("Transparent shell");
-        ui.adjust_intensity();
-    }
+    ui.press("Transparent shell");
+    ui.adjust_intensity();
     ui.press("Return to workspace");
     ui.press("Settings");
     ui.engine(|panel| panel.toggle_dark());
@@ -1266,14 +1260,11 @@ fn search_marked_text_blocks_navigation_close_reset_and_titlebar_toggle() {
     assert!(ui.engine(|panel| panel.open.get()));
     assert!(!ui.engine(|panel| panel.feedback.get().appearance.unsaved));
     assert!(!ui.engine(|panel| panel.feedback.get().locale.unsaved));
-    #[cfg(feature = "gpui")]
-    {
-        assert_eq!(
-            ui.engine(|panel| panel.material_preferences().get()),
-            MaterialPreferences::default()
-        );
-        assert!(!ui.engine(|panel| panel.feedback.get().materials.unsaved));
-    }
+    assert_eq!(
+        ui.engine(|panel| panel.material_preferences().get()),
+        MaterialPreferences::default()
+    );
+    assert!(!ui.engine(|panel| panel.feedback.get().materials.unsaved));
     assert!(
         ui.core
             .component_event(search, EventKind::CompositionChange, &composition(false))

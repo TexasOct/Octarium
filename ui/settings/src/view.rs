@@ -70,7 +70,6 @@ impl WindowPage for SettingsPage {}
 pub mod copy;
 mod fonts;
 mod locale;
-#[cfg(feature = "gpui")]
 mod material;
 mod navigation;
 pub mod panel;

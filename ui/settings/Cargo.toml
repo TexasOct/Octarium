@@ -3,11 +3,6 @@ edition.workspace = true
 name              = "octarium-ui-settings"
 version.workspace = true
 
-# Window material is a GPUI-host effect, so only that host compiles its settings
-# section; the AppKit host has no section to offer.
-[features]
-gpui = []
-
 [dependencies]
 nsh-base.workspace            = true
 nsh-core.workspace            = true

@@ -8,7 +8,6 @@ use super::{Page, T};
 pub(in crate::view) enum Section {
     Theme,
     Accent,
-    #[cfg(feature = "gpui")]
     Material,
     UnifiedFont,
     UiFont,
@@ -21,7 +20,6 @@ pub(in crate::view) enum Section {
     Shortcuts,
 }
 impl Section {
-    #[cfg(feature = "gpui")]
     pub(in crate::view) const ALL: [Self; 12] = [
         Self::Theme,
         Self::Accent,
@@ -36,26 +34,10 @@ impl Section {
         Self::Language,
         Self::Shortcuts,
     ];
-    /// The AppKit host draws a solid shell, so it has no material section.
-    #[cfg(not(feature = "gpui"))]
-    pub(in crate::view) const ALL: [Self; 11] = [
-        Self::Theme,
-        Self::Accent,
-        Self::UnifiedFont,
-        Self::UiFont,
-        Self::FileFont,
-        Self::TerminalFont,
-        Self::SyntaxLight,
-        Self::SyntaxDark,
-        Self::Resources,
-        Self::Language,
-        Self::Shortcuts,
-    ];
     pub(in crate::view) fn id(self) -> &'static str {
         match self {
             Self::Theme => "settings-theme",
             Self::Accent => "settings-accent",
-            #[cfg(feature = "gpui")]
             Self::Material => "settings-material",
             Self::UnifiedFont => "settings-unified-font",
             Self::UiFont => "settings-ui-font",
@@ -70,9 +52,7 @@ impl Section {
     }
     pub(in crate::view) fn page(self) -> Page {
         match self {
-            Self::Theme | Self::Accent => Page::Appearance,
-            #[cfg(feature = "gpui")]
-            Self::Material => Page::Appearance,
+            Self::Theme | Self::Accent | Self::Material => Page::Appearance,
             Self::UnifiedFont | Self::UiFont | Self::FileFont | Self::TerminalFont => Page::Fonts,
             Self::SyntaxLight | Self::SyntaxDark | Self::Resources => Page::Syntax,
             Self::Language => Page::Language,
@@ -83,7 +63,6 @@ impl Section {
         match self {
             Self::Theme => T::SettingsTheme,
             Self::Accent => T::SettingsThemeColors,
-            #[cfg(feature = "gpui")]
             Self::Material => T::SettingsMaterial,
             Self::UnifiedFont => T::SettingsFontUnified,
             Self::UiFont => T::SettingsFontUi,
