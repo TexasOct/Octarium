@@ -403,7 +403,10 @@ fn FileAttachments(props: FileAttachmentsProps, _: Scope<NoEvent>) -> impl IntoE
         .collect::<Vec<_>>();
     let delivery = prompt_delivery_text(&props.caption, &files);
     let blocks = [
-        ContentBlock::Text(delivery.trim().into()),
+        ContentBlock::Text(format!(
+            "{}\n\n[Image: original 3742x352, displayed at 2000x188. Multiply coordinates by 1.87 to map to original image.]",
+            delivery.trim()
+        )),
         ContentBlock::Image {
             mime_type: Some("image/png".into()),
             data: Some("bm90IGEgcG5n".into()),
@@ -454,9 +457,11 @@ fn file_snapshots_only_render_after_opening_the_inline_tile_or_mixed_stack() {
         let mut mounted = Mounted::default();
         mounted.collect(&mut core);
         assert_eq!(mounted.user_bubble().is_some(), !caption.is_empty());
-        assert!(!mounted.texts.values().any(
-            |value| value.contains("frozen file content") || value.contains("Octarium v1 JSON")
-        ));
+        assert!(!mounted.texts.values().any(|value| {
+            value.contains("frozen file content")
+                || value.contains("Octarium v1 JSON")
+                || value.contains("[Image: original")
+        }));
         if count == 1 {
             let tile = mounted.labeled("Preview file: notes-0.txt");
             let bubble = mounted.user_bubble().unwrap();
