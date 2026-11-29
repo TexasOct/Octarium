@@ -220,6 +220,10 @@ impl Desktop {
             Rc::new(move || desktop.close_client()),
             Rc::new(|| {}),
         );
+        // The guard is rendered in the main window: a closed one shows it.
+        if self.state.window_close.with_untracked(Option::is_some) {
+            self.show_window();
+        }
     }
 
     /// Quits the client and stops the local service it launched.
