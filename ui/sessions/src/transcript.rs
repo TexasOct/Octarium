@@ -1349,6 +1349,12 @@ fn transcript_inner<Feedback: IntoElement>(
             }
         }
     })
+    // This runs on every scroll offset change, so it stays arithmetic and its
+    // writes stay cheap: every read is `*_untracked`, and `signal` compares
+    // (`nsh_core`'s `Equals::Custom`), so a write of an unchanged value notifies
+    // no one. `navigation`'s generation is only ever read untracked, so bumping
+    // it per user move re-renders nothing. Keep it that way: a tracked read here
+    // would re-render a subtree for every scroll tick.
     .on_scroll(move |event: &nsh_core::element::ScrollEvent| {
         if source.get_untracked().as_ref() != Some(&scroll_source) {
             return;
