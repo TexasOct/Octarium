@@ -6,7 +6,7 @@
 use std::rc::Rc;
 
 use nsh_core::prelude::*;
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, typography};
+use octarium_ui_theme::style::{ColorRole, dimension};
 
 use super::ComposerOptions;
 use crate::composer::{
@@ -51,7 +51,7 @@ pub(super) fn source_editor_with_ref(
     options: ComposerOptions,
     test_id: &'static str,
     handle: ElementRef,
-    placeholder: impl IntoElement,
+    placeholder: impl Fn() -> String + 'static,
 ) -> impl IntoElement {
     source_editor_inner(
         source,
@@ -59,7 +59,7 @@ pub(super) fn source_editor_with_ref(
         options,
         test_id,
         Some(handle),
-        Some(placeholder.into_element()),
+        Some(Rc::new(placeholder)),
     )
 }
 
@@ -69,7 +69,7 @@ fn source_editor_inner(
     options: ComposerOptions,
     test_id: &'static str,
     handle: Option<ElementRef>,
-    placeholder: Option<AnyElement>,
+    placeholder: Option<Rc<dyn Fn() -> String>>,
 ) -> impl IntoElement {
     let ComposerOptions {
         ui_font_family,
@@ -96,7 +96,6 @@ fn source_editor_inner(
         .w_full()
         .h(move || px(height.get()))
         .pt(px(dimension::COMPOSER_NATIVE_TOP))
-        .children(placeholder)
         .child(octarium_ui_theme::native::present(
             native(macos::NAME)
                 .prop("occluded", move || {
@@ -131,10 +130,11 @@ fn source_editor_inner(
                         .map(serde_json::Value::String)
                         .unwrap_or(serde_json::Value::Null)
                 })
-                .prop("textColor", move || {
-                    let pair = octarium_ui_theme::design::color(ColorRole::Text);
-                    serde_json::Value::from(if dark() { pair.dark } else { pair.light })
+                .prop("textColor", || native_color(ColorRole::Text))
+                .prop("placeholder", move || {
+                    serde_json::Value::from(placeholder.as_ref().map(|label| label()))
                 })
+                .prop("placeholderColor", || native_color(ColorRole::Quiet))
                 .on_native_event(move |native: &NativeEvent| {
                     if native.name.as_ref() == "focused" {
                         if let Some(focus) = &focus {
@@ -160,40 +160,28 @@ fn source_editor_inner(
         ))
 }
 
-/// A decorative label behind the transparent native editor. It does not
-/// participate in hit testing, accessibility focus, or the editor protocol.
+fn native_color(role: ColorRole) -> serde_json::Value {
+    let pair = octarium_ui_theme::design::color(role);
+    serde_json::Value::from(if dark() { pair.dark } else { pair.light })
+}
+
+/// Decorative copy only; the native editor owns visibility and layout.
 pub(super) fn editor_placeholder(
     copy: super::Translations,
-    empty: Memo<bool>,
-    queue: Memo<bool>,
-    family: Memo<Option<String>>,
-) -> impl IntoElement {
+    queue: impl Fn() -> bool + 'static,
+) -> impl Fn() -> String {
     use octarium_i18n::message::MessageId;
-    view()
-        .absolute()
-        .left(px(dimension::COMPOSER_INSET_X))
-        .right(px(dimension::COMPOSER_INSET_X))
-        .top(px(dimension::COMPOSER_INSET_TOP))
-        .pointer_events(nsh_core::element::PointerEvents::None)
-        .accessibility_elements_hidden(true)
-        .style_when(move || !empty.get(), |s| s.hidden())
-        .child(
-            text(move || {
-                super::tr(
-                    copy,
-                    if queue.get() {
-                        MessageId::SessionComposerQueuePlaceholder
-                    } else {
-                        MessageId::SessionComposerPlaceholder
-                    },
-                    &[],
-                )
-            })
-            .modern_type(typography::COMPOSER)
-            .font_family(move || family.get().unwrap_or_else(|| "system-ui".to_owned()))
-            .text_color(style::color(ColorRole::Quiet))
-            .truncate(),
+    move || {
+        super::tr(
+            copy,
+            if queue() {
+                MessageId::SessionComposerQueuePlaceholder
+            } else {
+                MessageId::SessionComposerPlaceholder
+            },
+            &[],
         )
+    }
 }
 
 fn decode_event(name: &str, data: &serde_json::Value) -> Option<SourceEditorEvent> {

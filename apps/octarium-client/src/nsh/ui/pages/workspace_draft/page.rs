@@ -512,7 +512,6 @@ pub(crate) fn page(
                         DraftComposerPanel {
                             source,
                             measurement: editor.measurement(),
-                            editor_empty: computed(move || body.with(String::is_empty) && !composing.get()),
                             options,
                             copy,
                             attachments: entries.read_only(),

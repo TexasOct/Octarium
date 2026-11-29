@@ -37,6 +37,7 @@ use super::{
 /// The native component name views mount the composer host under.
 pub const NAME: &str = "octarium/session-composer";
 
+mod placeholder;
 #[cfg(test)]
 mod tests;
 
@@ -58,6 +59,7 @@ struct State {
     quarantine: RefCell<Option<String>>,
     pending: RefCell<Option<Proposal>>,
     pending_family: RefCell<Option<Option<String>>>,
+    placeholder: RefCell<placeholder::Placeholder>,
     completion: RefCell<Option<CompletionPolicy>>,
     send_shortcut: RefCell<Option<String>>,
     occluded: Cell<bool>,
@@ -506,6 +508,7 @@ impl State {
     }
 
     fn changed(&self) {
+        self.view.setNeedsDisplay(true);
         self.publish_measure();
         if self.applying.get() || self.quarantine.borrow().is_some() {
             return;
@@ -558,6 +561,7 @@ impl State {
         // Same retained input, without text/selection setters. This entire
         // presentation update remains deferred while marked or quarantined.
         configure_font(&self.view, &font);
+        self.view.setNeedsDisplay(true);
         self.publish_measure();
     }
 
@@ -672,6 +676,7 @@ impl State {
             }
         }
         self.applying.set(false);
+        self.view.setNeedsDisplay(true);
         self.publish_measure();
     }
 }
@@ -710,9 +715,19 @@ define_class!(
     struct ComposerText;
     unsafe impl NSObjectProtocol for ComposerText {}
     impl ComposerText {
+        #[unsafe(method(drawRect:))]
+        fn draw_rect(&self, rect: NSRect) {
+            if let Some(state) = self.ivars().borrow().as_ref().and_then(std::rc::Weak::upgrade) {
+                state.placeholder.borrow().draw(self);
+            }
+            // SAFETY: the native editor is transparent. Let AppKit paint the
+            // text, selection and caret above the decorative hint.
+            unsafe { let _: () = msg_send![super(self), drawRect: rect]; }
+        }
         #[unsafe(method(setFrameSize:))]
         fn set_frame_size(&self, size: NSSize) {
             unsafe { let _: () = msg_send![super(self), setFrameSize: size]; }
+            self.setNeedsDisplay(true);
             if let Some(state) = self.ivars().borrow().as_ref().and_then(std::rc::Weak::upgrade) {
                 state.publish_measure();
             }
@@ -734,9 +749,16 @@ define_class!(
             }
             unsafe { msg_send![super(self), performKeyEquivalent: event] }
         }
+        #[unsafe(method(setMarkedText:selectedRange:replacementRange:))]
+        fn set_marked_text(&self, text: &AnyObject, selected: NSRange, replacement: NSRange) {
+            // Even if the native bytes do not change, marked state can hide the hint.
+            unsafe { let _: () = msg_send![super(self), setMarkedText: text, selectedRange: selected, replacementRange: replacement]; }
+            self.setNeedsDisplay(true);
+        }
         #[unsafe(method(unmarkText))]
         fn unmark_text(&self) {
             unsafe { let _: () = msg_send![super(self), unmarkText]; }
+            self.setNeedsDisplay(true);
             if let Some(state) = self.ivars().borrow().as_ref().and_then(std::rc::Weak::upgrade)
                 && state.marked.get()
                 && !self.hasMarkedText()
@@ -937,6 +959,7 @@ impl Host {
             quarantine: RefCell::new(None),
             pending: RefCell::new(None),
             pending_family: RefCell::new(None),
+            placeholder: RefCell::default(),
             completion: RefCell::new(None),
             send_shortcut: RefCell::new(None),
             occluded: Cell::new(false),
@@ -994,17 +1017,22 @@ impl NativeComponent for Host {
     }
     fn set_prop(&mut self, name: &str, value: Option<&serde_json::Value>) {
         if name == "textColor"
-            && let Some(rgb) = value.and_then(|value| value.as_u64())
+            && let Some(color) = value.and_then(|value| value.as_u64()).map(srgb)
         {
-            let color = NSColor::colorWithSRGBRed_green_blue_alpha(
-                ((rgb >> 16) & 255) as f64 / 255.0,
-                ((rgb >> 8) & 255) as f64 / 255.0,
-                (rgb & 255) as f64 / 255.0,
-                1.0,
-            );
             self.state.view.setTextColor(Some(&color));
             self.state.view.setInsertionPointColor(Some(&color));
             self.state.refresh_typing_attributes();
+        }
+        if name == "placeholder" {
+            self.state.placeholder.borrow_mut().text = value
+                .and_then(|value| value.as_str())
+                .map(NSString::from_str);
+            self.state.view.setNeedsDisplay(true);
+        }
+        if name == "placeholderColor" {
+            self.state.placeholder.borrow_mut().color =
+                value.and_then(|value| value.as_u64()).map(srgb);
+            self.state.view.setNeedsDisplay(true);
         }
         if name == "sendShortcut" {
             *self.state.send_shortcut.borrow_mut() =
@@ -1032,6 +1060,15 @@ impl NativeComponent for Host {
             self.state.apply(proposal);
         }
     }
+}
+
+fn srgb(rgb: u64) -> Retained<NSColor> {
+    NSColor::colorWithSRGBRed_green_blue_alpha(
+        ((rgb >> 16) & 255) as f64 / 255.0,
+        ((rgb >> 8) & 255) as f64 / 255.0,
+        (rgb & 255) as f64 / 255.0,
+        1.0,
+    )
 }
 
 /// Build the same retained editor for an alternate desktop host. The caller

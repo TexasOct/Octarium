@@ -22,6 +22,40 @@ mod keyboard;
 
 type Events = Rc<RefCell<Vec<(String, serde_json::Value)>>>;
 
+#[derive(PartialEq, Eq)]
+struct Paint {
+    pixels: Vec<u8>,
+    width: usize,
+    bytes_per_pixel: usize,
+}
+
+impl Paint {
+    fn ink_bounds(&self, blank: &Self) -> [usize; 4] {
+        assert_eq!(self.width, blank.width);
+        assert_eq!(self.bytes_per_pixel, blank.bytes_per_pixel);
+        assert_eq!(self.pixels.len(), blank.pixels.len());
+        let mut bounds = [usize::MAX, usize::MAX, 0, 0];
+        for (index, (ink, background)) in self
+            .pixels
+            .chunks_exact(self.bytes_per_pixel)
+            .zip(blank.pixels.chunks_exact(self.bytes_per_pixel))
+            .enumerate()
+        {
+            if ink != background {
+                let (x, y) = (index % self.width, index / self.width);
+                bounds = [
+                    bounds[0].min(x),
+                    bounds[1].min(y),
+                    bounds[2].max(x),
+                    bounds[3].max(y),
+                ];
+            }
+        }
+        assert!(bounds[0] != usize::MAX, "expected visible ink");
+        bounds
+    }
+}
+
 struct Fixture {
     host: Box<dyn NativeComponent>,
     view: Retained<NSTextView>,
@@ -72,6 +106,36 @@ impl Fixture {
     fn text(&self, text: &str) {
         self.view.setString(&NSString::from_str(text));
         self.view.didChangeText();
+    }
+
+    fn paint(&self, height: f64) -> Paint {
+        // Capture without ordering the window onscreen.
+        let mut rect = self.view.bounds();
+        rect.size.height = height;
+        let bitmap = self
+            .view
+            .bitmapImageRepForCachingDisplayInRect(rect)
+            .unwrap();
+        self.view.cacheDisplayInRect_toBitmapImageRep(rect, &bitmap);
+        assert!(!bitmap.isPlanar());
+        let width = usize::try_from(bitmap.pixelsWide()).unwrap();
+        let pitch = usize::try_from(bitmap.bytesPerRow()).unwrap();
+        let bits = usize::try_from(bitmap.bitsPerPixel()).unwrap();
+        assert!(bits > 0 && bits % 8 == 0);
+        let bytes_per_pixel = bits / 8;
+        let length = pitch * usize::try_from(bitmap.pixelsHigh()).unwrap();
+        let data = bitmap.bitmapData();
+        assert!(!data.is_null());
+        // SAFETY: the bitmap owns these contiguous rows for its full lifetime.
+        let bytes = unsafe { std::slice::from_raw_parts(data, length) };
+        Paint {
+            pixels: bytes
+                .chunks_exact(pitch)
+                .flat_map(|row| row[..width * bytes_per_pixel].iter().copied())
+                .collect(),
+            width,
+            bytes_per_pixel,
+        }
     }
 
     fn measure(&self) -> EditorMeasure {
@@ -304,12 +368,104 @@ pub fn run() {
             f.geometry(&format!("{family:?}/{label}"));
         }
     }
+    placeholder_paints_at_the_native_text_origin(mtm);
     typing_survives_fallback_refresh(mtm);
     retained_resize_font_and_ime(mtm);
     keyboard::run(mtm);
     println!(
-        "PASS: 36 native layout cases + retained width/font/grow/shrink/UTF16/marked-text/keyboard checks"
+        "PASS: 36 native layout cases + placeholder, retained width/font/grow/shrink/UTF16/marked-text/keyboard checks"
     );
+}
+
+fn placeholder_paints_at_the_native_text_origin(mtm: MainThreadMarker) {
+    let mut f = Fixture::new(mtm);
+    let ink = serde_json::json!(0x334455_u32);
+    f.host.set_prop("textColor", Some(&ink));
+    f.host.set_prop("placeholderColor", Some(&ink));
+    for family in [None, Some("Menlo"), Some("PingFang SC")] {
+        f.family(family);
+        for text in ["Aa", "测试", "Aa 测试"] {
+            f.text("");
+            f.host.set_prop("placeholder", None);
+            let empty = f.measure();
+            let first_line_height = f64::from(empty.minimum_height);
+            let blank = f.paint(first_line_height);
+            let selection = f.view.selectedRange();
+            let hint = serde_json::json!(text);
+            f.host.set_prop("placeholder", Some(&hint));
+            let placeholder = f.paint(first_line_height);
+            assert!(
+                placeholder != blank,
+                "hint must actually paint: {family:?}/{text}"
+            );
+            assert_eq!(f.measure(), empty, "hint must not affect height");
+            assert_eq!(f.view.string().length(), 0);
+            assert_eq!(f.view.selectedRange(), selection);
+
+            f.text(text);
+            let body = f.paint(first_line_height);
+            let hint_bounds = placeholder.ink_bounds(&blank);
+            let body_bounds = body.ink_bounds(&blank);
+            // Detached hint and NSTextView may antialias a glyph edge differently.
+            assert!(
+                hint_bounds
+                    .into_iter()
+                    .zip(body_bounds)
+                    .all(|(hint, body)| hint.abs_diff(body) <= 1),
+                "placeholder moved or changed size: {family:?}/{text}: {hint_bounds:?} vs {body_bounds:?}"
+            );
+            f.host
+                .set_prop("placeholder", Some(&serde_json::json!("different hint")));
+            assert!(
+                body == f.paint(first_line_height),
+                "content must hide the hint"
+            );
+            f.host.set_prop("placeholder", Some(&hint));
+            f.text("");
+            assert!(
+                placeholder == f.paint(first_line_height),
+                "clearing must restore the hint"
+            );
+        }
+    }
+
+    f.width(120.0);
+    f.host.set_prop("placeholder", None);
+    let empty = f.measure();
+    let first_line_height = f64::from(empty.minimum_height);
+    let blank = f.paint(80.0);
+    let hint = serde_json::json!("输入消息以加入队列… 继续输入会超出单行可用宽度");
+    f.host.set_prop("placeholder", Some(&hint));
+    let painted = f.paint(80.0);
+    let [_, top, right, bottom] = painted.ink_bounds(&blank);
+    let scale = painted.width as f64 / 120.0;
+    assert!(
+        (right as f64) < scale * 105.0,
+        "hint crosses the trailing inset"
+    );
+    assert!(
+        bottom - top < (scale * first_line_height) as usize,
+        "hint wrapped"
+    );
+    assert_eq!(f.measure(), empty, "narrow hint must not affect height");
+
+    f.view.setEditable(true);
+    // AppKit's marked-text API uses the same retained editor as the input method.
+    unsafe {
+        f.view.setMarkedText_selectedRange_replacementRange(
+            &NSString::from_str("ceshi"),
+            NSRange::new(1, 0),
+            NSRange::new(0, 0),
+        );
+    }
+    assert!(f.view.hasMarkedText());
+    let marked = f.paint(80.0);
+    f.host.set_prop("placeholder", None);
+    assert!(marked == f.paint(80.0), "marked text must hide the hint");
+    f.host.set_prop("placeholder", Some(&hint));
+    f.view.unmarkText();
+    f.text("");
+    assert!(painted == f.paint(80.0), "empty again after composition");
 }
 
 fn typing_survives_fallback_refresh(mtm: MainThreadMarker) {

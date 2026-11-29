@@ -44,9 +44,6 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
     let completions = super::completion::panel(state.clone(), available_height);
     let completion_policy = state.clone();
     let proposal = state.clone();
-    let editor_value = state.editor_value();
-    let marked_text = state.composing();
-    let editor_empty = computed(move || editor_value.with(String::is_empty) && !marked_text.get());
     let events = state.clone();
     let status = state.clone();
     let send_gate = state.clone();
@@ -187,12 +184,7 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
                     options.clone(),
                     "session-composer",
                     editor_ref,
-                    super::source_editor::editor_placeholder(
-                        copy,
-                        editor_empty,
-                        queue_mode,
-                        options.ui_font_family,
-                    ),
+                    super::source_editor::editor_placeholder(copy, move || queue_mode.get()),
                 )
                 .into_element()
             },
