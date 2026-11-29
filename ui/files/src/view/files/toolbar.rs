@@ -18,17 +18,17 @@ fn tool() -> nsh_core::element::View {
         .rounded(px(style::shape::CONTROL))
         .bg(clear)
         .outline(px(0.0))
-        .hover(|s| {
-            s.bg(style::color(ColorRole::Hover))
-                .text_color(style::color(ColorRole::Text))
-        })
+        .hover(|s| s.bg(clear).text_color(style::color(ColorRole::Text)))
         .active(|s| {
             s.bg(style::color(ColorRole::Raised))
                 .text_color(style::color(ColorRole::Accent))
         })
         .selected(|s| {
-            s.bg(style::color(ColorRole::Hover))
-                .text_color(style::color(ColorRole::Accent))
+            s.bg(style::tint(
+                ColorRole::Accent,
+                style::surface::ACCENT_SELECTED,
+            ))
+            .text_color(style::color(ColorRole::Accent))
         })
         .text_color(style::color(ColorRole::Muted))
 }
@@ -134,8 +134,9 @@ pub(super) fn toolbar<M: FilesModel>(
                                         )
                                     })
                                     .disabled(move || !available.get())
-                                    .child(text(move || label(copy, field_id(preferences().field))))
-                                    .child(small("chevron-down")),
+                                    .child(text(move || {
+                                        label(copy, field_id(preferences().field))
+                                    })),
                             )
                             .child(each(
                                 || vec![Field::Name, Field::Type, Field::Modified],
@@ -292,7 +293,13 @@ pub(super) fn toolbar<M: FilesModel>(
                             })
                             .style_when(
                                 move || preferences().show_hidden,
-                                |s| s.text_color(style::color(ColorRole::Accent)),
+                                |s| {
+                                    s.bg(style::tint(
+                                        ColorRole::Accent,
+                                        style::surface::ACCENT_SELECTED,
+                                    ))
+                                    .text_color(style::color(ColorRole::Accent))
+                                },
                             )
                             .disabled(move || !available.get())
                             .on_press(move || {
@@ -311,6 +318,7 @@ pub(super) fn toolbar<M: FilesModel>(
                     .child(
                         tool()
                             .flex_none()
+                            .active(|s| s.bg(nsh_core::element::AdaptiveColor::TRANSPARENT))
                             .label(refresh_label)
                             .disabled(move || !available.get())
                             .on_press(move || {

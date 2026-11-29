@@ -91,17 +91,24 @@ fn row_removal_releases_original_and_another_row_opens_with_its_own_witness() {
 
 #[test]
 fn repeated_row_context_openings_keep_independent_committed_witnesses() {
+    use std::time::{Duration, SystemTime};
+
+    let clock = nsh_core::time::Clock::manual(SystemTime::UNIX_EPOCH);
+    let _entered = clock.enter();
     let mut ui = Mounted::new();
     let clipboard = Arc::new(MemoryClipboard::default());
     ui.core.set_clipboard(Some(clipboard.clone()));
     for _ in 0..3 {
+        clipboard.set_text(Some("unchanged".into()));
         ui.context("Toggle directory src");
         assert!(ui.has("native-occluded:true"));
         let copy = ui.target("Copy relative path");
         assert!(!ui.accessibility[&copy].state.disabled);
         ui.press(copy);
-        assert!(ui.has("native-occluded:false"));
         assert_eq!(clipboard.text().as_deref(), Some("src"));
+        clock.advance_to(clock.now() + Duration::from_millis(250));
+        ui.commit();
+        assert!(ui.has("native-occluded:false"));
     }
 }
 

@@ -460,11 +460,11 @@ fn tree_row<M: FilesModel>(
                 .selected(|style| style.bg(style::color(ColorRole::Selection)))
                 .hover(move |style| {
                     style.bg(move || {
-                        style::color(if selected.get() {
-                            ColorRole::Selection
+                        if selected.get() {
+                            style::color(ColorRole::Selection).into()
                         } else {
-                            ColorRole::Hover
-                        })
+                            style::hover_surface()
+                        }
                     })
                 })
                 .role(move || {
@@ -539,7 +539,11 @@ fn tree_row<M: FilesModel>(
 }
 
 fn dot_entry_opacity(name: &str) -> f32 {
-    if name.starts_with('.') { 0.55 } else { 1.0 }
+    if name.starts_with('.') {
+        style::dimension::FILE_TREE_HIDDEN_OPACITY
+    } else {
+        1.0
+    }
 }
 
 fn refresh_available<M: FilesModel>(

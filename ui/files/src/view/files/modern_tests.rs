@@ -332,7 +332,7 @@ fn whole_panel_has_one_14pt_indent_per_depth_basename_and_continuous_guides() {
     assert!(!guides.is_empty(), "real rendered hierarchy guides");
     for (_, size) in &guides {
         assert_eq!(size.width, Points(14.0));
-        assert_eq!(size.height, Points(24.5));
+        assert_eq!(size.height, px(style::dimension::FILE_TREE_ROW_HEIGHT));
     }
     assert!(!texts.contains_key("Empty folder"));
     let mut first_guide = guides
@@ -351,7 +351,7 @@ fn whole_panel_has_one_14pt_indent_per_depth_basename_and_continuous_guides() {
         "guide extends through visible expanded descendants without placeholder"
     );
     for pair in ys.windows(2) {
-        assert_eq!(pair[1] - pair[0], 24.5);
+        assert_eq!(pair[1] - pair[0], style::dimension::FILE_TREE_ROW_HEIGHT);
     }
 }
 

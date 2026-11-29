@@ -218,8 +218,8 @@ fn narrow_toolbar_is_one_scrollable_row_with_all_six_controls_in_order() {
             );
         }
         assert!(
-            frames[5].origin.x.0 > 160.0,
-            "last control remains in the scrollable row"
+            (frames[5].origin.x + frames[5].size.width).0 > 160.0,
+            "the compacted toolbar still scrolls to reveal the full last control"
         );
     }
 }
