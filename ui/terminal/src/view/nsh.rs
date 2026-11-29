@@ -12,6 +12,7 @@ use std::{
     cell::Cell,
     rc::Rc,
     sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 
 use alacritty_terminal::term::TermMode;
@@ -22,6 +23,8 @@ use nsh_core::{
     element::{ComponentRef, Prop, component_ref},
     prelude::*,
 };
+
+use octarium_ui_theme::viewport;
 
 use super::{
     TerminalFocus, TerminalFont, mailbox,
@@ -132,9 +135,10 @@ pub(super) struct Grid {
     focus_attempts: Cell<u8>,
     setup: Cell<bool>,
     metrics: Cell<Metrics>,
-    sent: Cell<Option<(u16, u16, u16, u16)>>,
-    pending: Cell<Option<(u16, u16, u16, u16)>>,
-    resize_epoch: Cell<u64>,
+    sent: Cell<Option<Size>>,
+    /// A drag's latest size that has not reached the program yet, and when it
+    /// was first held: see [`resize_step`].
+    deferred: Cell<Option<(Size, Instant)>>,
     sequence: Cell<u64>,
     /// A press reported to a mouse-tracking program; its motion follows.
     captured: Cell<bool>,
@@ -186,8 +190,7 @@ impl Grid {
             setup: Cell::new(false),
             metrics: Cell::new(initial),
             sent: Cell::new(None),
-            pending: Cell::new(None),
-            resize_epoch: Cell::new(0),
+            deferred: Cell::new(None),
             sequence: Cell::new(0),
             captured: Cell::new(false),
             node: Cell::new(None),
@@ -252,6 +255,7 @@ impl Grid {
     /// Moves the journal's new bytes into the component, resetting its parser on
     /// a gap so no suffix is fed into stale modes.
     fn pump(&self) {
+        self.flush_resize();
         let Some(api) = self.api() else { return };
         let Some(stream) = self.stream.as_ref() else {
             return;
@@ -265,6 +269,7 @@ impl Grid {
             self.offset.set(0);
             self.consumed_clear.set(false);
             self.sent.set(None);
+            self.deferred.set(None);
             self.focus_attempts.set(0);
             self.focused_once.set(false);
             debug_line("nsh-terminal remount replay");
@@ -283,6 +288,7 @@ impl Grid {
             self.offset.set(0);
             self.consumed_clear.set(false);
             self.sent.set(None);
+            self.deferred.set(None);
             debug_line(format_args!("nsh-terminal replay epoch {epoch}"));
             api.reset();
         }
@@ -316,7 +322,7 @@ impl Grid {
         let metrics = self.metrics.get();
         let cell_width = metrics.cell_width.ceil().clamp(1.0, 512.0) as u16;
         let cell_height = metrics.line_height.ceil().clamp(1.0, 512.0) as u16;
-        let size = (
+        let size: Size = (
             rows.clamp(1, 65535) as u16,
             columns.clamp(1, 65535) as u16,
             cell_width,
@@ -325,18 +331,28 @@ impl Grid {
         if !protocol::valid_size(size.0, size.1, size.2, size.3) {
             return;
         }
-        if self.sent.get() == Some(size) || self.pending.get() == Some(size) {
-            return;
+        match resize_step(
+            self.sent.get(),
+            self.deferred.get(),
+            size,
+            viewport::live_resize(),
+            Instant::now(),
+        ) {
+            ResizeStep::Applied => {
+                self.deferred.set(None);
+                self.apply_resize(size);
+            }
+            ResizeStep::Held(first) => self.deferred.set(Some((size, first))),
+            ResizeStep::Ignored => self.deferred.set(None),
         }
-        self.pending.set(Some(size));
-        let epoch = self.resize_epoch.get().wrapping_add(1);
-        self.resize_epoch.set(epoch);
+    }
+
+    /// Hands the program one PTY resize. The component settles its own emulator
+    /// size from the box alone, so this is only what the child process is told.
+    fn apply_resize(&self, size: Size) {
         if debug_line_enabled() {
             debug_line(format_args!("nsh-terminal resize -> {}x{}", size.1, size.0));
         }
-        // The component settles its own emulator size; the program gets the
-        // PTY resize right away (the daemon already accepted the last one).
-        self.pending.set(None);
         self.sent.set(Some(size));
         self.send(Command::Resize {
             rows: size.0,
@@ -344,6 +360,22 @@ impl Grid {
             width: size.2,
             height: size.3,
         });
+    }
+
+    /// Sends the size a drag ended on, at most one tick after it ended.
+    fn flush_resize(&self) {
+        let Some((size, _)) = self.deferred.get() else {
+            return;
+        };
+        if viewport::live_resize() || self.sent.get() == Some(size) {
+            return;
+        }
+        // No frame to address yet: keep it for the tick that has one.
+        if self.frame().is_none() {
+            return;
+        }
+        self.deferred.set(None);
+        self.apply_resize(size);
     }
 
     /// The cell under a pointer position, clamped to the reported grid.
@@ -870,6 +902,52 @@ fn cell_at_position(
     )
 }
 
+/// A pane's PTY geometry: rows, columns, cell width, cell height.
+type Size = (u16, u16, u16, u16);
+
+/// How long a drag may hold a size back before the program is told anyway.
+const RESIZE_HOLD: Duration = Duration::from_millis(200);
+
+/// What one layout step does with the size it measured.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ResizeStep {
+    /// Tell the program now.
+    Applied,
+    /// Hold it, remembering when it was first held (given to the caller).
+    Held(Instant),
+    /// The program already has this size.
+    Ignored,
+}
+
+/// Whether a measured size reaches the program now, waits for the drag to end,
+/// or is already the program's.
+///
+/// Every layout step of a window drag would otherwise relayout and repaint the
+/// program's whole screen (`SIGWINCH`) and capture the whole grid again in the
+/// controller, for a size the pane is about to leave. The component's own
+/// emulator already follows the box, so the program is told the size the drag
+/// ends on, and once per [`RESIZE_HOLD`] so a slow drag never leaves it drawing
+/// for a size the pane has left.
+fn resize_step(
+    sent: Option<Size>,
+    deferred: Option<(Size, Instant)>,
+    size: Size,
+    live_resize: bool,
+    now: Instant,
+) -> ResizeStep {
+    if sent == Some(size) {
+        return ResizeStep::Ignored;
+    }
+    if !live_resize {
+        return ResizeStep::Applied;
+    }
+    let first = deferred.map_or(now, |(_, first)| first);
+    if now.duration_since(first) < RESIZE_HOLD {
+        return ResizeStep::Held(first);
+    }
+    ResizeStep::Applied
+}
+
 /// Whole wheel steps and the fraction carried to the next event.
 fn wheel_steps(lines: f64, leftover: f64) -> (i32, f64) {
     let total = leftover + lines;
@@ -884,6 +962,45 @@ fn debug_line_enabled() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drag_holds_the_pty_resize_until_it_settles() {
+        let size: Size = (24, 80, 9, 18);
+        let next: Size = (24, 90, 9, 18);
+        let start = Instant::now();
+        let later = start + Duration::from_millis(40);
+
+        // A settled step goes straight through.
+        assert_eq!(
+            resize_step(None, None, size, false, start),
+            ResizeStep::Applied
+        );
+        // The first step of a drag is held at its own time ...
+        assert_eq!(
+            resize_step(None, None, next, true, start),
+            ResizeStep::Held(start)
+        );
+        // ... a later step keeps the time it was first held ...
+        assert_eq!(
+            resize_step(None, Some((next, start)), (24, 100, 9, 18), true, later),
+            ResizeStep::Held(start)
+        );
+        // ... and past RESIZE_HOLD the program is told anyway.
+        let expired = start + RESIZE_HOLD;
+        assert_eq!(
+            resize_step(None, Some((next, start)), size, true, expired),
+            ResizeStep::Applied
+        );
+        // A size the program already has is never sent twice.
+        assert_eq!(
+            resize_step(Some(size), None, size, false, start),
+            ResizeStep::Ignored
+        );
+        assert_eq!(
+            resize_step(Some(size), None, size, true, start),
+            ResizeStep::Ignored
+        );
+    }
 
     #[test]
     fn fractional_wheel_steps_carry_until_one_line() {
