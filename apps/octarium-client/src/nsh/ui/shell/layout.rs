@@ -421,6 +421,16 @@ impl Layout {
             }
         }
     }
+    /// Explicit overlay dismissal returns keyboard focus to the retained titlebar trigger.
+    pub(crate) fn dismiss_inspector(&self, state: &ViewState) {
+        if self.inspector_overlay.get_untracked()
+            && self.inspector_overlay_open.get_untracked()
+            && !state.navigation_blocked()
+        {
+            self.close_auxiliary(state);
+            self.inspector_trigger.focus();
+        }
+    }
     pub(crate) fn toggle_auxiliary(&self, state: &ViewState) {
         if if self.inspector_overlay.get_untracked() {
             self.inspector_overlay_open.get_untracked()
@@ -574,11 +584,8 @@ impl Layout {
         if self.compact.get_untracked() && self.navigation_overlay_open.get_untracked() {
             self.navigation_overlay_open.set(false);
             self.navigation_trigger.focus();
-        } else if self.inspector_overlay.get_untracked()
-            && self.inspector_overlay_open.get_untracked()
-        {
-            self.inspector_overlay_open.set(false);
-            self.inspector_trigger.focus();
+        } else {
+            self.dismiss_inspector(state);
         }
     }
 }

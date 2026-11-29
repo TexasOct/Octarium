@@ -150,14 +150,20 @@ mod tests {
 
     #[test]
     fn exact_modern_breakpoints_and_geometry() {
-        for width in [320.0, 560.0, 561.0, 800.0, 1080.0, 1081.0, 1250.0, 1600.0] {
+        for width in [
+            320.0, 560.0, 561.0, 800.0, 801.0, 900.0, 1080.0, 1081.0, 1250.0, 1600.0,
+        ] {
             let layout = project_layout(width);
             assert_eq!(layout.compact, width <= 560.0);
-            assert_eq!(layout.inspector_overlay, width <= 1080.0);
+            assert_eq!(layout.inspector_overlay, width <= 800.0);
             assert_eq!(layout.gap, if width <= 560.0 { 0.0 } else { 6.0 });
             assert_eq!(
                 layout.header_height,
-                if width <= 560.0 { 48.0 } else { 41.0 }
+                if layout.compact {
+                    dimension::WINDOW_HEADER_COMPACT
+                } else {
+                    dimension::WINDOW_HEADER
+                }
             );
             if width <= 560.0 {
                 assert_eq!(layout.navigation_width, (width - 24.0).clamp(0.0, 316.0));
@@ -165,7 +171,7 @@ mod tests {
             } else {
                 assert!(layout.navigation_width <= 262.5);
                 assert!(layout.inspector_width <= 315.0);
-                if width <= 1080.0 {
+                if width <= 800.0 {
                     assert_eq!(layout.inspector_width, 285.0);
                 }
             }

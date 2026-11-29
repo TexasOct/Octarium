@@ -335,7 +335,7 @@ summary::-webkit-details-marker { display: none; }
 * { scrollbar-width: thin; scrollbar-color: var(--input-line) transparent; }
 @media (min-width: 2200px) { :root { font-size: 16px; } }
 @media (max-width: 1250px) { :root { --nav-width: 13rem; --inspector-width: 15rem; --pane-inset: 1rem; } .context-ring { display: none; } .stop-button { margin-left: auto; } .send-button { margin-left: 0; } .stop-button[hidden] + .send-button { margin-left: auto; } .composer-bottom { gap: .15rem; } .composer .thinking-control { margin-left: .1rem; padding-left: .3rem; } }
-@media (max-width: 1080px) {
+@media (max-width: 800px) {
   .application, .application.inspector-hidden { grid-template-columns: var(--nav-width) minmax(0, 1fr) 0; }
   .application.nav-hidden, .application.nav-hidden.inspector-hidden { grid-template-columns: 0 minmax(0, 1fr) 0; }
   .inspector { display: none; }
@@ -1172,7 +1172,7 @@ $$('[data-close]').forEach(button => button.addEventListener('click', () => butt
 $$('dialog').forEach(dialog => { dialog.addEventListener('keydown', event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); dialog.close(); } }); dialog.addEventListener('close', () => { const trigger = dialogTriggers.get(dialog); if (trigger?.isConnected) trigger.focus(); }); dialog.addEventListener('click', event => { if (event.target !== dialog) return; const r = dialog.getBoundingClientRect(); if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) dialog.close(); }); });
 function showInfo(title, message, trigger) { $('#info-title').textContent = title; $('#info-content').textContent = message; openDialog($('#info-dialog'), trigger); }
 function syncPanels() {
-  const narrowNav = innerWidth <= 560, narrowInspector = innerWidth <= 1080;
+  const narrowNav = innerWidth <= 560, narrowInspector = innerWidth <= 800;
   const settings = app.classList.contains('settings-mode');
   const navLabel = settings ? '切换设置导航' : '切换工作区侧栏';
   $('#toggle-nav').setAttribute('aria-controls', settings ? 'settings-sidebar' : 'sidebar');
@@ -1181,7 +1181,7 @@ function syncPanels() {
   $('#toggle-inspector').setAttribute('aria-expanded', String(!settings && (narrowInspector ? app.classList.contains('inspector-overlay') : !app.classList.contains('inspector-hidden'))));
 }
 $('#toggle-nav').addEventListener('click', () => { app.classList.toggle(innerWidth <= 560 ? 'nav-overlay' : 'nav-hidden'); syncPanels(); });
-$('#toggle-inspector').addEventListener('click', () => { if (innerWidth <= 1080) { app.classList.remove('inspector-hidden'); app.classList.toggle('inspector-overlay'); } else app.classList.toggle('inspector-hidden'); syncPanels(); });
+$('#toggle-inspector').addEventListener('click', () => { if (innerWidth <= 800) { app.classList.remove('inspector-hidden'); app.classList.toggle('inspector-overlay'); } else app.classList.toggle('inspector-hidden'); syncPanels(); });
 window.addEventListener('resize', syncPanels); syncPanels();
 $('#switch-pane').addEventListener('click', () => { $$('.conversation-pane').forEach(pane => pane.dataset.mobileHidden = String(pane.dataset.mobileHidden !== 'true')); const visible = $('.conversation-pane[data-mobile-hidden="false"]'); $('#switch-pane').setAttribute('aria-label', visible.id === 'pane-left' ? '切换到整理 crate 会话' : '切换到窗口样式会话'); });
 $$('.project-heading').forEach(button => button.addEventListener('click', () => { const expanded = button.getAttribute('aria-expanded') !== 'true'; button.setAttribute('aria-expanded', String(expanded)); document.getElementById(button.getAttribute('aria-controls')).hidden = !expanded; }));
@@ -1671,7 +1671,7 @@ const fileData = {
   'Cargo.toml': { language: 'TOML', source: '# Illustrative workspace for the design preview\n\n[workspace]\nresolver = "2"\nmembers = [\n    "crates/ui-shell",\n    "crates/ui/ui-sessions",\n    "crates/ui/ui-files",\n    "crates/ui/ui-subagents",\n]\n\n[workspace.package]\nedition = "2024"\nlicense = "MIT"' },
   'crates/ui-shell/src/chrome.rs': { language: 'Rust', source: '// Design preview: illustrative source, not a repository read.\n\nconst NATIVE_BUTTON_HEIGHT: f32 = 14.0;\nconst TITLEBAR_HEIGHT: f32 = 48.0;\n\nfn button_offset(titlebar_height: f32) -> f32 {\n    (titlebar_height - NATIVE_BUTTON_HEIGHT) / 2.0\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn buttons_share_titlebar_center() {\n        let y = button_offset(TITLEBAR_HEIGHT);\n        assert_eq!(y + NATIVE_BUTTON_HEIGHT / 2.0, 24.0);\n    }\n}' },
 };
-function revealInspector() { app.classList.remove('inspector-hidden'); if (innerWidth <= 1080) app.classList.add('inspector-overlay'); syncPanels(); }
+function revealInspector() { app.classList.remove('inspector-hidden'); if (innerWidth <= 800) app.classList.add('inspector-overlay'); syncPanels(); }
 function renderScene(name, options = {}) {
   closePicker(); closeCompletions(); closeGitContext(); closeProjectPicker();
   if (name === 'settings') { openSettings(); return; }

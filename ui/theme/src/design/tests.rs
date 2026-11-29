@@ -156,7 +156,7 @@ fn modern_geometry_and_compatibility_names_are_explicit() {
             breakpoint::INSPECTOR_OVERLAY,
             breakpoint::DENSE
         ],
-        [560.0, 1080.0, 1250.0]
+        [560.0, 800.0, 1250.0]
     );
 }
 

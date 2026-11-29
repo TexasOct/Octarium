@@ -80,11 +80,7 @@ pub(crate) fn inspector_frame(
             layout.git_visible,
         ),
         on_close: Some(Rc::new(move || {
-            if close_layout.inspector_overlay.get_untracked()
-                && close_layout.inspector_open().get_untracked()
-            {
-                close_layout.close_auxiliary(&close_state);
-            }
+            close_layout.dismiss_inspector(&close_state);
         })),
         copy,
     }

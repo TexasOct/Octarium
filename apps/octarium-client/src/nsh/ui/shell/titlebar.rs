@@ -255,8 +255,7 @@ pub(crate) fn titlebar(
                                 .optional_label(move || Some(subscreen_back_label().into()))
                                 .on_press(move || {
                                     if in_detail.get_untracked() {
-                                        back_layout.close_auxiliary(&back_state);
-                                        inspector_trigger.focus();
+                                        back_layout.dismiss_inspector(&back_state);
                                     } else if in_editor.get_untracked() {
                                         back_layout.back_from_editor(&back_state);
                                     }

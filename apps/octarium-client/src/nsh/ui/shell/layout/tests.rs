@@ -140,7 +140,7 @@ fn opening_narrow_overlay_does_not_reopen_closed_wide_inspector() {
     run_checked(|| {
         let (state, layout) = fixture(1600.);
         layout.close_auxiliary(&state);
-        layout.size.set((1000., 900.));
+        layout.size.set((800., 900.));
         layout.show_auxiliary(&state, AuxiliaryPage::Git);
         assert!(layout.inspector_open().get());
         layout.size.set((1600., 900.));
@@ -151,7 +151,7 @@ fn opening_narrow_overlay_does_not_reopen_closed_wide_inspector() {
 #[test]
 fn docked_tools_selection_does_not_reopen_a_dismissed_narrow_drawer() {
     run_checked(|| {
-        let (state, layout) = fixture(1000.0);
+        let (state, layout) = fixture(800.0);
         layout.show_auxiliary(&state, AuxiliaryPage::Subagents);
         assert!(layout.inspector_open().get());
         layout.close_auxiliary(&state);
@@ -160,7 +160,7 @@ fn docked_tools_selection_does_not_reopen_a_dismissed_narrow_drawer() {
         layout.close_auxiliary(&state);
         layout.show_auxiliary(&state, AuxiliaryPage::Subagents);
         assert!(layout.inspector_open().get());
-        layout.size.set((1000.0, 900.0));
+        layout.size.set((800.0, 900.0));
         assert!(!layout.inspector_open().get());
         assert!(layout.subagents_visible.get());
     });

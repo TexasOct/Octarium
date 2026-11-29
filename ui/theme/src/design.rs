@@ -852,7 +852,7 @@ pub mod dimension {
 
 pub mod breakpoint {
     pub const COMPACT: f32 = 560.0;
-    pub const INSPECTOR_OVERLAY: f32 = 1080.0;
+    pub const INSPECTOR_OVERLAY: f32 = 800.0;
     pub const DENSE: f32 = 1250.0;
     // Legacy layout callers keep compiling without deprecation warnings until
     // the integration wave switches them to the four Modern breakpoints.
