@@ -7,8 +7,14 @@ use super::*;
 
 const INITIAL: &str = "Old name 🐙";
 
+#[derive(Clone, PartialEq, Props)]
+struct FixtureProps {
+    short: Prop<bool>,
+}
+
 #[component]
-fn Fixture() -> impl IntoElement {
+fn Fixture(props: FixtureProps) -> impl IntoElement {
+    let short = props.short;
     let value = signal(INITIAL.to_owned());
     let label: Text = Rc::new(|| "Name".into());
     naming_dialog(
@@ -19,7 +25,14 @@ fn Fixture() -> impl IntoElement {
             check_label: label,
             value,
             composing: signal(false),
-            status: Rc::new(|| (String::new(), ColorRole::Muted)),
+            status: Rc::new(move || {
+                let message = if short.get() {
+                    "正在确认重命名结果。请检查连接后重试。".repeat(10)
+                } else {
+                    String::new()
+                };
+                (message, ColorRole::Muted)
+            }),
             editable: computed(|| true),
             confirmable: computed(|| true),
             cancellable: computed(|| true),
@@ -38,6 +51,7 @@ fn Fixture() -> impl IntoElement {
 #[derive(Default)]
 struct Field {
     id: Option<NodeId>,
+    markers: std::collections::HashMap<String, NodeId>,
     selections: Vec<(NodeId, u32, u32)>,
     styles: std::collections::HashMap<NodeId, nsh_core::ViewStyle>,
 }
@@ -77,6 +91,11 @@ impl Field {
                         id,
                         command: Command::SetSelection { start, end },
                     } => self.selections.push((id, start, end)),
+                    MountItem::ViewProps { id, props } => {
+                        if let Some(marker) = props.test_id {
+                            self.markers.insert(marker.to_string(), id);
+                        }
+                    }
                     MountItem::ViewStyle { id, style } => {
                         self.styles.insert(id, *style);
                     }
@@ -98,7 +117,9 @@ fn narrow_dialog_selects_the_utf16_name_once_in_both_appearances() {
             ..Default::default()
         });
         core.set_components(nsh_base::registry());
-        core.mount_root(&Root::new::<Fixture>(|| ()));
+        core.mount_root(&Root::new::<Fixture>(|| FixtureProps {
+            short: false.into(),
+        }));
         let mut field = Field::default();
         field.settle(&mut core);
         let id = field.id.expect("mounted naming input");
@@ -129,4 +150,25 @@ fn narrow_dialog_selects_the_utf16_name_once_in_both_appearances() {
             "refocus must not overwrite the user's selection"
         );
     }
+}
+
+#[test]
+fn naming_dialog_keeps_a_bounded_scrollport_for_long_cjk_status() {
+    let size = Size::new(Points(320.0), Points(200.0));
+    let mut core = Core::new(ApproxTextEngine, size);
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<Fixture>(|| FixtureProps {
+        short: true.into(),
+    }));
+    let mut field = Field::default();
+    field.settle(&mut core);
+    let card = core.measure(field.markers["shared-naming-card"]).unwrap();
+    let viewport = core.measure(field.markers["shared-naming-scroll"]).unwrap();
+    assert!(card.page.y.0 >= space::LG - 0.5);
+    assert!(card.page.y.0 + card.frame.size.height.0 <= size.height.0 - space::LG + 0.5);
+    assert!(viewport.frame.size.height.0 > 0.0);
+    assert!(
+        viewport.page.y.0 + viewport.frame.size.height.0
+            <= card.page.y.0 + card.frame.size.height.0 + 0.5
+    );
 }

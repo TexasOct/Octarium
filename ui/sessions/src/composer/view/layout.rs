@@ -54,8 +54,17 @@ pub fn composer_picker_group() -> View {
         .flex_wrap()
         .items_center()
         .min_w(px(0.0))
-        .flex_shrink(1.0)
+        .flex_1()
         .gap(px(dimension::COMPOSER_TOOLBAR_GAP))
+}
+
+/// Extra height from wrapped picker chips above the built-in one-row allowance.
+pub(super) fn toolbar_extra(bounds: &Bounds<Points>) -> f32 {
+    (bounds.size.height.0
+        - dimension::COMPOSER_ACTION
+        - dimension::COMPOSER_TOOLBAR_INSET_TOP
+        - dimension::COMPOSER_TOOLBAR_INSET_BOTTOM)
+        .max(0.0)
 }
 
 /// Size the native editor from its measured content and available viewport.

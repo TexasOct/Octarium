@@ -619,248 +619,257 @@ fn picker_with_options(
     } else {
         trigger
     };
-    view().min_w(px(0.0)).gap(px(space::XXS)).child(
-        picker_menu(kind)
-            .open(move || Some(open.get() && !loading()))
-            .on_open_change(move |event: &nsh_base::MenuEvent| {
-                if let nsh_base::MenuEvent::OpenChange(value, _) = event {
-                    let next = *value && !loading();
-                    if next && !open.get_untracked() {
-                        picker_search.clear();
-                        opening.update(|n| *n = n.wrapping_add(1));
+    view()
+        .min_w(px(0.0))
+        .max_w(percentage(1.0))
+        .gap(px(space::XXS))
+        .child(
+            picker_menu(kind)
+                .open(move || Some(open.get() && !loading()))
+                .on_open_change(move |event: &nsh_base::MenuEvent| {
+                    if let nsh_base::MenuEvent::OpenChange(value, _) = event {
+                        let next = *value && !loading();
+                        if next && !open.get_untracked() {
+                            picker_search.clear();
+                            opening.update(|n| *n = n.wrapping_add(1));
+                        }
+                        open.set(next);
                     }
-                    open.set(next);
-                }
-            })
-            .trigger(
-                trigger
-                    .child(when(
-                        move || kind() == ComposerPickerKind::Project,
-                        || {
-                            style::icon("folder")
+                })
+                .trigger(
+                    trigger
+                        .child(when(
+                            move || kind() == ComposerPickerKind::Project,
+                            || {
+                                style::icon("folder")
+                                    .w(px(dimension::COMPOSER_THINKING_ICON))
+                                    .h(px(dimension::COMPOSER_THINKING_ICON))
+                                    .text_color(style::color(ColorRole::Muted))
+                            },
+                        ))
+                        .child(when(thinking, || {
+                            style::icon("brain")
                                 .w(px(dimension::COMPOSER_THINKING_ICON))
                                 .h(px(dimension::COMPOSER_THINKING_ICON))
                                 .text_color(style::color(ColorRole::Muted))
-                        },
-                    ))
-                    .child(when(thinking, || {
-                        style::icon("brain")
-                            .w(px(dimension::COMPOSER_THINKING_ICON))
-                            .h(px(dimension::COMPOSER_THINKING_ICON))
-                            .text_color(style::color(ColorRole::Muted))
-                    }))
-                    .child(
-                        text(move || {
-                            let display = value();
-                            if model() && !loading() {
-                                model_trigger_display(&display)
+                        }))
+                        .child(
+                            text(move || {
+                                let display = value();
+                                if model() && !loading() {
+                                    model_trigger_display(&display)
+                                } else {
+                                    display
+                                }
+                            })
+                            .min_w(px(0.0))
+                            .number_of_lines(2u32)
+                            .modern_type(typography::COMPOSER_PICKER)
+                            .text_color(style::color(ColorRole::Body)),
+                        )
+                        .child(
+                            style::icon("chevron-down")
+                                .style_when(loading, |s| s.hidden())
+                                .w(px(dimension::COMPOSER_PICKER_ICON))
+                                .h(px(dimension::COMPOSER_PICKER_ICON)),
+                        ),
+                )
+                .child(each(
+                    move || vec![opening.get()],
+                    |opening| *opening,
+                    // Keep the current results visible for the exit, but recapture
+                    // the inventory and reset search on every accepted reopen.
+                    move |_, _| {
+                        let active = move || open.get() && !loading();
+                        let search = (model()).then(|| ModelSearch::new(picker_search, active));
+                        let filter = (model()).then_some(picker_search);
+                        let thinking_footer = thinking();
+                        let choices = inventory();
+                        // Keep original order and IDs when filtering advertisements.
+                        let mut groups: Vec<ChoiceGroup> = Vec::new();
+                        for (order, choice) in choices.iter().enumerate() {
+                            if let Some((_, group, choices)) = groups.last_mut()
+                                && group == &choice.group
+                            {
+                                choices.push((order, choice.clone()));
                             } else {
-                                display
+                                groups.push((
+                                    choice.id.clone(),
+                                    choice.group.clone(),
+                                    vec![(order, choice.clone())],
+                                ));
                             }
-                        })
-                        .min_w(px(0.0))
-                        .modern_type(typography::COMPOSER_PICKER)
-                        .text_color(style::color(ColorRole::Body)),
-                    )
-                    .child(
-                        style::icon("chevron-down")
-                            .style_when(loading, |s| s.hidden())
-                            .w(px(dimension::COMPOSER_PICKER_ICON))
-                            .h(px(dimension::COMPOSER_PICKER_ICON)),
-                    ),
-            )
-            .child(each(
-                move || vec![opening.get()],
-                |opening| *opening,
-                // Keep the current results visible for the exit, but recapture
-                // the inventory and reset search on every accepted reopen.
-                move |_, _| {
-                    let active = move || open.get() && !loading();
-                    let search = (model()).then(|| ModelSearch::new(picker_search, active));
-                    let filter = (model()).then_some(picker_search);
-                    let thinking_footer = thinking();
-                    let choices = inventory();
-                    // Keep original order and IDs when filtering advertisements.
-                    let mut groups: Vec<ChoiceGroup> = Vec::new();
-                    for (order, choice) in choices.iter().enumerate() {
-                        if let Some((_, group, choices)) = groups.last_mut()
-                            && group == &choice.group
-                        {
-                            choices.push((order, choice.clone()));
-                        } else {
-                            groups.push((
-                                choice.id.clone(),
-                                choice.group.clone(),
-                                vec![(order, choice.clone())],
-                            ));
                         }
-                    }
-                    let row_search = search.clone();
-                    let empty_search = filter;
-                    let empty_choices = choices.clone();
-                    let mut list = picker_list(!thinking_footer);
-                    if let Some(search) = &search {
-                        list = list.child(search.input(copy));
-                    }
-                    let rows = each(
-                        move || {
-                            groups
-                                .iter()
-                                .filter_map(|(id, label, choices)| {
-                                    let choices: Vec<_> = choices
-                                        .iter()
-                                        .filter(|(_, choice)| {
-                                            filter.is_none_or(|search| {
-                                                search::matches(search, choice)
+                        let row_search = search.clone();
+                        let empty_search = filter;
+                        let empty_choices = choices.clone();
+                        let mut list = picker_list(!thinking_footer);
+                        if let Some(search) = &search {
+                            list = list.child(search.input(copy));
+                        }
+                        let rows = each(
+                            move || {
+                                groups
+                                    .iter()
+                                    .filter_map(|(id, label, choices)| {
+                                        let choices: Vec<_> = choices
+                                            .iter()
+                                            .filter(|(_, choice)| {
+                                                filter.is_none_or(|search| {
+                                                    search::matches(search, choice)
+                                                })
                                             })
-                                        })
-                                        .cloned()
-                                        .collect();
-                                    (!choices.is_empty())
-                                        .then(|| (id.clone(), label.clone(), choices))
-                                })
-                                .collect::<Vec<_>>()
-                        },
-                        |group| group.0.clone(),
-                        move |group, _| {
-                            let (_, label, _) = group.get_untracked();
-                            let mut section = view()
-                                .role(AccessibilityRole::Group)
-                                .optional_label(label.clone().map(SharedString::from));
-                            if let Some(label) = label {
-                                section = section.child(
-                                    text(label)
-                                        .modern_type(typography::PICKER_GROUP)
-                                        .text_color(style::color(ColorRole::Quiet))
-                                        .px(px(dimension::PICKER_GROUP_INSET_X))
-                                        .pt(px(dimension::PICKER_GROUP_INSET_TOP))
-                                        .pb(px(dimension::PICKER_GROUP_INSET_BOTTOM)),
-                                );
-                            }
-                            let row_search = row_search.clone();
-                            section.child(each(
-                                move || group.get().2,
-                                |(_, choice)| choice.id.clone(),
-                                move |choice, _| {
-                                    let (order, choice) = choice.get_untracked();
-                                    let selected = choice.selected;
-                                    let label: SharedString = choice.label.clone().into();
-                                    let aria_label =
-                                        choice.aria_label.clone().map(SharedString::from);
-                                    let thinking = thinking();
-                                    let tooltip = choice
-                                        .tooltip
-                                        .clone()
-                                        .filter(|value| !value.trim().is_empty())
-                                        .or_else(|| {
-                                            thinking
-                                                .then(|| choice.description.clone())
-                                                .flatten()
-                                                .filter(|value| !value.trim().is_empty())
-                                        });
-                                    let mut content = view()
-                                        .flex_col()
-                                        .flex_1()
-                                        .min_w(px(0.0))
-                                        .gap(px(2.25))
-                                        .child(
-                                            text(label)
-                                                .min_w(px(0.0))
-                                                .truncate()
-                                                .modern_type(typography::PICKER_OPTION)
-                                                .text_color(style::color(ColorRole::Text)),
-                                        );
-                                    if !thinking
-                                        && let Some(description) = &choice.description
-                                        && !description.trim().is_empty()
-                                    {
-                                        content = content.child(
-                                            text(SharedString::from(description.clone()))
-                                                .min_w(px(0.0))
-                                                .truncate()
-                                                .modern_type(typography::PICKER_DETAIL)
-                                                .text_color(style::color(ColorRole::Muted)),
-                                        );
-                                    }
-                                    if let Some(tooltip) = tooltip {
-                                        content = content.tooltip(
-                                            octarium_ui_theme::occlusion::TooltipContent(
-                                                view()
-                                                    .p(px(space::SM))
-                                                    .rounded(px(style::shape::CONTROL))
-                                                    .border(px(dimension::BORDER))
-                                                    .border_color(style::color(ColorRole::Border))
-                                                    .bg(style::color(ColorRole::Raised))
-                                                    .child(
-                                                        text(SharedString::from(tooltip))
-                                                            .modern_type(typography::UI)
-                                                            .text_color(style::color(
-                                                                ColorRole::Text,
-                                                            )),
-                                                    )
-                                                    .into_element(),
-                                            ),
-                                        );
-                                    }
-                                    let item = element_ref();
-                                    let enabled = choice.enabled;
-                                    if let Some(search) = &row_search {
-                                        let enabled = enabled.clone();
-                                        search.register(order, item, move || enabled());
-                                    }
-                                    let row = picker_row_ref(selected, item)
-                                        .role(Some(AccessibilityRole::MenuItemRadio))
-                                        .accessibility_label(aria_label)
-                                        .checked(Some(selected))
-                                        .disabled(move || !enabled())
-                                        .on_select(move || (choice.select)())
-                                        .child(content);
-                                    // The row reverses its children, so the mark is
-                                    // appended to sit before the text on screen.
-                                    match choice.mark {
-                                        Some(mark) => row.child(row_mark(mark)),
-                                        None => row,
-                                    }
-                                },
-                            ))
-                        },
-                    );
-                    // Thinking keeps its natural height. Agent and Model rows are the bounded
-                    // scroll region; Model's field above and hint below stay pinned.
-                    if search.is_some() {
-                        list.child(scrolling_rows(
-                            view()
-                                .flex_col()
-                                .w_full()
-                                .min_w(px(0.0))
-                                .child(rows)
-                                .child(when(
-                                    move || {
-                                        empty_choices.iter().all(|choice| {
-                                            empty_search.is_some_and(|search| {
-                                                !search::matches(search, choice)
-                                            })
-                                        })
+                                            .cloned()
+                                            .collect();
+                                        (!choices.is_empty())
+                                            .then(|| (id.clone(), label.clone(), choices))
+                                    })
+                                    .collect::<Vec<_>>()
+                            },
+                            |group| group.0.clone(),
+                            move |group, _| {
+                                let (_, label, _) = group.get_untracked();
+                                let mut section = view()
+                                    .role(AccessibilityRole::Group)
+                                    .optional_label(label.clone().map(SharedString::from));
+                                if let Some(label) = label {
+                                    section = section.child(
+                                        text(label)
+                                            .modern_type(typography::PICKER_GROUP)
+                                            .text_color(style::color(ColorRole::Quiet))
+                                            .px(px(dimension::PICKER_GROUP_INSET_X))
+                                            .pt(px(dimension::PICKER_GROUP_INSET_TOP))
+                                            .pb(px(dimension::PICKER_GROUP_INSET_BOTTOM)),
+                                    );
+                                }
+                                let row_search = row_search.clone();
+                                section.child(each(
+                                    move || group.get().2,
+                                    |(_, choice)| choice.id.clone(),
+                                    move |choice, _| {
+                                        let (order, choice) = choice.get_untracked();
+                                        let selected = choice.selected;
+                                        let label: SharedString = choice.label.clone().into();
+                                        let aria_label =
+                                            choice.aria_label.clone().map(SharedString::from);
+                                        let thinking = thinking();
+                                        let tooltip = choice
+                                            .tooltip
+                                            .clone()
+                                            .filter(|value| !value.trim().is_empty())
+                                            .or_else(|| {
+                                                thinking
+                                                    .then(|| choice.description.clone())
+                                                    .flatten()
+                                                    .filter(|value| !value.trim().is_empty())
+                                            });
+                                        let mut content = view()
+                                            .flex_col()
+                                            .flex_1()
+                                            .min_w(px(0.0))
+                                            .gap(px(2.25))
+                                            .child(
+                                                text(label)
+                                                    .min_w(px(0.0))
+                                                    .truncate()
+                                                    .modern_type(typography::PICKER_OPTION)
+                                                    .text_color(style::color(ColorRole::Text)),
+                                            );
+                                        if !thinking
+                                            && let Some(description) = &choice.description
+                                            && !description.trim().is_empty()
+                                        {
+                                            content = content.child(
+                                                text(SharedString::from(description.clone()))
+                                                    .min_w(px(0.0))
+                                                    .truncate()
+                                                    .modern_type(typography::PICKER_DETAIL)
+                                                    .text_color(style::color(ColorRole::Muted)),
+                                            );
+                                        }
+                                        if let Some(tooltip) = tooltip {
+                                            content = content.tooltip(
+                                                octarium_ui_theme::occlusion::TooltipContent(
+                                                    view()
+                                                        .p(px(space::SM))
+                                                        .rounded(px(style::shape::CONTROL))
+                                                        .border(px(dimension::BORDER))
+                                                        .border_color(style::color(
+                                                            ColorRole::Border,
+                                                        ))
+                                                        .bg(style::color(ColorRole::Raised))
+                                                        .child(
+                                                            text(SharedString::from(tooltip))
+                                                                .modern_type(typography::UI)
+                                                                .text_color(style::color(
+                                                                    ColorRole::Text,
+                                                                )),
+                                                        )
+                                                        .into_element(),
+                                                ),
+                                            );
+                                        }
+                                        let item = element_ref();
+                                        let enabled = choice.enabled;
+                                        if let Some(search) = &row_search {
+                                            let enabled = enabled.clone();
+                                            search.register(order, item, move || enabled());
+                                        }
+                                        let row = picker_row_ref(selected, item)
+                                            .role(Some(AccessibilityRole::MenuItemRadio))
+                                            .accessibility_label(aria_label)
+                                            .checked(Some(selected))
+                                            .disabled(move || !enabled())
+                                            .on_select(move || (choice.select)())
+                                            .child(content);
+                                        // The row reverses its children, so the mark is
+                                        // appended to sit before the text on screen.
+                                        match choice.mark {
+                                            Some(mark) => row.child(row_mark(mark)),
+                                            None => row,
+                                        }
                                     },
-                                    move || {
-                                        text(move || tr(copy, MessageId::SessionModelsNoMatch, &[]))
+                                ))
+                            },
+                        );
+                        // Thinking keeps its natural height. Agent and Model rows are the bounded
+                        // scroll region; Model's field above and hint below stay pinned.
+                        if search.is_some() {
+                            list.child(scrolling_rows(
+                                view()
+                                    .flex_col()
+                                    .w_full()
+                                    .min_w(px(0.0))
+                                    .child(rows)
+                                    .child(when(
+                                        move || {
+                                            empty_choices.iter().all(|choice| {
+                                                empty_search.is_some_and(|search| {
+                                                    !search::matches(search, choice)
+                                                })
+                                            })
+                                        },
+                                        move || {
+                                            text(move || {
+                                                tr(copy, MessageId::SessionModelsNoMatch, &[])
+                                            })
                                             .modern_type(typography::PICKER_DETAIL)
                                             .text_color(style::color(ColorRole::Muted))
                                             .p(px(space::SM))
-                                    },
-                                )),
-                        ))
-                        .child(ModelSearch::footer(copy))
-                    } else if thinking_footer {
-                        list.child(rows).child(ModelSearch::footer(copy))
-                    } else {
-                        list.child(scrolling_rows(
-                            view().flex_col().w_full().min_w(px(0.0)).child(rows),
-                        ))
-                    }
-                },
-            )),
-    )
+                                        },
+                                    )),
+                            ))
+                            .child(ModelSearch::footer(copy))
+                        } else if thinking_footer {
+                            list.child(rows).child(ModelSearch::footer(copy))
+                        } else {
+                            list.child(scrolling_rows(
+                                view().flex_col().w_full().min_w(px(0.0)).child(rows),
+                            ))
+                        }
+                    },
+                )),
+        )
 }
 /// Agent and Model share the wider picker; Thinking keeps its narrow column.
 /// Height is the content's own: Menu's popup takes its natural height; only the

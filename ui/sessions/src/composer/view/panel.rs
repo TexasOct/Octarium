@@ -41,6 +41,7 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
     let shelf_height = signal(0.0_f32);
     let attachment_height = signal(0.0_f32);
     let footer_height = signal(0.0_f32);
+    let toolbar_extra = signal(0.0_f32);
     let completions = super::completion::panel(state.clone(), available_height);
     let completion_policy = state.clone();
     let proposal = state.clone();
@@ -128,7 +129,10 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
             measurement.native_measure(),
             available_height.get(),
             short.get(),
-            shelf_height.get() + attachment_height.get() + footer_height.get(),
+            shelf_height.get()
+                + attachment_height.get()
+                + footer_height.get()
+                + toolbar_extra.get(),
         )
     });
     let card_ref = use_context::<super::ComposerCardRef>()
@@ -191,9 +195,11 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
         ))
         .child(
             composer_toolbar()
+                .on_layout(move |bounds: &Bounds<Points>| {
+                    toolbar_extra.set(super::layout::toolbar_extra(bounds))
+                })
                 .child(add_attachments)
                 .child(settings)
-                .child(view().flex_1().min_w(px(0.0)))
                 .child(context_meter)
                 .child(
                     style::stop_action()

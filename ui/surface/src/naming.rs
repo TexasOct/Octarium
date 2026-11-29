@@ -107,7 +107,10 @@ pub fn naming_dialog(
         .enumerate()
     {
         let focus = focus.clone();
-        target.on_focus_in(move || focus.set(Some(index)));
+        target.on_focus_in(move || {
+            focus.set(Some(index));
+            target.reveal(nsh_core::RevealOptions::default().animated(false));
+        });
     }
     for (key, reverse) in [("tab", false), ("shift+tab", true)] {
         let focus = focus.clone();
@@ -183,8 +186,9 @@ pub fn naming_dialog(
                 .flex_col()
                 .w(px(420.0))
                 .max_w(percentage(1.0))
-                .gap(px(space::MD))
-                .p(px(space::LG))
+                .max_h(percentage(1.0))
+                .min_h(px(0.0))
+                .overflow_hidden()
                 .on_layout({
                     let current = current.clone();
                     move |_: &Bounds<Points>| {
@@ -195,181 +199,212 @@ pub fn naming_dialog(
                     }
                 })
                 .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(space::SM))
+                    scroll()
+                        .test_id("shared-naming-scroll")
+                        .w_full()
+                        .flex_shrink(1.0)
+                        .min_h(px(0.0))
                         .child(
                             view()
+                                .flex_col()
                                 .flex_none()
-                                .size(px(dimension::CONTROL_HEIGHT))
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(shape::CONTROL))
-                                .bg(style::color(ColorRole::Inset))
-                                .child(style::icon("pencil")),
-                        )
-                        .child(
-                            text({
-                                let title = title.clone();
-                                move || title()
-                            })
-                            .modern_type(typography::HEADING),
-                        ),
-                )
-                .child(
-                    view()
-                        .flex_col()
-                        .min_w(px(0.0))
-                        .gap(px(space::XS))
-                        .child(text(field_label.clone()).modern_secondary())
-                        .child(
-                            input()
-                                .test_id("shared-name-input")
-                                .label(field_label)
-                                .element_ref(&input_ref)
-                                .value(move || value.get())
-                                .auto_focus(true)
-                                .on_focus({
-                                    let current = current.clone();
-                                    move || {
-                                        if current() && first_focus.replace(false) {
-                                            input_ref.set_selection(0, initial_length);
-                                        }
-                                    }
-                                })
-                                .submit_behavior(SubmitBehavior::Submit)
-                                .readonly(move || !native_editable.get())
-                                .disabled(move || !native_editable.get())
-                                .on_change({
-                                    let current = current.clone();
-                                    move |text: &str| {
-                                        if current() && native_editable.get_untracked() {
-                                            changed(text.to_owned());
-                                        }
-                                    }
-                                })
-                                .on_composition_change({
-                                    let current = current.clone();
-                                    move |event: &Composition| {
-                                        // Ending marked text is not a new edit or command. Even
-                                        // a revoked grant must let the current input relinquish it.
-                                        if current()
-                                            && (editable.get_untracked() || !event.composing)
-                                        {
-                                            composing.set(event.composing);
-                                        }
-                                    }
-                                })
-                                .on_submit({
-                                    let current = current.clone();
-                                    let confirm = confirm.clone();
-                                    move |_: &str| {
-                                        if current()
-                                            && editable.get_untracked()
-                                            && !composing.get_untracked()
-                                        {
-                                            confirm();
-                                        }
-                                    }
-                                })
-                                .modern_type(typography::UI)
-                                .text_color(style::color(ColorRole::Text))
                                 .w_full()
                                 .min_w(px(0.0))
-                                .min_h(px(dimension::CONTROL_HEIGHT))
-                                .p(px(space::SM))
-                                .bg(style::color(ColorRole::Inset))
-                                .border(px(dimension::BORDER))
-                                .border_color(style::color(ColorRole::InputBorder))
-                                .rounded(px(shape::INPUT))
-                                .focus(|s| s.border_color(style::color(ColorRole::Accent))),
-                        ),
-                )
-                .child(
-                    text({
-                        let status = status.clone();
-                        move || status().0
-                    })
-                    .modern_secondary()
-                    .style_when(
-                        {
-                            let status = status.clone();
-                            move || status().0.is_empty()
-                        },
-                        |s| s.hidden(),
-                    )
-                    .text_color(move || style::color(status().1)),
-                )
-                .child(
-                    view()
-                        .flex_row()
-                        .justify_end()
-                        .flex_wrap()
-                        .gap(px(space::SM))
-                        .child(
-                            style::label_action("close")
-                                .element_ref(&dismiss_ref)
-                                .accessibility_label({
-                                    let label = dismiss_label.clone();
-                                    move || Some(label().into())
-                                })
-                                .disabled(move || !cancellable.get())
-                                .on_press(request_dismiss)
-                                .child(text(move || dismiss_label())),
-                        )
-                        .child(
-                            style::label_action("refresh-cw")
-                                .element_ref(&check_ref)
-                                .accessibility_label({
-                                    let label = check_label.clone();
-                                    move || Some(label().into())
-                                })
-                                .style_when(move || !check_visible.get(), |s| s.hidden())
-                                .disabled(move || !check_enabled.get())
-                                .on_press({
-                                    let current = current.clone();
-                                    move || {
-                                        if current() && check_enabled.get_untracked() {
-                                            check();
-                                        }
-                                    }
-                                })
-                                .child(text(move || check_label())),
-                        )
-                        .child(
-                            nsh_base::button()
-                                .element_ref(&confirm_ref)
-                                .flex_row()
-                                .items_center()
-                                .justify_center()
-                                .flex_none()
-                                .min_h(px(dimension::CONTROL_HEIGHT))
-                                .px(px(space::MD))
-                                .rounded(px(shape::CONTROL))
-                                .modern_type(typography::UI)
-                                .bg(style::color(ColorRole::Accent))
-                                .text_color(style::color(ColorRole::OnAccent))
-                                .hover(|s| s.bg(style::color(ColorRole::AccentHover)))
-                                .focus_visible(|s| {
-                                    s.outline(px(dimension::BORDER))
-                                        .outline_color(style::color(ColorRole::Accent))
-                                })
-                                .disabled_style(|s| {
-                                    s.bg(style::color(ColorRole::Raised))
-                                        .text_color(style::color(ColorRole::Quiet))
-                                })
-                                .accessibility_label({
-                                    let label = confirm_label.clone();
-                                    move || Some(label().into())
-                                })
-                                .disabled(move || !confirmable.get())
-                                .on_press(move || {
-                                    if current() && confirmable.get_untracked() {
-                                        confirm();
-                                    }
-                                })
-                                .child(text(move || confirm_label())),
+                                .p(px(space::LG))
+                                .gap(px(space::MD))
+                                .child(
+                                    view()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(space::SM))
+                                        .child(
+                                            view()
+                                                .flex_none()
+                                                .size(px(dimension::CONTROL_HEIGHT))
+                                                .items_center()
+                                                .justify_center()
+                                                .rounded(px(shape::CONTROL))
+                                                .bg(style::color(ColorRole::Inset))
+                                                .child(style::icon("pencil")),
+                                        )
+                                        .child(
+                                            text({
+                                                let title = title.clone();
+                                                move || title()
+                                            })
+                                            .min_w(px(0.0))
+                                            .modern_type(typography::HEADING),
+                                        ),
+                                )
+                                .child(
+                                    view()
+                                        .flex_col()
+                                        .min_w(px(0.0))
+                                        .gap(px(space::XS))
+                                        .child(text(field_label.clone()).modern_secondary())
+                                        .child(
+                                            input()
+                                                .test_id("shared-name-input")
+                                                .label(field_label)
+                                                .element_ref(&input_ref)
+                                                .value(move || value.get())
+                                                .auto_focus(true)
+                                                .on_focus({
+                                                    let current = current.clone();
+                                                    move || {
+                                                        if current() && first_focus.replace(false) {
+                                                            input_ref
+                                                                .set_selection(0, initial_length);
+                                                        }
+                                                    }
+                                                })
+                                                .submit_behavior(SubmitBehavior::Submit)
+                                                .readonly(move || !native_editable.get())
+                                                .disabled(move || !native_editable.get())
+                                                .on_change({
+                                                    let current = current.clone();
+                                                    move |text: &str| {
+                                                        if current()
+                                                            && native_editable.get_untracked()
+                                                        {
+                                                            changed(text.to_owned());
+                                                        }
+                                                    }
+                                                })
+                                                .on_composition_change({
+                                                    let current = current.clone();
+                                                    move |event: &Composition| {
+                                                        // Ending marked text is not a new edit or command. Even
+                                                        // a revoked grant must let the current input relinquish it.
+                                                        if current()
+                                                            && (editable.get_untracked()
+                                                                || !event.composing)
+                                                        {
+                                                            composing.set(event.composing);
+                                                        }
+                                                    }
+                                                })
+                                                .on_submit({
+                                                    let current = current.clone();
+                                                    let confirm = confirm.clone();
+                                                    move |_: &str| {
+                                                        if current()
+                                                            && editable.get_untracked()
+                                                            && !composing.get_untracked()
+                                                        {
+                                                            confirm();
+                                                        }
+                                                    }
+                                                })
+                                                .modern_type(typography::UI)
+                                                .text_color(style::color(ColorRole::Text))
+                                                .w_full()
+                                                .min_w(px(0.0))
+                                                .min_h(px(dimension::CONTROL_HEIGHT))
+                                                .p(px(space::SM))
+                                                .bg(style::color(ColorRole::Inset))
+                                                .border(px(dimension::BORDER))
+                                                .border_color(style::color(ColorRole::InputBorder))
+                                                .rounded(px(shape::INPUT))
+                                                .focus(|s| {
+                                                    s.border_color(style::color(ColorRole::Accent))
+                                                }),
+                                        ),
+                                )
+                                .child(
+                                    text({
+                                        let status = status.clone();
+                                        move || status().0
+                                    })
+                                    .modern_secondary()
+                                    .style_when(
+                                        {
+                                            let status = status.clone();
+                                            move || status().0.is_empty()
+                                        },
+                                        |s| s.hidden(),
+                                    )
+                                    .text_color(move || style::color(status().1)),
+                                )
+                                .child(
+                                    view()
+                                        .flex_row()
+                                        .justify_end()
+                                        .flex_wrap()
+                                        .gap(px(space::SM))
+                                        .child(
+                                            style::label_action("close")
+                                                .element_ref(&dismiss_ref)
+                                                .accessibility_label({
+                                                    let label = dismiss_label.clone();
+                                                    move || Some(label().into())
+                                                })
+                                                .disabled(move || !cancellable.get())
+                                                .on_press(request_dismiss)
+                                                .child(text(move || dismiss_label())),
+                                        )
+                                        .child(
+                                            style::label_action("refresh-cw")
+                                                .element_ref(&check_ref)
+                                                .accessibility_label({
+                                                    let label = check_label.clone();
+                                                    move || Some(label().into())
+                                                })
+                                                .style_when(
+                                                    move || !check_visible.get(),
+                                                    |s| s.hidden(),
+                                                )
+                                                .disabled(move || !check_enabled.get())
+                                                .on_press({
+                                                    let current = current.clone();
+                                                    move || {
+                                                        if current()
+                                                            && check_enabled.get_untracked()
+                                                        {
+                                                            check();
+                                                        }
+                                                    }
+                                                })
+                                                .child(text(move || check_label())),
+                                        )
+                                        .child(
+                                            nsh_base::button()
+                                                .element_ref(&confirm_ref)
+                                                .flex_row()
+                                                .items_center()
+                                                .justify_center()
+                                                .flex_none()
+                                                .min_h(px(dimension::CONTROL_HEIGHT))
+                                                .px(px(space::MD))
+                                                .rounded(px(shape::CONTROL))
+                                                .modern_type(typography::UI)
+                                                .bg(style::color(ColorRole::Accent))
+                                                .text_color(style::color(ColorRole::OnAccent))
+                                                .hover(|s| {
+                                                    s.bg(style::color(ColorRole::AccentHover))
+                                                })
+                                                .focus_visible(|s| {
+                                                    s.outline(px(dimension::BORDER)).outline_color(
+                                                        style::color(ColorRole::Accent),
+                                                    )
+                                                })
+                                                .disabled_style(|s| {
+                                                    s.bg(style::color(ColorRole::Raised))
+                                                        .text_color(style::color(ColorRole::Quiet))
+                                                })
+                                                .accessibility_label({
+                                                    let label = confirm_label.clone();
+                                                    move || Some(label().into())
+                                                })
+                                                .disabled(move || !confirmable.get())
+                                                .on_press(move || {
+                                                    if current() && confirmable.get_untracked() {
+                                                        confirm();
+                                                    }
+                                                })
+                                                .child(text(move || confirm_label())),
+                                        ),
+                                ),
                         ),
                 ),
         )

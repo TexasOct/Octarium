@@ -73,13 +73,14 @@ pub fn draft_panel_with_ref(
         add_attachment_disabled,
     } = panel;
     let attachment_height = signal(0.0_f32);
+    let toolbar_extra = signal(0.0_f32);
     let editor_height = computed(move || {
         let height = window().height.0;
         composer_textarea_height(
             measurement.get(),
             height,
             height < SHORT_HEIGHT,
-            attachment_height.get(),
+            attachment_height.get() + toolbar_extra.get(),
         )
     });
     let card_ref = element_ref();
@@ -144,6 +145,9 @@ pub fn draft_panel_with_ref(
         ))
         .child(
             composer_toolbar()
+                .on_layout(move |bounds: &Bounds<Points>| {
+                    toolbar_extra.set(super::layout::toolbar_extra(bounds))
+                })
                 .child(
                     super::attachments::add_button(
                         copy,
@@ -158,7 +162,6 @@ pub fn draft_panel_with_ref(
                         .child(model_picker)
                         .child(thinking_picker),
                 )
-                .child(view().flex_1().min_w(px(0.0)))
                 .child(send_actions),
         )
 }
