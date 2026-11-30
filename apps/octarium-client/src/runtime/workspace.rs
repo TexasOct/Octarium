@@ -503,16 +503,13 @@ impl Worker {
                 });
         }
         let started = Instant::now();
-        if let Some(lane) = retained
+        // A provisioned selection must validate its parent against the registry,
+        // not against a retained lane’s checkout directory.
+        if expected.is_none()
+            && let Some(lane) = retained
             && lane.invalidation().is_none()
             && lane.daemon_service_id()? == expected_daemon
         {
-            if expected
-                .as_ref()
-                .is_some_and(|expected| expected.project.as_path() != lane.workspace_root())
-            {
-                return Err("Workspace destination project changed".into());
-            }
             return self.finish_workspace_acquired(request, key, expected_daemon, hints, lane);
         }
 

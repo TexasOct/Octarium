@@ -357,7 +357,10 @@ impl WorkspaceRegistryAdapter {
     }
 
     /// Resolve the root for a history read without taking the writer lock.
-    pub fn committed_project(&self, id: &WorkspaceId) -> Result<Option<ProjectId>, BackendError> {
+    pub fn committed_workspace_root(
+        &self,
+        id: &WorkspaceId,
+    ) -> Result<Option<std::path::PathBuf>, BackendError> {
         let state = self.committed_state()?;
         if state.archived_workspaces.contains(id) {
             return Ok(None);
@@ -365,7 +368,7 @@ impl WorkspaceRegistryAdapter {
         Ok(state
             .workspaces
             .get(id)
-            .map(|workspace| workspace.project_id.clone()))
+            .map(|workspace| workspace.root().to_path_buf()))
     }
 
     pub fn registered(&self, id: &WorkspaceId) -> Option<(WorkspaceDefinition, ProjectMetadata)> {

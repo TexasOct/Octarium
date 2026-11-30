@@ -292,11 +292,34 @@ impl Worker {
             name,
             session_ids: Vec::new(),
         };
-        let key = self
-            .daemons
-            .control_for_service(&self.backend, service)?
-            .register_workspace_at(service, &definition, worktree_base)
-            .map_err(|error| error.to_string())?;
+        let control = self.daemons.control_for_service(&self.backend, service)?;
+        let isolated = worktree_base.is_some();
+        let key = match control.register_workspace_at(service, &definition, worktree_base) {
+            Ok(key) => key,
+            Err(error) => {
+                // A missing receipt is not proof that the daemon did not commit.
+                // Reconcile this exact identity on the captured lane; never replay
+                // the mutation to find out whether it succeeded.
+                let committed =
+                    control
+                        .registry_snapshot_at(service)
+                        .ok()
+                        .is_some_and(|registry| {
+                            registry.workspaces.iter().any(|row| {
+                                row.id == definition.id
+                                    && row.project_id == project
+                                    && row.checkout.is_some() == isolated
+                            })
+                        });
+                if !committed {
+                    return Err(error.to_string());
+                }
+                WorkspaceKey {
+                    backend: service.backend.clone(),
+                    workspace: definition.id,
+                }
+            }
+        };
         self.refresh_registry(request, service);
         Ok((key, project))
     }
