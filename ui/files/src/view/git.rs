@@ -929,23 +929,23 @@ pub fn git_panel_localized<M: FilesModel>(
                             move || {
                                 let worktree = form;
                                 let remote = form;
-                                let branch_label =
-                                    move || Some(tr(copy, MessageId::GitSetupWorktreeTitle).into());
-                                let remote_label =
-                                    move || Some(tr(copy, MessageId::GitSetupRemoteTitle).into());
                                 view()
                                     .flex_row()
                                     .items_center()
                                     .gap(px(space::XXS))
                                     .child(
-                                        style::icon_action("worktree")
-                                            .accessibility_label(branch_label)
-                                            // A linked worktree needs a commit to branch from.
-                                            .disabled(move || model.with(|m| m.git().unborn()))
-                                            .selected(move || {
-                                                worktree.get() == Some(SetupStep::Worktree)
-                                            })
-                                            .on_press(move || {
+                                        tiled::icon_action(
+                                            "worktree",
+                                            copy,
+                                            MessageId::GitSetupWorktreeTitle,
+                                        )
+                                        // A linked worktree needs a commit to branch from.
+                                        .disabled(move || model.with(|m| m.git().unborn()))
+                                        .selected(move || {
+                                            worktree.get() == Some(SetupStep::Worktree)
+                                        })
+                                        .on_press(
+                                            move || {
                                                 worktree.set(
                                                     if worktree.get_untracked()
                                                         == Some(SetupStep::Worktree)
@@ -955,15 +955,18 @@ pub fn git_panel_localized<M: FilesModel>(
                                                         Some(SetupStep::Worktree)
                                                     },
                                                 );
-                                            }),
+                                            },
+                                        ),
                                     )
                                     .child(
-                                        style::icon_action("globe")
-                                            .accessibility_label(remote_label)
-                                            .selected(move || {
-                                                remote.get() == Some(SetupStep::Remote)
-                                            })
-                                            .on_press(move || {
+                                        tiled::icon_action(
+                                            "globe",
+                                            copy,
+                                            MessageId::GitSetupRemoteTitle,
+                                        )
+                                        .selected(move || remote.get() == Some(SetupStep::Remote))
+                                        .on_press(
+                                            move || {
                                                 remote.set(
                                                     if remote.get_untracked()
                                                         == Some(SetupStep::Remote)
@@ -973,15 +976,13 @@ pub fn git_panel_localized<M: FilesModel>(
                                                         Some(SetupStep::Remote)
                                                     },
                                                 );
-                                            }),
+                                            },
+                                        ),
                                     )
                             }
                         }))
                         .child(
-                            style::icon_action("refresh-cw")
-                                .accessibility_label(move || {
-                                    Some(tr(copy, MessageId::GitRefresh).into())
-                                })
+                            tiled::icon_action("refresh-cw", copy, MessageId::GitRefresh)
                                 .disabled(move || disabled.get())
                                 .on_press(move || {
                                     if disabled.get_untracked() {
@@ -1269,6 +1270,7 @@ pub fn git_panel_localized<M: FilesModel>(
                                     history_split,
                                     blocked,
                                     move || tr(copy, MessageId::WorkspaceResizePane),
+                                    move || preferred_history_height.set(None),
                                     move |ratio| {
                                         let available = history_split.get_untracked().available;
                                         let min = 96.0_f32.min(available * 0.5);

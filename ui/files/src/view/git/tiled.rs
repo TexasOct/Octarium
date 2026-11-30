@@ -27,8 +27,7 @@ pub type Open = Rc<dyn Fn(GitScope, Option<GitCommitTarget>)>;
 pub struct OpenGitTile(pub Open);
 
 pub fn icon_action(icon: &str, copy: GitCopy, label: MessageId) -> nsh_base::ButtonElement {
-    style::icon_action_with_hint(icon, move || tr(copy, label))
-        .accessibility_label(move || Some(tr(copy, label).into()))
+    style::toolbar_icon_action(icon, move || tr(copy, label))
 }
 
 #[derive(Clone)]
@@ -561,6 +560,20 @@ fn graph<M: FilesModel>(
                 .collect::<Vec<_>>()
         })
     });
+    let branch_tips = computed(move || {
+        model.with(|m| {
+            let mut tips = std::collections::HashMap::<String, Vec<String>>::new();
+            if let Some(graph) = &m.git().graph {
+                for branch in &graph.value.branches {
+                    let labels = tips.entry(branch.oid.clone()).or_default();
+                    if labels.len() < 3 {
+                        labels.push(branch_name(&branch.reference));
+                    }
+                }
+            }
+            tips
+        })
+    });
     let graph_width = computed(move || {
         rows.with(|rows| {
             let lanes = rows
@@ -695,10 +708,31 @@ fn graph<M: FilesModel>(
                                         .modern_secondary(),
                                 )
                                 .child(
+                                    text(move || {
+                                        branch_tips.with(|tips| {
+                                            tips.get(&entry.get().1.commit.oid)
+                                                .map(|refs| refs.join(" · "))
+                                                .unwrap_or_default()
+                                        })
+                                    })
+                                    .truncate()
+                                    .max_w(px(100.0))
+                                    .modern_secondary(),
+                                )
+                                .child(
                                     text(move || entry.get().1.commit.author)
                                         .truncate()
                                         .max_w(px(92.0))
                                         .modern_secondary(),
+                                )
+                                .child(
+                                    text(move || {
+                                        head::commit_time(copy, entry.get().1.commit.committed_at)
+                                    })
+                                    .truncate()
+                                    .max_w(px(76.0))
+                                    .tabular_nums()
+                                    .modern_secondary(),
                                 )
                                 .child(
                                     text(move || head::short_oid(&entry.get().1.commit.oid))

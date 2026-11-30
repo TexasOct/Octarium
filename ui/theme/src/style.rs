@@ -844,6 +844,31 @@ pub fn icon_action_with_hint(
     )
 }
 
+/// Compact toolbar command with a root-overlay hint on the entire target.
+pub fn toolbar_icon_action(
+    name: &str,
+    hint: impl Fn() -> String + Clone + 'static,
+) -> nsh_base::ButtonElement {
+    let label = hint.clone();
+    icon_action_base()
+        .w(px(dimension::COMPACT_CONTROL_HEIGHT))
+        .h(px(dimension::COMPACT_CONTROL_HEIGHT))
+        .accessibility_label(move || Some(label().into()))
+        .child(
+            view()
+                .w_full()
+                .h_full()
+                .flex_row()
+                .items_center()
+                .justify_center()
+                .tooltip(crate::occlusion::TooltipWithDelay(
+                    text(hint).modern_secondary().into_element(),
+                    350.0,
+                ))
+                .child(icon(name).size(px(dimension::ICON))),
+        )
+}
+
 pub fn compact_icon_action(name: &str) -> nsh_base::ButtonElement {
     icon_action_size(name, dimension::COMPOSER_PICKER_ICON)
 }

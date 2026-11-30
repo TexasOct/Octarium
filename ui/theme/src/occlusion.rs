@@ -186,6 +186,14 @@ impl Default for Lease {
 pub struct TooltipContent(pub AnyElement);
 impl nsh_core::element::IntoTooltip for TooltipContent {
     fn apply_tooltip(self, node: &mut nsh_core::element::ElNode) {
+        TooltipWithDelay(self.0, 600.0).apply_tooltip(node);
+    }
+}
+
+/// Shares the root-overlay recipe while allowing a toolbar-specific delay.
+pub(crate) struct TooltipWithDelay(pub AnyElement, pub f64);
+impl nsh_core::element::IntoTooltip for TooltipWithDelay {
+    fn apply_tooltip(self, node: &mut nsh_core::element::ElNode) {
         let styled = view()
             .bg(crate::style::color(crate::design::ColorRole::Overlay))
             .border(px(crate::design::dimension::BORDER))
@@ -201,7 +209,7 @@ impl nsh_core::element::IntoTooltip for TooltipContent {
                 .placement(Placement::Bottom)
                 .offset(px(6.0))
                 .margin(px(8.0))
-                .delay(600.0)
+                .delay(self.1)
                 .child(styled);
             nsh_core::element::IntoTooltip::apply_tooltip(tooltip, node);
             return;
@@ -211,7 +219,7 @@ impl nsh_core::element::IntoTooltip for TooltipContent {
             .placement(Placement::Bottom)
             .offset(px(6.0))
             .margin(px(8.0))
-            .delay(600.0)
+            .delay(self.1)
             .element_ref(&region(move || shown.get()))
             .on_open(move || shown.set(true))
             .on_close(move || shown.set(false))
