@@ -1057,7 +1057,34 @@ fn git_overview_drives_visible_clients_without_fetching_history() {
             matches!(&diff.content, GitDiffContent::Sides { patch, .. } if patch.contains("@@") != ignore)
         );
     }
-    assert_eq!(view.snapshot.unwrap(), snapshot);
+    assert_eq!(view.snapshot.as_ref().unwrap(), &snapshot);
+
+    let accepted = view.graph.as_ref().unwrap();
+    let rejected = other.git_intent(GitIntent {
+        scope: view.scope.clone().unwrap(),
+        generation: view.generation,
+        action: GitAction::Graph(GitGraphQuery {
+            limit: 1,
+            filter: GitGraphFilter {
+                branch: Some("refs/heads/does-not-exist".into()),
+                ..Default::default()
+            },
+            cursor: None,
+            topology: false,
+        }),
+    });
+    assert!(rejected.is_ok());
+    let failed = wait_model(&other, |m| m.git.graph_error.is_some());
+    assert_eq!(failed.git.graph.as_ref(), Some(accepted));
+    assert_eq!(failed.git.graph_filter.as_ref(), Some(&filter));
+    other.set_git_demand(b.request, None);
+    let hidden = wait_model(&other, |m| {
+        m.git.overview.is_none() && !m.git.overview_pending
+    });
+    assert_eq!(hidden.git.graph.as_ref(), Some(accepted));
+    other.set_git_demand(b.request, b.service.clone());
+    let shown = wait_model(&other, |m| m.git.overview.is_some());
+    assert_eq!(shown.git.graph.as_ref(), Some(accepted));
 
     // A third connection can't attach to the pooled source by supplying the
     // public workspace and service identities. Once authorized, its old

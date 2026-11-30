@@ -136,6 +136,12 @@ impl Worker {
     ) {
         use octarium_api::{git::GitTool, observe::resources::GitOverview};
         self.git.view.overview_pending = false;
+        if self.git.view.graph.as_ref().is_some_and(|page| {
+            !matches!(overview, GitOverview::Repository { repository, .. } if repository == &page.repository && repository.workspace_root == root)
+        }) {
+            self.git.view.graph = None;
+            self.git.view.graph_filter = None;
+        }
         match overview {
             GitOverview::Repository { repository, status } => {
                 if repository.workspace_root != root {

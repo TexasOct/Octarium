@@ -398,6 +398,8 @@ impl GitReader {
         self.view = GitView {
             scope: self.view.scope.clone(),
             generation: self.view.generation.saturating_add(1),
+            graph: self.view.graph.take(),
+            graph_filter: self.view.graph_filter.take(),
             ..GitView::default()
         };
     }
@@ -516,10 +518,12 @@ impl GitReader {
         let work = match work {
             Ok(work) => work,
             Err(error) => {
-                if matches!(intent.action, GitAction::Graph(_)) {
-                    self.view.graph_error = Some(error.to_string());
-                } else {
-                    self.view.error = Some(error.to_string());
+                match &intent.action {
+                    GitAction::Graph(query) if query.topology => {
+                        self.view.topology_error = Some(error.to_string())
+                    }
+                    GitAction::Graph(_) => self.view.graph_error = Some(error.to_string()),
+                    _ => self.view.error = Some(error.to_string()),
                 }
                 return;
             }
@@ -541,17 +545,7 @@ impl GitReader {
         self.view.setup.busy = busy;
         match &intent.action {
             GitAction::Graph(query) if query.topology => self.view.topology_error = None,
-            GitAction::Graph(query) => {
-                self.view.graph_error = None;
-                if self.view.graph_filter.as_ref() != Some(&query.filter)
-                    && let Some(page) = &mut self.view.graph
-                {
-                    let page = &mut Arc::make_mut(page).value;
-                    page.commits.clear();
-                    page.next = None;
-                }
-                self.view.graph_filter = Some(query.filter.clone());
-            }
+            GitAction::Graph(_) => self.view.graph_error = None,
             GitAction::Log(_) => {}
             GitAction::Observe
             | GitAction::Probe
@@ -828,6 +822,7 @@ impl GitReader {
                 page.value.commits = commits;
             }
         }
+        self.view.graph_filter = Some(query.filter.clone());
         self.view.graph = Some(Arc::new(page));
         Ok(())
     }

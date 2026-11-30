@@ -92,6 +92,7 @@ pub fn pane<M: FilesModel>(
         })
     };
     let refresh = read.clone();
+    let graph_reload = signal(0u64);
     let show_graph = controls.open.clone();
     let maximize = controls.toggle_maximized.clone();
     let restore = controls.toggle_maximized.clone();
@@ -134,16 +135,11 @@ pub fn pane<M: FilesModel>(
                     refresh(topology::query());
                     return;
                 }
-                let action = scoped.get_untracked().and_then(|tile| tile.target).map_or(
-                    graph_action(
-                        model
-                            .with_untracked(|m| m.git().graph_filter.clone())
-                            .unwrap_or_default(),
-                        None,
-                    ),
-                    GitAction::Changes,
-                );
-                refresh(action);
+                if let Some(target) = scoped.get_untracked().and_then(|tile| tile.target) {
+                    refresh(GitAction::Changes(target));
+                } else {
+                    graph_reload.update(|n| *n = n.wrapping_add(1));
+                }
             }),
         )
         .child(when(
@@ -281,6 +277,7 @@ pub fn pane<M: FilesModel>(
         controls.open.clone(),
         copy,
         branch,
+        graph_reload,
     );
     let topology_body = topology::panel(model, scoped, topology_open, controls, branch, copy);
     view()
@@ -509,6 +506,7 @@ fn graph<M: FilesModel>(
     open: Open,
     copy: GitCopy,
     branch: Signal<Option<String>>,
+    reload: Signal<u64>,
 ) -> impl IntoElement {
     let initial = model
         .with_untracked(|m| m.git().graph_filter.clone())
@@ -523,22 +521,28 @@ fn graph<M: FilesModel>(
         search: Some(settled_search.get().trim().to_owned()).filter(|text| !text.is_empty()),
         first_parent: linear.get(),
     });
-    let last_query = signal(None);
-    let graph_ready =
-        computed(move || model.with(|m| m.git().graph_filter.as_ref() == Some(&desired.get())));
+    let last_query = signal(None::<(_, _, u64)>);
+    let graph_ready = computed(move || {
+        model.with(|m| {
+            m.git().graph.is_some() && m.git().graph_filter.as_ref() == Some(&desired.get())
+        })
+    });
     let scroll = element_ref();
     effect({
         let read = read.clone();
         move || {
             let query = desired.get();
             let scope = tile.with(|tile| tile.as_ref().map(|t| t.scope.clone()));
+            let reload = reload.get();
             if detail.get() || scope.is_none() || model.with(|m| m.git().loading) {
                 return;
             }
-            let identity = (scope, query.clone());
-            if last_query.get_untracked().as_ref() != Some(&identity) {
+            let identity = (scope, query.clone(), reload);
+            let previous = last_query.get_untracked();
+            if previous.as_ref() != Some(&identity) {
+                let explicit = previous.is_some_and(|(_, _, last_reload)| last_reload != reload);
                 last_query.set(Some(identity));
-                if !graph_ready.get_untracked() {
+                if explicit || !graph_ready.get_untracked() {
                     asked.set(None);
                     scroll.scroll_to_offset(px(0.0), false);
                     read(graph_action(query, None));
