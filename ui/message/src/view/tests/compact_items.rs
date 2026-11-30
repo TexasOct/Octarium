@@ -346,10 +346,12 @@ fn grouped_expanded_items_share_one_compact_surface_and_retain_owners_and_full_c
             let group = m.header("chain");
             let group_surface = m.surface(group);
             let closed_group = &m.styles[&group_surface];
-            assert!(!closed_group.background_color.is_transparent());
-            assert_eq!(closed_group.border_radius.0, style::shape::TOOL_GROUP);
+            assert!(closed_group.background_color.is_transparent());
             assert!(!closed_group.overflow_hidden);
             press(&mut core, &mut m, group);
+            let open_group = &m.styles[&group_surface];
+            assert!(!open_group.background_color.is_transparent());
+            assert_eq!(open_group.border_radius.0, style::shape::TOOL_GROUP);
             let group_scroll = *m
                 .vertical_scrolls
                 .iter()

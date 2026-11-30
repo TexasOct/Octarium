@@ -537,20 +537,26 @@ fn standard_message(
         .text_color(style::color(ColorRole::Body))
         // Explicit margins on nonempty regions, never a gap around an empty wrapper.
         .gap(px(0.0))
-        // One frame owns the activity group, even while collapsed. Its
-        // children retain their own existing status and disclose behavior.
+        // Reserve the frame geometry without painting it until expanded, so
+        // children keep their width during animated collapse.
         .style_when(
             move || is_group && !grouped.get(),
             |s| {
-                s.bg(style::surface_fill(style::SurfaceRole::ToolGroup))
-                    .border(px(dimension::BORDER))
-                    .border_color(style::surface_edge(style::SurfaceRole::ToolGroup))
+                s.border(px(dimension::BORDER))
+                    .border_color(AdaptiveColor::TRANSPARENT)
                     .rounded(px(style::shape::TOOL_GROUP))
+            },
+        )
+        .style_when(
+            move || is_group && !grouped.get() && open.get(),
+            |s| {
+                s.bg(style::surface_fill(style::SurfaceRole::ToolGroup))
+                    .border_color(style::surface_edge(style::SurfaceRole::ToolGroup))
             },
         )
         .hover(|s| {
             s.style_when(
-                move || is_group && !grouped.get(),
+                move || is_group && !grouped.get() && open.get(),
                 |s| s.border_color(style::neutral(style::surface::TOOL_HOVER_EDGE)),
             )
         })

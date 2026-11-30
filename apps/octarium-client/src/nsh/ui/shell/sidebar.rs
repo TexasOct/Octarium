@@ -61,12 +61,8 @@ pub(crate) fn navigation(
     let model = state.model;
     let page = state.page;
     let in_draft = move || page.with(|page| *page == crate::nsh::window::Page::LocalDraft);
-    let footer = footer(state.clone(), settings_open, copy);
-    let handle = layout.drawer_handle(
-        octarium_ui_surface::drawer::resize::DrawerSide::Left,
-        state.clone(),
-        copy,
-    );
+    let footer = footer(state.clone(), layout.compact, settings_open, copy);
+    let handle = layout.navigation_handle(state.clone(), layout.navigation_edge, copy);
     let binding = Rc::new(RefCell::new(Binding::default()));
     let disclosure_revision = signal(0_u64);
     let mode = signal(Mode::Projects);
@@ -120,6 +116,13 @@ pub(crate) fn navigation(
     let open_draft = state.clone();
     let tr = move |id: MessageId| copy.with(|i18n| i18n.borrow_mut().tr(id, &[]));
     let compact = layout.compact;
+    let inset = move || {
+        px(if compact.get() {
+            style::space::LG
+        } else {
+            dimension::PROJECT_LIST_INSET_X
+        })
+    };
     let width = layout.navigation_width;
     let overlay_open = layout.navigation_overlay_open;
     let host_status_state = state.clone();
@@ -158,10 +161,9 @@ pub(crate) fn navigation(
                     .left(px(0.0))
                     .z_index(3)
                     .bg(style::surface_fill(style::SurfaceRole::Shell))
-                    .border_r(px(dimension::BORDER))
-                    .border_color(style::surface_edge(style::SurfaceRole::Shell))
-                    .rounded_r(px(shape::PANE))
-                    .shadow_md()
+                    // A compact directory is a page, not a floating drawer: it
+                    // owns the whole width, so it carries no card edge of its
+                    // own and leaves nothing to dim beside it.
                     .translate_x(move || px(if visible.get() { 0.0 } else { -width.get() }))
             },
         )
@@ -177,9 +179,11 @@ pub(crate) fn navigation(
                 .flex_shrink_0()
                 .pt(px(4.0))
                 .pb(px(6.0))
-                .px(px(dimension::PROJECT_LIST_INSET_X))
+                .px(inset)
+                .style_when(move || compact.get(), |s| s.py(px(style::space::MD)))
                 .child(host_menu_pill(
                     host_status_state,
+                    compact,
                     host_filter,
                     copy,
                 )),
@@ -189,9 +193,10 @@ pub(crate) fn navigation(
                 .flex_row()
                 .items_center()
                 .gap(px(dimension::DETAIL_GAP))
-                .px(px(dimension::PROJECT_LIST_INSET_X))
+                .px(inset)
                 .pb(px(dimension::DETAIL_GAP))
-                .child(presentation::view_switcher(mode, copy))
+                .style_when(move || compact.get(), |s| s.pb(px(style::space::MD)))
+                .child(presentation::view_switcher(mode, compact, copy))
                 .child(view().flex_1().min_w(px(0.0)))
                 .child(
                     view().flex_shrink(1.0).min_w(px(0.0))
@@ -201,6 +206,11 @@ pub(crate) fn navigation(
                         .font_weight(weight::MEDIUM)
                         .h(px(presentation::TOOLBAR_HEIGHT))
                         .min_h(px(presentation::TOOLBAR_HEIGHT))
+                        .style_when(move || compact.get(), |s| {
+                            s.h(px(dimension::MOBILE_TOUCH))
+                                .min_h(px(dimension::MOBILE_TOUCH))
+                                .bg(style::surface_fill(style::SurfaceRole::Card))
+                        })
                         .min_w(px(0.0))
                         .flex_shrink(1.0)
                         .px(px(style::space::SM))
@@ -231,22 +241,21 @@ pub(crate) fn navigation(
                         view().flex_1().into_element()
                     } else if connected.get() && has_projects.get() {
                         // An empty activity list is not an empty project registry.
-                        style::empty_state("list", &tr(MessageId::NavigatorNoWorkspaces), "")
-                            .into_element()
+                        directory_empty(compact.get(), "list", tr(MessageId::NavigatorNoWorkspaces), String::new())
                     } else if connected.get() {
-                        style::empty_state(
+                        directory_empty(
+                            compact.get(),
                             "folder",
-                            &tr(MessageId::NavigatorNoProjects),
-                            &tr(MessageId::NavigatorEmptyProjects),
+                            tr(MessageId::NavigatorNoProjects),
+                            tr(MessageId::NavigatorEmptyProjects),
                         )
-                        .into_element()
                     } else {
-                        style::empty_state(
+                        directory_empty(
+                            compact.get(),
                             "triangle-alert",
-                            &tr(MessageId::ShellNotConnected),
-                            &tr(MessageId::NavigatorNotConnectedHint),
+                            tr(MessageId::ShellNotConnected),
+                            tr(MessageId::NavigatorNotConnectedHint),
                         )
-                        .into_element()
                     }
                 })
             },
@@ -255,7 +264,7 @@ pub(crate) fn navigation(
             octarium_ui_theme::style::quiet_scroll()
                 .flex_1()
                 .min_h(px(0.0))
-                .px(px(dimension::PROJECT_LIST_INSET_X))
+                .px(inset)
                 .style_when(move || empty.get(), |s| s.hidden())
                 .child(each(
                     move || rows.get(),
@@ -305,6 +314,7 @@ pub(crate) fn navigation(
                             } else {
                                 dimension::WORKSPACE_ROW_MIN
                             }))
+                            .style_when(move || compact.get(), |s| s.min_h(px(dimension::MOBILE_TOUCH)))
                             .flex_col()
                             .items_start()
                             .gap(px(3.0))
@@ -753,7 +763,7 @@ fn host_pill(
     state: ViewState,
     copy: ReadSignal<std::rc::Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
 ) -> impl IntoElement {
-    host_menu_pill(state, signal(None), copy)
+    host_menu_pill(state, computed(|| false), signal(None), copy)
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -920,6 +930,7 @@ fn host_menu_row(
 
 fn host_menu_pill(
     state: ViewState,
+    compact: Memo<bool>,
     host_filter: Signal<Option<binding::HostSelection>>,
     copy: ReadSignal<std::rc::Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
 ) -> impl IntoElement {
@@ -1004,6 +1015,15 @@ fn host_menu_pill(
         .bg(style::neutral(style::surface::GLASS_FILL))
         .border(px(dimension::BORDER))
         .border_color(style::neutral(style::surface::GLASS_EDGE))
+        .style_when(
+            move || compact.get(),
+            |s| {
+                s.h(px(dimension::MOBILE_TOUCH))
+                    .px(px(style::space::MD))
+                    .bg(style::surface_fill(style::SurfaceRole::Card))
+                    .border_color(style::surface_edge(style::SurfaceRole::Card))
+            },
+        )
         .hover(|s| s.bg(style::neutral(style::surface::ACTION_HOVER)))
         .child(
             view()
@@ -1277,6 +1297,10 @@ fn host_menu_pill(
                 .tooltip(presentation::hint(move || tr(MessageId::ShellReconnect)))
                 .child(
                     presentation::toolbar_icon("refresh-cw")
+                        .style_when(
+                            move || compact.get(),
+                            |s| s.size(px(dimension::MOBILE_TOUCH)),
+                        )
                         .disabled_style(|s| {
                             s.opacity(style::availability_opacity(reconnect_unavailable, 1.0))
                         })
@@ -1287,14 +1311,51 @@ fn host_menu_pill(
         )
 }
 
-/// The sidebar footer keeps non-healthy connection facts and the equal-width
-/// archive/settings pill pair, matching `.dr-foot` in the HTML reference.
+fn directory_empty(compact: bool, icon: &str, title: String, detail: String) -> AnyElement {
+    if !compact {
+        return style::empty_state(icon, &title, &detail).into_element();
+    }
+    view()
+        .flex_1()
+        .min_h(px(0.0))
+        .flex_col()
+        .justify_center()
+        .px(px(style::space::LG))
+        .child(
+            view()
+                .w_full()
+                .flex_col()
+                .items_center()
+                .gap(px(style::space::SM))
+                .p(px(style::space::XL))
+                .rounded(px(shape::CARD))
+                .bg(style::surface_fill(style::SurfaceRole::Card))
+                .border(px(dimension::BORDER))
+                .border_color(style::surface_edge(style::SurfaceRole::Card))
+                .child(
+                    style::icon(icon)
+                        .size(px(dimension::EMPTY_STATE_ICON))
+                        .text_color(style::color(ColorRole::Quiet)),
+                )
+                .child(
+                    text(title)
+                        .modern_type(typography::HEADING)
+                        .font_weight(weight::STRONG)
+                        .text_center(),
+                )
+                .child((!detail.is_empty()).then(|| text(detail).modern_secondary().text_center())),
+        )
+        .into_element()
+}
+
+/// The sidebar footer keeps connection facts and the equal-width archive/settings actions.
 fn footer_action(icon: &str) -> nsh_base::ButtonElement {
     style::sidebar_footer_button(icon).w_full().flex_none()
 }
 
 fn footer(
     state: ViewState,
+    compact: Memo<bool>,
     settings_open: Signal<bool>,
     copy: ReadSignal<std::rc::Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
 ) -> impl IntoElement {
@@ -1307,6 +1368,10 @@ fn footer(
         .tooltip(presentation::hint(move || tr(MessageId::SettingsTitle)))
         .child(
             footer_action("settings-2")
+                .style_when(
+                    move || compact.get(),
+                    |s| s.min_h(px(dimension::MOBILE_TOUCH)),
+                )
                 .disabled_style(|s| s.opacity(1.0))
                 .accessibility_label(move || Some(tr(MessageId::SettingsTitle).into()))
                 .disabled(move || composing.get())
@@ -1331,14 +1396,23 @@ fn footer(
                 .gap(px(dimension::SIDEBAR_FOOTER_INSET_Y))
                 .px(px(dimension::SIDEBAR_FOOTER_INSET_X))
                 .py(px(dimension::SIDEBAR_FOOTER_INSET_Y))
+                .style_when(
+                    move || compact.get(),
+                    |s| s.px(px(style::space::LG)).py(px(style::space::SM)),
+                )
                 .child(when(
                     move || {
                         model.with(|m| {
-                            !matches!(
-                                m.status,
-                                crate::nsh::window::model::Status::Observing
-                                    | crate::nsh::window::model::Status::OpeningWorkspace
-                            )
+                            (m.connected
+                                || !matches!(
+                                    m.status,
+                                    crate::nsh::window::model::Status::NoWorkspaces
+                                ))
+                                && !matches!(
+                                    m.status,
+                                    crate::nsh::window::model::Status::Observing
+                                        | crate::nsh::window::model::Status::OpeningWorkspace
+                                )
                         })
                     },
                     move || {

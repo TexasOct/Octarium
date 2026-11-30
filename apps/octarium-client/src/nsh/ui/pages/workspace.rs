@@ -88,7 +88,8 @@ pub(in crate::nsh) fn workspace_area(layout: &Layout, visible: Memo<bool>) -> Vi
     octarium_ui_surface::window::retained_page(move || !visible.get())
         .relative()
         .flex_row()
-        .p(move || px(gap.get()))
+        .px(move || px(gap.get()))
+        .pb(move || px(gap.get()))
 }
 
 fn workspace_opening(

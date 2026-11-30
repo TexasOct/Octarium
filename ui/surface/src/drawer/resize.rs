@@ -85,6 +85,20 @@ pub fn resize_grip(
     disabled: Memo<bool>,
     label: impl Fn() -> String + 'static,
 ) -> impl IntoElement {
+    resize_grip_with_edge(side, resize, width, limits, disabled, label, None)
+}
+
+/// Report the interaction to a host that paints the long edge separately.
+/// The pointer band, thumb and accessibility behavior remain on the drawer.
+pub fn resize_grip_with_edge(
+    side: DrawerSide,
+    resize: Signal<ResizeState>,
+    width: Memo<f32>,
+    limits: (f32, f32),
+    disabled: Memo<bool>,
+    label: impl Fn() -> String + 'static,
+    edge_interaction: Option<Signal<ResizeHandleState>>,
+) -> impl IntoElement {
     let edge = match side {
         DrawerSide::Left => HandleEdge::Trailing,
         DrawerSide::Right => HandleEdge::Leading,
@@ -93,6 +107,7 @@ pub fn resize_grip(
     let interaction = signal(ResizeHandleState::Idle);
     let dragging = move || resize.with(|state| state.origin.is_some());
     let highlighted = move || !disabled.get() && interaction.get() != ResizeHandleState::Idle;
+    let long_edge = edge_interaction.is_none();
     style::resize_target()
         .disabled_style(|s| s.opacity(1.0))
         .group_named("drawer-resize")
@@ -158,6 +173,7 @@ pub fn resize_grip(
                                 })
                                 .child(
                                     view()
+                                        .style_when(move || !long_edge, |s| s.hidden())
                                         .absolute()
                                         .top(px(0.0))
                                         .bottom(px(0.0))
@@ -199,7 +215,12 @@ pub fn resize_grip(
                                 ),
                         )
                         .disabled(move || disabled.get())
-                        .on_state_change(move |state: &ResizeHandleState| interaction.set(*state))
+                        .on_state_change(move |state: &ResizeHandleState| {
+                            interaction.set(*state);
+                            if let Some(edge) = edge_interaction {
+                                edge.set(*state);
+                            }
+                        })
                         .on_drag_start(move || {
                             if !disabled.get_untracked() {
                                 resize.update(|resize| resize.begin(width.get_untracked()));

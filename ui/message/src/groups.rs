@@ -39,54 +39,6 @@ impl Group {
         self.summary.is_active()
     }
 
-    /// Original secondary-disclosure summary; native adapters paint this value
-    /// rather than infer a new action-chain label from payload strings.
-    pub fn label(&self, locale: &super::locale::SessionLocale) -> String {
-        use crate::i18n::message::MessageId;
-        let summary = self
-            .children
-            .iter()
-            .find_map(|row| match &row.body {
-                DisplayBody::Information(info) if info.kind.is_code() => Some(format!(
-                    "{} · {}",
-                    locale.text(MessageId::SessionPayloadCode),
-                    info.summary.preview,
-                )),
-                _ => None,
-            })
-            .unwrap_or_else(|| self.summary(locale));
-        let Some(DisplayRow {
-            body: DisplayBody::Information(info),
-            ..
-        }) = self.children.last()
-        else {
-            return summary;
-        };
-        let semantic = super::locale::information(info, locale);
-        let action = if matches!(info.kind, InformationKind::Thinking) {
-            ""
-        } else {
-            info.label
-                .as_deref()
-                .filter(|label| !label.is_empty())
-                .unwrap_or(&semantic)
-        };
-        let detail = [
-            action,
-            info.summary.target.as_deref().unwrap_or_default(),
-            &info.summary.preview,
-        ]
-        .into_iter()
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(" · ");
-        if self.is_active() && !detail.is_empty() {
-            format!("{summary} · {detail}")
-        } else {
-            summary
-        }
-    }
-
     pub fn operations_label(&self, locale: &super::locale::SessionLocale) -> String {
         use crate::i18n::message::{MessageId, UiValue};
         locale.tr(

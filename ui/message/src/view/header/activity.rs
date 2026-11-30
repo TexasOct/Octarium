@@ -65,11 +65,11 @@ pub(super) fn visible_activity_status(row: &TranscriptRow) -> &str {
 
 pub(super) fn metadata(
     row: ReadSignal<TranscriptRow>,
-    _running: Memo<bool>,
+    open: Memo<bool>,
     grouped: Memo<bool>,
 ) -> AnyElement {
-    // Group activity is already expressed by the leading disclosure. Keep its
-    // factual count, but no duplicate Running label or trailing spinner.
+    // Group activity is expressed by the leading disclosure. Show the
+    // aggregate count only when expanded; the folded summary has item counts.
     let tool_running = computed(move || {
         row.with(|row| {
             matches!(
@@ -115,7 +115,9 @@ pub(super) fn metadata(
         )
         .child(
             text(move || row.with(|row| visible_status(row).to_owned())).style_when(
-                move || row.with(|row| visible_status(row).is_empty()),
+                move || {
+                    row.with(|row| visible_status(row).is_empty() || (row.group && !open.get()))
+                },
                 |s| s.hidden(),
             ),
         )

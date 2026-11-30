@@ -201,14 +201,21 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
                 .child(add_attachments)
                 .child(settings)
                 .child(context_meter)
-                .child(
-                    style::stop_action()
-                        .accessibility_label(move || {
-                            Some(super::tr(copy, MessageId::SessionStopAccessibility, &[]).into())
-                        })
-                        .disabled(move || !stop_visible.get() || stop_disabled.get())
-                        .on_press(move || stop.stop_active_work()),
-                )
+                .child(when(
+                    move || stop_visible.get(),
+                    move || {
+                        let stop = stop.clone();
+                        style::stop_action()
+                            .accessibility_label(move || {
+                                Some(
+                                    super::tr(copy, MessageId::SessionStopAccessibility, &[])
+                                        .into(),
+                                )
+                            })
+                            .disabled(move || stop_disabled.get())
+                            .on_press(move || stop.stop_active_work())
+                    },
+                ))
                 .child(
                     style::composer_send_action(send_disabled, sending, focused)
                         .accessibility_label(move || {

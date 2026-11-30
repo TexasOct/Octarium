@@ -448,29 +448,60 @@ session-expand-record = Expand full output
 session-expand-actions = Expand action chain
 session-collapse-actions = Collapse action chain
 session-actions-reading = Reading files
-session-actions-reads = file reads
+session-actions-reads = { $count ->
+    [one] Read 1 file
+   *[other] Read { $count } files
+}
 session-actions-editing = Editing files
-session-actions-edits = file edits
+session-actions-edits = { $count ->
+    [one] Edited 1 file
+   *[other] Edited { $count } files
+}
 session-actions-writing = Writing files
-session-actions-writes = file writes
+session-actions-writes = { $count ->
+    [one] Wrote 1 file
+   *[other] Wrote { $count } files
+}
 session-actions-searching = Searching
-session-actions-searches = searches
+session-actions-searches = { $count ->
+    [one] Searched once
+   *[other] Searched { $count } times
+}
 session-actions-executing = Running commands
-session-actions-commands = commands
+session-actions-commands = { $count ->
+    [one] Ran 1 command
+   *[other] Ran { $count } commands
+}
 session-actions-delegating = Running agents
-session-actions-agents = agent calls
+session-actions-agents = { $count ->
+    [one] Called 1 agent
+   *[other] Called { $count } agents
+}
 session-actions-thinking = Thinking
-session-actions-thoughts = reasoning
+session-actions-thoughts = { $count ->
+    [one] Reasoned once
+   *[other] Reasoned { $count } times
+}
 session-actions-reviewing = Reviewing actions
-session-actions-reviews = action reviews
+session-actions-reviews = { $count ->
+    [one] Reviewed 1 action
+   *[other] Reviewed { $count } actions
+}
 session-actions-working = Working
-session-actions-records = other activities
+session-actions-records = { $count ->
+    [one] Used 1 other tool
+   *[other] Used { $count } other tools
+}
 session-actions-summary = { $state }: { $summary }
 session-actions-separator = { ", " }
 session-actions-completed = Completed
 session-actions-failed = Has failures
 session-actions-stopped = Interrupted
-session-actions-more = { $summary }, and more
+session-actions-more = { $summary }, and { $other }
+session-actions-other-operations = { $count ->
+    [one] Performed 1 other action
+   *[other] Performed { $count } other actions
+}
 session-collapse-record = Collapse full output
 session-notification-unknown = Notification ({ $level })
 session-diagnostic = Diagnostic

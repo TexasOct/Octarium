@@ -7,9 +7,11 @@
 
 mod preset;
 mod progress;
+mod resize_edge;
 mod surfaces;
 
 pub use progress::progress_ring;
+pub use resize_edge::canvas_resize_edge;
 
 pub use surfaces::{
     SurfaceMode, SurfaceRole, appkit_shell_fill, canvas_opacity, canvas_shadows,
@@ -1363,9 +1365,14 @@ pub fn composer_send_action(
 /// The running session's stop command (C22). Caller owns whether it is shown,
 /// its accessible name and cancellation callback; no running state is created.
 pub fn stop_action() -> nsh_base::ButtonElement {
-    round_icon_button()
-        .text_color(color(ColorRole::StopMark))
-        .disabled_style(|s| s.opacity(1.0).text_color(color(ColorRole::Quiet)))
+    quiet_button()
+        .size(px(dimension::COMPOSER_ACTION))
+        .rounded_full()
+        .bg(color(ColorRole::Danger))
+        .text_color(color(ColorRole::OnDanger))
+        .hover(|s| s.opacity(0.88))
+        .active(|s| s.opacity(0.76))
+        .disabled_style(|s| s.opacity(0.45))
         .child(icon("square").size(px(dimension::COMPOSER_ACTION_ICON)))
 }
 

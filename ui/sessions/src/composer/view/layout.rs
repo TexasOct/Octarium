@@ -32,6 +32,13 @@ pub fn composer_surface() -> View {
         .border(px(dimension::BORDER))
         .border_color(style::neutral(style::surface::COMPOSER_FOCUS_EDGE))
         .rounded(px(style::shape::COMPOSER))
+        .style_when(
+            || window().width.0 <= octarium_ui_theme::design::breakpoint::COMPACT,
+            |s| {
+                s.rounded(px(style::shape::MOBILE_COMPOSER))
+                    .border_color(style::surface_edge(style::SurfaceRole::Card))
+            },
+        )
 }
 
 /// Toolbar geometry below the native text area.

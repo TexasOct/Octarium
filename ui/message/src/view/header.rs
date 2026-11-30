@@ -147,9 +147,10 @@ pub(super) fn header(
                     move || group.get() && hovered.get(),
                     |s| s.bg(style::neutral(style::surface::TOOL_HOVER)),
                 )
+                .style_when(move || group.get(), |s| s.gap(px(space::SM)))
                 .style_when(
-                    move || group.get(),
-                    |s| s.gap(px(dimension::TOOL_GROUP_LABEL_GAP)),
+                    move || group.get() && !open.get(),
+                    |s| s.min_h(px(28.0)).py(px(space::XS)),
                 )
                 .modern_type(typography::TOOL)
                 .style_when(
@@ -267,12 +268,8 @@ pub(super) fn header(
                                     },
                                     |s| s.hidden(),
                                 )
-                                .style_when(
-                                    move || group.get(),
-                                    // Keep the group title in the same lane when its summary is hidden.
-                                    |s| s.font_weight(FontWeight::MEDIUM).flex_1(),
-                                )
-                                .truncate(),
+                                .style_when(move || group.get(), |s| s.flex_1())
+                                .style_when(move || !group.get(), |s| s.truncate()),
                         )
                         .child(
                             text(move || row.with(|row| row.summary.clone()))
@@ -296,24 +293,7 @@ pub(super) fn header(
                                 ),
                         ),
                 )
-                .child(activity::metadata(row, running, grouped))
-                .child(when(
-                    move || group.get(),
-                    move || {
-                        style::icon("chevron-right")
-                            .size(px(dimension::COMPACT_ICON))
-                            .flex_none()
-                            .text_color(style::color(ColorRole::Quiet))
-                            .rotate(move || {
-                                nsh_core::geometry::Radians(if open.get() {
-                                    std::f32::consts::FRAC_PI_2
-                                } else {
-                                    0.0
-                                })
-                            })
-                            .accessibility_elements_hidden(true)
-                    },
-                )),
+                .child(activity::metadata(row, open, grouped)),
         )
         .child(
             // Notices remain readable without inventing an action. Only an

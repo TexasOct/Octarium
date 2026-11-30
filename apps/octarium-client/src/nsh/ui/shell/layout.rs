@@ -1,7 +1,8 @@
 //! Retained presentation choices and width-only geometry; never resource custody.
+use nsh_base::ResizeHandleState;
 use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
-use octarium_ui_surface::drawer::resize::{DrawerSide, ResizeState, resize_grip};
+use octarium_ui_surface::drawer::resize::{DrawerSide, ResizeState, resize_grip_with_edge};
 use octarium_ui_theme::{design::breakpoint, style::dimension};
 
 use crate::nsh::host;
@@ -75,6 +76,8 @@ pub(crate) struct Layout {
     /// work that can land at the size the drag ends on reads.
     drag: host::Drag,
     navigation_resize: Signal<ResizeState>,
+    pub(crate) navigation_edge: Signal<ResizeHandleState>,
+    pub(crate) settings_navigation_edge: Signal<ResizeHandleState>,
     inspector_resize: Signal<ResizeState>,
     pub(crate) navigation_trigger: ElementRef,
     pub(crate) inspector_trigger: ElementRef,
@@ -100,8 +103,11 @@ impl Layout {
         let geometry = computed(move || project_layout(size.get().0));
         let compact = computed(move || geometry.get().compact);
         let model = state.model;
+        let page = state.page;
         let compact_entry_page = computed(move || {
-            if model.with(|model| model.selected.is_some()) {
+            if page.with(|page| *page == crate::nsh::window::Page::LocalDraft)
+                || model.with(|model| model.selected.is_some())
+            {
                 CompactPage::Session
             } else {
                 CompactPage::Workspaces
@@ -114,7 +120,14 @@ impl Layout {
         });
         let inspector_overlay = computed(move || geometry.get().inspector_overlay);
         let navigation_collapsed = signal(false);
-        let navigation_overlay_open = signal(false);
+        // A window that *starts* compact (a phone, a narrow split) has no
+        // desktop page behind the drawer: the directory is the first screen,
+        // so it opens itself. `measured` does the same on entry from desktop;
+        // without this a phone launch lands on the empty workspace page with
+        // the directory hidden behind its toggle.
+        let navigation_overlay_open = signal(
+            compact.get_untracked() && compact_page.get_untracked() == CompactPage::Workspaces,
+        );
         let navigation_visible = computed(move || {
             if compact.get() {
                 navigation_overlay_open.get()
@@ -200,6 +213,8 @@ impl Layout {
             size,
             drag,
             navigation_resize,
+            navigation_edge: signal(ResizeHandleState::Idle),
+            settings_navigation_edge: signal(ResizeHandleState::Idle),
             inspector_resize,
             navigation_trigger: element_ref(),
             inspector_trigger: element_ref(),
@@ -258,13 +273,19 @@ impl Layout {
         layout
     }
 
-    pub(crate) fn drawer_handle(
+    pub(crate) fn navigation_handle(
         &self,
-        side: DrawerSide,
         state: ViewState,
+        interaction: Signal<ResizeHandleState>,
         copy: ReadSignal<std::rc::Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
     ) -> impl IntoElement + use<> {
-        self.drawer_handle_guarded(side, state, computed(|| false), copy)
+        self.drawer_handle_inner(
+            DrawerSide::Left,
+            state,
+            computed(|| false),
+            copy,
+            Some(interaction),
+        )
     }
 
     pub(super) fn drawer_handle_guarded(
@@ -273,6 +294,17 @@ impl Layout {
         state: ViewState,
         blocked: Memo<bool>,
         copy: ReadSignal<std::rc::Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
+    ) -> impl IntoElement + use<> {
+        self.drawer_handle_inner(side, state, blocked, copy, None)
+    }
+
+    fn drawer_handle_inner(
+        &self,
+        side: DrawerSide,
+        state: ViewState,
+        blocked: Memo<bool>,
+        copy: ReadSignal<std::rc::Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
+        interaction: Option<Signal<ResizeHandleState>>,
     ) -> impl IntoElement + use<> {
         let (resize, width, limits, label) = match side {
             DrawerSide::Left => (
@@ -292,13 +324,14 @@ impl Layout {
         // full screen, so its grip stays inert instead of rewriting desktop
         // widths from a phone-shaped window.
         let compact = self.compact;
-        resize_grip(
+        resize_grip_with_edge(
             side,
             resize,
             width,
             limits,
             computed(move || blocked.get() || state.navigation_blocked() || compact.get()),
             move || copy.with(|i18n| i18n.borrow_mut().tr(label, &[])),
+            interaction,
         )
     }
 

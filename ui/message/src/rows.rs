@@ -227,7 +227,7 @@ pub fn project(
             let mut native = native_row(namespace, row, locale, started);
             if let Some(group) = group {
                 let native = Arc::get_mut(&mut native.0).expect("newly projected row");
-                native.title = group.label(locale);
+                native.title = group.summary(locale);
                 native.status = group.operations_label(locale);
                 native.summary.clear();
                 native.sections.clear();

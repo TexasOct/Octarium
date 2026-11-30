@@ -41,13 +41,24 @@ pub(super) fn toolbar_icon(icon: &str) -> nsh_base::ButtonElement {
         .h(px(TOOLBAR_HEIGHT))
 }
 
-pub(super) fn view_switcher(mode: Signal<Mode>, copy: Copy) -> impl IntoElement {
+pub(super) fn view_switcher(
+    mode: Signal<Mode>,
+    compact: Memo<bool>,
+    copy: Copy,
+) -> impl IntoElement {
     const INSET: f32 = space::XXS + dimension::BORDER;
     let option = move |value, icon, label| {
         view().tooltip(hint(move || tr(copy, label))).child(
             style::ghost_icon(icon)
                 .w(px(dimension::DIALOG_CLOSE))
                 .h(px(TOOLBAR_HEIGHT - 2.0 * INSET))
+                .style_when(
+                    move || compact.get(),
+                    |s| {
+                        s.w(px(dimension::MOBILE_TOUCH))
+                            .h(px(dimension::MOBILE_TOUCH))
+                    },
+                )
                 .rounded(px(shape::INLINE))
                 .selected(move || mode.get() == value)
                 .accessibility_label(move || Some(tr(copy, label).into()))
@@ -60,6 +71,13 @@ pub(super) fn view_switcher(mode: Signal<Mode>, copy: Copy) -> impl IntoElement 
         .flex_none()
         .items_center()
         .h(px(TOOLBAR_HEIGHT))
+        .style_when(
+            move || compact.get(),
+            |s| {
+                s.h(px(dimension::MOBILE_TOUCH + 2.0 * INSET))
+                    .bg(style::surface_fill(style::SurfaceRole::Card))
+            },
+        )
         .gap(px(space::XXS))
         .p(px(INSET))
         .rounded(px(shape::CONTROL))
@@ -245,34 +263,76 @@ fn status_light(row: ReadSignal<Row>, copy: Copy) -> impl IntoElement {
 }
 
 fn metadata(row: ReadSignal<Row>, copy: Copy) -> impl IntoElement {
-    let label = move || {
+    let branch = move || {
         row.with(|row| {
-            let Some(summary) = &row.summary else {
-                return String::new();
-            };
-            let branch = summary.git.as_ref().map(|git| {
+            row.summary.as_ref()?.git.as_ref().map(|git| {
                 git.branch
                     .clone()
                     .unwrap_or_else(|| tr(copy, MessageId::NavigatorDetachedHead))
-            });
-            match (branch, summary.daemon.is_empty()) {
-                (Some(branch), false) => format!("{branch} · {}", summary.daemon),
-                (Some(branch), true) => branch,
-                (None, _) => summary.daemon.clone(),
-            }
+            })
+        })
+    };
+    let worktree = move || {
+        row.with(|row| {
+            let git = row.summary.as_ref()?.git.as_ref()?;
+            git.linked_worktree.then(|| {
+                git.worktree
+                    .file_name()
+                    .unwrap_or(git.worktree.as_os_str())
+                    .to_string_lossy()
+                    .into_owned()
+            })
+        })
+    };
+    let host = move || {
+        row.with(|row| {
+            let name = &row.summary.as_ref()?.daemon;
+            (!name.is_empty()).then(|| name.clone())
         })
     };
     view()
+        .flex_row()
+        .items_center()
+        .gap(px(space::SM))
         .w_full()
         .min_w(px(0.0))
         .overflow_hidden()
-        .tooltip(hint(label))
+        .tooltip(hint(move || {
+            [branch(), worktree(), host()]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" · ")
+        }))
+        .child(metadata_fact("git-branch", branch))
+        .child(metadata_fact("worktree", worktree))
+        .child(metadata_fact("server", host))
+}
+
+fn metadata_fact(
+    icon: &'static str,
+    value: impl Fn() -> Option<String> + std::marker::Copy + 'static,
+) -> impl IntoElement {
+    view()
+        .flex_row()
+        .min_w(px(0.0))
+        .flex_1()
+        .items_center()
+        .gap(px(space::XS))
+        .text_color(style::color(ColorRole::Muted))
+        .style_when(move || value().is_none(), |s| s.hidden())
         .child(
-            text(label)
-                .w_full()
+            style::icon(icon)
+                .size(px(dimension::COMPACT_ICON))
+                .flex_none()
+                .accessibility_elements_hidden(true),
+        )
+        .child(
+            text(move || value().unwrap_or_default())
+                .flex_1()
+                .min_w(px(0.0))
                 .modern_type(typography::WORKSPACE_METADATA)
                 .font_weight(weight::REGULAR)
-                .text_color(style::color(ColorRole::Muted))
                 .truncate(),
         )
 }

@@ -500,6 +500,7 @@ messages! {
     SessionActionsFailed,
     SessionActionsStopped,
     SessionActionsMore,
+    SessionActionsOtherOperations,
     SessionCollapseRecord,
     SessionNotificationUnknown,
     SessionDiagnostic,

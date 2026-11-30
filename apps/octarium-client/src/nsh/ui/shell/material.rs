@@ -2,12 +2,15 @@
 //! backdrop on the shell view; GPUI Fast draws it at the window level. Full
 //! screen, unknown window state and Reduce Transparency use a solid shell.
 
+#[cfg(target_os = "macos")]
 use std::time::Duration;
 
+#[cfg(target_os = "macos")]
+use nsh_core::element::{run_on_main_thread, timer};
 use nsh_core::{
     MacOsBackdrop, MacOsBackdropBlending, MacOsBackdropMaterial, MacOsBackdropState,
     desktop::{Backdrop, WindowAttributes, WindowMode},
-    element::{desktop as window, run_on_main_thread, timer},
+    element::desktop as window,
     prelude::*,
 };
 use octarium_domain::settings::material::MaterialPreferences;
@@ -59,15 +62,10 @@ fn install(
     enabled
 }
 
-/// Install the window attributes and publish the shared effective surface mode.
-pub(crate) fn mount(host: Host, preferences: Memo<MaterialPreferences>) -> Memo<SurfaceMode> {
-    #[cfg(not(target_os = "macos"))]
-    if host == Host::Unsupported {
-        return computed(|| SurfaceMode::Solid);
-    }
-    // Fail closed until AppKit has supplied its accessibility setting. NSH's
-    // environment exposes Reduce Motion, but not Reduce Transparency yet.
-    let reduce_transparency = signal(true);
+/// Poll AppKit's Reduce Transparency setting: NSH's environment exposes
+/// Reduce Motion, but not this yet. Only AppKit draws a translucent shell.
+#[cfg(target_os = "macos")]
+fn observe_reduce_transparency(reduce_transparency: Signal<bool>) {
     spawn(async move {
         loop {
             let reduce = run_on_main_thread(|| {
@@ -87,6 +85,18 @@ pub(crate) fn mount(host: Host, preferences: Memo<MaterialPreferences>) -> Memo<
             timer(Duration::from_millis(500)).await;
         }
     });
+}
+
+/// Install the window attributes and publish the shared effective surface mode.
+pub(crate) fn mount(host: Host, preferences: Memo<MaterialPreferences>) -> Memo<SurfaceMode> {
+    #[cfg(not(target_os = "macos"))]
+    if host == Host::Unsupported {
+        return computed(|| SurfaceMode::Solid);
+    }
+    // Fail closed until the platform has supplied its accessibility setting.
+    let reduce_transparency = signal(true);
+    #[cfg(target_os = "macos")]
+    observe_reduce_transparency(reduce_transparency);
     surface_mode(install(host, reduce_transparency.read_only(), preferences))
 }
 

@@ -157,7 +157,12 @@ fn Fixture() -> impl IntoElement {
     );
     view()
         .child(host_pill(state.clone(), copy.read_only()))
-        .child(footer(state, signal(false), copy.read_only()))
+        .child(footer(
+            state,
+            computed(|| false),
+            signal(false),
+            copy.read_only(),
+        ))
         .child(
             button()
                 .accessibility_label("Fixture opening workspace")
@@ -203,6 +208,7 @@ fn FooterActionsFixture(props: FooterActionsFixtureProps) -> impl IntoElement {
     view()
         .child(footer(
             ViewState::fixture_unavailable(),
+            computed(|| false),
             settings_open,
             copy.read_only(),
         ))
@@ -592,16 +598,21 @@ fn mounted_sidebar_drag(case: DragCase) {
     assert!((host.page.x.0 - switcher.page.x.0).abs() < 0.5);
     assert!((host.page.x.0 - m_a.page.x.0).abs() < 0.5);
 
-    let height = presentation::TOOLBAR_HEIGHT;
+    let height = dimension::MOBILE_TOUCH;
     assert_eq!(host.frame.size.height.0, height);
-    assert_eq!(switcher.frame.size.height.0, height);
+    assert_eq!(
+        switcher.frame.size.height.0,
+        height + 2.0 * (style::space::XXS + dimension::BORDER)
+    );
     let measure_button = |label: &str| core.measure(mounted.labels[label]).unwrap();
     let refresh = measure_button("Reconnect");
     let create = measure_button("New workspace");
     assert!(!mounted.labels.contains_key("Add a project folder"));
     assert_eq!(refresh.frame.size.height.0, height);
     assert_eq!(create.frame.size.height.0, height);
-    assert!((create.page.y.0 - switcher.page.y.0).abs() < 0.5);
+    let create_center = create.page.y.0 + create.frame.size.height.0 / 2.0;
+    let switcher_center = switcher.page.y.0 + switcher.frame.size.height.0 / 2.0;
+    assert!((create_center - switcher_center).abs() < 0.5);
     assert!(switcher.page.x + switcher.frame.size.width <= create.page.x);
     assert!(
         (refresh.page.x.0 + refresh.frame.size.width.0

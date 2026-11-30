@@ -35,44 +35,17 @@ impl Action {
         Self::Other,
     ];
 
-    fn copy(self) -> (MessageId, MessageId) {
+    fn count_label(self) -> MessageId {
         match self {
-            Self::Read => (
-                MessageId::SessionActionsReading,
-                MessageId::SessionActionsReads,
-            ),
-            Self::Edit => (
-                MessageId::SessionActionsEditing,
-                MessageId::SessionActionsEdits,
-            ),
-            Self::Write => (
-                MessageId::SessionActionsWriting,
-                MessageId::SessionActionsWrites,
-            ),
-            Self::Search => (
-                MessageId::SessionActionsSearching,
-                MessageId::SessionActionsSearches,
-            ),
-            Self::Command => (
-                MessageId::SessionActionsExecuting,
-                MessageId::SessionActionsCommands,
-            ),
-            Self::Agent => (
-                MessageId::SessionActionsDelegating,
-                MessageId::SessionActionsAgents,
-            ),
-            Self::Think => (
-                MessageId::SessionActionsThinking,
-                MessageId::SessionActionsThoughts,
-            ),
-            Self::Review => (
-                MessageId::SessionActionsReviewing,
-                MessageId::SessionActionsReviews,
-            ),
-            Self::Other => (
-                MessageId::SessionActionsWorking,
-                MessageId::SessionActionsRecords,
-            ),
+            Self::Read => MessageId::SessionActionsReads,
+            Self::Edit => MessageId::SessionActionsEdits,
+            Self::Write => MessageId::SessionActionsWrites,
+            Self::Search => MessageId::SessionActionsSearches,
+            Self::Command => MessageId::SessionActionsCommands,
+            Self::Agent => MessageId::SessionActionsAgents,
+            Self::Think => MessageId::SessionActionsThoughts,
+            Self::Review => MessageId::SessionActionsReviews,
+            Self::Other => MessageId::SessionActionsRecords,
         }
     }
 }
@@ -137,31 +110,71 @@ impl Summary {
     }
 
     pub(crate) fn text(&self, locale: &SessionLocale) -> String {
-        if let Some((index, _)) = self.active.iter().next_back() {
-            return locale.text(self.entries[index].copy().0);
-        }
         let mut actions = Action::ALL
             .into_iter()
-            .filter(|action| self.counts[*action as usize] > 0)
+            .filter(|action| !matches!(action, Action::Other) && self.counts[*action as usize] > 0)
             .collect::<Vec<_>>();
         actions.sort_by_key(|action| std::cmp::Reverse(self.counts[*action as usize]));
-        let more = actions.len() >= 3;
+        let format_count =
+            |label, count| locale.tr(label, &[("count", UiValue::Unsigned(count as u64))]);
         let parts = actions
-            .into_iter()
+            .iter()
             .take(3)
-            .map(|action| locale.text(action.copy().1))
+            .map(|action| format_count(action.count_label(), self.counts[*action as usize]))
             .collect::<Vec<_>>();
-        if parts.is_empty() {
-            return locale.text(MessageId::SessionActionsRecords);
-        }
+        let remaining = &actions[actions.len().min(3)..];
+        let other = self.counts[Action::Other as usize]
+            + remaining
+                .iter()
+                .map(|action| self.counts[*action as usize])
+                .sum::<usize>();
         let summary = parts.join(&locale.text(MessageId::SessionActionsSeparator));
-        if more {
-            locale.tr(
+        if other > 0 {
+            let label = if remaining
+                .iter()
+                .any(|action| matches!(action, Action::Think))
+            {
+                MessageId::SessionActionsOtherOperations
+            } else {
+                Action::Other.count_label()
+            };
+            let other = format_count(label, other);
+            if parts.is_empty() {
+                return other;
+            }
+            return locale.tr(
                 MessageId::SessionActionsMore,
-                &[("summary", UiValue::Text(summary))],
-            )
-        } else {
-            summary
+                &[
+                    ("summary", UiValue::Text(summary)),
+                    ("other", UiValue::Text(other)),
+                ],
+            );
         }
+        if parts.is_empty() {
+            return locale.text(MessageId::SessionActionsWorking);
+        }
+        summary
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use octarium_domain::settings::locale::SupportedLocale;
+
+    #[test]
+    fn ranks_three_actions_and_counts_the_remainder() {
+        let summary = Summary {
+            counts: [3, 1, 0, 1, 5, 2, 0, 0, 0],
+            ..Default::default()
+        };
+        assert_eq!(
+            summary.text(&SessionLocale::new(SupportedLocale::EnUs)),
+            "Ran 5 commands, Read 3 files, Called 2 agents, and Used 2 other tools",
+        );
+        assert_eq!(
+            summary.text(&SessionLocale::new(SupportedLocale::ZhCn)),
+            "运行了 5 次命令，读取了 3 次文件，调用了 2 次代理，并使用了 2 次其他工具",
+        );
     }
 }

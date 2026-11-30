@@ -167,6 +167,7 @@ fn WorkspaceLandingFixture() -> impl IntoElement {
     state.attach_copy(copy.read_only());
     super::feedback::install(&state);
     let layout = Layout::new(&state, &Pane::new(&state));
+    let edge = layout.navigation_edge;
     let model = state.model;
     let key = octarium_api::WorkspaceKey {
         backend: octarium_api::BackendId::parse("landing-fixture").unwrap(),
@@ -182,6 +183,11 @@ fn WorkspaceLandingFixture() -> impl IntoElement {
                 .on_press(move || {
                     model.update(|m| m.selected = m.selected.is_none().then(|| key.clone()));
                 }),
+        )
+        .child(
+            view()
+                .optional_label(Some("Hover sidebar grip".into()))
+                .on_press(move || edge.set(nsh_base::ResizeHandleState::Hovered)),
         )
         .child(super::surfaces::mount(
             state,
@@ -228,7 +234,30 @@ fn landing_and_selected_workspace_use_the_same_inset_frame() {
         .box_shadows;
     assert_eq!(shadows.len(), 1);
     let bounds = app.frames[&frame];
-    assert!(bounds.origin.x > Points::ZERO && bounds.origin.y > Points::ZERO);
+    assert_eq!(bounds.origin.x, Points(dimension::CANVAS_INSET));
+    assert_eq!(bounds.origin.y, Points::ZERO);
+    let button = app.core.measure(app.labels["Theme"]).unwrap();
+    let canvas = app.core.measure(frame).unwrap();
+    assert_eq!(button.page.y, Points(dimension::TITLEBAR_ACTION_PADDING));
+    assert_eq!(
+        canvas.page.y - button.page.y - button.frame.size.height,
+        button.page.y
+    );
+
+    let grip = app.labels["Resize workspace sidebar"];
+    assert_eq!(
+        app.frames[&grip].size.width,
+        Points(dimension::DRAWER_RESIZE_TARGET)
+    );
+    assert!(!app.has_test_id("canvas-navigation-edge"));
+    app.press("Hover sidebar grip");
+    let edge = app
+        .core
+        .measure(app.test_ids["canvas-navigation-edge"])
+        .unwrap();
+    assert_eq!(edge.page, canvas.page);
+    assert_eq!(edge.frame.size.height, canvas.frame.size.height);
+
     let measure = |app: &MenuHarness| app.core.measure(landing).unwrap().frame.size.width;
     assert!(measure(&app) > Points::ZERO);
     app.press("Toggle workspace selection");

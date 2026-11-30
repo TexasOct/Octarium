@@ -183,6 +183,7 @@ fn fixture(name: &str, number: i64) -> Option<UiValue> {
         "kind" => Some(UiValue::Text("tool".into())),
         "state" => Some(UiValue::Text("completed".into())),
         "summary" => Some(UiValue::Text("file reads: 2".into())),
+        "other" => Some(UiValue::Text("used 1 other tool".into())),
         "duration" => Some(UiValue::Text("29m 2s".into())),
         "id" => Some(UiValue::Text("id".into())),
         "model" => Some(UiValue::Text("model".into())),

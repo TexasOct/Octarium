@@ -606,17 +606,9 @@ fn mounted_collapsed_terminal_groups_are_neutral_and_expansion_preserves_child_o
             let mut mounted = Mounted::default();
             mounted.collect(&mut core);
             let label = "Expand terminal chain · 2 operations";
-            let (&count, _) = mounted
-                .texts
-                .iter()
-                .find(|(id, text)| {
-                    text.as_str() == "2 operations" && mounted.frames[id].size.width.0 > 0.0
-                })
-                .unwrap();
-            assert_eq!(
-                mounted.text_colors[&count],
-                role_color(ColorRole::Quiet, dark)
-            );
+            assert!(!mounted.texts.iter().any(|(id, text)| {
+                text == "2 operations" && mounted.frames[id].size.width.0 > 0.0
+            }));
             let header = mounted
                 .labels
                 .iter()

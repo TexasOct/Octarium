@@ -210,7 +210,7 @@ mod tests {
             drawer_widths(1600.0, desired.0, desired.1, true, true),
             (350.0, 460.0)
         );
-        assert_eq!(drawer_widths(500.0, None, None, true, true), (420.0, 500.0));
+        assert_eq!(drawer_widths(500.0, None, None, true, true), (500.0, 500.0));
         assert_eq!(
             drawer_widths(f32::NAN, Some(f32::INFINITY), None, true, true),
             (0.0, 0.0)
@@ -223,7 +223,7 @@ mod tests {
             drawer_widths(1440.0, Some(80.0), None, true, false).0,
             220.0
         );
-        assert_eq!(drawer_widths(500.0, Some(80.0), None, true, false).0, 420.0);
+        assert_eq!(drawer_widths(500.0, Some(80.0), None, true, false).0, 500.0);
         let left = drawer_widths(561.0, Some(360.0), None, true, false).0;
         assert!(561.0 - left - 12.0 >= dimension::WORKSPACE_MIN);
     }

@@ -40,9 +40,16 @@ impl Page {
 fn compact() -> bool {
     window().width.0 <= breakpoint::COMPACT
 }
-fn matches(copy: Copy, page: Page, query: &str) -> bool {
+const SOLID_ONLY: bool = cfg!(any(target_os = "ios", target_os = "android"));
+
+fn sections(solid_only: bool) -> impl Iterator<Item = Section> {
     Section::ALL
         .into_iter()
+        .filter(move |section| !solid_only || *section != Section::Material)
+}
+
+fn matches(copy: Copy, page: Page, query: &str) -> bool {
+    sections(SOLID_ONLY)
         .filter(|section| section.page() == page)
         .any(|section| section_matches(copy, section, query))
 }
@@ -67,7 +74,7 @@ fn first_search_result(copy: Copy, query: &str) -> Option<Section> {
     if query.is_empty() {
         return None;
     }
-    Section::ALL.into_iter().find(|&section| {
+    sections(SOLID_ONLY).find(|&section| {
         section_matches(copy, section, query)
             || (section == Section::first(section.page())
                 && matches_caption(&copy.text(section.page().caption()), query))
@@ -118,6 +125,9 @@ pub(super) fn sidebar(panel: SettingsPanel) -> impl IntoElement {
                 .mt(px(dimension::SETTINGS_SEARCH_MARGIN_TOP))
                 .mb(px(dimension::SETTINGS_SEARCH_MARGIN_BOTTOM))
                 .modern_search_field()
+                .style_when(compact, |s| {
+                    s.mx(px(space::LG)).min_h(px(dimension::MOBILE_TOUCH))
+                })
                 .bg(style::surface_tint())
                 .border_color(style::color(ColorRole::SoftBorder))
                 .focus_within(|s| s.border_color(style::selection_border()))
@@ -267,6 +277,7 @@ fn group(panel: SettingsPanel, items: &'static [Page], caption: T) -> impl IntoE
                     .text_color(style::color(ColorRole::Body))
                     .px(px(dimension::SETTINGS_NAV_ROW_INSET_X))
                     .py(px(6.5))
+                    .style_when(compact, |s| s.min_h(px(dimension::MOBILE_TOUCH)))
                     .disabled(move || blocked.get())
                     .accessibility_label(move || Some(copy.text(item.caption()).into()))
                     .on_press(move || {
@@ -289,7 +300,7 @@ fn group(panel: SettingsPanel, items: &'static [Page], caption: T) -> impl IntoE
                     )
                     .child(text(move || copy.text(item.caption())).min_w(px(0.0))),
             );
-        for section in Section::ALL.into_iter().filter(|section| {
+        for section in sections(SOLID_ONLY).filter(|section| {
             section.page() == item && !matches!(item, Page::Language | Page::Shortcuts)
         }) {
             category = category.child(
@@ -299,6 +310,7 @@ fn group(panel: SettingsPanel, items: &'static [Page], caption: T) -> impl IntoE
                     .pl(px(10.0))
                     .pr(px(space::SM))
                     .py(px(5.0))
+                    .style_when(compact, |s| s.min_h(px(dimension::MOBILE_TOUCH)))
                     .rounded(px(style::shape::CONTROL))
                     .border(px(dimension::BORDER))
                     .border_color(AdaptiveColor::TRANSPARENT)
@@ -358,7 +370,7 @@ pub(super) fn anchor(
     let document = panel.document;
     let page = section.page();
     let is_first = section == Section::first(page);
-    let is_last = section == Section::last(page);
+    let is_last = sections(SOLID_ONLY).filter(|s| s.page() == page).last() == Some(section);
     let mut card = view()
         .flex_col()
         .min_w(px(0.0))
@@ -501,11 +513,13 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
                     Section::Accent,
                     super::preset::category(panel.clone()),
                 ))
-                .child(anchor(
-                    &panel,
-                    Section::Material,
-                    super::material::controls(panel.clone()),
-                ))
+                .child((!SOLID_ONLY).then(|| {
+                    anchor(
+                        &panel,
+                        Section::Material,
+                        super::material::controls(panel.clone()),
+                    )
+                }))
                 .child(anchor(
                     &panel,
                     Section::UnifiedFont,

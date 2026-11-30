@@ -336,6 +336,8 @@ pub mod surface {
     pub const TAB_INACTIVE_FILL: [f32; 2] = [0.035, 0.04];
     pub const TAB_INACTIVE_EDGE: [f32; 2] = [0.06, 0.05];
     pub const DRAWER_TAB_EDGE: [f32; 2] = [0.085, 0.08];
+    pub const CANVAS_RESIZE_HOVER: f32 = 0.36;
+    pub const CANVAS_RESIZE_DRAG: f32 = 1.0;
     pub const INLINE_CODE_FILL: [f32; 2] = [0.05, 0.065];
     pub const TOOL_HOVER_EDGE: [f32; 2] = [0.105, 0.10];
     pub const COMPOSER_IDLE_EDGE: [f32; 2] = [0.08, 0.06];
@@ -409,6 +411,7 @@ pub mod shape {
     pub const DIALOG: f32 = 14.0;
     pub const TAB: f32 = CONTROL;
     pub const COMPOSER: f32 = 12.0;
+    pub const MOBILE_COMPOSER: f32 = 16.0;
     pub const COMPOSER_CONTROL: f32 = 6.0;
     pub const INLINE: f32 = 4.5;
     pub const BRANCH: f32 = 6.0;
@@ -665,6 +668,8 @@ pub mod dimension {
     /// Height of a standard control (button, field, row action).
     pub const CONTROL_HEIGHT: f32 = 32.0;
     pub const TOUCH_TARGET: f32 = 36.0;
+    /// Minimum hit area for primary phone controls.
+    pub const MOBILE_TOUCH: f32 = 44.0;
     /// Height of an action in a dense metadata toolbar.
     pub const COMPACT_CONTROL_HEIGHT: f32 = 24.0;
     /// A product icon drawn inside controls and rows.
@@ -690,7 +695,9 @@ pub mod dimension {
     /// composer surface share one left/right boundary.
     pub const READING_INSET_X: f32 = 12.0;
     pub const INSPECTOR_OVERLAY_WIDTH: f32 = 285.0;
-    pub const COMPACT_NAVIGATION_WIDTH: f32 = 0.84;
+    /// The compact shell shows one page at a time: the directory *is* the
+    /// screen when it is open, never a card floating over a covered one.
+    pub const COMPACT_NAVIGATION_WIDTH: f32 = 1.0;
     /// User-resizable desktop drawers; the reading area absorbs window shrink.
     pub const NAVIGATION_MIN: f32 = 220.0;
     pub const NAVIGATION_MAX: f32 = 360.0;
@@ -803,14 +810,14 @@ pub mod dimension {
     pub const SELECTED_MARK: f32 = 2.0;
     pub const SIDEBAR_HEADING_INSET_LEFT: f32 = 15.75;
     pub const SIDEBAR_HEADING_INSET_RIGHT: f32 = 8.25;
-    pub const TITLE_ACTION_GAP: f32 = 2.25;
-    pub const TITLE_ACTION_INSET: f32 = 12.75;
+    pub const TITLE_ACTION_GAP: f32 = super::space::SM;
+    pub const TITLE_ACTION_INSET: f32 = super::space::LG;
     // Page-local geometry from the Modern CSS. Consumers choose the relevant
     // named role instead of adding another raw rem/point value in a feature.
-    pub const BRAND_INSET_X: f32 = 17.25;
-    pub const BREADCRUMB_INSET_LEFT: f32 = 9.0;
-    pub const BREADCRUMB_GAP: f32 = 8.25;
-    pub const BRANCH_INSET_X: f32 = 3.0;
+    pub const BRAND_INSET_X: f32 = super::space::SM;
+    pub const BREADCRUMB_INSET_LEFT: f32 = super::space::MD;
+    pub const BREADCRUMB_GAP: f32 = super::space::SM;
+    pub const BRANCH_INSET_X: f32 = super::space::SM;
     pub const PROJECT_LIST_INSET_X: f32 = 8.25;
     pub const SIDEBAR_ROW_INSET_X: f32 = 8.25;
     pub const SIDEBAR_ROW_INSET_Y: f32 = 6.75;

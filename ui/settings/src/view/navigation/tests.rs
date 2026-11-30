@@ -1,4 +1,25 @@
-use super::{Page, matches_caption};
+use super::{Page, Section, matches_caption, sections};
+
+#[test]
+fn solid_only_host_omits_material_and_keeps_the_other_real_settings() {
+    let desktop: Vec<_> = sections(false).collect();
+    let mobile: Vec<_> = sections(true).collect();
+    assert!(desktop.contains(&Section::Material));
+    assert_eq!(
+        mobile,
+        desktop
+            .into_iter()
+            .filter(|s| *s != Section::Material)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        mobile
+            .iter()
+            .filter(|s| s.page() == Page::Appearance)
+            .last(),
+        Some(&Section::Accent)
+    );
+}
 
 #[test]
 fn category_search_trims_and_matches_current_caption_case_insensitively() {

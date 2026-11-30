@@ -126,6 +126,13 @@ impl Drawer {
                     .flex_none()
                     .items_center()
                     .h(px(dimension::PANE_HEADER))
+                    .style_when(
+                        move || full.get(),
+                        |s| {
+                            s.h(px(dimension::MOBILE_TOUCH + 2.0 * style::space::XS))
+                                .px(px(style::space::LG))
+                        },
+                    )
                     .px(px(dimension::INSPECTOR_HEADER_INSET_X))
                     .gap(px(dimension::SEGMENTED_GROUP_GAP))
                     .border_b(px(dimension::BORDER))
@@ -158,6 +165,14 @@ impl Drawer {
                             .flex_1()
                             .min_w(px(0.0))
                             .items_stretch()
+                            .style_when(
+                                move || full.get(),
+                                |s| {
+                                    s.h(px(dimension::MOBILE_TOUCH))
+                                        .rounded(px(shape::SEGMENTED))
+                                        .bg(style::surface_fill(style::SurfaceRole::Shell))
+                                },
+                            )
                             .test_id("drawer-tabs")
                             .child(
                                 view()
@@ -173,6 +188,15 @@ impl Drawer {
                                     .pointer_events(PointerEvents::None)
                                     .accessibility_elements_hidden(true)
                                     .style_when(move || blocked.get(), |s| s.hidden())
+                                    .style_when(
+                                        move || full.get(),
+                                        |s| {
+                                            s.bg(style::surface_fill(style::SurfaceRole::Card))
+                                                .border_color(style::surface_edge(
+                                                    style::SurfaceRole::Card,
+                                                ))
+                                        },
+                                    )
                                     .test_id("drawer-tab-indicator"),
                             )
                             .children(

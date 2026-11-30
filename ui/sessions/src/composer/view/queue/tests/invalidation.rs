@@ -96,13 +96,16 @@ impl Panel {
         );
         self.collect();
     }
-    fn control(&self, label: MessageId) -> (nsh_core::NodeId, &nsh_core::ViewProps) {
+    fn find_control(&self, label: MessageId) -> Option<(nsh_core::NodeId, &nsh_core::ViewProps)> {
         let label = octarium_i18n::I18n::new(Default::default()).tr(label, &[]);
         self.props
             .iter()
             .find(|(_, props)| props.accessibility.label.as_deref() == Some(label.as_str()))
             .map(|(id, props)| (*id, props))
-            .unwrap_or_else(|| panic!("missing control {label}"))
+    }
+    fn control(&self, label: MessageId) -> (nsh_core::NodeId, &nsh_core::ViewProps) {
+        self.find_control(label)
+            .unwrap_or_else(|| panic!("missing control {label:?}"))
     }
     fn disabled(&self, label: MessageId) -> bool {
         self.control(label).1.accessibility.state.disabled
@@ -251,6 +254,12 @@ fn native_candidate_and_caret_updates_do_not_recompute_unchanged_control_propert
         "unmarked caret motion must not republish unchanged button properties"
     );
 
+    assert!(
+        panel
+            .find_control(MessageId::SessionStopAccessibility)
+            .is_none()
+    );
+
     // The equality boundary must not freeze real admission or label changes.
     panel.action(move || {
         model.update(|m| {
@@ -280,6 +289,11 @@ fn native_candidate_and_caret_updates_do_not_recompute_unchanged_control_propert
 
     let selected = SELECTED.take().unwrap();
     panel.action(move || selected.set(None));
+    assert!(
+        panel
+            .find_control(MessageId::SessionStopAccessibility)
+            .is_none()
+    );
     assert!(panel.disabled(MessageId::SessionSendAccessibility));
     assert!(panel.disabled(MessageId::ComposerAttachmentAdd));
     // Complete the real revocation before asking the native host to adopt the

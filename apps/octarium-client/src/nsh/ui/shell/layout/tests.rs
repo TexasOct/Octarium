@@ -94,6 +94,10 @@ fn OverlayCustody() -> impl IntoElement {
 fn narrow_drawers_occlude_native_hosts_until_dismissed_or_docked() {
     use crate::nsh::ui::shell::menu::tests::MenuHarness;
     let mut app = MenuHarness::new(&Root::new::<OverlayCustody>(|| ()), 500.0, 900.0);
+    // A window that starts compact with no selection opens its directory: that
+    // page is the whole shell, so it already holds the native-host lease.
+    assert!(app.labels.contains_key("blocked:true"));
+    app.press("Navigation");
     assert!(app.labels.contains_key("blocked:false"));
     app.press("Navigation");
     assert!(app.labels.contains_key("blocked:true"));
@@ -170,9 +174,12 @@ fn docked_tools_selection_does_not_reopen_a_dismissed_narrow_drawer() {
 fn compact_navigation_can_close_and_reopen_and_respects_both_input_hosts() {
     run(|| {
         let (state, layout) = fixture(500.0);
-        assert!(!layout.navigation_visible.get());
+        assert!(
+            layout.navigation_visible.get(),
+            "a window that starts compact shows its directory first"
+        );
         layout.toggle_navigation(&state);
-        assert!(layout.navigation_visible.get());
+        assert!(!layout.navigation_visible.get());
         layout.dismiss_overlay(&state);
         assert!(!layout.navigation_visible.get());
         layout.toggle_navigation(&state);
@@ -196,6 +203,9 @@ fn compact_navigation_can_close_and_reopen_and_respects_both_input_hosts() {
 fn third_leaf_and_all_native_pins_block_drawers_and_settings_guard() {
     run(|| {
         let (state, layout) = fixture(500.0);
+        // The guard under test is admission, not the compact entry page.
+        layout.dismiss_overlay(&state);
+        assert!(!layout.navigation_visible.get());
         let third = state
             .for_leaf(1)
             .split_leaf(octarium_ui_surface::dock::tiling::Axis::Vertical)
@@ -228,7 +238,7 @@ fn third_leaf_and_all_native_pins_block_drawers_and_settings_guard() {
 fn close_confirmation_has_escape_priority_and_pending_cannot_be_dismissed() {
     run(|| {
         let (state, layout) = fixture(500.0);
-        layout.toggle_navigation(&state);
+        assert!(layout.navigation_visible.get());
         let pane = crate::nsh::ui::shell::layout::Pane::new(&state.for_leaf(0));
         let confirm =
             crate::nsh::window::closing::policy::CloseRequirement::Confirm(Default::default());
@@ -398,8 +408,8 @@ fn composition_blocks_workspace_and_session_navigation() {
 fn compact_details_take_the_window_and_return_through_the_titlebar() {
     run_checked(|| {
         let (state, layout) = fixture(500.0);
-        // Compact navigation leaves a scrim gutter; the sheet spans the width.
-        assert_eq!(layout.navigation_width.get(), 420.0);
+        // A compact page spans the whole window; the compact sheet does too.
+        assert_eq!(layout.navigation_width.get(), 500.0);
         assert_eq!(layout.inspector_width.get(), 500.0);
         assert!(!layout.compact_detail().get());
         layout.show_auxiliary(&state, AuxiliaryPage::Git);

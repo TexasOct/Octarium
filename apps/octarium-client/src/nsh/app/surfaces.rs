@@ -1,3 +1,4 @@
+use nsh_base::ResizeHandleState;
 use nsh_core::prelude::*;
 use octarium_domain::settings::fonts::FontTarget;
 use octarium_ui_settings::view::{SettingsPage, panel::SettingsPanel};
@@ -26,6 +27,24 @@ pub(super) fn style_workspace_frame(frame: View, compact: Memo<bool>) -> View {
             move || !compact.get() && vibrancy(),
             |s| s.shadow(style::canvas_shadows()),
         )
+}
+
+fn navigation_edge(
+    visible: Memo<bool>,
+    interaction: Signal<ResizeHandleState>,
+) -> impl IntoElement {
+    effect(move || {
+        if !visible.get() {
+            interaction.set(ResizeHandleState::Idle);
+        }
+    });
+    when(
+        move || visible.get() && interaction.get() != ResizeHandleState::Idle,
+        move || {
+            style::canvas_resize_edge(move || interaction.get() == ResizeHandleState::Dragging)
+                .test_id("canvas-navigation-edge")
+        },
+    )
 }
 
 pub(super) fn mount(
@@ -77,6 +96,15 @@ pub(super) fn mount(
     let draft_visible =
         crate::nsh::ui::pages::workspace_draft::draft_visible(&state, settings_open);
     let area_visible = computed(move || workspace_visible.get() || draft_visible.get());
+    let navigation_visible = layout.navigation_visible;
+    let composition_blocked = state.composition_blocked();
+    let edge_enabled =
+        move || !compact.get() && navigation_visible.get() && !composition_blocked.get();
+    let workspace_edge =
+        computed(move || edge_enabled() && area_visible.get() && !settings_open.get());
+    let settings_edge = computed(move || edge_enabled() && settings_open.get());
+    let workspace_edge_state = layout.navigation_edge;
+    let settings_edge_state = layout.settings_navigation_edge;
     let handoff = state.clone();
     let early_header = computed(move || {
         draft_visible
@@ -166,6 +194,7 @@ pub(super) fn mount(
                 });
                 style_workspace_frame(frame, compact)
                     .child(landing)
+                    .child(navigation_edge(workspace_edge, workspace_edge_state))
                     .into_element()
             },
         )
@@ -252,9 +281,9 @@ pub(super) fn mount(
                                     |s| s.hidden(),
                                 )
                                 .child(settings.sidebar())
-                                .child(panel_layout.drawer_handle(
-                                    octarium_ui_surface::drawer::resize::DrawerSide::Left,
+                                .child(panel_layout.navigation_handle(
                                     panel_state.clone(),
+                                    settings_edge_state,
                                     copy,
                                 )),
                         )
@@ -262,7 +291,6 @@ pub(super) fn mount(
                             octarium_ui_surface::window::retained_page(move || {
                                 !settings_open.get()
                             })
-                            .pt(move || px(gap.get()))
                             .pb(move || px(gap.get()))
                             .pr(move || px(gap.get()))
                             .pl(move || {
@@ -281,7 +309,8 @@ pub(super) fn mount(
                                     pages
                                         .mount(Surface::Window, SettingsPage::DESCRIPTOR.id)
                                         .expect("registered settings page"),
-                                ),
+                                )
+                                .child(navigation_edge(settings_edge, settings_edge_state)),
                             ),
                         )
                         .child(
@@ -289,6 +318,13 @@ pub(super) fn mount(
                                 .flex_col()
                                 .flex_none()
                                 .h_full()
+                                // The compact drawer leaves the flow (its own
+                                // `compact` style is `absolute`), so this
+                                // wrapper must stay a positioned ancestor that
+                                // outranks the scrim: a z-index inside a static
+                                // parent never reaches the shell row's stacking
+                                // context and the drawer would paint under it.
+                                .style_when(move || compact.get(), |s| s.relative().z_index(4))
                                 .style_when(move || settings_open.get(), |s| s.hidden())
                                 .child(sidebar::navigation(
                                     panel_state.clone(),
@@ -299,14 +335,28 @@ pub(super) fn mount(
                         )
                         // Sessions list intentionally unmounted: no column or
                         // list-data projection is part of the message window.
-                        .child(workspace_area(&panel_layout, area_visible).child({
-                            pages
-                                .mount(Surface::Window, WORKSPACE)
-                                .expect("registered workspace page")
-                        }))
+                        // The compact directory is a full-bleed page, so the
+                        // workspace it covers is not painted underneath it.
+                        .child(
+                            workspace_area(&panel_layout, area_visible)
+                                .style_when(
+                                    move || compact.get() && navigation_visible.get(),
+                                    |s| s.hidden(),
+                                )
+                                .child({
+                                    pages
+                                        .mount(Surface::Window, WORKSPACE)
+                                        .expect("registered workspace page")
+                                }),
+                        )
                         .child(when(
+                            // Nothing is exposed beside a full-width page, so
+                            // there is no strip left to dim or to tap away.
                             move || {
-                                compact.get() && navigation_overlay.get() && !settings_open.get()
+                                compact.get()
+                                    && navigation_overlay.get()
+                                    && !settings_open.get()
+                                    && !navigation_visible.get()
                             },
                             move || {
                                 let layout = scrim_layout.clone();

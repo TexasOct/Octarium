@@ -106,6 +106,7 @@ pub(crate) fn titlebar(
 ) -> impl IntoElement {
     let settings_open = settings.is_open();
     let settings_title = settings.title();
+    let page = state.page;
     let keys = settings.shortcuts();
     let key_hint = move |action, label: String| {
         use octarium_domain::settings::shortcuts::Platform;
@@ -133,7 +134,6 @@ pub(crate) fn titlebar(
     });
     let compact = layout.compact;
     let navigation_visible = layout.navigation_visible;
-    let width = layout.navigation_width;
     let height = layout.header_height;
     let inspector_open = layout.inspector_open();
     let compact_detail = layout.compact_detail();
@@ -224,8 +224,8 @@ pub(crate) fn titlebar(
                 .font_weight(weight::BRAND)
                 .text_color(style::color(ColorRole::Text))
                 .flex_none()
-                .w(move || px((width.get() - window::title_bar().left.0).max(0.0)))
-                .px(px(dimension::BRAND_INSET_X))
+                // The wordmark leads the breadcrumb, not the resizable sidebar.
+                .pl(px(dimension::BRAND_INSET_X))
                 .style_when(
                     move || compact.get() || !navigation_visible.get(),
                     |s| s.hidden(),
@@ -338,7 +338,11 @@ pub(crate) fn titlebar(
                                 .child(
                                     title_label(move || {
                                         if settings_open.get() {
-                                            tr(settings_title.get())
+                                            tr(if compact.get() && navigation_visible.get() {
+                                                MessageId::SettingsTitle
+                                            } else {
+                                                settings_title.get()
+                                            })
                                         } else if in_detail.get() {
                                             tr(MessageId::ShellWorkspaceDetails)
                                         } else if in_editor.get() {
@@ -358,15 +362,33 @@ pub(crate) fn titlebar(
                                                 })
                                                 .filter(|name| !name.is_empty())
                                                 .unwrap_or_else(|| tr(MessageId::FilePanelHeading))
+                                        } else if compact.get() && navigation_visible.get() {
+                                            tr(MessageId::NavigatorWorkspaces)
+                                        } else if compact.get()
+                                            && page.get() == crate::nsh::window::Page::LocalDraft
+                                        {
+                                            tr(MessageId::WorkspaceDraftTitle)
                                         } else {
-                                            workspace.get().map_or_else(
+                                            let workspace_title = workspace.get().map_or_else(
                                                 || tr(MessageId::NavigatorWorkspaces),
                                                 |workspace| workspace.title,
-                                            )
+                                            );
+                                            if compact.get() && !navigation_visible.get() {
+                                                session_title.get().unwrap_or(workspace_title)
+                                            } else {
+                                                workspace_title
+                                            }
                                         }
                                     })
                                     .modern_type(typography::BREADCRUMB)
                                     .font_weight(weight::EMPHASIS)
+                                    .style_when(
+                                        move || compact.get(),
+                                        |s| {
+                                            s.modern_type(typography::HEADING)
+                                                .font_weight(weight::STRONG)
+                                        },
+                                    )
                                     .min_w(px(0.0)),
                                 )
                                 // Repository facts stay next to the workspace
@@ -457,7 +479,12 @@ pub(crate) fn titlebar(
                                         .or_else(|| workspace.get().map(|w| w.title))
                                         .unwrap_or_default()
                                 } else {
-                                    session_title.get().unwrap_or_default()
+                                    workspace.get().map_or_else(String::new, |w| {
+                                        branch().map_or_else(
+                                            || w.title.clone(),
+                                            |branch| format!("{} · {branch}", w.title),
+                                        )
+                                    })
                                 }
                             })
                             .modern_type(typography::SECONDARY)
@@ -468,7 +495,8 @@ pub(crate) fn titlebar(
                                     !compact.get()
                                         || settings_open.get()
                                         || (!compact_subscreen.get()
-                                            && session_title.get().is_none())
+                                            && (navigation_visible.get()
+                                                || session_title.get().is_none()))
                                 },
                                 |s| s.hidden(),
                             ),
@@ -479,8 +507,10 @@ pub(crate) fn titlebar(
             view()
                 .flex_row()
                 .items_center()
+                .flex_none()
                 .gap(px(dimension::TITLE_ACTION_GAP))
-                .px(px(dimension::TITLE_ACTION_INSET))
+                .pl(px(style::space::MD))
+                .pr(px(dimension::TITLE_ACTION_INSET))
                 .style_when(move || compact_subscreen.get(), |s| s.hidden())
                 .child(naming_status(state.clone(), copy))
                 .child(
