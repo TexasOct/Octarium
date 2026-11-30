@@ -1087,6 +1087,7 @@ messages! {
     GitOlderCommit,
     GitOpenCommitDetails,
     GitOpenLinkedWorkspace,
+    GitCommitSelectionExpired,
     GitGraphAllBranches,
     GitGraphSearch,
     GitGraphMore,

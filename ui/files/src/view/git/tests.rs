@@ -111,6 +111,7 @@ fn model() -> Model {
 }
 thread_local! {
     static MODEL: RefCell<Option<Signal<Model>>> = const { RefCell::new(None) };
+    static TILE: RefCell<Option<Signal<Option<tiled::GitTile>>>> = const { RefCell::new(None) };
     static COPY: RefCell<Option<Signal<Rc<RefCell<I18n>>>>> = const { RefCell::new(None) };
     static STEP: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
     static FEEDBACK: RefCell<Vec<octarium_i18n::message::UiText>> = const { RefCell::new(Vec::new()) };
@@ -118,6 +119,15 @@ thread_local! {
 }
 #[component]
 fn Fixture() -> impl IntoElement {
+    build_fixture(false)
+}
+
+#[component]
+fn TiledFixture() -> impl IntoElement {
+    build_fixture(true)
+}
+
+fn build_fixture(tiled: bool) -> impl IntoElement {
     provide_context(super::super::FilesFeedback(Rc::new(|message, _level| {
         FEEDBACK.with(|slot| slot.borrow_mut().push(message));
     })));
@@ -132,6 +142,45 @@ fn Fixture() -> impl IntoElement {
         INTENTS.with(|slot| slot.borrow_mut().push(intent));
         Ok(())
     });
+    let surface = if tiled {
+        let tile = signal(None::<tiled::GitTile>);
+        TILE.with(|slot| *slot.borrow_mut() = Some(tile));
+        tiled::pane(
+            model,
+            computed(move || tile.get()),
+            submit,
+            computed(|| true),
+            signal(false),
+            tiled::TileControls {
+                open: Rc::new(move |scope, target| {
+                    tile.set(Some(tiled::GitTile { scope, target }))
+                }),
+                worktree_workspace: Rc::new(|_, _| None),
+                open_workspace: Rc::new(|_| {}),
+                toggle_maximized: Rc::new(|| {}),
+                close: Rc::new(move || tile.set(None)),
+            },
+            copy.read_only(),
+        )
+        .into_element()
+    } else {
+        drawer_fixture(model, submit, copy.read_only())
+    };
+    view().flex_col().w_full().h_full().child(surface).child(
+        style::action()
+            .label("Fixture step")
+            .on_press(|| {
+                STEP.with(|slot| {
+                    if let Some(step) = slot.borrow_mut().take() {
+                        step();
+                    }
+                })
+            })
+            .child(text("Fixture step")),
+    )
+}
+
+fn drawer_fixture(model: Signal<Model>, submit: Submit, copy: GitCopy) -> AnyElement {
     let mut pages = octarium_ui_surface::Registry::default();
     let blocked = computed(move || model.with(|m| m.blocked));
     let visible = computed(|| true);
@@ -141,29 +190,63 @@ fn Fixture() -> impl IntoElement {
             submit: submit.clone(),
             blocked,
             visible,
-            copy: copy.read_only(),
+            copy,
         })
         .unwrap();
     let drawer = octarium_ui_surface::Surface::Drawer;
     assert_eq!(pages.descriptor(drawer, GIT_DRAWER.id), Some(GIT_DRAWER));
-    view()
-        .flex_col()
-        .w_full()
-        .h_full()
-        .child(pages.mount(drawer, GIT_DRAWER.id).unwrap())
-        .child(
-            style::action()
-                .label("Fixture step")
-                .on_press(|| {
-                    STEP.with(|slot| {
-                        if let Some(step) = slot.borrow_mut().take() {
-                            step();
-                        }
-                    })
-                })
-                .child(text("Fixture step")),
-        )
+    pages.mount(drawer, GIT_DRAWER.id).unwrap().into_element()
 }
+#[test]
+fn tiled_inspector_reads_latest_target_when_competing_read_settles() {
+    let mut ui = Mounted::mount(true);
+    ui.update(|| {
+        let model = MODEL.with(|slot| slot.borrow().unwrap());
+        let tile = TILE.with(|slot| slot.borrow().unwrap());
+        let (scope, older, latest) = model.with_untracked(|m| {
+            let page = m.git.snapshot.as_ref().unwrap();
+            let older = GitCommitTarget {
+                workspace: page.workspace.clone(),
+                service: page.service.clone(),
+                repository: page.repository.clone(),
+                commit: page.value.log[0].clone(),
+                range_base: None,
+            };
+            let mut latest = older.clone();
+            latest.commit.oid = "a".repeat(40);
+            latest.commit.subject = "latest selection".into();
+            (m.git.scope.clone().unwrap(), older, latest)
+        });
+        model.update(|m| {
+            m.git.loading = true;
+            m.git.generation = 8;
+            m.git.target = Some(older.clone());
+            Arc::make_mut(m.git.snapshot.as_mut().unwrap())
+                .value
+                .log
+                .push(latest.commit.clone());
+        });
+        tile.set(Some(tiled::GitTile {
+            scope: scope.clone(),
+            target: Some(older),
+        }));
+        tile.set(Some(tiled::GitTile {
+            scope,
+            target: Some(latest),
+        }));
+    });
+    assert!(INTENTS.with(|slot| slot.borrow().is_empty()));
+    ui.update(|| MODEL.with(|slot| slot.borrow().unwrap().update(|m| m.git.loading = false)));
+    INTENTS.with(|slot| {
+        let intents = slot.borrow();
+        assert_eq!(intents.len(), 1);
+        assert_eq!(intents[0].generation, 8);
+        assert!(matches!(&intents[0].action, GitAction::Changes(target) if target.commit.subject == "latest selection"));
+    });
+    ui.update(|| MODEL.with(|slot| slot.borrow().unwrap().update(|m| m.blocked = true)));
+    assert_eq!(INTENTS.with(|slot| slot.borrow().len()), 1);
+}
+
 struct Mounted {
     core: Core<ApproxTextEngine>,
     labels: HashMap<NodeId, String>,
@@ -173,6 +256,9 @@ struct Mounted {
 }
 impl Mounted {
     fn new() -> Self {
+        Self::mount(false)
+    }
+    fn mount(tiled: bool) -> Self {
         INTENTS.with(|slot| slot.borrow_mut().clear());
         FEEDBACK.with(|slot| slot.borrow_mut().clear());
         let mut core = Core::new(
@@ -180,7 +266,11 @@ impl Mounted {
             nsh_core::Size::new(Points(800.0), Points(700.0)),
         );
         core.set_components(nsh_base::registry());
-        core.mount_root(&Root::new::<Fixture>(|| ()));
+        if tiled {
+            core.mount_root(&Root::new::<TiledFixture>(|| ()));
+        } else {
+            core.mount_root(&Root::new::<Fixture>(|| ()));
+        }
         let mut ui = Self {
             core,
             labels: HashMap::new(),

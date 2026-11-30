@@ -968,6 +968,7 @@ git-newer-commit = 打开较新的提交
 git-older-commit = 打开较旧的提交
 git-open-commit-details = 打开提交详情
 git-open-linked-workspace = 打开关联工作区
+git-commit-selection-expired = 当前视图已不包含此提交。请在历史、图谱或分支中重新选择。
 git-graph-all-branches = 全部分支
 git-graph-search = 搜索提交
 git-graph-more = 加载更多提交

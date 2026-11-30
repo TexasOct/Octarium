@@ -77,6 +77,7 @@ pub fn pane<M: FilesModel>(
                 .is_some_and(|target| model.with(|m| m.git().target.as_ref() == Some(target)))
         })
     });
+    let submit_error = signal(None::<String>);
     let read = {
         let submit = submit.clone();
         Rc::new(move |action| {
@@ -84,13 +85,45 @@ pub fn pane<M: FilesModel>(
                 return;
             };
             let generation = model.with_untracked(|m| m.git().generation);
-            let _ = submit(GitIntent {
-                scope: tile.scope,
-                generation,
-                action,
-            });
+            submit_error.set(
+                submit(GitIntent {
+                    scope: tile.scope,
+                    generation,
+                    action,
+                })
+                .err(),
+            );
         })
     };
+    // Read the retained tile's latest selection after any competing job settles.
+    // Recheck authority and use the reader's then-current generation.
+    let attempted = signal(None);
+    effect({
+        let read = read.clone();
+        move || {
+            let Some(tile) = scoped.get() else {
+                return;
+            };
+            let Some(target) = tile.target else {
+                attempted.set(None);
+                return;
+            };
+            let intent = model.with(|m| {
+                let git = m.git();
+                if git.loading || git.target.as_ref() == Some(&target) || !git.knows_commit(&target)
+                {
+                    return None;
+                }
+                Some((tile.scope, git.generation, target.clone()))
+            });
+            if let Some(intent) = intent
+                && attempted.get_untracked().as_ref() != Some(&intent)
+            {
+                attempted.set(Some(intent));
+                read(GitAction::Changes(target));
+            }
+        }
+    });
     let refresh = read.clone();
     let graph_reload = signal(0u64);
     let show_graph = controls.open.clone();
@@ -295,6 +328,18 @@ pub fn pane<M: FilesModel>(
                 text(move || model.with(|m| m.git().error.clone().unwrap_or_default()))
                     .modern_secondary()
             },
+        ))
+        .child(when(
+            move || submit_error.with(Option::is_some),
+            move || text(move || submit_error.get().unwrap_or_default()).modern_secondary(),
+        ))
+        .child(when(
+            move || {
+                scoped.get().and_then(|t| t.target).is_some_and(|target| {
+                    model.with(|m| !m.git().loading && !m.git().knows_commit(&target))
+                })
+            },
+            move || text(move || tr(copy, MessageId::GitCommitSelectionExpired)).modern_secondary(),
         ))
         .child(detail_body)
         .child(graph_body)

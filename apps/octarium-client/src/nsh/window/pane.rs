@@ -175,41 +175,18 @@ impl ViewState {
     }
 
     pub(crate) fn git_tile_opener(&self) -> octarium_ui_files::view::git::tiled::Open {
-        use octarium_ui_files::{
-            git::reader::{GitAction, GitIntent},
-            view::git::tiled::GitTile,
-        };
+        use octarium_ui_files::view::git::tiled::GitTile;
         let state = self.clone();
         std::rc::Rc::new(move |scope, target| {
-            let Some(connection) = &state.connection else {
-                return;
-            };
-            let intent = state.model.with_untracked(|m| {
-                let view = &m.git;
-                if view.scope.as_ref() != Some(&scope) {
-                    return None;
-                }
-                if target
-                    .as_ref()
-                    .is_some_and(|target| !view.knows_commit(target))
-                {
-                    return None;
-                }
-                let action = target
-                    .clone()
-                    .filter(|t| view.target.as_ref() != Some(t) || view.changes.is_none())
-                    .map(GitAction::Changes);
-                Some(action.map(|action| GitIntent {
-                    scope: scope.clone(),
-                    generation: view.generation,
-                    action,
-                }))
-            });
-            if let Some(intent) = intent
-                && state.open_git_tile(GitTile { scope, target })
-                && let Some(intent) = intent
+            if state.connection.is_some()
+                && state.model.with_untracked(|m| {
+                    m.git.scope.as_ref() == Some(&scope)
+                        && target
+                            .as_ref()
+                            .is_none_or(|target| m.git.knows_commit(target))
+                })
             {
-                let _ = connection.git_intent(intent);
+                state.open_git_tile(GitTile { scope, target });
             }
         })
     }
