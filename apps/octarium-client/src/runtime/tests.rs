@@ -1082,9 +1082,11 @@ fn git_overview_drives_visible_clients_without_fetching_history() {
         m.git.overview.is_none() && !m.git.overview_pending
     });
     assert_eq!(hidden.git.graph.as_ref(), Some(accepted));
+    assert_eq!(hidden.git.topology, view.topology);
     other.set_git_demand(b.request, b.service.clone());
     let shown = wait_model(&other, |m| m.git.overview.is_some());
     assert_eq!(shown.git.graph.as_ref(), Some(accepted));
+    assert_eq!(shown.git.topology, view.topology);
 
     // A third connection can't attach to the pooled source by supplying the
     // public workspace and service identities. Once authorized, its old
@@ -1131,6 +1133,16 @@ fn git_overview_drives_visible_clients_without_fetching_history() {
         );
         thread::sleep(Duration::from_millis(10));
     }
+    std::fs::rename(root.join(".git"), directory.path().join("removed-git")).unwrap();
+    let lost = wait_model(&other, |m| {
+        matches!(m.git.presence, GitPresence::Failed | GitPresence::Absent)
+    });
+    assert!(lost.git.generation > shown.git.generation);
+    assert!(lost.git.graph.is_none());
+    assert!(lost.git.topology.is_none());
+    assert!(lost.git.changes.is_none());
+    assert!(lost.git.diff.is_none());
+    assert!(!lost.git.knows_commit(&range));
 }
 
 fn observed_workspace_fixture() -> (Connection, DaemonGuard, WorkspaceKey, tempfile::TempDir) {

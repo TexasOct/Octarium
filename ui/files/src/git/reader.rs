@@ -400,16 +400,53 @@ impl GitReader {
             generation: self.view.generation.saturating_add(1),
             graph: self.view.graph.take(),
             graph_filter: self.view.graph_filter.take(),
+            topology: self.view.topology.take(),
             ..GitView::default()
         };
     }
 
-    pub fn withdraw(&mut self) {
+    /// Discard data and pending reads authorized by the previous repository,
+    /// without detaching the workspace's service (a new repository may appear).
+    pub fn invalidate_repository(&mut self) {
         self.hide();
+        self.view.graph = None;
+        self.view.graph_filter = None;
+        self.view.topology = None;
+        self.diff_cache.clear();
+    }
+
+    pub fn reconcile_repository(&mut self, repository: Option<&GitRepository>) {
+        let view = &self.view;
+        let observed = [
+            view.overview
+                .as_deref()
+                .and_then(|overview| match overview {
+                    GitOverview::Repository { repository, .. } => Some(repository),
+                    _ => None,
+                }),
+            view.snapshot.as_ref().map(|page| &page.repository),
+            view.graph.as_ref().map(|page| &page.repository),
+            view.topology.as_ref().map(|page| &page.repository),
+            view.target.as_ref().map(|target| &target.repository),
+        ];
+        if observed
+            .into_iter()
+            .flatten()
+            .any(|seen| Some(seen) != repository)
+            || self
+                .diff_cache
+                .iter()
+                .any(|(target, ..)| Some(&target.repository) != repository)
+        {
+            self.invalidate_repository();
+        }
+    }
+
+    pub fn withdraw(&mut self) {
+        self.invalidate_repository();
         self.service = None;
         self.workspace_root = None;
         self.view = GitView::default();
-        self.diff_cache.clear();
     }
 
     pub fn submit(&mut self, intent: GitIntent) {
