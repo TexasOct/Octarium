@@ -401,9 +401,14 @@ impl TerminalEmulator for AlacrittyEmulator {
     }
 
     fn resize(&mut self, size: NshSize) {
+        // NSH reports one cell for a collapsed viewport. Keep parsing at the
+        // last usable size instead of discarding cells from the active screen.
+        if size.rows < 2 || size.cols < 2 {
+            return;
+        }
         let dimensions = TerminalSize {
-            rows: size.rows.max(2),
-            columns: size.cols.max(2),
+            rows: size.rows,
+            columns: size.cols,
             cell_width: 8,
             cell_height: 18,
         };
@@ -452,8 +457,13 @@ impl TerminalEmulator for AlacrittyEmulator {
                 current = next;
             }
             if flags.contains(Flags::HIDDEN) {
-                // Hidden text still occupies its column.
-                text.push(' ');
+                // NSH measures the run's text. Replace a wide glyph and its
+                // skipped spacer with two blanks to preserve the grid width.
+                text.push_str(if flags.contains(Flags::WIDE_CHAR) {
+                    "  "
+                } else {
+                    " "
+                });
                 continue;
             }
             text.push(cell.c);
@@ -524,6 +534,9 @@ impl std::fmt::Debug for AlacrittyEmulator {
             .finish()
     }
 }
+
+#[cfg(test)]
+mod replay;
 
 #[cfg(test)]
 mod tests {
