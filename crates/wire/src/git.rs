@@ -13,6 +13,8 @@ use crate::{
 pub struct WireGitBranchTopology {
     pub baseline: Option<String>,
     pub nodes: Vec<WireGitBranchNode>,
+    #[serde(default)]
+    pub worktrees: Vec<WireGitWorktree>,
     pub limited: bool,
 }
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -600,6 +602,7 @@ fields!(
     GitBranchTopology {
         baseline,
         nodes,
+        worktrees,
         limited
     }
 );

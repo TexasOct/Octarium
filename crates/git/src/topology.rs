@@ -5,6 +5,7 @@ use octarium_api::{BackendError, git::*};
 use super::{GitController, Operation, parse, process};
 
 const MAX_BRANCHES: usize = 24;
+const MAX_WORKTREES: usize = 64;
 const MAX_COMMITS: usize = 100;
 const FORMAT: &str = "--format=%H%x00%P%x00%ct%x00%an%x00%s";
 
@@ -38,22 +39,28 @@ impl GitController {
         &self,
         op: &Operation<'_>,
         branches: &[GitBranch],
+        default_ref: Option<&str>,
     ) -> Result<GitBranchTopology, BackendError> {
         let root = &self.repository.worktree_root;
-        let baseline = [
-            "refs/remotes/origin/main",
-            "refs/heads/main",
-            "refs/remotes/origin/master",
-            "refs/heads/master",
-        ]
-        .into_iter()
-        .find_map(|name| branches.iter().find(|b| b.reference == name))
-        .or_else(|| branches.iter().find(|b| b.current))
-        .or_else(|| branches.first());
+        let baseline = default_ref
+            .and_then(|reference| branches.iter().find(|branch| branch.reference == reference))
+            .or_else(|| {
+                [
+                    "refs/remotes/origin/main",
+                    "refs/heads/main",
+                    "refs/remotes/origin/master",
+                    "refs/heads/master",
+                ]
+                .into_iter()
+                .find_map(|name| branches.iter().find(|b| b.reference == name))
+            })
+            .or_else(|| branches.iter().find(|b| b.current))
+            .or_else(|| branches.first());
         let Some(baseline) = baseline else {
             return Ok(GitBranchTopology {
                 baseline: None,
                 nodes: vec![],
+                worktrees: vec![],
                 limited: false,
             });
         };
@@ -170,9 +177,13 @@ impl GitController {
                 commits,
             });
         }
+        let mut worktrees = super::read_worktrees(op, &self.repository)?;
+        limited |= worktrees.len() > MAX_WORKTREES;
+        worktrees.truncate(MAX_WORKTREES);
         Ok(GitBranchTopology {
             baseline: Some(baseline.reference.clone()),
             nodes,
+            worktrees,
             limited,
         })
     }

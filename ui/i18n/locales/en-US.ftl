@@ -1026,6 +1026,7 @@ git-copy-commit-sha = Copy commit SHA
 git-newer-commit = Open newer commit
 git-older-commit = Open older commit
 git-open-commit-details = Open commit details
+git-open-linked-workspace = Open linked workspace
 git-graph-all-branches = All branches
 git-graph-search = Search commits
 git-graph-more = Load more commits

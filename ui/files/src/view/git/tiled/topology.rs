@@ -8,7 +8,9 @@ use octarium_api::git::{
 use octarium_i18n::message::MessageId;
 use octarium_ui_theme::style::{self, ModernStyled, space};
 
-use super::{FilesModel, GitCopy, GitTile, Open, branch_name, head, icon_action, read_button, tr};
+use super::{
+    FilesModel, GitCopy, GitTile, TileControls, branch_name, head, icon_action, read_button, tr,
+};
 use crate::git::reader::GitAction;
 
 pub(super) fn query() -> GitAction {
@@ -74,12 +76,15 @@ pub(super) fn panel<M: FilesModel>(
     model: Signal<M>,
     tile: Memo<Option<GitTile>>,
     visible: Signal<bool>,
-    open: Open,
+    controls: TileControls,
     graph_branch: Signal<Option<String>>,
     copy: GitCopy,
 ) -> impl IntoElement {
     let selected = signal(None::<String>);
     let entries = computed(move || model.with(|m| m.git().topology.clone()));
+    let open = controls.open;
+    let lookup = controls.worktree_workspace;
+    let open_workspace = controls.open_workspace;
     let navigate: Rc<dyn Fn(GitCommitTarget)> = Rc::new(move |target| {
         if let Some(tile) = tile.get_untracked() {
             open(tile.scope, Some(target));
@@ -213,6 +218,46 @@ pub(super) fn panel<M: FilesModel>(
                     .child(
                         text(move || tr(copy, MessageId::GitTopologyCompare)).modern_secondary(),
                     ),
+            );
+        }
+        for worktree in obs.value.worktrees.iter().filter(|w| {
+            w.branch.as_deref() == Some(node.branch.reference.as_str()) && !w.bare && !w.detached
+        }) {
+            let workspace = obs.workspace.clone();
+            let path = worktree.path.clone();
+            let label = path.to_string_lossy().into_owned();
+            let lookup = lookup.clone();
+            let open_workspace = open_workspace.clone();
+            let current = worktree.exists && worktree.prunable.is_none();
+            let destination =
+                computed(move || current.then(|| lookup(&workspace, &path)).flatten());
+            detail = detail.child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(space::XS))
+                    .child(style::icon("worktree"))
+                    .child(
+                        text(label)
+                            .modern_secondary()
+                            .min_w(px(0.0))
+                            .flex_1()
+                            .truncate(),
+                    )
+                    .child(when(
+                        move || destination.get().is_some(),
+                        move || {
+                            let open_workspace = open_workspace.clone();
+                            icon_action("external-link", copy, MessageId::GitOpenLinkedWorkspace)
+                                .on_press(move || {
+                                    if tile.get_untracked().is_some()
+                                        && let Some(key) = destination.get()
+                                    {
+                                        open_workspace(key);
+                                    }
+                                })
+                        },
+                    )),
             );
         }
         for commit in node.commits.iter().rev() {

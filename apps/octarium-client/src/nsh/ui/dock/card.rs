@@ -131,6 +131,8 @@ pub(in crate::nsh::ui) fn pane_card(
                 });
                 let toggle = inspector.clone();
                 let close = inspector.clone();
+                let workspace_navigation = inspector.clone();
+                let workspace_model = inspector.model;
                 pane(
                     inspector.model,
                     tile,
@@ -139,6 +141,20 @@ pub(in crate::nsh::ui) fn pane_card(
                     inspector.git_maximized,
                     TileControls {
                         open: inspector.git_tile_opener(),
+                        worktree_workspace: Rc::new(move |source, path| {
+                            workspace_model.with(|model| {
+                                let mut rows = model.workspaces.iter().filter(|row| {
+                                    row.key.backend == source.backend
+                                        && row.project_id.as_path() == path
+                                });
+                                let row = rows.next()?;
+                                (row.key != *source && rows.next().is_none())
+                                    .then(|| row.key.clone())
+                            })
+                        }),
+                        open_workspace: Rc::new(move |key| {
+                            workspace_navigation.select_workspace(key)
+                        }),
                         toggle_maximized: Rc::new(move || {
                             if !toggle.navigation_blocked() {
                                 toggle.activate();

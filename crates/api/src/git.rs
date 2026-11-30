@@ -147,6 +147,7 @@ pub struct GitGraphPage {
 pub struct GitBranchTopology {
     pub baseline: Option<String>,
     pub nodes: Vec<GitBranchNode>,
+    pub worktrees: Vec<GitWorktree>,
     pub limited: bool,
 }
 

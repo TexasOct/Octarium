@@ -1085,6 +1085,7 @@ messages! {
     GitNewerCommit,
     GitOlderCommit,
     GitOpenCommitDetails,
+    GitOpenLinkedWorkspace,
     GitGraphAllBranches,
     GitGraphSearch,
     GitGraphMore,

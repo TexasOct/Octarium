@@ -966,6 +966,7 @@ git-copy-commit-sha = 复制提交 SHA
 git-newer-commit = 打开较新的提交
 git-older-commit = 打开较旧的提交
 git-open-commit-details = 打开提交详情
+git-open-linked-workspace = 打开关联工作区
 git-graph-all-branches = 全部分支
 git-graph-search = 搜索提交
 git-graph-more = 加载更多提交

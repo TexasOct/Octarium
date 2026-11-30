@@ -30,9 +30,15 @@ pub fn icon_action(icon: &str, copy: GitCopy, label: MessageId) -> nsh_base::But
     style::toolbar_icon_action(icon, move || tr(copy, label))
 }
 
+pub type WorktreeWorkspace =
+    Rc<dyn Fn(&octarium_api::WorkspaceKey, &std::path::Path) -> Option<octarium_api::WorkspaceKey>>;
+pub type OpenWorkspace = Rc<dyn Fn(octarium_api::WorkspaceKey)>;
+
 #[derive(Clone)]
 pub struct TileControls {
     pub open: Open,
+    pub worktree_workspace: WorktreeWorkspace,
+    pub open_workspace: OpenWorkspace,
     pub toggle_maximized: Rc<dyn Fn()>,
     pub close: Rc<dyn Fn()>,
 }
@@ -88,8 +94,8 @@ pub fn pane<M: FilesModel>(
     let refresh = read.clone();
     let show_graph = controls.open.clone();
     let maximize = controls.toggle_maximized.clone();
-    let restore = controls.toggle_maximized;
-    let close = controls.close;
+    let restore = controls.toggle_maximized.clone();
+    let close = controls.close.clone();
     let header = view()
         .flex_row()
         .items_center()
@@ -276,7 +282,7 @@ pub fn pane<M: FilesModel>(
         copy,
         branch,
     );
-    let topology_body = topology::panel(model, scoped, topology_open, controls.open, branch, copy);
+    let topology_body = topology::panel(model, scoped, topology_open, controls, branch, copy);
     view()
         .flex_col()
         .flex_1()

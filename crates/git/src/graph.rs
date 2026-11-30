@@ -31,9 +31,13 @@ impl GitController {
                 ));
             }
             let mut branches = read_branches(op, &self.repository)?;
+            let default_ref = branches
+                .iter()
+                .find(|branch| branch.reference == "refs/remotes/origin/HEAD")
+                .and_then(|branch| branch.symbolic_target.clone());
             branches.retain(|branch| branch.symbolic_target.is_none());
             if query.topology {
-                let topology = self.read_topology(op, &branches)?;
+                let topology = self.read_topology(op, &branches, default_ref.as_deref())?;
                 return Ok(GitGraphPage {
                     branches,
                     commits: Vec::new(),

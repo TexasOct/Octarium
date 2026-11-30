@@ -234,6 +234,58 @@ fn topology_infers_nested_branch_and_uses_its_merge_base_for_a_range_diff() {
 }
 
 #[test]
+fn topology_uses_remote_default_and_reports_linked_worktree_by_full_ref() {
+    let repo = Repository::committed();
+    let linked = tempfile::tempdir().unwrap();
+    let checkout = linked.path().join("checkout");
+    git(
+        &repo.root,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "feature",
+            checkout.to_str().unwrap(),
+        ],
+    );
+    git(
+        &repo.root,
+        &["update-ref", "refs/remotes/origin/trunk", "HEAD"],
+    );
+    git(
+        &repo.root,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/trunk",
+        ],
+    );
+    let controller = repo.controller();
+    let graph = controller
+        .graph(
+            &GitGraphQuery {
+                filter: GitGraphFilter::default(),
+                limit: 10,
+                cursor: None,
+                topology: true,
+            },
+            &GitCancellation::default(),
+        )
+        .unwrap();
+    let topology = graph.value.topology.unwrap();
+    assert_eq!(
+        topology.baseline.as_deref(),
+        Some("refs/remotes/origin/trunk")
+    );
+    assert!(topology.worktrees.iter().any(|worktree| {
+        worktree.branch.as_deref() == Some("refs/heads/feature")
+            && worktree.exists
+            && !worktree.main
+            && worktree.path == checkout.canonicalize().unwrap()
+    }));
+}
+
+#[test]
 fn graph_handles_unborn_and_detached_head() {
     let repo = Repository::new();
     let controller = repo.controller();
