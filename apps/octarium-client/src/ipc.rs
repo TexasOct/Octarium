@@ -26,9 +26,11 @@ pub use control::{
     WorkspaceExecutionOriginal, WorkspaceExecutionOutcome, WorkspaceNativeAcceptance,
     WorkspaceProvisioningOutcome, WorkspaceReservation, WorkspaceReservationOriginal,
 };
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+pub use dial::connector::managed_profile_from_environment;
 pub use dial::{
     LocalDaemon,
-    connector::{default_socket_path, hello_for_socket, managed_profile_from_environment},
+    connector::{default_socket_path, hello_for_socket},
 };
 pub use files::{
     CapturedFileDirectory, FileCreateOriginal, FileCreateOutcome, PreparedFileCreate, RemoteFiles,

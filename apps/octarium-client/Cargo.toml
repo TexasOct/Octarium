@@ -29,7 +29,6 @@ tokio.workspace      = true
 
 octarium-api.workspace            = true
 octarium-bootstrap.workspace      = true
-octarium-daemon-manager.workspace = true
 octarium-domain.workspace         = true
 octarium-i18n.workspace           = true
 octarium-logging.workspace        = true
@@ -50,6 +49,21 @@ octarium-ui-text.workspace        = true
 octarium-ui-theme                 = { workspace = true, default-features = false }
 octarium-wire.workspace           = true
 
+
+# Local daemon management is desktop-only: a mobile client attaches to remote
+# daemons and never starts, supervises or stops a local one (`lib.rs`
+# `management` seam).
+[target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
+octarium-daemon-manager.workspace = true
+
+[target.'cfg(target_os = "ios")'.dependencies]
+# The UIKit backend the app's root, native components and views run on.
+nsh-platform-ios = { workspace = true, features = [
+    "editor",
+    "term",
+    "highlight",
+    "svg",
+] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2                       = "0.6.2"

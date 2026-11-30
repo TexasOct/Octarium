@@ -10,9 +10,8 @@ use std::{
     sync::Arc,
 };
 
-use octarium_daemon_manager::{
-    Connector, DaemonManager, FailureKind, LocalProfile, ManagementError,
-};
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+use crate::management::{Connector, DaemonManager, FailureKind, LocalProfile, ManagementError};
 use octarium_protocol::ClientIdentity;
 use octarium_transport::{TcpOutputConnector, TransportError, connect_tcp, connect_unix};
 
@@ -27,17 +26,18 @@ pub fn default_socket_path() -> PathBuf {
 
 /// Capture the normal local launch policy without connecting or touching disk.
 /// Every toolkit uses this same profile; explicit external sockets use attach.
-/// The normal local launch policy, without connecting or touching disk. Every
-/// toolkit uses this same profile; explicit external sockets use attach.
+/// A mobile client has no companion executables and never starts one, so this
+/// exists only where the client may manage the bundled daemon.
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub fn managed_profile_from_environment() -> LocalProfile {
     let paths = octarium_paths::UserPaths::discover();
     // The daemon and the supervisor are part of this installation, not user
     // configuration: they are resolved beside the running executable on every
     // launch, so an upgrade, a moved app or a copied home keeps working and no
     // environment variable can redirect which binary the client starts.
-    let launch = octarium_daemon_manager::LocalLaunch::new(
-        octarium_daemon_manager::bundled_daemon(),
-        octarium_daemon_manager::bundled_supervisor(),
+    let launch = crate::management::LocalLaunch::new(
+        crate::management::bundled_daemon(),
+        crate::management::bundled_supervisor(),
         paths.data(),
         paths.sessions(),
     )
@@ -137,9 +137,11 @@ impl BusinessConnector for LocalSocketConnector {
     }
 }
 
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 struct LocalBusinessConnector {
     identity: ClientIdentity,
 }
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 impl Connector for LocalBusinessConnector {
     type Connection = BusinessConnection;
     fn connect(&self, socket: &Path) -> Result<(Self::Connection, String), ManagementError> {
@@ -177,9 +179,13 @@ impl Connector for LocalBusinessConnector {
         }
     }
 }
+/// A managed local endpoint: the desktop factory can start the bundled daemon
+/// when nothing answers. Mobile builds attach only (`LocalSocketConnector`).
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub(crate) struct LocalConnectionFactory {
     manager: DaemonManager<LocalBusinessConnector>,
 }
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 impl LocalConnectionFactory {
     pub fn new(profile: LocalProfile, identity: ClientIdentity) -> Self {
         Self {
@@ -187,6 +193,7 @@ impl LocalConnectionFactory {
         }
     }
 }
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 impl BusinessConnector for LocalConnectionFactory {
     fn connect(&self) -> Result<BusinessConnection, RemoteError> {
         match self.manager.connect() {

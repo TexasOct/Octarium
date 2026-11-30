@@ -60,11 +60,13 @@ pub(crate) fn retained(
             bindings.set(next);
         }
     });
+    #[cfg(target_os = "macos")]
     let clips = crate::nsh::gpui::presentation::capture_clips();
     each(
         move || bindings.get(),
         |b| b.request,
         move |binding, _| {
+            #[cfg(target_os = "macos")]
             let _clips = clips.as_ref().map(|clips| clips.enter());
             let live_binding = binding;
             let binding = live_binding.get_untracked();

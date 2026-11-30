@@ -125,7 +125,7 @@ pub enum RemoteError {
     Timeout,
     ComposeTimeout { workspace: String, seconds: u64 },
     Startup(String),
-    Management(octarium_daemon_manager::ManagementError),
+    Management(crate::management::ManagementError),
     Unauthorized(String),
     PendingFull { limit: usize },
     Oversized { limit: u64 },

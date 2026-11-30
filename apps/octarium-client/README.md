@@ -1,8 +1,9 @@
 # octarium-client
 
-The desktop client package. Produces one `octarium-ui` binary that runs the same NSH app on
-either platform host: AppKit by default, or the GPUI Fast host when built with the `gpui`
-feature (`--no-default-features --features gpui`).
+The client package. Produces one `octarium-ui` desktop binary that runs the same NSH app on
+either platform host — AppKit by default, or the GPUI Fast host when built with the `gpui`
+feature (`--no-default-features --features gpui`) — and, through `ios/`, the mobile app's iOS
+executable.
 
 **Layer**: L5 composition root. This is the only package that depends on every UI feature
 crate; its graph excludes the backend execution crates.
@@ -11,8 +12,10 @@ crate; its graph excludes the backend execution crates.
 
 | Path | Owns |
 | --- | --- |
-| `main.rs` | the single binary entry; the `appkit`/`gpui` host features select which host runs |
-| `lib.rs` | `Connection`, `RemoteClient`, `RemoteWorkspace`, `RemoteBackend` framing boundary, plus the two crate-root NSH entries the generated `nsh` workspace calls |
+| `main.rs` | the single desktop binary entry; the `appkit`/`gpui` host features select which host runs |
+| `lib.rs` | `Connection`, `RemoteClient`, `RemoteWorkspace`, `RemoteBackend` framing boundary, plus the crate-root NSH entries (`App`, `native`, `app_components`) the generated `nsh` hosts and runners call |
+| `ios/` | the iOS executable (`nsh-app-octarium-client-rust-ios`): NSH's release runner around the app's `App` root |
+| `management.rs` | the one seam onto local daemon management: `octarium-daemon-manager` on desktop, attach-only value types on mobile |
 | `ipc/` | daemon connection, typed backend adapters, files/Git/PTY lanes, unix + remote dial |
 | `daemon/` | offline daemon registrations; worker-only connect flow |
 | `runtime/` | app runtime composition: acquisition, admission, observation intake, snapshot publication |
@@ -33,10 +36,20 @@ crate; its graph excludes the backend execution crates.
 - Explicit connections (saved profiles, `--socket`) are attach-only: no start, no
   restart, no process takeover.
 - Registrations and leases are never persisted.
-- `lib.rs` exposes `#[native_components(macos)] app_components`, the native component set, and
-  `#[native_module("octarium-client/native")] native`, an empty UI set: the app draws its own Rust
-  root and ships no TSX screens, but `nsh.json` names this crate as the app's Rust crate, so the
-  generated workspace needs both entries to build (`nsh build`).
+- `lib.rs` exposes `#[native_components(macos)]`/`#[native_components(ios)] app_components`, the
+  native component set, and `#[native_module("octarium-client/native")] native`, an empty UI set:
+  the app draws its own Rust root and ships no TSX screens, but `nsh.json` names this crate as the
+  app's Rust crate, so the generated workspace needs both entries to build (`nsh build`).
+- The iOS build is client-only: `target_os = "ios"` excludes `octarium-daemon-manager`, so the
+  mobile client can attach to an endpoint but never starts, supervises or stops a daemon. Every
+  process-lifecycle path (`managed_profile_from_environment`, the managed connector, the tray and
+  quit flow) is desktop-only, and `management.rs` keeps only the attach-only types.
+- The iOS shell starts into the style preview: no endpoint is configured on the device, so the
+  sidebar, pages, settings and composer render from local state. `OCTARIUM_IOS_OFFLINE_PREVIEW=0`
+  dials the attach-only profile instead, and `OCTARIUM_IOS_PREVIEW_DRAFT=1` opens a local draft on
+  launch for composer screenshots. The AppKit native editor is macOS-only; the iOS composer is
+  NSH's own multiline input behind the same adoption binding (`octarium-ui-sessions`
+  `composer/view/source_editor.rs`).
 
 Source-level boundary guards live in `tests/architecture.rs`.
 
@@ -45,4 +58,12 @@ Source-level boundary guards live in `tests/architecture.rs`.
 ```sh
 cargo nextest run -p octarium-client --lib
 cargo check -p octarium-client --all-targets
+cargo check -p octarium-client --target aarch64-apple-ios-sim
+python3 packaging/ios_sim_package.py    # build, sign, install and launch on the iPhone simulator
+```
+
+Tests that start a real daemon run through the fixture:
+
+```sh
+python3 scripts/test_client_daemon.py --test client_ui
 ```

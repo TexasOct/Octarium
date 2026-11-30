@@ -50,7 +50,7 @@ impl Worker {
             None => ScopedFactory::launch(opener, scope.clone()),
         };
         let factory = factory.with_images(Some(self.images.clone()));
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
         let factory = factory.with_termini(self.termini.clone());
         self.settlement = Some(StartSettlement::launch(factory, scope.root()));
         self.dirty = true;

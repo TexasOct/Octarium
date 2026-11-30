@@ -16,18 +16,26 @@ mod async_runtime;
 pub mod daemon;
 mod ipc;
 mod logging;
+mod management;
 mod preferences;
 
 pub mod nsh;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 mod runtime;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub use nsh::App;
 
 /// App-local components are also registered by NSH's generated native host.
 #[cfg(target_os = "macos")]
 #[nsh_core::prelude::native_components(macos)]
 pub fn app_components(components: &nsh_platform_macos::Components) {
+    nsh::register_components(components);
+}
+
+/// App-local components of the iOS hosts and runners (`#[native_components(ios)]`).
+#[cfg(target_os = "ios")]
+#[nsh_core::prelude::native_components(ios)]
+pub fn app_components(components: &nsh_platform_ios::Components) {
     nsh::register_components(components);
 }
 
@@ -38,7 +46,7 @@ pub fn app_components(components: &nsh_platform_macos::Components) {
 /// the platform `Components` registry instead. The entry exists so
 /// `nsh`'s generated workspace (`nsh.json` `"rust"`) has the root entry it
 /// calls.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 #[nsh_core::prelude::native_module("octarium-client/native")]
 pub fn native(_registry: &mut nsh_core::element::Registry) {}
 

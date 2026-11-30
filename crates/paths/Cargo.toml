@@ -2,3 +2,6 @@
 edition.workspace = true
 name              = "octarium-paths"
 version.workspace = true
+
+[dependencies]
+libc.workspace = true

@@ -4,10 +4,12 @@ use std::{
     sync::Arc,
 };
 
-use octarium_daemon_manager::LocalProfile;
+use crate::management::LocalProfile;
 use octarium_protocol::ClientIdentity;
 
-use super::connector::{LocalConnectionFactory, LocalSocketConnector, RemoteSocketConnector};
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+use super::connector::LocalConnectionFactory;
+use super::connector::{LocalSocketConnector, RemoteSocketConnector};
 use crate::ipc::{ClientControl, RemoteError, RemoteWorkspace};
 
 impl ClientControl {
@@ -25,18 +27,26 @@ impl ClientControl {
     }
 
     /// Capture local startup authority at the native composition boundary.
+    ///
+    /// A desktop client may start the bundled daemon when nothing answers; a
+    /// mobile client only attaches to the profile's socket.
     pub fn connect_profile(
         profile: LocalProfile,
         client_name: impl Into<String>,
         client_version: impl Into<String>,
     ) -> Result<Self, RemoteError> {
-        Self::connect_with_connector(Arc::new(LocalConnectionFactory::new(
-            profile,
-            ClientIdentity {
-                name: client_name.into(),
-                version: client_version.into(),
-            },
-        )))
+        let identity = ClientIdentity {
+            name: client_name.into(),
+            version: client_version.into(),
+        };
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        let connector = Arc::new(LocalConnectionFactory::new(profile, identity));
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        let connector = Arc::new(LocalSocketConnector {
+            socket: profile.socket().to_path_buf(),
+            identity,
+        });
+        Self::connect_with_connector(connector)
     }
 
     /// Connect to a remote daemon endpoint (`tcp://` / `octarium://`) with an

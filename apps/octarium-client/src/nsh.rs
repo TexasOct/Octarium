@@ -1,17 +1,17 @@
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 mod app;
 #[cfg(target_os = "macos")]
 mod gpui;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) mod host;
 #[cfg(any(target_os = "macos", test))]
 mod launch;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 mod ui;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 mod window;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub use app::App;
 #[cfg(all(test, target_os = "macos"))]
 pub(crate) use ui::shell::sidebar::assert_background_activity_row;
@@ -22,23 +22,44 @@ pub(crate) fn register_components(components: &nsh_platform_macos::Components) {
     octarium_ui_terminal::view::register_over_workspace(components);
 }
 
-#[cfg(target_os = "macos")]
-static PROFILE: std::sync::OnceLock<octarium_daemon_manager::LocalProfile> =
-    std::sync::OnceLock::new();
+/// The iOS shell draws its own Rust views: no native component of the app's
+/// is mounted yet, so the platform registry keeps only NSH's own.
+#[cfg(target_os = "ios")]
+pub(crate) fn register_components(_components: &nsh_platform_ios::Components) {}
 
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+static PROFILE: std::sync::OnceLock<crate::management::LocalProfile> = std::sync::OnceLock::new();
+
+/// The endpoint this client renders. A desktop client manages the bundled
+/// daemon; a mobile client has none and only ever attaches.
 #[cfg(target_os = "macos")]
-pub(crate) fn profile() -> octarium_daemon_manager::LocalProfile {
+pub(crate) fn profile() -> crate::management::LocalProfile {
     PROFILE
         .get_or_init(crate::managed_profile_from_environment)
         .clone()
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(target_os = "ios")]
+pub(crate) fn profile() -> crate::management::LocalProfile {
+    PROFILE
+        .get_or_init(|| crate::management::LocalProfile::attach(crate::default_socket_path()))
+        .clone()
+}
+
+/// Whether the iOS shell renders without dialing: the style preview is the
+/// default until an endpoint is configured on the device, and
+/// `OCTARIUM_IOS_OFFLINE_PREVIEW=0` dials the attach-only profile instead.
+#[cfg(target_os = "ios")]
+pub(crate) fn offline_preview() -> bool {
+    std::env::var_os("OCTARIUM_IOS_OFFLINE_PREVIEW").is_none_or(|value| value != "0")
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 static PREFERENCE_SHUTDOWN: std::sync::Mutex<
     Vec<octarium_ui_settings::preferences::PreferenceShutdown>,
 > = std::sync::Mutex::new(Vec::new());
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) fn retain_preference_shutdown(
     shutdown: octarium_ui_settings::preferences::PreferenceShutdown,
 ) {
@@ -146,7 +167,7 @@ pub fn run() -> std::process::ExitCode {
         crate::logging::Host::AppKit,
     );
     let profile = registered.unwrap_or_else(|| match socket {
-        Some(path) => octarium_daemon_manager::LocalProfile::attach(path),
+        Some(path) => crate::management::LocalProfile::attach(path),
         None => crate::managed_profile_from_environment(),
     });
     assert!(

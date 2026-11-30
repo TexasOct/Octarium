@@ -313,10 +313,9 @@ impl Desktop {
         let desktop = self.clone();
         let profile = crate::nsh::profile();
         spawn_quit_task(&self.app_owner, async move {
-            let result = blocking(move || {
-                octarium_daemon_manager::shutdown_local(&profile, SHUTDOWN_TIMEOUT)
-            })
-            .await;
+            let result =
+                blocking(move || crate::management::shutdown_local(&profile, SHUTDOWN_TIMEOUT))
+                    .await;
             if matches!(result, Ok(Ok(()))) {
                 desktop.finish_quit();
             } else {

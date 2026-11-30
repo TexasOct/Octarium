@@ -16,7 +16,8 @@ NSH 是当前唯一的 UI 实现。本目录承载 App、窗口、页面与原�
 | `ui/dock/` | Dock 与抽屉视图 |
 | `ui/hosts/` | 特性视图的宿主装配 |
 | `ui/notifications/` | 通知 |
-| `gpui.rs` | GPUI Fast host 适配（`gpui` feature 入口） |
+| `gpui.rs` | GPUI Fast host 适配（`gpui` feature 入口，仅 macOS） |
+| `host.rs` | 宿主渲染剖面的统一判定点：AppKit/GPUI Fast 的几何与尺寸代价只在这里按 feature 区分 |
 
 ## 边界
 
@@ -25,6 +26,12 @@ NSH 是当前唯一的 UI 实现。本目录承载 App、窗口、页面与原�
 - 原生输入、终端与组合框走平台 surface；其余绘制走 NSH。
 - 首发送、面板归属与关闭准备的顺序由 `window/` 拥有，其他页面不复制这套状态。
 - 无头测试不构成原生交互或视觉验收；视觉以 [DESIGN.md](../../../../DESIGN.md) 的人工验收为准。
+- iOS 只跑客户端：`target_os = "ios"` 下不链接 `octarium-daemon-manager`，托盘、`Accessory`
+  激活、本地停服与 `appkit`/`gpui` 宿主都在 macOS 分支里。iOS 使用 `desktop_window`
+  的窄屏回退、`material::Host::Unsupported` 与 `nsh-platform-ios::Components`；原生
+  组件注册在 iOS 为空集，终端用 NSH 树内网格，Composer 用 NSH 原生 `Input`。
+- iOS 默认进入离线样式预览（`crate::nsh::offline_preview()`）：没有配置端点时不发起连接，
+  外壳、侧栏、页面、设置与 Composer 都用本地状态渲染。
 
 ## 新建 Workspace 首发
 
@@ -39,6 +46,7 @@ AppKit 和 GPUI 都使用 [NSH 集成分支](https://github.com/TexasOct/nsh/tre
 ```sh
 cargo run --locked --bin octarium                                       # 默认 NSH（AppKit）
 cargo run --locked --bin octarium --no-default-features --features gpui  # GPUI Fast host
+python3 packaging/ios_sim_package.py                                    # iOS 模拟器：构建、签名、安装、启动
 ```
 
 ## 验证

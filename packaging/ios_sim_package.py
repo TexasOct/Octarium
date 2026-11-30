@@ -1,0 +1,281 @@
+#!/usr/bin/env python3
+"""Package and launch the Octarium client on an iOS Simulator for UI checks.
+
+The mobile client is client-only: `Octarium.app` links the app crate and NSH's
+UIKit runtime, never `octarium-daemon-manager`, the daemon or the supervisor.
+It starts into the style preview (shell, sidebar, pages, composer) with no
+endpoint configured; a daemon can be attached later.
+
+Usage:
+
+    python3 packaging/ios_sim_package.py                # build, sign, boot, install, launch
+    python3 packaging/ios_sim_package.py --no-launch    # only build and sign Octarium.app
+    python3 packaging/ios_sim_package.py --release      # optimized runner
+"""
+
+import argparse
+import json
+import os
+import plistlib
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+OUT = ROOT / "target/distribution/octarium-client-ios-sim"
+APP = OUT / "Octarium.app"
+PACKAGE = "nsh-app-octarium-client-rust-ios"
+TRIPLE = "aarch64-apple-ios-sim"
+BUNDLE_ID = "com.octarium.client"
+EXECUTABLE = "Octarium"
+# The style and safe-area target the client is inspected on.
+DEVICE_NAME = "iPhone 18 Pro"
+DEVICE_UDID = "F354D35A-FCF1-458B-BBBA-AA63D32622FE"
+SCREENSHOT = Path("/tmp/octarium-ios-sim.png")
+DRAFT_SCREENSHOT = Path("/tmp/octarium-ios-sim-draft.png")
+# The workspace version, without a TOML parser: `tomllib` needs Python 3.11 and
+# the system interpreter on macOS is older.
+VERSION = re.search(
+    r'(?ms)^\[workspace\.package\].*?^version\s*=\s*"([^"]+)"',
+    (ROOT / "Cargo.toml").read_text(),
+).group(1)
+
+
+def run(*args, **kw):
+    return subprocess.check_output([str(a) for a in args], text=True, **kw).strip()
+
+
+def capture(*args, **kw):
+    return subprocess.run([str(a) for a in args], text=True, capture_output=True, **kw)
+
+
+def sdk_version():
+    try:
+        return run("xcrun", "--sdk", "iphonesimulator", "--show-sdk-version")
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return "27.0"
+
+
+def build(release):
+    """Build the app's iOS runner for the simulator, returning its binary."""
+    kwargs = ["cargo", "build", "--package", PACKAGE, "--target", TRIPLE]
+    if release:
+        kwargs.append("--release")
+    # rustc links with `SDKROOT` when it is set, and a shell that points it at
+    # the macOS SDK fails the UIKit link; the simulator SDK is what this build
+    # needs.
+    env = dict(os.environ)
+    env["SDKROOT"] = run("xcrun", "--sdk", "iphonesimulator", "--show-sdk-path")
+    print(f"$ {' '.join(kwargs)}")
+    subprocess.run([str(a) for a in kwargs], cwd=ROOT, check=True, env=env)
+    profile = "release" if release else "debug"
+    binary = ROOT / "target" / TRIPLE / profile / PACKAGE
+    if not binary.is_file():
+        raise SystemExit(f"the build produced no runner at {binary}")
+    return binary
+
+
+def info_plist():
+    """A simulator app bundle's Info.plist: the identity, the device families and
+    the local-network allowance a daemon connection will need later."""
+    sdk = sdk_version()
+    return {
+        "CFBundleDevelopmentRegion": "en",
+        "CFBundleDisplayName": "Octarium",
+        "CFBundleExecutable": EXECUTABLE,
+        "CFBundleIdentifier": BUNDLE_ID,
+        "CFBundleInfoDictionaryVersion": "6.0",
+        "CFBundleName": "Octarium",
+        "CFBundlePackageType": "APPL",
+        "CFBundleShortVersionString": VERSION,
+        "CFBundleVersion": "1",
+        "CFBundleSupportedPlatforms": ["iPhoneSimulator"],
+        "DTPlatformName": "iphonesimulator",
+        "DTSDKName": f"iphonesimulator{sdk}",
+        "LSRequiresIPhoneOS": True,
+        "MinimumOSVersion": "17.0",
+        "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True},
+        "UIDeviceFamily": [1, 2],
+        "UILaunchScreen": {},
+        "UIRequiresFullScreen": False,
+        "UISupportedInterfaceOrientations": [
+            "UIInterfaceOrientationPortrait",
+            "UIInterfaceOrientationLandscapeLeft",
+            "UIInterfaceOrientationLandscapeRight",
+        ],
+        "UISupportedInterfaceOrientations~ipad": [
+            "UIInterfaceOrientationPortrait",
+            "UIInterfaceOrientationPortraitUpsideDown",
+            "UIInterfaceOrientationLandscapeLeft",
+            "UIInterfaceOrientationLandscapeRight",
+        ],
+    }
+
+
+def assemble(binary):
+    """Lay the bundle out and write its Info.plist."""
+    if APP.exists():
+        shutil.rmtree(APP)
+    # NSH's runner looks for the app's resources beside the executable
+    # (`Octarium.app/nsh/assets`); the Rust app draws its own views and ships
+    # none yet, so the directory exists and stays empty.
+    (APP / "nsh/assets").mkdir(parents=True)
+    staged = APP / EXECUTABLE
+    shutil.copy2(binary, staged)
+    staged.chmod(0o755)
+    (APP / "PkgInfo").write_text("APPL????")
+    with (APP / "Info.plist").open("wb") as f:
+        plistlib.dump(info_plist(), f, sort_keys=True)
+    return APP
+
+
+def sign():
+    """Ad-hoc signing: a simulator app needs a signature, not a certificate."""
+    subprocess.run(
+        [
+            "codesign",
+            "--force",
+            "--sign",
+            "-",
+            "--timestamp=none",
+            APP,
+        ],
+        check=True,
+    )
+    subprocess.run(["codesign", "--verify", "--strict", APP], check=True)
+
+
+def device(selector):
+    """Resolve a simulator UDID or name to its UDID, preferring a booted one."""
+    listed = json.loads(
+        run("xcrun", "simctl", "list", "devices", "available", "--json")
+    )["devices"]
+    matches = [
+        (runtime, entry)
+        for runtime, devices in listed.items()
+        for entry in devices
+        if selector in (entry["udid"], entry["name"])
+    ]
+    if not matches:
+        raise SystemExit(f"no available simulator is named {selector!r}")
+    runtime, entry = next(
+        (match for match in matches if match[1]["state"] == "Booted"), matches[0]
+    )
+    print(f"Simulator: {entry['name']} ({runtime.rsplit('.', 1)[-1]}, {entry['udid']})")
+    return entry["udid"]
+
+
+def open_simulator():
+    """Show the simulator window. Headless `simctl` needs it not to be open."""
+    developer = run("xcode-select", "-p") if shutil.which("xcode-select") else ""
+    app = Path(developer) / "Applications/Simulator.app" if developer else None
+    if app is not None and app.exists():
+        subprocess.run(["open", str(app)], check=False)
+    else:
+        subprocess.run(["open", "-a", "Simulator"], check=False)
+
+
+def boot(udid):
+    state = capture("xcrun", "simctl", "list", "devices", "--json")
+    listed = json.loads(state.stdout)["devices"] if state.returncode == 0 else {}
+    for devices in listed.values():
+        for entry in devices:
+            if entry["udid"] == udid and entry["state"] == "Booted":
+                print(f"Simulator already booted: {udid}")
+                return
+    subprocess.run(["xcrun", "simctl", "boot", udid], check=True)
+    open_simulator()
+    subprocess.run(["xcrun", "simctl", "bootstatus", udid, "-b"], check=True)
+
+
+def install(udid):
+    subprocess.run(["xcrun", "simctl", "install", udid, APP], check=True)
+
+
+def launch(udid, env=None):
+    """Launch the app; `env` reaches it as `SIMCTL_CHILD_<NAME>`."""
+    command = ["xcrun", "simctl", "launch", "--terminate-running-process", udid, BUNDLE_ID]
+    environment = dict(os.environ)
+    for key, value in (env or {}).items():
+        environment[f"SIMCTL_CHILD_{key}"] = value
+    out = run(*command, env=environment)
+    print(out)
+    return int(out.rsplit(":", 1)[-1])
+
+
+def running(udid):
+    """Whether the simulator lists the app's process after launching."""
+    listed = capture("xcrun", "simctl", "spawn", udid, "launchctl", "list")
+    return BUNDLE_ID in listed.stdout
+
+
+def newest_crash():
+    """The newest simulator crash report of this app, if any."""
+    directory = Path.home() / "Library/Logs/DiagnosticReports"
+    candidates = sorted(
+        directory.glob(f"{EXECUTABLE}-*.ips"), key=lambda p: p.stat().st_mtime
+    )
+    return candidates[-1] if candidates else None
+
+
+def screenshot(udid):
+    subprocess.run(["xcrun", "simctl", "io", udid, "screenshot", SCREENSHOT], check=True)
+    print(f"Screenshot: {SCREENSHOT}")
+
+
+def main():
+    global SCREENSHOT
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--release", action="store_true", help="build the optimized runner")
+    parser.add_argument("--no-launch", action="store_true", help="only build and sign the app")
+    parser.add_argument(
+        "--device",
+        default=DEVICE_UDID,
+        help=f"simulator UDID or name (default: {DEVICE_NAME})",
+    )
+    parser.add_argument("--screenshot", default=str(SCREENSHOT), help="screenshot path")
+    parser.add_argument("--wait", type=float, default=5.0, help="seconds before checking the launch")
+    args = parser.parse_args()
+
+    SCREENSHOT = Path(args.screenshot)
+
+    udid = device(args.device)
+    binary = build(args.release)
+    assemble(binary)
+    sign()
+    print(f"App: {APP}")
+    if args.no_launch:
+        return 0
+
+    boot(udid)
+    install(udid)
+    pid = launch(udid)
+    print(f"Launched {BUNDLE_ID} (pid {pid})")
+    time.sleep(args.wait)
+    if not running(udid):
+        crash = newest_crash()
+        if crash:
+            print(f"Crash log: {crash}")
+            print("\n".join(crash.read_text().splitlines()[:40]))
+        raise SystemExit(f"{BUNDLE_ID} is not running after launch")
+    print(f"{BUNDLE_ID} is running (pid {pid})")
+    screenshot(udid)
+    # The composer is one action away in the shell; the preview flag opens the
+    # draft directly so the style pass can see it (and its keyboard) at once.
+    pid = launch(udid, {"OCTARIUM_IOS_PREVIEW_DRAFT": "1"})
+    time.sleep(args.wait)
+    if not running(udid):
+        raise SystemExit(f"{BUNDLE_ID} stopped while opening the draft composer")
+    print(f"{BUNDLE_ID} renders the draft composer (pid {pid})")
+    subprocess.run(
+        ["xcrun", "simctl", "io", udid, "screenshot", DRAFT_SCREENSHOT], check=True
+    )
+    print(f"Screenshot: {DRAFT_SCREENSHOT}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

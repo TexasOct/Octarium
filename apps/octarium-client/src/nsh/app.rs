@@ -154,7 +154,14 @@ fn mount_window(
         .child(close_choice)
 }
 
-#[cfg(not(target_os = "macos"))]
+/// UIKit owns the window and the app's life: there is no close or quit request
+/// to intercept, so the shell keeps the platform's own close behavior.
+#[cfg(target_os = "ios")]
+fn install_window_close_guard(state: &ViewState) {
+    let _ = state;
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 fn install_window_close_guard(state: &ViewState) {
     let native_window = nsh_core::element::desktop::current_window();
     let mut attributes = nsh_core::desktop::WindowAttributes::default();

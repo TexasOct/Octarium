@@ -10,11 +10,32 @@ use octarium_ui_settings::{preferences::Preferences, view::panel::SettingsPanel}
 use octarium_ui_syntax::service::SyntaxService;
 use octarium_ui_theme::style;
 
+#[cfg(target_os = "macos")]
 mod fonts;
 mod syntax;
 
 use super::Locale;
 use crate::nsh::window::ViewState;
+
+/// The user's preferred languages, most preferred first: the system's list on
+/// each host. iOS reads the environment NSH's UIKit surface reports; AppKit
+/// reads Foundation directly.
+#[cfg(target_os = "macos")]
+fn preferred_languages() -> Vec<String> {
+    nsh_platform_macos::objc2_foundation::NSLocale::preferredLanguages()
+        .iter()
+        .map(|language| language.to_string())
+        .collect()
+}
+
+#[cfg(target_os = "ios")]
+fn preferred_languages() -> Vec<String> {
+    nsh_core::element::locale_settings()
+        .languages
+        .iter()
+        .map(|language| language.to_string())
+        .collect()
+}
 
 pub(super) fn install(
     state: &ViewState,
@@ -52,7 +73,21 @@ pub(super) fn install(
         });
     }
     let settings = SettingsPanel::new(preferences);
+    // iOS style preview: `OCTARIUM_IOS_PREVIEW_SETTINGS=1` opens Settings on
+    // launch, so a screenshot shows the preference pages without a gesture.
+    #[cfg(target_os = "ios")]
+    if crate::nsh::offline_preview()
+        && std::env::var_os("OCTARIUM_IOS_PREVIEW_SETTINGS").is_some_and(|value| value == "1")
+    {
+        // The shell subscribes after its first commit: open it as a press would.
+        let open = settings.is_open();
+        nsh_core::element::spawn(async move {
+            nsh_core::element::timer(std::time::Duration::from_millis(600)).await;
+            open.set(true);
+        });
+    }
     style::install_preset(settings.theme_preset());
+    #[cfg(target_os = "macos")]
     fonts::inject(settings.clone());
     let preference = settings.locale_preference();
     let locale_connection = state.connection.clone();
@@ -66,11 +101,10 @@ pub(super) fn install(
         let locale = match preference.get() {
             Some(LocalePreference::Explicit(locale)) => locale,
             Some(LocalePreference::System) => {
-                let languages =
-                    nsh_platform_macos::objc2_foundation::NSLocale::preferredLanguages();
+                let languages = preferred_languages();
                 let locale = languages
                     .iter()
-                    .find_map(|language| SupportedLocale::from_candidate(&language.to_string()));
+                    .find_map(|language| SupportedLocale::from_candidate(language));
                 locale.unwrap_or_default()
             }
             None => SupportedLocale::default(),
@@ -102,6 +136,13 @@ pub(super) fn install(
     let syntax = syntax.ok();
     let ready = settings.local_ready();
     let activate = settings.clone();
+    // The online phase opens the daemon's preference store. A mobile preview
+    // has no endpoint yet, so the client-global local document is the whole
+    // store: there is nothing to connect and no failure to show.
+    #[cfg(target_os = "ios")]
+    let online = !crate::nsh::offline_preview();
+    #[cfg(target_os = "macos")]
+    let online = true;
     effect(move || {
         if ready.get() {
             let activate = activate.clone();
@@ -109,7 +150,9 @@ pub(super) fn install(
             // Wait for the next answer commit, not just a timer/mailbox turn:
             // local effects and queued theme tokens must reach the surface first.
             nsh_core::element::after_answer(move || {
-                activate.activate_preferences();
+                if online {
+                    activate.activate_preferences();
+                }
                 local_ready.store(true, std::sync::atomic::Ordering::Release);
             });
         }

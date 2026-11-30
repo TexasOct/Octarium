@@ -7,7 +7,9 @@ use super::{
     protocol::{Cell, Frame, Ink, Selection},
 };
 
+#[cfg(any(target_os = "macos", test))]
 mod reuse;
+#[cfg(any(target_os = "macos", test))]
 pub(super) use reuse::Reuse;
 #[cfg(test)]
 mod tests;

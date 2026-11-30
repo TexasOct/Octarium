@@ -9,12 +9,14 @@ pub(crate) fn readings<E: IntoElement + 'static>(
     state: ViewState,
     row: impl Fn(octarium_api::SessionKey, Memo<Vec<SessionHost>>) -> E + 'static,
 ) -> impl IntoElement {
+    #[cfg(target_os = "macos")]
     let clips = crate::nsh::gpui::presentation::capture_clips();
     let listing = state.clone();
     each(
         move || listing.session_instances(),
         |instance| instance.key.clone(),
         move |instance, _| {
+            #[cfg(target_os = "macos")]
             let _clips = clips.as_ref().map(|clips| clips.enter());
             let instance = instance.get_untracked();
             let hosts = instance.hosts(&state);
@@ -30,11 +32,13 @@ pub(crate) fn retained<E: IntoElement + 'static>(
     state: ViewState,
     row: impl Fn(SessionHost) -> E + 'static,
 ) -> impl IntoElement {
+    #[cfg(target_os = "macos")]
     let clips = crate::nsh::gpui::presentation::capture_clips();
     each(
         move || state.session_hosts(),
         |host| host.id.clone(),
         move |host, _| {
+            #[cfg(target_os = "macos")]
             let _clips = clips.as_ref().map(|clips| clips.enter());
             let host = host.get_untracked();
             host.mount();

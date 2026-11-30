@@ -8,12 +8,12 @@
 pub mod binding;
 pub mod completion;
 pub mod edits;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod local_draft;
 #[cfg(target_os = "macos")]
 pub mod macos;
 pub mod port;
 pub mod protocol;
 pub mod state;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod view;

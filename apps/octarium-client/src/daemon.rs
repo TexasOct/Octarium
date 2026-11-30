@@ -378,7 +378,7 @@ impl ProfileStore {
     pub fn local_profile(
         &self,
         id: &ProfileId,
-    ) -> Result<octarium_daemon_manager::LocalProfile, ProfileError> {
+    ) -> Result<crate::management::LocalProfile, ProfileError> {
         let catalog = self.load()?;
         let record = catalog.get(id).ok_or(ProfileError::NotFound)?;
         let ProfileEndpoint::Unix { socket } = &record.configuration.endpoint else {
@@ -390,8 +390,7 @@ impl ProfileStore {
             .ok_or(ProfileError::Invalid(
                 "registration has not been verified; run daemons check ID first",
             ))?;
-        Ok(octarium_daemon_manager::LocalProfile::attach(socket)
-            .with_expected_backend(backend.as_str()))
+        Ok(crate::management::LocalProfile::attach(socket).with_expected_backend(backend.as_str()))
     }
     pub fn edit(
         &self,
@@ -585,7 +584,7 @@ impl ProfileConnections {
         }
         let control = match &record.configuration.endpoint {
             ProfileEndpoint::Unix { socket } => {
-                let mut profile = octarium_daemon_manager::LocalProfile::attach(socket);
+                let mut profile = crate::management::LocalProfile::attach(socket);
                 if let Some(backend) = &record.expected_backend {
                     profile = profile.with_expected_backend(backend.as_str());
                 }

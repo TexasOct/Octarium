@@ -1,6 +1,6 @@
 //! Finite, privacy-reviewed failure labels; no Display/Debug error parsing.
+use crate::management::FailureKind;
 use octarium_api::ErrorCode;
-use octarium_daemon_manager::FailureKind;
 
 use crate::InvalidationReason;
 

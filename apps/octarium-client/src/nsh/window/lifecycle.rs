@@ -50,7 +50,35 @@ impl ViewState {
     }
 
     pub(crate) fn new(local_ready: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Self {
+        #[cfg(target_os = "ios")]
+        if crate::nsh::offline_preview() {
+            return Self::without_worker(local_ready);
+        }
         Self::with_connection(|| Connection::start(crate::nsh::ui::profile(), local_ready))
+    }
+
+    /// The mobile client's style preview: the shell, sidebar, pages and
+    /// composer render from local state alone. No endpoint is configured yet,
+    /// so this is the "no workspace yet" state, not a connection failure.
+    #[cfg(target_os = "ios")]
+    fn without_worker(_local_ready: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Self {
+        let state = Self::with_connection(|| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "no daemon endpoint is configured on this device",
+            ))
+        });
+        state.model.update(|model| {
+            model.status = Status::NoWorkspaces;
+            model.error = None;
+        });
+        // `OCTARIUM_IOS_PREVIEW_DRAFT=1` opens a local draft on launch: a style
+        // pass can inspect the composer and its keyboard handling without a
+        // daemon, and the packaging script screenshots both states.
+        if std::env::var_os("OCTARIUM_IOS_PREVIEW_DRAFT").is_some_and(|value| value == "1") {
+            state.open_draft(None);
+        }
+        state
     }
 
     fn with_connection(start: impl FnOnce() -> std::io::Result<Connection>) -> Self {

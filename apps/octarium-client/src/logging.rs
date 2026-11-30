@@ -9,7 +9,7 @@
 
 use std::{process::ExitCode, sync::OnceLock, time::Duration};
 
-use octarium_daemon_manager::FailureKind;
+use crate::management::FailureKind;
 use octarium_logging::{
     BuildInfo, Compilation, EventSpec, FieldKind, FieldSpec, IdentityKind, InitError, Level,
     LogContext, Logger, LoggingGuard, LoggingOptions, ProcessRole, start as start_logging,
@@ -503,6 +503,9 @@ fn failure_label(kind: FailureKind) -> &'static str {
         FailureKind::InvalidState => "invalid_state",
         FailureKind::Unsupported => "unsupported",
         FailureKind::Io => "io",
+        // Desktop builds take the kind from another crate (`#[non_exhaustive]`
+        // there); the mobile attach-only seam keeps the same wildcard.
+        #[allow(unreachable_patterns, reason = "non_exhaustive outside this crate")]
         _ => "other",
     }
 }

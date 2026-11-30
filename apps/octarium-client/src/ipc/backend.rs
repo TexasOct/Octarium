@@ -102,7 +102,7 @@ impl RemoteWorkspace {
             .observe_session_detail(&self.backend.identity(), key, timeline_limit)
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     pub(crate) fn observe_session_detail_woken(
         &self,
         key: octarium_api::SessionKey,
@@ -1464,7 +1464,7 @@ pub(crate) fn remote_failed(error: RemoteError) -> BackendError {
         ),
         RemoteError::Startup(detail) => BackendError::new(ErrorCode::NotRunning, detail),
         RemoteError::Management(error) => {
-            use octarium_daemon_manager::FailureKind;
+            use crate::management::FailureKind;
             let code = match error.kind() {
                 FailureKind::Unavailable | FailureKind::Startup => ErrorCode::NotRunning,
                 FailureKind::Denied => ErrorCode::Denied,

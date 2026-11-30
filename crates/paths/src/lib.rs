@@ -1,4 +1,6 @@
 //! One default home for Octarium-owned data, independent of UI and adapters.
+
+pub mod private;
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},

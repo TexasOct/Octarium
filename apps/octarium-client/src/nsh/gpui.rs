@@ -95,7 +95,7 @@ pub(super) fn run() -> ExitCode {
         crate::logging::Host::Gpui,
     );
     let profile = registered.unwrap_or_else(|| match socket {
-        Some(path) => octarium_daemon_manager::LocalProfile::attach(path),
+        Some(path) => crate::management::LocalProfile::attach(path),
         None => crate::managed_profile_from_environment(),
     });
     assert!(

@@ -40,7 +40,7 @@ struct Slot {
 
 pub(super) struct Mailbox {
     images: std::sync::OnceLock<Arc<crate::images::Store>>,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     termini: std::sync::OnceLock<Arc<crate::termini::Stream>>,
     mount: u64,
     slot: Mutex<Slot>,
@@ -56,7 +56,7 @@ impl Mailbox {
     pub(super) fn new(mount: u64) -> Arc<Self> {
         let mailbox = Arc::new(Self {
             images: std::sync::OnceLock::new(),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
             termini: std::sync::OnceLock::new(),
             mount,
             slot: Mutex::default(),
@@ -72,7 +72,7 @@ impl Mailbox {
         let _ = self.images.set(images);
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     pub(super) fn set_termini(&self, stream: Arc<crate::termini::Stream>) {
         let _ = self.termini.set(stream);
     }
@@ -151,7 +151,7 @@ pub(super) fn images(mount: u64) -> Option<Arc<crate::images::Store>> {
         .flatten()
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(super) fn termini(mount: u64) -> Option<Arc<crate::termini::Stream>> {
     let mailbox = registry().lock().ok()?.get(&mount)?.upgrade()?;
     (!mailbox.slot.lock().ok()?.revoked)

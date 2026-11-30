@@ -5,7 +5,7 @@ use std::{
     path::Path,
 };
 
-use octarium_daemon_manager::{
+use octarium_paths::private::{
     DeploymentLock, ensure_private_directory, validate_private_directory,
 };
 

@@ -39,7 +39,7 @@ impl RemoteClient {
         SessionDetail::open(self, service, key, timeline_limit, None)
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     pub(crate) fn observe_session_detail_woken(
         self: &Arc<Self>,
         service: &ServiceId,
@@ -148,7 +148,7 @@ impl SessionDetail {
         self.stream.queue.received_revision()
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     pub(crate) fn register_waker(&self, waker: &std::task::Waker) {
         if let Some(pending) = &self.pending {
             pending.register_waker(waker);

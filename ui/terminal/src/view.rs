@@ -13,8 +13,10 @@ use crate::{
 };
 #[cfg(test)]
 mod agent;
+#[cfg(target_os = "macos")]
 mod appkit;
 mod body;
+#[cfg(target_os = "macos")]
 mod copy;
 mod emulator;
 mod links;
@@ -22,6 +24,7 @@ mod mailbox;
 mod nsh;
 mod observation;
 mod page;
+#[cfg(target_os = "macos")]
 mod paint;
 mod presentation;
 mod protocol;
@@ -59,21 +62,25 @@ pub(crate) fn in_tree_grid() -> bool {
     std::env::var_os("OCTARIUM_TERMINAL_GRID").is_none_or(|value| value != "native")
 }
 
+/// Whether Termini keeps the native grid's scrollback.
 #[cfg(target_os = "macos")]
 pub(crate) fn termini_enabled() -> bool {
     appkit::termini::enabled()
 }
+#[cfg(target_os = "macos")]
 pub fn register(components: &nsh_platform_macos::Components) {
     appkit::register(components);
 }
 
 /// Register the retained AppKit terminal grid above an already-painted workspace.
+#[cfg(target_os = "macos")]
 pub fn register_over_workspace(components: &nsh_platform_macos::Components) {
     appkit::register_over_workspace(components);
 }
 
 /// Build the retained grid for an alternate desktop host without changing the
 /// frame mailbox, input generations or PTY owner. The caller mounts its NSView.
+#[cfg(target_os = "macos")]
 pub fn native_host(
     emit: impl Fn(&str, serde_json::Value) + 'static,
 ) -> Box<dyn nsh_platform_macos::NativeComponent> {
@@ -82,6 +89,7 @@ pub fn native_host(
 
 /// Mount above the already-painted workspace. The grid can reveal that tint
 /// rather than applying a second translucent fill.
+#[cfg(target_os = "macos")]
 pub fn native_host_over_workspace(
     emit: impl Fn(&str, serde_json::Value) + 'static,
 ) -> Box<dyn nsh_platform_macos::NativeComponent> {

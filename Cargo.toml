@@ -1,6 +1,12 @@
 [workspace]
 default-members = ["apps/octarium-client", "apps/octarium-daemon", "apps/octarium-supervisor"]
-members         = ["apps/*", "crates/*", "ui/*", "agents/*"]
+members         = [
+    "apps/*",
+    "apps/octarium-client/ios",
+    "crates/*",
+    "ui/*",
+    "agents/*",
+]
 resolver        = "3"
 
 [workspace.package]
@@ -69,7 +75,9 @@ nsh-base = { git = "https://github.com/TexasOct/nsh.git", rev = "5ac4ff0c818fda2
 ] }
 nsh-core = { git = "https://github.com/TexasOct/nsh.git", rev = "5ac4ff0c818fda23d542cdb58cb5e7a96932d033" }
 nsh-engine = { git = "https://github.com/TexasOct/nsh.git", rev = "5ac4ff0c818fda23d542cdb58cb5e7a96932d033", default-features = false }
+nsh-ios-app = { git = "https://github.com/TexasOct/nsh.git", rev = "5ac4ff0c818fda23d542cdb58cb5e7a96932d033", default-features = false }
 nsh-platform-gpui = { git = "https://github.com/TexasOct/nsh.git", rev = "5ac4ff0c818fda23d542cdb58cb5e7a96932d033", default-features = false }
+nsh-platform-ios = { git = "https://github.com/TexasOct/nsh.git", rev = "5ac4ff0c818fda23d542cdb58cb5e7a96932d033", default-features = false }
 nsh-platform-macos = { git = "https://github.com/TexasOct/nsh.git", rev = "5ac4ff0c818fda23d542cdb58cb5e7a96932d033", default-features = false }
 quinn = { version = "=0.11.12", default-features = false, features = [
     "runtime-tokio",

@@ -37,7 +37,7 @@ pub(crate) fn load_local_preferences(
 /// this profile, resolve its Backend and open the one remote preference store.
 /// Settings never connects by itself; it only receives this.
 pub(crate) fn open_profile_preferences(
-    profile: octarium_daemon_manager::LocalProfile,
+    profile: crate::management::LocalProfile,
     directory: std::path::PathBuf,
 ) -> impl FnMut() -> Result<ClientPreferenceStore, String> + Send + 'static {
     move || {
@@ -72,7 +72,7 @@ pub(crate) fn open_remote_preferences(
     build_remote_preference_store(control, document_path, backend_id, seed)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) async fn fetch_remote_preference_seed_async(
     control: &ClientControl,
     directory: &Path,
@@ -90,7 +90,7 @@ pub(crate) async fn fetch_remote_preference_seed_async(
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) fn open_remote_preferences_with_seed(
     control: &ClientControl,
     directory: &Path,

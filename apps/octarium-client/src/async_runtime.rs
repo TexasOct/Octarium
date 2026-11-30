@@ -25,12 +25,12 @@ impl SharedRuntime {
         }
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     fn is_initialized(&self) -> bool {
         self.handle.get().is_some()
     }
 
-    #[cfg(any(target_os = "macos", test))]
+    #[cfg(any(any(target_os = "macos", target_os = "ios"), test))]
     fn install(&self, handle: Handle) -> bool {
         self.handle.set(handle).is_ok()
     }
@@ -69,12 +69,12 @@ pub(crate) fn io_runtime() -> &'static Handle {
     .handle()
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) fn is_initialized() -> bool {
     RUNTIME.is_initialized()
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) fn install_shared_handle(handle: Handle) -> bool {
     RUNTIME.install(handle)
 }

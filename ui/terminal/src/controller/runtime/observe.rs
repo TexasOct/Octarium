@@ -125,7 +125,7 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
                 };
                 if crate::clear::primary(&mut term.lock_or_recover()) {
                     state.images.clear();
-                    #[cfg(target_os = "macos")]
+                    #[cfg(any(target_os = "macos", target_os = "ios"))]
                     if let Some(stream) = &state.termini {
                         stream.mark_clear();
                     }
@@ -203,7 +203,7 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
             state.dirty.store(true, Ordering::Release);
         }
         if fresh_parser {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
             if let Some(stream) = &state.termini {
                 stream.reset(&output.replay_prelude);
             }
@@ -234,7 +234,7 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
                     // later reaches the parser inside a synchronized update.
                     let settled = capture.feed(chunk, &mut |bytes| {
                         if !bytes.is_empty() {
-                            #[cfg(target_os = "macos")]
+                            #[cfg(any(target_os = "macos", target_os = "ios"))]
                             if let Some(stream) = &state.termini {
                                 stream.append(bytes);
                             }

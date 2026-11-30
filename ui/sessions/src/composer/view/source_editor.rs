@@ -9,9 +9,10 @@ use nsh_core::prelude::*;
 use octarium_ui_theme::style::{ColorRole, dimension};
 
 use super::ComposerOptions;
+#[cfg(target_os = "macos")]
+use crate::composer::macos;
 use crate::composer::{
     binding::Proposal,
-    macos,
     protocol::{AttachmentPaste, CompletionEvent, CompletionPolicy, EditorEvent, EditorMeasure},
 };
 
@@ -63,6 +64,9 @@ pub(super) fn source_editor_with_ref(
     )
 }
 
+/// The AppKit editor (`composer::macos`): the one native input that owns the
+/// text, selection, IME composition and attachment paste of a session.
+#[cfg(target_os = "macos")]
 fn source_editor_inner(
     source: SourceEditor,
     height: Memo<f32>,
@@ -160,6 +164,178 @@ fn source_editor_inner(
         ))
 }
 
+/// UIKit has no AppKit editor view: the composer is NSH's own multiline text
+/// input, and this host turns its value, selection and return key into the same
+/// adoption/edit/send observations the retained binding already consumes.
+#[cfg(target_os = "ios")]
+fn source_editor_inner(
+    source: SourceEditor,
+    height: Memo<f32>,
+    options: ComposerOptions,
+    test_id: &'static str,
+    handle: Option<ElementRef>,
+    placeholder: Option<Rc<dyn Fn() -> String>>,
+) -> impl IntoElement {
+    use crate::composer::protocol::{EditorSnapshot, EventKind, Selection};
+
+    let ComposerOptions { focus, .. } = options;
+    let SourceEditor {
+        proposal, event, ..
+    } = source;
+    let field = handle.unwrap_or_else(element_ref);
+    if let Some(focus) = &focus {
+        (focus.register)(field);
+    }
+    let text = signal(String::new());
+    let selection = signal(Selection::default());
+    let editable = signal(true);
+    // The one transaction this mount adopted: events name it so the binding
+    // correlates them with the proposal still in flight.
+    type Adoption = Option<(u64, crate::composer::binding::Source, u64)>;
+    let adopted: Rc<std::cell::RefCell<Adoption>> = Rc::default();
+    let adopting = adopted.clone();
+    let editing = adopted.clone();
+    let sending = adopted;
+    let observed = move || EditorSnapshot {
+        text: text.get_untracked(),
+        selection: selection.get_untracked(),
+        editable: editable.get_untracked(),
+    };
+    let adopt_event = event.clone();
+    // Adopt every immutable proposal exactly once; a repeated proposal is not
+    // another adoption.
+    effect(move || {
+        let Some(next) = proposal() else {
+            return;
+        };
+        let request = next.request;
+        if adopting
+            .borrow()
+            .as_ref()
+            .is_some_and(|(id, ..)| *id == request.request_id)
+        {
+            return;
+        }
+        let length = request.text.encode_utf16().count();
+        let caret = request.selection.unwrap_or(Selection {
+            anchor: length,
+            head: length,
+        });
+        text.set(request.text.clone());
+        selection.set(caret);
+        editable.set(request.editable);
+        *adopting.borrow_mut() = Some((
+            request.request_id,
+            next.source.clone(),
+            next.authority_request,
+        ));
+        let adoption = EditorEvent {
+            kind: EventKind::Adopted,
+            request_id: Some(request.request_id),
+            current: EditorSnapshot {
+                text: request.text,
+                selection: caret,
+                editable: request.editable,
+            },
+            source: Some(next.source),
+            authority_request: Some(next.authority_request),
+            marked: false,
+        };
+        let event = adopt_event.clone();
+        // The observation belongs to the engine, not to the render that made
+        // the proposal: report it once the commit is out, as the native host
+        // does from its own callback.
+        spawn(async move {
+            field.set_selection(caret.anchor as u32, caret.head as u32);
+            event(SourceEditorEvent::Editor(adoption));
+        });
+    });
+    let change = event.clone();
+    let submit = event;
+    view()
+        .relative()
+        .flex_col()
+        .flex_none()
+        .w_full()
+        .h(move || px(height.get()))
+        .child(
+            nsh_core::element::input()
+                .value(move || text.get())
+                .multiline(true)
+                .readonly(move || !editable.get())
+                .placeholder(move || {
+                    placeholder
+                        .as_ref()
+                        .map(|label| label())
+                        .unwrap_or_default()
+                })
+                .placeholder_color(move || input_color(ColorRole::Quiet))
+                .text_color(octarium_ui_theme::style::color(ColorRole::Text))
+                .element_ref(&field)
+                .test_id(test_id)
+                .w_full()
+                .flex_none()
+                .h(move || px(native_textarea_height(height.get())))
+                .on_change(move |value: &str| {
+                    text.set(value.to_owned());
+                    let Some((id, source, authority)) = editing.borrow().clone() else {
+                        return;
+                    };
+                    change(SourceEditorEvent::Editor(EditorEvent {
+                        kind: EventKind::Changed,
+                        request_id: Some(id),
+                        current: observed(),
+                        source: Some(source),
+                        authority_request: Some(authority),
+                        marked: false,
+                    }));
+                })
+                .on_selection_change(move |range: &nsh_core::element::Selection| {
+                    selection.set(Selection {
+                        anchor: range.start as usize,
+                        head: range.end as usize,
+                    });
+                })
+                .on_focus(move || {
+                    if let Some(focus) = &focus {
+                        (focus.focused)();
+                    }
+                })
+                .on_submit(move |_: &str| {
+                    let Some((id, source, authority)) = sending.borrow().clone() else {
+                        return;
+                    };
+                    // Commit the text the field shows before the send that
+                    // follows it: the binding correlates both with the proposal.
+                    submit(SourceEditorEvent::Editor(EditorEvent {
+                        kind: EventKind::Changed,
+                        request_id: Some(id),
+                        current: observed(),
+                        source: Some(source.clone()),
+                        authority_request: Some(authority),
+                        marked: false,
+                    }));
+                    submit(SourceEditorEvent::Send(EditorEvent {
+                        kind: EventKind::Changed,
+                        request_id: Some(id),
+                        current: observed(),
+                        source: Some(source),
+                        authority_request: Some(authority),
+                        marked: false,
+                    }));
+                }),
+        )
+}
+
+/// The input's props take one appearance's color; the theme resolves the
+/// adaptive pair against the current preset first.
+#[cfg(target_os = "ios")]
+fn input_color(role: ColorRole) -> Hsla {
+    let color: AdaptiveColor = octarium_ui_theme::style::color(role).into();
+    if dark() { color.dark } else { color.light }
+}
+
+#[cfg(target_os = "macos")]
 fn native_color(role: ColorRole) -> serde_json::Value {
     let dark = dark();
     let pair = octarium_ui_theme::design::color(role);
@@ -188,6 +364,7 @@ pub(super) fn editor_placeholder(
     }
 }
 
+#[cfg(target_os = "macos")]
 fn decode_event(name: &str, data: &serde_json::Value) -> Option<SourceEditorEvent> {
     match name {
         "send" => serde_json::from_value(data.clone())
