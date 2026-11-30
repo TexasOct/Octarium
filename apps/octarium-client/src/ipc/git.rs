@@ -50,6 +50,11 @@ impl RemoteGit {
                 log: log.map(|log| log.min(u32::MAX as usize) as u32),
                 skip: (skip > 0).then(|| skip.min(u32::MAX as usize) as u32),
             },
+            RemoteGitOperation::Graph(query) => WireGitOperation::Graph {
+                query: (&query)
+                    .try_into()
+                    .map_err(|e: WireBackendError| e.to_api())?,
+            },
             RemoteGitOperation::Probe => WireGitOperation::Probe,
             RemoteGitOperation::Init(request) => WireGitOperation::Init {
                 request: (&request)
@@ -80,6 +85,13 @@ impl RemoteGit {
         }
         cancel.arm(self.client.clone(), reservation.job);
         let _completion = Completion(cancel);
+        if matches!(operation, WireGitOperation::Graph { .. }) && !reservation.graph {
+            cancel.cancel();
+            return Err(BackendError::new(
+                ErrorCode::Unsupported,
+                "Daemon does not support graph history",
+            ));
+        }
         let result: WireGitResult = self.client.call(OPERATION_GIT_RUN, serde_json::json!({"schema": WIRE_SCHEMA_VERSION, "job": reservation.job, "operation": operation})).map_err(remote_failed)?;
         match result {
             WireGitResult::Snapshot {
@@ -94,6 +106,11 @@ impl RemoteGit {
                     .map_err(|e| e.to_api())
                     .and_then(|v| v.try_into().map_err(|e: WireBackendError| e.to_api())),
             }),
+            WireGitResult::Graph { observation } => Ok(RemoteGitResult::Graph(
+                observation
+                    .try_into()
+                    .map_err(|e: WireBackendError| e.to_api())?,
+            )),
             WireGitResult::Probe { probe } => Ok(RemoteGitResult::Probe(
                 probe.try_into().map_err(|e: WireBackendError| e.to_api())?,
             )),
@@ -117,6 +134,7 @@ impl RemoteGit {
 }
 pub enum RemoteGitOperation {
     Observe { skip: usize, log: Option<usize> },
+    Graph(octarium_api::git::GitGraphQuery),
     Probe,
     Init(GitInitRequest),
     Mutate(GitMutation),
@@ -125,6 +143,7 @@ pub enum RemoteGitOperation {
 }
 pub enum RemoteGitResult {
     Probe(GitProbe),
+    Graph(GitObservation<octarium_api::git::GitGraphPage>),
     Initialized(GitObservation<GitSnapshot>),
     Snapshot {
         mutation: Option<Result<GitMutationReceipt, BackendError>>,

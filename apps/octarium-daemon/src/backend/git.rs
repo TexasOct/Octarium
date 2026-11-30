@@ -339,6 +339,14 @@ impl GitService {
                     observation: observation(controller.observe(&cancel)),
                 })
             }
+            WireGitOperation::Graph { query } => {
+                let observation = controller
+                    .graph(&query.try_into()?, &cancel)
+                    .map_err(|e| WireBackendError::from(&e))?;
+                Ok(WireGitResult::Graph {
+                    observation: (&observation).try_into()?,
+                })
+            }
             WireGitOperation::CommitChanges { target } => {
                 let target = target.try_into()?;
                 Ok(WireGitResult::CommitChanges {
@@ -431,6 +439,7 @@ pub fn answer(
                 )?;
                 serde_json::to_value(WireGitJob {
                     schema: WIRE_SCHEMA_VERSION,
+                    graph: true,
                     job: id,
                 })
                 .map_err(|e| WireBackendError::invalid(e.to_string()))

@@ -301,7 +301,7 @@ impl ViewState {
         }
         let workspace = self.model.with_untracked(|m| m.selected.clone())?;
         let id = self.leaf_id();
-        if !self.topology.with_untracked(|t| t.contains(id)) {
+        if self.is_git_leaf(id) || !self.topology.with_untracked(|t| t.contains(id)) {
             return None;
         }
         let host = match item {
@@ -500,6 +500,15 @@ impl Pane {
     }
 
     pub(crate) fn close_leaf(&self) {
+        let id = self.state.leaf_id();
+        if self
+            .state
+            .git_tile
+            .with_untracked(|tile| tile.as_ref().is_some_and(|(leaf, _)| *leaf == id))
+        {
+            self.state.close_git_tile(id);
+            return;
+        }
         let items = self.items.get_untracked();
         let requirement = policy::assess_leaf_close(&self.state, &items);
         self.dispatch_close(None, requirement);

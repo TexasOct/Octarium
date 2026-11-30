@@ -195,6 +195,16 @@ pub(in crate::nsh) fn workspace_tiles(
             connection.set_reading_demand(request, service, visible, inspector);
         });
     }
+    let git_lifecycle = state.clone();
+    effect(move || {
+        if let Some((id, tile)) = git_lifecycle.git_tile.get()
+            && !git_lifecycle.navigation_blocked()
+            && (!git_lifecycle.topology.with(|tree| tree.contains(id))
+                || !model.with(|m| m.git.scope.as_ref() == Some(&tile.scope)))
+        {
+            git_lifecycle.close_git_tile(id);
+        }
+    });
     let card_layout = layout.clone();
     let drag_root = element_ref();
     let mut dock = octarium_ui_surface::window::retained_page(move || {

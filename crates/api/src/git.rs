@@ -112,6 +112,35 @@ pub struct GitCommit {
     pub subject: String,
 }
 
+/// Independent history query. A branch is an exact full local or tracking ref.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct GitGraphFilter {
+    pub branch: Option<String>,
+    pub search: Option<String>,
+    pub first_parent: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GitGraphQuery {
+    pub filter: GitGraphFilter,
+    pub limit: u32,
+    pub cursor: Option<GitGraphCursor>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GitGraphCursor {
+    pub filter: GitGraphFilter,
+    pub tips: Vec<String>,
+    pub offset: u32,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GitGraphPage {
+    pub branches: Vec<GitBranch>,
+    pub commits: Vec<GitCommit>,
+    pub next: Option<GitGraphCursor>,
+}
+
 /// Immutable commit selected from a particular controller incarnation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GitCommitTarget {

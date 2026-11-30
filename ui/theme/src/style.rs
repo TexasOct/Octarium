@@ -10,20 +10,18 @@ mod progress;
 mod resize_edge;
 mod surfaces;
 
-pub use progress::progress_ring;
-pub use resize_edge::canvas_resize_edge;
-
-pub use surfaces::{
-    SurfaceMode, SurfaceRole, appkit_shell_fill, canvas_opacity, canvas_shadows,
-    install_surface_mode, popover_shadows, surface_edge, surface_fill, vibrancy_active,
-};
-
 use nsh_core::{
     AccessibilityRole,
     element::{ImageSrc, Svg, Tokens, svg},
     prelude::*,
 };
 pub use preset::{RoleColor, install_preset};
+pub use progress::progress_ring;
+pub use resize_edge::canvas_resize_edge;
+pub use surfaces::{
+    SurfaceMode, SurfaceRole, appkit_shell_fill, canvas_opacity, canvas_shadows,
+    install_surface_mode, popover_shadows, surface_edge, surface_fill, vibrancy_active,
+};
 
 pub use crate::design::{
     ColorRole, TypeRole, dimension, material, shape, space, state, surface, typography, weight,
@@ -159,6 +157,18 @@ const fn disabled_opacity() -> f32 {
 /// One Modern role, reactively projected through the shell's accent preset.
 pub fn color(role: ColorRole) -> RoleColor {
     RoleColor::new(role)
+}
+
+pub const fn git_lane(index: usize) -> ColorRole {
+    const PALETTE: [ColorRole; 6] = [
+        ColorRole::GitLaneBlue,
+        ColorRole::GitLaneViolet,
+        ColorRole::GitLaneGreen,
+        ColorRole::GitLaneAmber,
+        ColorRole::GitLaneCyan,
+        ColorRole::GitLaneRose,
+    ];
+    PALETTE[index % PALETTE.len()]
 }
 
 /// Resolve a Modern color role to `#rrggbbaa` for inline text styling.
@@ -821,6 +831,19 @@ pub fn icon_action_with_availability(
 
 /// Secondary reading/queue commands: smaller ink, unchanged keyboard/press
 /// recipe. Features may bound the target, never shrink it to the glyph alone.
+pub fn icon_action_with_hint(
+    name: &str,
+    hint: impl Fn() -> String + 'static,
+) -> nsh_base::ButtonElement {
+    icon_action_base().child(
+        view()
+            .tooltip(crate::occlusion::TooltipContent(
+                text(hint).modern_secondary().into_element(),
+            ))
+            .child(icon(name).size(px(dimension::ICON))),
+    )
+}
+
 pub fn compact_icon_action(name: &str) -> nsh_base::ButtonElement {
     icon_action_size(name, dimension::COMPOSER_PICKER_ICON)
 }

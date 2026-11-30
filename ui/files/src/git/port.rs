@@ -86,6 +86,15 @@ pub trait GitService: Send + Sync {
             "Git repository creation is unavailable",
         ))
     }
+    fn prepare_graph(
+        &self,
+        _query: octarium_api::git::GitGraphQuery,
+    ) -> Result<Box<dyn GitReadJob<octarium_api::git::GitGraphPage>>, BackendError> {
+        Err(BackendError::new(
+            octarium_api::ErrorCode::Unsupported,
+            "Git graph history is not available",
+        ))
+    }
     fn prepare_commit_files(
         &self,
         _target: octarium_api::git::GitCommitTarget,

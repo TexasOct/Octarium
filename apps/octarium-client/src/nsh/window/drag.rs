@@ -274,7 +274,10 @@ impl ViewState {
         edge: Option<Edge>,
         index: Option<usize>,
     ) -> Option<LeafId> {
-        if !self.drag_fresh(capture) || !capture.topology.contains(target) {
+        if !self.drag_fresh(capture)
+            || !capture.topology.contains(target)
+            || self.is_git_leaf(target)
+        {
             return None;
         }
         if let Some(edge) = edge {

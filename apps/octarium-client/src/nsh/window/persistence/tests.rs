@@ -15,6 +15,34 @@ pub(super) fn run(test: impl FnOnce(ViewState, SessionKey, SessionKey)) {
 }
 
 #[test]
+fn git_inspector_reuses_one_leaf_and_does_not_change_saved_topology() {
+    use octarium_ui_files::{git::reader::GitScope, view::git::tiled::GitTile};
+
+    run(|state, session, _| {
+        let workspace = session.workspace;
+        let original = state.dock_snapshot(&workspace);
+        let tile = GitTile {
+            scope: GitScope {
+                workspace: workspace.clone(),
+                request: 1,
+                incarnation: 1,
+            },
+            target: None,
+        };
+        assert!(state.open_git_tile(tile.clone()));
+        let leaf = state.topology.with(|tree| tree.active());
+        assert!(state.is_git_leaf(leaf));
+        assert_ne!(state.active_content().leaf_id(), leaf);
+        assert!(state.open_git_tile(tile));
+        assert_eq!(state.topology.with(|tree| tree.leaves().len()), 2);
+        assert_eq!(state.dock_snapshot(&workspace), original);
+        Pane::new(&state.for_leaf(leaf.0)).close_leaf();
+        assert!(state.git_tile.get().is_none());
+        assert_eq!(state.topology.with(|tree| tree.leaves().len()), 1);
+    });
+}
+
+#[test]
 fn desktop_round_trip_keeps_split_order_selected_and_active_leaf() {
     run(|state, a, b| {
         let capture = state

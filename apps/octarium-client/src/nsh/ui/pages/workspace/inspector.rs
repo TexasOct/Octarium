@@ -214,10 +214,11 @@ fn inspector_contents(
     blocked: Memo<bool>,
     copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
 ) -> View {
-    use crate::nsh::ui::shell::layout::AuxiliaryPage;
     use octarium_ui_files::view::{files::FILES_DRAWER, git::GIT_DRAWER};
     use octarium_ui_subagents::view::SUBAGENTS_DRAWER;
     use octarium_ui_surface::{Registry, Surface, drawer::Slide};
+
+    use crate::nsh::ui::shell::layout::AuxiliaryPage;
 
     let slide = Slide::new(
         layout.inspector_page(),
@@ -386,6 +387,9 @@ fn register_git(
     pages
         .register_drawer(move || {
             provide_context(open.clone());
+            provide_context(octarium_ui_files::view::git::tiled::OpenGitTile(
+                state.git_tile_opener(),
+            ));
             GitDrawerPage {
                 model: state.model,
                 submit: admit.clone(),

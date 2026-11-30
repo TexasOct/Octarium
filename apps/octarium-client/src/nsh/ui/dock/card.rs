@@ -37,6 +37,14 @@ pub(in crate::nsh::ui) fn pane_card(
     let back_layout = layout.clone();
     let back_state = state.clone();
     let back_copy = copy;
+    let slot = state.git_tile;
+    let id = state.leaf_id();
+    let tile = computed(move || {
+        slot.get()
+            .filter(|(owner, _)| *owner == id)
+            .map(|(_, tile)| tile)
+    });
+    let inspector = state.clone();
     view()
         .focusable(move || interactive.get())
         .style_when(move || !chrome.get(), |s| s.hidden())
@@ -53,7 +61,10 @@ pub(in crate::nsh::ui) fn pane_card(
                 .flex_row()
                 .items_center()
                 .test_id("workspace-pane-header")
-                .style_when(move || header_hidden.get(), |s| s.hidden())
+                .style_when(
+                    move || header_hidden.get() || tile.get().is_some(),
+                    |s| s.hidden(),
+                )
                 .w_full()
                 .flex_none()
                 .pointer_events(move || {
@@ -104,13 +115,53 @@ pub(in crate::nsh::ui) fn pane_card(
                     copy,
                 ))),
         )
+        .child(when(
+            move || tile.get().is_some(),
+            move || {
+                use octarium_ui_files::view::git::{
+                    Submit,
+                    tiled::{TileControls, pane},
+                };
+                let connection = inspector.connection.clone();
+                let submit: Submit = Rc::new(move |intent| {
+                    connection
+                        .as_ref()
+                        .ok_or_else(|| "Git connection unavailable".to_owned())?
+                        .git_intent(intent)
+                });
+                let toggle = inspector.clone();
+                let close = inspector.clone();
+                pane(
+                    inspector.model,
+                    tile,
+                    submit,
+                    inspector.is_active(),
+                    inspector.git_maximized,
+                    TileControls {
+                        open: inspector.git_tile_opener(),
+                        toggle_maximized: Rc::new(move || {
+                            if !toggle.navigation_blocked() {
+                                toggle.activate();
+                                toggle.git_maximized.update(|value| *value = !*value);
+                            }
+                        }),
+                        close: Rc::new(move || close.close_git_tile(id)),
+                    },
+                    copy,
+                )
+            },
+        ))
         .child({
             let selected = state.clone();
             view()
                 .flex_1()
                 .min_h(px(0.0))
                 .style_when(
-                    move || !interactive.get() || selected.selected_host().is_some(),
+                    move || {
+                        !interactive.get()
+                            || tile.get().is_some()
+                            || selected.selected_host().is_some()
+                    },
                     |s| s.hidden(),
                 )
                 .child(conversation(

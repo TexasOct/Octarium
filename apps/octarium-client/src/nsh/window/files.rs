@@ -59,7 +59,7 @@ impl ViewState {
     }
     pub(crate) fn files_open_callback(&self) -> Open {
         let opening = self.clone();
-        std::rc::Rc::new(move |scope, file| opening.active().open_file_intent(scope, file))
+        std::rc::Rc::new(move |scope, file| opening.active_content().open_file_intent(scope, file))
     }
     /// Submit from the owning leaf, never whichever window or pane last had focus.
     /// Resolve relative links on the daemon's project root, not the client CWD.

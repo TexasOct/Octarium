@@ -4,6 +4,7 @@
 //! canonical workspace directory and serializes operations with Busy admission
 //! (no unbounded internal queue). It does not register workspaces.
 mod diff;
+mod graph;
 mod mutation;
 mod parse;
 mod process;
@@ -221,6 +222,7 @@ impl GitController {
                     "--no-notes",
                     "--no-color",
                     "--encoding=UTF-8",
+                    "--topo-order",
                     "--format=%H%x00%P%x00%ct%x00%an%x00%s",
                     oid,
                     "--",

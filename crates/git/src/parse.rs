@@ -253,8 +253,16 @@ pub(super) fn remotes(bytes: &[u8]) -> Result<Vec<GitRemote>, BackendError> {
 }
 
 pub(super) fn log(bytes: &[u8]) -> Result<Vec<GitCommit>, BackendError> {
+    Ok(graph_log(bytes, None)?.into_iter().flatten().collect())
+}
+
+pub(super) fn graph_log(
+    bytes: &[u8],
+    search: Option<&str>,
+) -> Result<Vec<Option<GitCommit>>, BackendError> {
     let fields = records(bytes)?.collect::<Vec<_>>();
-    if !fields.len().is_multiple_of(5) {
+    let width = if search.is_some() { 7 } else { 5 };
+    if !fields.len().is_multiple_of(width) {
         return Err(malformed());
     }
     let oid = |bytes: &[u8]| -> Result<String, BackendError> {
@@ -264,11 +272,20 @@ pub(super) fn log(bytes: &[u8]) -> Result<Vec<GitCommit>, BackendError> {
         Ok(text(bytes)?.to_owned())
     };
     fields
-        .as_chunks::<5>()
-        .0
-        .iter()
+        .chunks_exact(width)
         .map(|record| {
-            Ok(GitCommit {
+            if let Some(needle) = search
+                && ![record[0], record[3], record[4], record[5], record[6]]
+                    .iter()
+                    .any(|field| {
+                        String::from_utf8_lossy(field)
+                            .to_lowercase()
+                            .contains(needle)
+                    })
+            {
+                return Ok(None);
+            }
+            Ok(Some(GitCommit {
                 oid: oid(record[0])?,
                 parents: record[1]
                     .split(|b| *b == b' ')
@@ -278,7 +295,7 @@ pub(super) fn log(bytes: &[u8]) -> Result<Vec<GitCommit>, BackendError> {
                 committed_at: text(record[2])?.parse().map_err(|_| malformed())?,
                 author: text(record[3])?.to_owned(),
                 subject: text(record[4])?.to_owned(),
-            })
+            }))
         })
         .collect()
 }

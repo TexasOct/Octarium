@@ -14,6 +14,31 @@ pub const OPERATION_GIT_RUN: &str = "git.run";
 pub const OPERATION_GIT_CANCEL: &str = "git.cancel";
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct WireGitGraphFilter {
+    pub branch: Option<String>,
+    pub search: Option<String>,
+    pub first_parent: bool,
+}
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct WireGitGraphQuery {
+    pub filter: WireGitGraphFilter,
+    pub limit: u32,
+    pub cursor: Option<WireGitGraphCursor>,
+}
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct WireGitGraphCursor {
+    pub filter: WireGitGraphFilter,
+    pub tips: Vec<String>,
+    pub offset: u32,
+}
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct WireGitGraphPage {
+    pub branches: Vec<WireGitBranch>,
+    pub commits: Vec<WireGitCommit>,
+    pub next: Option<WireGitGraphCursor>,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct WireGitBegin {
     pub schema: u32,
     pub workspace: WireWorkspaceKey,
@@ -22,6 +47,8 @@ pub struct WireGitBegin {
 pub struct WireGitJob {
     pub schema: u32,
     pub job: u64,
+    #[serde(default)]
+    pub graph: bool,
 }
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct WireGitRequest {
@@ -52,6 +79,9 @@ pub enum WireGitOperation {
     Mutate {
         mutation: WireGitMutation,
     },
+    Graph {
+        query: WireGitGraphQuery,
+    },
     CommitChanges {
         target: WireGitCommitTarget,
     },
@@ -72,6 +102,9 @@ pub enum WireGitResult {
     },
     Initialized {
         observation: WireGitObservation<WireGitSnapshot>,
+    },
+    Graph {
+        observation: WireGitObservation<WireGitGraphPage>,
     },
     CommitChanges {
         observation: WireGitObservation<WireGitCommitChanges>,
@@ -379,7 +412,7 @@ trait Decode<T> {
 macro_rules! scalar {
     ($($t:ty),*) => { $(impl Encode<$t> for $t { fn wire(&self) -> Result<$t, WireBackendError> { Ok(self.clone()) } } impl Decode<$t> for $t { fn native(self) -> Result<$t, WireBackendError> { Ok(self) } })* };
 }
-scalar!(String, u64, i64, bool);
+scalar!(String, u32, u64, i64, bool);
 impl<T: Encode<W>, W> Encode<Vec<W>> for Vec<T> {
     fn wire(&self) -> Result<Vec<W>, WireBackendError> {
         self.iter().map(Encode::wire).collect()
@@ -487,6 +520,38 @@ fields!(
         author,
         committed_at,
         subject
+    }
+);
+fields!(
+    WireGitGraphFilter,
+    GitGraphFilter {
+        branch,
+        search,
+        first_parent
+    }
+);
+fields!(
+    WireGitGraphQuery,
+    GitGraphQuery {
+        filter,
+        limit,
+        cursor
+    }
+);
+fields!(
+    WireGitGraphCursor,
+    GitGraphCursor {
+        filter,
+        tips,
+        offset
+    }
+);
+fields!(
+    WireGitGraphPage,
+    GitGraphPage {
+        branches,
+        commits,
+        next
     }
 );
 fields!(
@@ -775,6 +840,40 @@ impl<W: Decode<T>, T> TryFrom<WireGitObservation<W>> for api::GitObservation<T> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn graph_round_trips_without_requiring_a_new_wire_schema() {
+        let old_job: WireGitJob =
+            serde_json::from_value(serde_json::json!({"schema": 28, "job": 7})).unwrap();
+        assert!(!old_job.graph);
+        let filter = api::GitGraphFilter {
+            branch: Some("refs/remotes/origin/main".into()),
+            search: Some("[literal]".into()),
+            first_parent: true,
+        };
+        let native = api::GitGraphQuery {
+            limit: 100,
+            filter: filter.clone(),
+            cursor: Some(api::GitGraphCursor {
+                filter,
+                tips: vec!["a".repeat(40)],
+                offset: 200,
+            }),
+        };
+        let wire = WireGitRequest {
+            schema: old_job.schema,
+            job: old_job.job,
+            operation: WireGitOperation::Graph {
+                query: (&native).try_into().unwrap(),
+            },
+        };
+        let decoded: WireGitRequest =
+            serde_json::from_value(serde_json::to_value(wire).unwrap()).unwrap();
+        let WireGitOperation::Graph { query } = decoded.operation else {
+            panic!("wrong Git operation")
+        };
+        assert_eq!(api::GitGraphQuery::try_from(query).unwrap(), native);
+    }
 
     fn probe() -> api::GitProbe {
         api::GitProbe {

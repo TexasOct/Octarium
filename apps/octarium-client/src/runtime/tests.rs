@@ -1,9 +1,10 @@
 //! Real worker/Unix/daemon failure seam, without mounting a native window.
+use std::thread;
+
 use octarium_wire::{catalog::WireWorkspaceDefinition, ids::WirePath};
 
 use super::*;
 use crate::LocalDaemon;
-use std::thread;
 
 mod native_history_pages;
 
@@ -921,6 +922,81 @@ fn git_overview_drives_visible_clients_without_fetching_history() {
     let snapshot = history.git.snapshot.unwrap();
     assert_eq!(snapshot.value.log.len(), 1);
     assert_eq!(snapshot.value.log[0].subject, "initial");
+
+    // Graph history is a negotiated operation on the same leased daemon lane,
+    // but must never populate or replace the right drawer's HEAD history.
+    use octarium_api::git::{GitCommitTarget, GitGraphFilter, GitGraphQuery};
+    use octarium_ui_files::git::reader::GitAction;
+    git(&[
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.test",
+        "commit",
+        "--allow-empty",
+        "--no-gpg-sign",
+        "-m",
+        "graph-only",
+    ]);
+    let filter = GitGraphFilter {
+        branch: Some("refs/heads/next".into()),
+        ..Default::default()
+    };
+    let graph_page = |generation, cursor| {
+        other
+            .git_intent(GitIntent {
+                scope: history.git.scope.clone().unwrap(),
+                generation,
+                action: GitAction::Graph(GitGraphQuery {
+                    limit: 1,
+                    filter: filter.clone(),
+                    cursor,
+                }),
+            })
+            .unwrap();
+        let model = wait_model(&other, |m| m.git.generation > generation && !m.git.loading);
+        assert!(
+            model.git.graph_error.is_none(),
+            "{:?}",
+            model.git.graph_error
+        );
+        model.git
+    };
+    let first = graph_page(history.git.generation, None);
+    let page = first.graph.unwrap();
+    assert_eq!(page.value.commits[0].subject, "graph-only");
+    assert!(page.value.next.is_some());
+    let second = graph_page(first.generation, page.value.next.clone());
+    let page = second.graph.unwrap();
+    assert_eq!(
+        page.value
+            .commits
+            .iter()
+            .map(|c| c.subject.as_str())
+            .collect::<Vec<_>>(),
+        ["graph-only", "initial"]
+    );
+    assert!(page.value.next.is_none());
+    assert_eq!(second.snapshot.unwrap(), snapshot);
+    let target = GitCommitTarget {
+        service: page.service.clone(),
+        workspace: page.workspace.clone(),
+        repository: page.repository.clone(),
+        commit: page.value.commits[0].clone(),
+    };
+    assert!(!snapshot.value.log.contains(&target.commit));
+    other
+        .git_intent(GitIntent {
+            scope: second.scope.unwrap(),
+            generation: second.generation,
+            action: GitAction::Changes(target.clone()),
+        })
+        .unwrap();
+    let detail = wait_model(&other, |m| {
+        m.git.generation > second.generation && !m.git.loading
+    });
+    assert!(detail.git.error.is_none(), "{:?}", detail.git.error);
+    assert_eq!(detail.git.changes.unwrap().commit, target.commit);
 
     // A third connection can't attach to the pooled source by supplying the
     // public workspace and service identities. Once authorized, its old

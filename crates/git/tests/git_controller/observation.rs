@@ -1,6 +1,6 @@
 use octarium_api::{
     error::ErrorCode,
-    git::{GitChange, GitMutation},
+    git::{GitChange, GitCommitTarget, GitGraphFilter, GitGraphQuery, GitMutation},
 };
 use octarium_git::GitCancellation;
 
@@ -66,6 +66,136 @@ fn observes_overlapping_layers_and_reads_leave_index_and_refs_unchanged() {
             .revision
             > snapshot.revision
     );
+}
+
+#[test]
+fn graph_pages_and_searches_beyond_the_sidebar_head() {
+    let repo = Repository::committed();
+    git(&repo.root, &["switch", "-c", "feature"]);
+    git(
+        &repo.root,
+        &[
+            "commit",
+            "--allow-empty",
+            "-m",
+            "leaf",
+            "-m",
+            "Body [Literal]",
+        ],
+    );
+    git(&repo.root, &["switch", "main"]);
+    git(&repo.root, &["commit", "--allow-empty", "-m", "main-only"]);
+    let controller = repo.controller();
+    let read = |filter, cursor| {
+        controller.graph(
+            &GitGraphQuery {
+                filter,
+                limit: 1,
+                cursor,
+            },
+            &GitCancellation::default(),
+        )
+    };
+    let filter = GitGraphFilter::default();
+    let mut cursor = None;
+    let mut subjects = Vec::new();
+    loop {
+        let page = read(filter.clone(), cursor).unwrap().value;
+        subjects.extend(page.commits.into_iter().map(|c| c.subject));
+        cursor = page.next;
+        if cursor.is_none() {
+            break;
+        }
+        assert!(subjects.len() < 4, "cursor must make progress");
+    }
+    subjects.sort();
+    assert_eq!(subjects, ["initial", "leaf", "main-only"]);
+    assert!(
+        !controller
+            .observe(&GitCancellation::default())
+            .unwrap()
+            .value
+            .log
+            .iter()
+            .any(|c| c.subject == "leaf")
+    );
+    let searched = read(
+        GitGraphFilter {
+            search: Some("[LITERAL]".into()),
+            ..filter.clone()
+        },
+        None,
+    )
+    .unwrap();
+    let [commit] = searched.value.commits.as_slice() else {
+        panic!("expected one literal body match")
+    };
+    assert_eq!(commit.subject, "leaf");
+    let target = GitCommitTarget {
+        commit: commit.clone(),
+        service: searched.service,
+        workspace: searched.workspace,
+        repository: searched.repository,
+    };
+    assert_eq!(
+        controller
+            .commit_changes(&target, &GitCancellation::default())
+            .unwrap()
+            .value
+            .commit,
+        target.commit
+    );
+
+    let branch = GitGraphFilter {
+        branch: Some("refs/heads/main".into()),
+        first_parent: true,
+        ..filter
+    };
+    let before = read(branch.clone(), None).unwrap();
+    assert_eq!(before.value.commits[0].subject, "main-only");
+    git(&repo.root, &["merge", "--no-ff", "feature", "-m", "merge"]);
+    assert_eq!(
+        read(branch.clone(), before.value.next).unwrap_err().code,
+        ErrorCode::Rejected
+    );
+    let page = read(branch.clone(), None).unwrap().value;
+    assert_eq!(page.commits[0].parents.len(), 2);
+    assert_eq!(
+        read(branch, page.next).unwrap().value.commits[0].subject,
+        "main-only"
+    );
+}
+
+#[test]
+fn graph_handles_unborn_and_detached_head() {
+    let repo = Repository::new();
+    let controller = repo.controller();
+    let graph = || {
+        controller
+            .graph(
+                &GitGraphQuery {
+                    filter: GitGraphFilter::default(),
+                    limit: 10,
+                    cursor: None,
+                },
+                &GitCancellation::default(),
+            )
+            .unwrap()
+            .value
+    };
+    assert!(graph().commits.is_empty());
+    git(&repo.root, &["commit", "--allow-empty", "-m", "root"]);
+    git(&repo.root, &["switch", "--detach"]);
+    git(&repo.root, &["commit", "--allow-empty", "-m", "detached"]);
+    let page = graph();
+    assert_eq!(
+        page.commits
+            .iter()
+            .map(|c| c.subject.as_str())
+            .collect::<Vec<_>>(),
+        ["detached", "root"]
+    );
+    assert!(page.next.is_none());
 }
 
 #[test]
