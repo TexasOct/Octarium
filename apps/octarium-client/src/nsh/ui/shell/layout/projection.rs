@@ -44,7 +44,11 @@ pub(super) fn project_layout(width: f32) -> ShellLayout {
         },
         inspector_width,
         inset: dimension::pane_inset(geometry),
-        gap: if compact { 0.0 } else { dimension::CARD_GAP },
+        gap: if compact {
+            0.0
+        } else {
+            dimension::CANVAS_INSET
+        },
         header_height: if compact {
             dimension::WINDOW_HEADER_COMPACT
         } else {
@@ -165,7 +169,14 @@ mod tests {
             let layout = project_layout(width);
             assert_eq!(layout.compact, width <= 560.0);
             assert_eq!(layout.inspector_overlay, width <= 800.0);
-            assert_eq!(layout.gap, if width <= 560.0 { 0.0 } else { 6.0 });
+            assert_eq!(
+                layout.gap,
+                if width <= 560.0 {
+                    0.0
+                } else {
+                    dimension::CANVAS_INSET
+                }
+            );
             assert_eq!(
                 layout.header_height,
                 if layout.compact {

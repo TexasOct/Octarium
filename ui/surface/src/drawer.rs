@@ -169,7 +169,7 @@ impl Drawer {
                                     .rounded(px(shape::SEGMENTED))
                                     .bg(style::neutral(style::surface::ACTIVE_TAB))
                                     .border(px(dimension::BORDER))
-                                    .border_color(style::surface_border())
+                                    .border_color(style::neutral(style::surface::DRAWER_TAB_EDGE))
                                     .pointer_events(PointerEvents::None)
                                     .accessibility_elements_hidden(true)
                                     .style_when(move || blocked.get(), |s| s.hidden())

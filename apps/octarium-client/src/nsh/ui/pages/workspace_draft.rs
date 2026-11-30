@@ -36,6 +36,7 @@ mod first_send;
 mod page;
 mod pickers;
 mod target;
+mod worktree;
 
 use choices::*;
 use document::*;

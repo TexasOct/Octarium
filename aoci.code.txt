@@ -151,7 +151,7 @@ app.rs[AU6S]: F:组装 NSH 应用、主窗口、偏好、窗口保护与材质�
 gpui.rs[IU6S]: F:用 GPUI Fast 承载 NSH 应用，安装原生输入组件与桌面退出桥接 | R:code:apps/octarium-client/src/nsh/app.rs,code:apps/octarium-client/src/nsh/gpui/native.rs,code:apps/octarium-client/src/nsh/gpui/presentation.rs,code:apps/octarium-client/src/nsh/gpui/quit.rs | A:run,PresentedApp,components | S:根视图显式选择 GPUI 退出宿主；运行前在主线程安装原生桥接，失败则不启动；托盘由常驻桌面实现。
 launch.rs[AU5S]: F:解析启动、只附接 socket、已登记 daemon 与 daemon 管理命令的参数 | R:code:apps/octarium-client/src/nsh/launch/daemons.rs,code:apps/octarium-client/src/nsh.rs,code:apps/octarium-client/src/daemon.rs | A:Launch,parse,help,DAEMON_HELP | S:解析只产出计划，不解析 profile、环境或原生组件；--daemon 与 --socket 互斥，socket 路径按不透明系统参数保存。
 ui.rs[AU4T]: F:声明 NSH 窗口外壳、窗格、阅读、页面及保留宿主的展示模块 | R:- | A:- | S:-
-window.rs[AU6M]: F:声明 NSH 窗口保留的视图状态与导航，并作为 UI 唯一的表现契约入口再导出存储与运行时类型 | R:code:apps/octarium-client/src/nsh/window/first_send.rs,code:apps/octarium-client/src/nsh/window/closing.rs,code:apps/octarium-client/src/nsh/window/lifecycle.rs | A:ViewState,Page,LeafState,load_host_profiles,presentation_contract,workspace_order | S:宽度变化不创建新的草稿、连接、权限应答或命令观察者；叶子选择只能选中已有保留宿主，摆位不会替换另一个原生编辑器；explicit_workspace_navigation 区分用户显式导航与自动选择；主机注册读写只在有连接时可用；client_store 以 presentation_contract 别名转出，UI 不直接依赖存储 crate。
+window.rs[AU6M]: F:声明 NSH 窗口保留状态与导航并提供表现契约及运行时边界 | R:code:apps/octarium-client/src/nsh/window/lifecycle.rs,code:apps/octarium-client/src/nsh/window/workspace.rs,code:apps/octarium-client/src/runtime/workspace/worktree.rs | A:ViewState,Page,LeafState,presentation_contract,workspace_order,draft_checkout | S:窗口改宽不创建新草稿、连接或观察者；叶子摆位保持已有原生编辑器。界面经窗口使用表现存储和隔离检出类型，不直接导入运行时或存储实现。
 host.rs[AU5S]: F:用 cfg 集中声明各宿主的渲染代价，给出外壳几何取整粒度与拖动取样节奏 | R:code:apps/octarium-client/src/nsh.rs,code:apps/octarium-client/src/nsh/ui/shell/layout/projection.rs | A:shell_geometry,install,Drag,beat | S:只有这里可以判断宿主 feature，其它模块必须保持宿主中立；AppKit 每个 resize 步骤最多阻塞主线程 16ms 且按整点绘制，GPUI 不做量化；只量化导航宽、检查器宽与内边距，断点永不经过量化；拖动取样按宿主节奏合并（AppKit 32ms 一步、120ms 落定），异常测量不外推。
 
 ===/<repository>/apps/octarium-client/src/nsh/app/===
@@ -159,7 +159,7 @@ bindings.rs[AU5S]: F:注册窗口快捷键并按焦点、浮层和关闭确认�
 feedback.rs[AU4T]: F:安装窗口通知反馈桥接并独立订阅布局偏好错误 | R:code:apps/octarium-client/src/nsh/app.rs | A:install | S:布局写入错误不随连接模型替换而重新触发。
 preferences.rs[AU5S]: F:安装 NSH 偏好、字体、语法与工作区布局存储，接通共享执行器上的本地重试 | R:code:apps/octarium-client/src/nsh/window/persistence.rs,code:apps/octarium-client/src/async_runtime.rs | A:install | S:展示存储失败不启用旧布局写端。
 surfaces.rs[AU5M]: F:在工作区共同外框下挂载草稿、会话、设置和检查器，编排首发交接与窗口材质 | R:code:apps/octarium-client/src/nsh/ui/shell/material.rs,code:apps/octarium-client/src/nsh/ui/pages/workspace.rs,code:apps/octarium-client/src/nsh/window/first_send.rs | A:mount,style_workspace_frame | S:草稿转会话保留裁剪和交接通道，不重挂编辑器；保留的宿主不自动取得可见观察权；外壳和终端画布共用生效模式但有不同覆盖率。
-tests.rs[TU4M]: F:验证窗口显式声明、末窗退出、运行时采纳与工作区外框及分屏几何 | R:code:apps/octarium-client/src/nsh/app.rs,code:apps/octarium-client/src/nsh/app/surfaces.rs | A:- | S:紧凑外框保留裁剪与细边框但不保留圆角阴影；无头挂载不证明原生交互。
+tests.rs[TU4M]: F:验证原生窗口声明、末窗退出、运行时采纳与工作区外框、分屏几何 | R:code:apps/octarium-client/src/nsh/app.rs,code:apps/octarium-client/src/nsh/app/surfaces.rs | A:- | S:紧凑外框仍裁剪并保留细边，但无圆角阴影；分屏边线居中于更宽的拖动命中区，不能用命中区测线宽。
 desktop.rs[AU6L]: F:管理 macOS 常驻窗口、托盘及申请退出、停服和宿主交接 | R:code:apps/octarium-client/src/nsh/app.rs,code:apps/octarium-client/src/nsh/app/desktop/tray.rs,code:apps/octarium-client/src/nsh/gpui/quit.rs,code:apps/octarium-client/src/nsh/window/closing.rs | A:Desktop::install,close_choice,bind_window,request_close_client | S:确认框先卸载再调用确认回调，停服与退出任务挂在常驻应用；AppKit 不走 GPUI 批准。交接失败和停服失败分开，前者只重试退出；关闭最后一个窗口不结束进程。
 
 ===/<repository>/apps/octarium-client/src/nsh/app/preferences/===
@@ -197,7 +197,7 @@ conversation.rs[AU6L]: F:挂载会话阅读列与保留的原生输入区，接�
 card.rs[AU4S]: F:渲染 Dock 叶的标签栏、紧凑返回与局部空态 | R:code:apps/octarium-client/src/nsh/ui/dock.rs | A:pane_card | S:选中宿主存在时隐藏空态；原生正文由统一父级挂载。
 confirmation.rs[AU6L]: F:在窗口内呈现单一关闭确认，按捕获的保留资源分派确认、取消与原请求反馈 | R:code:apps/octarium-client/src/nsh/window/closing/policy.rs,code:apps/octarium-client/src/nsh/ui/dock/confirmation/tests.rs,code:ui/surface/src/dialog.rs | A:close,Decision,DialogTone,terminal_prompt | S:静默关闭在无决策且无失败时不呈现，也不重选资源；用窗内覆盖层而不是原生 Modal，避免挂到不可见根；遮罩、卡片与三个按钮统一取 ui_surface 的 dialog 与 Action 语义，不再各自拼按钮样式。
 projection.rs[AU5S]: F:把窗口分割树投影为扁平的保留式面板几何和拖动分界 | R:code:apps/octarium-client/src/nsh/ui/dock.rs | A:projection,rectangle,retained,handles | S:-
-tabs.rs[AU6L]: F:渲染有键的 Dock 标签、活动标志、缓存会话标题与资源菜单 | R:code:apps/octarium-client/src/nsh/ui/dock/tabs/resource.rs,code:apps/octarium-client/src/nsh/ui/dock/tabs/marks.rs | A:tabs,session_tab_presentation,options_menu,add_menu | S:关闭按钮与选标签动作独立；菜单留存原目标并在执行时复核可用性；运行态不重复写进标签名称；活动标签用 ACTIVE_TAB 中性填充加表面边线，非活动标签不留底色，Outcome 取自窗口 model。
+tabs.rs[AU6L]: F:呈现有键的 Dock 标签、活动标志、缓存会话标题与资源菜单 | R:code:apps/octarium-client/src/nsh/ui/dock/tabs/resource.rs,code:apps/octarium-client/src/nsh/ui/dock/tabs/marks.rs | A:tabs,session_tab_presentation,options_menu,add_menu | S:关闭目标独立于选择；菜单在执行时复核留存的目标。选中标签按所在分屏的焦点分别取底、边、字色，不能用标签选中态代替分屏焦点；运行态不重复写进名称。
 
 ===/<repository>/apps/octarium-client/src/nsh/ui/dock/confirmation/===
 tests.rs[TU4L]: F:验证关闭确认的捕获目标、静默关闭、重复点击与反馈，以及终端遮挡的生命周期 | R:code:apps/octarium-client/src/nsh/ui/dock/confirmation.rs,code:apps/octarium-client/src/nsh/gpui/presentation.rs | A:- | S:待决关闭不能重复准入；过期捕获不得移除当前提示。
@@ -225,8 +225,8 @@ terminal.rs[AU6M]: F:为每个精确绑定保留原生终端页，按已获取�
 tests.rs[TU4L]: F:以 NSH 挂载验证通知过期、错误转移、原生输入反馈和不同宽度下的边距 | R:code:apps/octarium-client/src/nsh/ui/notifications.rs | A:- | S:-
 
 ===/<repository>/apps/octarium-client/src/nsh/ui/pages/===
-workspace.rs[AU5M]: F:装配工作区落地、加载与分屏，按可见范围发布会话、子代理与 Git 的观察需求，并让页框紧跟标题栏 | R:code:apps/octarium-client/src/runtime/session/details.rs,code:apps/octarium-client/src/nsh/ui/pages/workspace/inspector.rs | A:workspace_opening | S:观察需求随可见范围发布，隐藏面板不保留多余的实时订阅；页框顶部不留额外内边距，使标题栏下与操作行下的留白一致；把手层与拖拽浮层必须是保留正文节点的同级兄弟；落地页的打开草稿直接开草稿并收起抽屉，不再走加项目流程。
-workspace_draft.rs[AU5T]: F:组织草稿页面、设置发现、选型、主机与项目选择器及首发模块，并只经窗口的 LocalWindow 编辑本地载荷 | R:code:apps/octarium-client/src/nsh/ui/pages/workspace_draft/page.rs,code:apps/octarium-client/src/nsh/ui/pages/workspace_draft/pickers.rs,code:apps/octarium-client/src/nsh/ui/pages/workspace_draft/first_send.rs | A:page,draft_visible,draft_area,Discovery | S:单纯可见不会创建工作区、会话、控制器、终端或发送权限；设置浮层打开时草稿不算可见。
+workspace.rs[AU5M]: F:装配工作区落地、加载与分屏并按可见范围发布观察需求 | R:code:apps/octarium-client/src/nsh/ui/pages/workspace/inspector.rs,code:apps/octarium-client/src/runtime/session/details.rs | A:workspace_area,workspace_opening | S:常规画布四边用同一内距，紧凑态取消内距；把手与拖拽浮层须与保留正文同级。落地页打开草稿并收起抽屉，不调用加项目。
+workspace_draft.rs[AU5T]: F:组织本地草稿页面、主机项目、隔离检出、选型与首发组件 | R:code:apps/octarium-client/src/nsh/ui/pages/workspace_draft/page.rs,code:apps/octarium-client/src/nsh/ui/pages/workspace_draft/worktree.rs | A:page,draft_visible,draft_area,Discovery | S:本地载荷只经 LocalWindow 编辑；仅显示草稿不创建工作区、会话或发送权限，打开设置时草稿不算可见。
 
 ===/<repository>/apps/octarium-client/src/nsh/ui/pages/workspace/===
 inspector.rs[AU5M]: F:装配工作区的 Files、Subagents 和 Git 检查页并按入口投影停靠空间 | R:code:apps/octarium-client/src/nsh/ui/pages/workspace.rs,code:apps/octarium-client/src/nsh/ui/shell/inspector.rs,code:ui/surface/src/drawer.rs | A:workspace_inspector,workspace_inspector_for_handoff,opening_inspector_space | S:首发只动画停靠预留宽度，右钉的面板保持全宽；普通工作区切换预留最终宽度，浮层不挤压分屏。
@@ -234,12 +234,13 @@ inspector.rs[AU5M]: F:装配工作区的 Files、Subagents 和 Git 检查页并�
 ===/<repository>/apps/octarium-client/src/nsh/ui/pages/workspace_draft/===
 choices.rs[AU5S]: F:把项目设置目录适配成草稿自己的 agent、模型与思考档位选择 | R:code:apps/octarium-client/src/nsh/ui/pages/workspace_draft.rs,code:apps/octarium-client/src/nsh/ui/pages/workspace_draft/target.rs | A:ChoiceState,agent_choices,model_choices,thinking_choices | S:模型名与思考档位取自确认目标的精确模型，无关模型的发布不会重置已有选择。
 document.rs[DU5T]: F:组装草稿正文和上下文，并核对保存回执与当前编辑的一致性 | R:code:apps/octarium-client/src/nsh/ui/pages/workspace_draft/page.rs | A:receipt_matches,content,SaveFeedback | S:-
-first_send.rs[AU6M]: F:把现有草稿提交为新工作区及其首个普通会话，并按原请求回执结算草稿 | R:code:apps/octarium-client/src/nsh/window/first_send.rs,code:apps/octarium-client/src/nsh/window/workspace.rs | A:Input,actions,confirmed_target,settle_draft | S:组字未结束不清理也不退役等待；提交后若产生新编辑则保留草稿，不以旧回执覆盖；首发作用域绑定到草稿当前目标，目标变了就不复用旧作用域。
-page.rs[AU6L]: F:装配无会话键的常驻草稿卡片、选型控件、附件导入与共享编辑句柄 | R:code:apps/octarium-client/src/nsh/ui/pages/workspace_draft/discovery.rs,code:apps/octarium-client/src/nsh/ui/pages/workspace_draft/pickers.rs,code:apps/octarium-client/src/nsh/ui/pages/workspace_draft/first_send.rs | A:page | S:布局交接移动已挂载的编辑器及其原生命中区域，不做快照、重挂或视觉变换；主机、项目与注册入口都在 pickers 模块，页面只负责装配。
+first_send.rs[AU6M]: F:将草稿提交为新工作区及首个普通会话，并按原回执结算 | R:code:apps/octarium-client/src/nsh/window/first_send.rs,code:apps/octarium-client/src/nsh/ui/pages/workspace_draft/worktree.rs | A:Input,actions,confirmed_target,settle_draft | S:未解决隔离目录选择时不从源项目发出；获准目标须与设置发现的请求、服务、项目和代理一致。组字或新编辑不得被旧回执清理。
+page.rs[AU6L]: F:装配常驻草稿卡片、目录与检出选择、选型、附件和首发动作 | R:code:apps/octarium-client/src/nsh/ui/pages/workspace_draft/pickers.rs,code:apps/octarium-client/src/nsh/ui/pages/workspace_draft/worktree.rs,code:apps/octarium-client/src/nsh/ui/pages/workspace_draft/first_send.rs | A:page | S:首发布局交接移动已挂载的原生编辑器及其命中区域，不做快照或重挂。注册结果经项目选择更新目标，隔离选择和发送准入共享状态。
 target.rs[DU5S]: F:派生草稿的项目目标、按主机服务重定向并提供 agent 标签 | R:code:apps/octarium-client/src/nsh/ui/pages/workspace_draft/choices.rs | A:choose_project,retarget,default_target | S:选择项目要按当前主机服务校验它仍在草稿可选项目里，而不是只看是否已连接；backend 一律取自所选服务。
 tests.rs[TU4M]: F:验证草稿选型目录、首发图像校验、标题回落与设置回执的归属 | R:code:apps/octarium-client/src/nsh/ui/pages/workspace_draft.rs,code:apps/octarium-client/src/nsh/ui/pages/workspace_draft/first_send.rs | A:- | S:设置回执只对原服务有效，重连后的服务不能把它当作确认；无关模型的发布不重置选择器。
 discovery.rs[AU6S]: F:协调工作区草稿的代理设置发现、回执采纳和默认目标初始化 | R:code:apps/octarium-client/src/nsh/ui/pages/workspace_draft/target.rs | A:install | S:消费回执不释放请求键；无关模型发布不清空已就绪选项；发现作用域由服务与当前草稿目标共同决定，目标切换后旧回执不再采纳；仅当回执代理与默认目标一致才省略二次读取。
 pickers.rs[AU6L]: F:提供草稿的主机与项目选择器，切换目标不夺取编辑器保管权 | R:code:apps/octarium-client/src/nsh/ui/pages/workspace_draft/page.rs,code:apps/octarium-client/src/nsh/ui/shell/sidebar/hosts.rs | A:Pickers,host,project,registration,host_label,project_label | S:切换目标从不接管编辑器；导航被阻断时选择器一并禁用；注册入口复用 HostManager，没有连接时不可用；只有已连接主机才可作为目标。
+worktree.rs[AU6M]: F:在新工作区草稿中选择当前项目目录或隔离检出，读取分支并提交准备与注册 | R:code:apps/octarium-client/src/nsh/window/workspace.rs,code:apps/octarium-client/src/nsh/ui/pages/workspace_draft/first_send.rs,code:apps/octarium-client/src/runtime/workspace/worktree.rs | A:panel | S:服务租约变化使旧分支数据失效，不取消本次草稿的隔离选择；注册失败只重试已检出的路径，不重做 Git。明确切回当前项目目录才解除该选择的发送拦截。
 
 ===/<repository>/apps/octarium-client/src/nsh/ui/shell/===
 inspector.rs[AU5T]: F:把保留的三页检查器、关闭动作和尺寸手柄接到外壳布局 | R:code:apps/octarium-client/src/nsh/ui/shell/layout.rs,code:ui/surface/src/drawer.rs | A:inspector,inspector_frame | S:被遮挡时拒绝交互而不重建编辑器；切换页仍经实时导航保护，关闭恢复标题栏触发焦点。
@@ -247,14 +248,14 @@ layout.rs[AU6L]: F:管理外壳偏好和宽度投影，协调检查器、导航�
 material.rs[AU5S]: F:按实际宿主配置窗后背板、外壳填色与实底回退 | R:code:apps/octarium-client/src/nsh/app/surfaces.rs,code:ui/theme/src/style/surfaces.rs | A:Host,mount,shell_background | S:AppKit 禁用窗口背板，在外壳视图启用始终激活的 UnderWindowBackground；GPUI 保留窗口背板。仅普通和最大化窗口可启用，未知辅助功能状态或要求减少透明度时用实底。
 menu.rs[TU3T]: F:挂载共享表面菜单的 NSH 测试入口 | R:code:apps/octarium-client/src/nsh/ui/shell/menu/tests.rs | A:- | S:-
 naming.rs[AU5M]: F:挂载重命名弹窗和按精确父目录定位的内联创建表单 | R:code:apps/octarium-client/src/nsh/ui/shell/naming/tests.rs | A:naming,inline_file_create | S:父项不可见时回退树顶；展示令牌防止隐藏后重开时旧回调命中新表单。
-sidebar.rs[AU6L]: F:呈现按主机筛选的项目与工作区导航、活动、排序、草稿行操作与页脚状态 | R:code:apps/octarium-client/src/nsh/ui/shell/sidebar/hosts.rs,code:apps/octarium-client/src/nsh/window/workspace.rs,code:apps/octarium-client/src/nsh/ui/shell/sidebar/reorder.rs,code:apps/octarium-client/src/nsh/ui/shell/sidebar/archive.rs | A:navigation,host_menu_entries,footer,assert_background_activity_row | S:加载不是空注册表；延迟点击复核目标、服务、请求与出现序号；首发交接不套用当前工作区复点的短路；主机的连接/断开/重试由快照推出，Manage hosts 只在能取到 HostManager 上下文时可用；表面走中性 token，页脚动作是 ghost 按钮、焦点用 outline；加项目已从侧栏移到草稿页的选择器。
-titlebar.rs[AU5L]: F:组合原生拖动区、安静面包屑与单窗格工具动作，显示当前工作区的 Git 与命名状态，并让原生窗口按钮居中 | R:code:apps/octarium-client/src/nsh/ui/shell/sidebar/summary.rs,code:apps/octarium-client/src/nsh/ui/shell/titlebar/tests.rs,code:ui/theme/src/design.rs | A:titlebar,titlebar_attributes,naming_status | S:当前工作区的实时资料有效时优先，否则用同工作区摘要；目录名只在链接工作树显示；原生按钮按 window_control_inset(栏高) 居中；分支徽标用 BRANCH 字体与 BADGE 底，左右内距取 BRANCH_INSET_X；检查器开关尺寸取 COMPOSER_ACTION 并按打开态换底色。
+sidebar.rs[AU6L]: F:呈现按主机筛选的项目与工作区导航、活动、排序、草稿入口与页脚 | R:code:apps/octarium-client/src/nsh/ui/shell/sidebar/hosts.rs,code:apps/octarium-client/src/nsh/ui/shell/sidebar/reorder.rs,code:apps/octarium-client/src/nsh/ui/shell/sidebar/archive.rs | A:navigation,host_menu_entries,footer,assert_background_activity_row | S:延迟点击复核请求、服务和行身份，加载不等于空表。占位行和没有改名或归档能力的行不挂露出的更多按钮；拖动时也不露出。页脚的等宽容器分配宽度，按钮不可零基准伸缩。
+titlebar.rs[AU5L]: F:组合窗口拖动区、工作区面包屑、Git 与命名状态、主题和检查器动作 | R:code:apps/octarium-client/src/nsh/ui/shell/sidebar/summary.rs,code:ui/theme/src/design.rs,code:ui/theme/src/style.rs | A:titlebar,titlebar_attributes,naming_status | S:实时 Git 只取同工作区的有效资料，缺失才回退同工作区摘要；目录名仅用于链接工作树。原生窗口按钮按栏高重新居中；主题和检查器用同一玻璃按钮几何。
 
 ===/<repository>/apps/octarium-client/src/nsh/ui/shell/inspector/===
 tests.rs[TU4M]: F:验证检查器标签、页面联动动画、无障碍与浮层关闭行为 | R:code:apps/octarium-client/src/nsh/ui/shell/inspector.rs,code:ui/surface/src/drawer.rs | A:- | S:三页等宽且不是溢出菜单；反向和改目标仍共用动画位置，非活动页保留实例但不向辅助技术暴露。
 
 ===/<repository>/apps/octarium-client/src/nsh/ui/shell/layout/===
-projection.rs[KU5M]: F:计算窗口宽度断点、外壳分区和抽屉实际宽度 | R:code:apps/octarium-client/src/nsh/ui/shell/layout.rs,code:apps/octarium-client/src/nsh/host.rs | A:ShellLayout,project_layout,drawer_widths | S:560 和 800 点边界按原宽度判断；紧凑态不沿用桌面保存尺寸，桌面收缩只约束实时宽度，不回写偏好。
+projection.rs[KU5M]: F:投影窗口宽度断点、壳体分区、画布内距和抽屉宽度 | R:code:apps/octarium-client/src/nsh/ui/shell/layout.rs,code:ui/theme/src/design.rs | A:ShellLayout,project_layout,drawer_widths | S:断点按原始宽度判定；桌面画布取 CANVAS_INSET，紧凑态取零。空间不足只限制实时尺寸，不回写偏好。
 tests.rs[TU4L]: F:验证停靠检查器与窄窗抽屉互不重开、Escape 分层、宿主几何量化、断点精确解析与拖动判定 | R:code:apps/octarium-client/src/nsh/ui/shell/layout.rs | A:- | S:关闭确认持有 Escape 优先权，待决请求不可被关闭；第三叶子与全部原生钉住都阻断抽屉；检查器浮层断点是 800pt；连续几何按宿主量化，断点必须落在精确宽度上；同一帧内的两次布局步进必须被判成拖动。
 
 ===/<repository>/apps/octarium-client/src/nsh/ui/shell/material/===
@@ -269,9 +270,9 @@ tests.rs[TU4L]: F:验证窗内命名弹窗与组字、焦点、关闭和创建�
 ===/<repository>/apps/octarium-client/src/nsh/ui/shell/sidebar/===
 binding.rs[AU5L]: F:按后端、项目与本地顺序把导航成员投影成侧栏项目和活动行 | R:code:apps/octarium-client/src/nsh/ui/shell/sidebar/summary.rs,code:apps/octarium-client/src/nsh/window.rs | A:Binding,Target,ordered_rows,ordered_rows_for_host,HostSelection | S:未排名成员稳定追加；活动视图忽略手排和折叠，诊断行不授操作权限；虚拟项目 ID 只留在后端内，不作为注册表权威；读取本地顺序只经 window 的表现契约，不直接依赖存储 crate。
 model.rs[DU5T]: F:按稳定领域标识存储侧栏展开与当前选择 | R:code:apps/octarium-client/src/nsh/ui/shell/sidebar/binding.rs | A:- | S:行顺序由绑定层供给，不从标签重建身份
-presentation.rs[AU6M]: F:呈现保留导航器的行、状态灯与视图控件 | R:code:apps/octarium-client/src/nsh/ui/shell/sidebar.rs,code:apps/octarium-client/src/nsh/ui/shell/sidebar/model.rs | A:status_light,metadata,host_value,view_switcher,new_workspace,toolbar_icon | S:状态灯只表达行自带的语义状态，不由计数或时序推断；工具栏与切换器图标用 ghost_icon，切换器底取 GROOVE 加表面边线；状态灯占标题前的固定槽位，亮起不推动标题。
+presentation.rs[AU6M]: F:呈现保留导航器的状态灯、单行摘要、视图切换与新建控件 | R:code:apps/octarium-client/src/nsh/ui/shell/sidebar.rs,code:apps/octarium-client/src/nsh/ui/shell/sidebar/model.rs | A:row_content,status_light,metadata,view_switcher,new_workspace | S:摘要只用已观察到的分支与主机，缺失 Git 不造占位；用中点连接并整行截断。状态灯占固定槽位，只表达行已有的语义状态，不由时间或计数推断。
 summary.rs[DU5S]: F:从成员观察投影侧栏活动，并为有效导航行提取可用的分支与工作树事实 | R:code:apps/octarium-client/src/nsh/ui/shell/sidebar/binding.rs | A:Activity,GitFacts,Summary,for_workspace | S:前台 Git 必须匹配已连接工作区、请求和注册表后端；不从会话正文推断活动。
-tests.rs[TU4L]: F:挂载验证侧栏重命名、主机菜单与主机管理器、页脚操作和两层拖动让位 | R:code:apps/octarium-client/src/nsh/ui/shell/sidebar.rs,code:apps/octarium-client/src/nsh/ui/shell/sidebar/reorder/tests.rs | A:- | S:例行计数不出现在页脚，只保留重连与失败提示；主机菜单和主机管理器用真实挂载与菜单交互验证，不伪造上下文；页脚动作不带顶部边框，焦点态靠 outline 区分；加项目不再由侧栏提供。
+tests.rs[TU4L]: F:挂载验证改名、主机菜单、页脚动作和两层拖动让位 | R:code:apps/octarium-client/src/nsh/ui/shell/sidebar.rs,code:apps/octarium-client/src/nsh/ui/shell/sidebar/reorder/tests.rs | A:- | S:归档与设置须等宽等高且设置有键盘反馈，分隔线在按钮行上方；页脚省略例行计数，保留重连和失败。
 archive.rs[AU5L]: F:提供工作区归档、恢复及按主机和名称筛选的归档管理器 | R:code:apps/octarium-client/src/nsh/ui/shell/sidebar.rs,code:ui/surface/src/dialog.rs | A:can_archive,archive,manager,modal | S:归档先保存布局，再发版本化请求；切换作用域关管理器，恢复携带所捕获的归档版本；对话框统一取 ui_surface 的 dialog；内边距取 DIALOG_INSET，输入行高取 DIALOG_FIELD；可用高度取 viewport::size 而不是窗口读数。
 reorder.rs[AU6L]: F:处理项目整组与同项目工作区行的拖放，按实测几何算出落点与让位，并把顺序发布为本地展示顺序 | R:code:apps/octarium-client/src/nsh/window.rs,code:apps/octarium-client/src/nsh/ui/shell/sidebar.rs | A:DragFlight,begin,displacement,clamp_drag_delta,compute_target_index | S:落地复核服务、请求、注册表版本、可见序列与顺序修订；发布只是本地顺序编辑，从不选中工作区也不改注册表；让位范围由拖动范围决定，工作区行只在自己项目内移动，落到别的项目就回弹；顺序补丁与顺序视图只经 window 的表现契约与 workspace_order 别名。
 hosts.rs[AU6L]: F:提供窗口内的主机注册编辑器：列出、添加、编辑与删除次级 daemon 注册 | R:code:apps/octarium-client/src/nsh/ui/shell/sidebar.rs,code:apps/octarium-client/src/nsh/window.rs,code:ui/surface/src/dialog.rs | A:HostManager,new,open,add,modal | S:每个请求都带目录修订号，过期编辑被拒绝而不是覆盖；地址已固定的记录不再开放地址字段；请求经 ViewState 的窗口方法转发，连接不可用时报错；只删不做表单校验，名称或地址为空时按钮禁用；首个字段挂载后自动聚焦，未在组字时回车即提交；加完是否回到列表由调用点决定。
@@ -280,10 +281,10 @@ hosts.rs[AU6L]: F:提供窗口内的主机注册编辑器：列出、添加、�
 tests.rs[TU3S]: F:验证已保存的项目顺序、新成员追加、折叠及两种导航视图的行差异 | R:code:apps/octarium-client/src/nsh/ui/shell/sidebar/binding.rs | A:- | S:-
 
 ===/<repository>/apps/octarium-client/src/nsh/ui/shell/sidebar/presentation/===
-tests.rs[TU4M]: F:验证两种侧栏视图摘要的单行宽度、尾省略、Git 缺失、主工作树与代理图标的显示 | R:code:apps/octarium-client/src/nsh/ui/shell/sidebar/presentation.rs | A:- | S:主工作树保留分支和主机，不用项目名填工作树列；标题到首个摘要只允许图标宽度加间距的偏移。
+tests.rs[TU4M]: F:验证分组与列表中的单行摘要、尾省略、无 Git 占位及代理图标显示 | R:code:apps/octarium-client/src/nsh/ui/shell/sidebar/presentation.rs | A:- | S:主检出显示已有分支与主机，不用项目名冒充工作树；短摘要与标题起点对齐。
 
 ===/<repository>/apps/octarium-client/src/nsh/ui/shell/titlebar/===
-tests.rs[TU4M]: F:验证宽窄标题栏的轴线对齐、紧凑详情换回退按钮，以及状态动作复开原重命名 | R:code:apps/octarium-client/src/nsh/ui/shell/titlebar.rs | A:- | S:状态动作复开的是同一条被隐藏的原请求，即使选择项已经消失。
+tests.rs[TU4M]: F:验证宽窄顶栏对齐、分支和工作树排布、紧凑详情回退及命名复开 | R:code:apps/octarium-client/src/nsh/ui/shell/titlebar.rs | A:- | S:键盘可复开已隐藏的原工作区命名，即使选中项消失；旧令牌失效，目标身份保持。
 
 ===/<repository>/apps/octarium-client/src/nsh/window/===
 closing.rs[AU6M]: F:在窗口持有并结算资源关闭任务，并分派窗口关闭确认 | R:code:apps/octarium-client/src/nsh/window/closing/queue.rs,code:apps/octarium-client/src/nsh/window/closing/policy.rs | A:start_close,decide_file_close,poll_close_jobs | S:先处理文件再终止会话或进程；终端回执必须匹配原请求和代次，不依赖窗格主体仍挂载。
@@ -299,7 +300,7 @@ selection.rs[AU6S]: F:提交工作区选择和重连，记录准入请求并对�
 session.rs[AU6L]: F:协调会话选择、创建回执后的导航及从阅读或视口补齐发起的历史请求 | R:code:apps/octarium-client/src/runtime/session.rs,code:apps/octarium-client/src/nsh/window/session/hosts.rs | A:admit_session,request_history | S:选择不发送首条消息；创建回执不能绕过关闭锁或使退役叶重新导航。
 tab_activity.rs[AU5S]: F:用窗口级观察者采集前台阅读事实并发布会话和终端活动 | R:code:apps/octarium-client/src/nsh/window/tab_activity/ledger.rs | A:observe_tab_foreground,tab_indicator | S:可见、聚焦、未最小化的活动叶精确标签才算前台阅读；挂载标签不算已读。
 tests.rs[TU4L]: F:用无头窗口和真实 daemon 验证草稿首发、关闭和跨工作区恢复 | R:code:apps/octarium-client/src/nsh/window/first_send.rs | A:- | S:可先准入内部标签但不展示空会话；注入的正文需求不证明生产布局会发出它；草稿新建与首发走真实 daemon 全链路。
-workspace.rs[AU6L]: F:协调工作区选择、重连、草稿项目目标与注册，并为首发创建工作区和会话 | R:code:apps/octarium-client/src/runtime/workspace.rs,code:apps/octarium-client/src/nsh/window/first_send.rs | A:is_current_workspace,select_workspace,open_draft,pick_draft_project,add_draft_project,create_workspace_on | S:首发接力匹配原请求、服务及目标，并要求导航权有效；不等待本地布局或原生焦点；项目注册区分落地页与草稿两种目的地，失败按目的地各自回报；显式选择工作区时置 explicit_workspace_navigation。
+workspace.rs[AU6L]: F:协调工作区导航、重连、草稿项目注册、隔离检出与首发 | R:code:apps/octarium-client/src/runtime/workspace.rs,code:apps/octarium-client/src/nsh/window/first_send.rs | A:select_workspace,open_draft,pick_draft_project,start_draft_checkout,register_draft_worktree,create_workspace_on | S:草稿检出只提交运行时请求，注册仅用于当前访问。成功回执须等正式项目出现在当前注册表才改选；首发接力核对原请求、服务及目标，不等待原生焦点。
 first_send.rs[AU6L]: F:持有草稿首发送的窗口交接，跟随已匹配的创建和送达并择时显示新会话 | R:code:apps/octarium-client/src/nsh/ui/pages/workspace_draft/first_send.rs,code:apps/octarium-client/src/nsh/window/lifecycle.rs | A:- | S:核对服务、工作区、提交及会话实例；等待可读用户行、动效与组字边界。放弃交接不撤销发送。
 
 ===/<repository>/apps/octarium-client/src/nsh/window/closing/===
@@ -382,8 +383,8 @@ rename.rs[AR6L]: F:分派项目、工作区与会话改名，按后端或精确�
 session.rs[AR6M]: F:协调会话邮箱、首发、关闭、视口保存和退役观察的回执 | R:code:apps/octarium-client/src/runtime/session/details.rs | A:FirstSession,FirstPromptReceipt | S:创建确认与送达独立；首发只认 Delivered，不确定则不重送。
 snapshot.rs[AD6M]: F:定义运行时发布的注册表、工作区观察、会话、分页、Git、主机行与视口数据 | R:code:apps/octarium-client/src/runtime/snapshot/tab.rs | A:Snapshot,Status,WorkspaceRow,NativeTab,DaemonRow | S:注册表必须匹配连接、请求和 daemon 服务，不能视为工作区观察授权；DaemonRow 另外发布 verified_backend、connecting、connect_supported 与成员观察状态，供菜单与页脚判断可连接性。
 terminal.rs[AR6M]: F:分配、复用和恢复运行时终端绑定及终端身份 | R:code:apps/octarium-client/src/runtime.rs,code:apps/octarium-client/src/ipc/pty.rs | A:create_terminal,create_agent_terminal,ensure_terminal | S:-
-tests.rs[TR4L]: F:借助真实 Unix daemon 验证归档、重连、视口书签和 Git 按需观察 | R:code:apps/octarium-client/src/runtime.rs | A:- | S:视口用例容许实时详情先到，不证明必有缓存首帧；Git 概览不隐式请求提交历史。
-workspace.rs[AR6L]: F:协调工作区选择、重连、项目注册、观察安装和原回执交接 | R:code:apps/octarium-client/src/ipc/control.rs,code:apps/octarium-client/src/runtime/tasks.rs | A:select,reconnect,select_provisioned,add_project | S:先撤旧写权而不丢原回执；分别验证 daemon 和观察身份，只在当前请求获取成功后交接；首发轮询只在 OpeningWorkspace 状态下推进，观察已不可用时不再重试。
+tests.rs[TR4L]: F:用真实 Unix daemon 验证归档、重连、书签、Git 按需观察和隔离检出 | R:code:apps/octarium-client/src/runtime.rs,code:apps/octarium-client/src/runtime/workspace/worktree.rs | A:- | S:分支读取和无效检出不初始化客户端路径；有效检出保留原分支及未追踪文件，准备和项目注册均不创建临时工作区。视口用例不保证缓存首帧。
+workspace.rs[AR6L]: F:协调工作区选择、重连、项目注册、观察安装和原回执交接并提供检出入口 | R:code:apps/octarium-client/src/ipc/control.rs,code:apps/octarium-client/src/runtime/tasks.rs,code:apps/octarium-client/src/runtime/workspace/worktree.rs | A:select,reconnect,select_provisioned,add_project,worktree | S:先撤旧写权而不丢原回执；分开验证 daemon 和观察身份，仅当当前请求获取成功才交接。首发轮询只在 OpeningWorkspace 下推进，不重试已不可用的观察。
 archive.rs[AR6M]: F:按当前服务查询、归档或恢复工作区，重读注册表并更新本地布局代次 | R:code:apps/octarium-client/src/ipc/archive.rs,code:apps/octarium-client/src/ipc/control.rs | A:workspace_archive,install_presentation_store | S:wire 帧的构造与 schema 校验下沉到 ipc::archive，本模块只做注册表重读与布局代次更新；已确认的注册表变更不因本地布局写失败而重放；恢复只重新开放布局写入。
 project.rs[DW5T]: F:校验被捕获的项目身份、标题和注册表版本并生成项目改名命令 | R:- | A:ProjectCapture | S:目标不取自当前选择；同一身份须恰有一行。
 viewport_cache.rs[PP6M]: F:管理供展示的视口片段及可持久化的无正文位置书签 | R:code:crates/store/src/persistence/private_blob.rs,code:apps/octarium-client/src/runtime/session/details.rs | A:Cache,memory | S:正文与书签均不授正文读权；书签必须无行内容。当前 capture 在无存储时直接返回，内存构造不能据此写入新片段。
@@ -423,9 +424,10 @@ tab.rs[DD5T]: F:从已接纳的会话快照提取代理、加载、完成、未�
 
 ===/<repository>/apps/octarium-client/src/runtime/workspace/===
 backend.rs[AR5S]: F:维护单后端的本地或远程连接、控制和成员订阅，并把成员观察交给池 | R:code:apps/octarium-client/src/ipc/remote/members.rs,code:apps/octarium-client/src/runtime/session/lane/activity.rs | A:BackendOwner,connect,disconnect,poll_member_activity,MemberUpdate | S:成员流失效撤摘要，只在原控制通道重开，不为此申请工作区租约；成员更新只经 MemberUpdate 回报池，不直接改快照。
-registry.rs[AR6M]: F:在控制通道处理草稿设置、工作区注册及受请求围栏保护的注册表刷新 | R:code:apps/octarium-client/src/ipc/control.rs | A:DraftSettingsReceipt,discover_draft_settings,create_workspace,refresh_draft_registry | S:提交前核对服务与请求，仅同服务同代可用修订号判旧；外部后端的缓存不可直接代替当前模型。
+registry.rs[AR6M]: F:在控制通道分发草稿设置、注册表操作与隔离检出 | R:code:apps/octarium-client/src/ipc/control.rs,code:apps/octarium-client/src/runtime/workspace/worktree.rs | A:DraftSettingsReceipt,discover_draft_settings,create_workspace,refresh_draft_registry | S:注册表回填先复核请求与服务，修订号只在同服务同代内判旧；隔离检出由独立任务处理，不占用注册表观察循环。
 tests.rs[TR4T]: F:验证主机名展示跟随新准入连接，但不构成工作区写入授权 | R:code:apps/octarium-client/src/runtime/workspace.rs | A:- | S:-
 controller.rs[AW6T]: F:组织工作区行为状态、项目范围、序号与类型化拒绝 | R:- | A:WorkspaceController,ProjectScope,Refusal | S:只产生动作，不执行磁盘或网络操作。
+worktree.rs[AR6M]: F:通过已有本机 daemon 工作区 Git 租约查询分支并准备隔离检出 | R:code:apps/octarium-client/src/runtime/workspace/registry.rs,code:apps/octarium-client/src/ipc/git.rs | A:draft_worktree,Source,Request,Checkout,ResultValue | S:读取或拒绝分支不创建目录；有效目标在客户端数据目录内的私有 worktrees 下，且不得落进源检出。写入回执核对 Git 服务、工作区和仓库，不把 daemon 身份当成 Git 服务身份。此处不注册项目或工作区。
 
 ===/<repository>/apps/octarium-client/src/runtime/workspace/backend/===
 tests.rs[TR4T]: F:验证后端替换和失败隔离，以及本地托管启动 | R:code:apps/octarium-client/src/runtime/workspace/backend.rs | A:- | S:一个后端失败不能撤销另一个后端的已持有状态
@@ -1462,7 +1464,7 @@ README.md[SW5T]: F:导航 Modern 视觉参考与各重设计提案，说明静�
 index.html[EU5L]: F:装配 Quiet 工作区浏览器演示，提供窗口、导航及主区域标记，并加载结果、规划、日历样式和交互模块。 | R:code:docs/previews/quiet-workspace.mjs | A:- | S:这是历史视觉参考；主区域与导航切换保留可访问名称。
 information-bodies.mjs[LU5M]: F:把手写检查数据渲染为浏览器信息体，提供保留 JSON 原始词形的格式化入口。 | R:code:docs/previews/information-fixtures.mjs | A:InformationBodies,create,formatJson | S:解析只验证，不把值重新编码；不解码 Pi、访问文件或获取外部资源。
 information-fixtures.mjs[TQ5M]: F:为信息体预览提供虚构会话、操作及报告样例，显式声明动作、完成状态和供检查的来源值。 | R:code:docs/previews/information-bodies.mjs | A:InformationFixtures | S:检查值不是原始记录或解码载荷；示例不证明协议兼容。
-modern.html[SU5L]: F:用浏览器夹具预览 Modern 外壳、设置、材质与输入控制 | R:code:ui/theme/src/design.rs,code:docs/previews/README.md | A:- | S:浅色角色采用中性色，深浅两套的边线与表面都用 alpha 叠加而不是实色；请求材质与有效材质是两件事；夹具同步角色 alpha、键帽与输入控件样式；不写真实偏好，也不能代替 AppKit 输入契约。
+modern.html[SU5L]: F:在浏览器预览 Modern 外壳、材质、消息和输入样式 | R:code:ui/theme/src/design.rs,code:docs/previews/README.md | A:- | S:夹具同步正文、低对比文案和消息边线令牌；请求材质与实际材质分开，浏览器预览不验证原生磨砂或输入。
 planner-import.example.json[TQ4T]: F:提供 Quiet 规划的版本化模拟导入，区分邮件收件时间、带时区的日历区间及仅日期的事项截止日。 | R:code:docs/previews/quiet-import.mjs | A:- | S:不含真实邮件；收件时间不自动成为截止日。
 quiet-calendar.css[FU4T]: F:为 Quiet 日历预览安排视口内弹窗、七列时间网格及独立滚动的收件与排程区域。 | R:code:docs/previews/quiet-calendar.mjs | A:- | S:日历内容限制滚动外溢。
 quiet-calendar.mjs[AU5M]: F:显示计划模型的日历快照，在浏览器内管理当前视区、筛选、滚动和拖动，并通过回调提交变更。 | R:code:docs/previews/quiet-planner.mjs | A:QuietCalendar,open | S:任务权威仍在规划模型；参考时间不是已排程时段。
@@ -2071,7 +2073,7 @@ tests.rs[TQ5L]: F:验证旧副本令牌、子树淘汰与不能表示的名称 |
 
 ===/<repository>/ui/files/src/view/===
 editor.rs[AU6L]: F:接线保留的 NSH 源编辑、语法资源与预览跳转 | R:code:ui/files/src/view/editor/hosts.rs | A:- | S:预览隐藏而不重挂编辑器；旧确认不能覆写待提交文本
-files.rs[AU6L]: F:按精确范围挂载并复用文件树，绑定当前资源动作 | R:code:ui/files/src/browser/replica.rs,code:ui/files/src/view/files/resources.rs | A:files_panel,CreateTarget | S:不展示根行；旧挂载不能替代实时准入；选中与悬停走主题的 Selection 与 hover_surface 角色而不是本地颜色；隐藏项的透明度取 FILE_TREE_HIDDEN_OPACITY。
+files.rs[AU6L]: F:按精确作用域挂载文件树与资源动作并投影项目图标 | R:code:ui/files/src/browser/replica.rs,code:ui/files/src/view/files/toolbar.rs | A:files_panel,CreateTarget | S:不展示根行，旧挂载不能为新范围签发动作。仅实际目录且不是符号链接时才匹配核心源码目录的强调色；隐藏项透明度由主题指定。
 git.rs[AU6L]: F:挂载本地化只读 Git 检查器，显示概览并按意图加载历史、提交文件与差异 | R:code:ui/files/src/git/reader.rs,code:ui/files/src/view/git/changes.rs | A:- | S:历史与文件有挂载上限；动作绑定原代次与完整目标，不用短哈希或文案推导身份。
 new_file.rs[AU6M]: F:呈现捕获的文件创建、终态回执与原单检查 | R:code:ui/files/src/view/files.rs | A:- | S:名称不裁空白；完成仅消耗一次原父目录刷新机会
 
@@ -2091,13 +2093,13 @@ icons.rs[LU5S]: F:为文件树与页签共享 Catppuccin 图标匹配 | R:code:u
 modern_tests.rs[TQ4M]: F:核对整棵文件树的缩进、连接线和空目录几何 | R:code:ui/files/src/view/files.rs | A:- | S:几何断言用面板实际的 system-ui 字体族，行高取 FILE_TREE_ROW_HEIGHT 常量。
 resources.rs[AU6L]: F:为文件树菜单捕获并路由打开、刷新、创建与路径复制 | R:code:ui/files/src/view/files.rs | A:ResourceTarget,Actions | S:执行时复核非组字状态、连接、工作区请求与可见精确条目；只复制无损 UTF-8，提交剪贴板不证明系统写入成功。
 tests.rs[TQ5L]: F:验证挂载树的键盘焦点、展开复用及精确刷新 | R:code:ui/files/src/view/files.rs | A:- | S:断连、组字或范围过期时不派发
-toolbar.rs[AU5M]: F:呈现目录排序、创建、显隐与刷新控件，并让每条命令捕获根代次 | R:code:ui/files/src/view/files.rs | A:toolbar | S:创建目标过期时不回退到根目录；选中与当前项都用 ACCENT_SELECTED 的 accent tint，悬停回落到透明，排序项不再带下拉箭头。
+toolbar.rs[AU5M]: F:用一个排序入口呈现当前字段与方向，并提供创建、显隐与刷新 | R:code:ui/files/src/view/files.rs | A:toolbar | S:方向切换位于排序菜单内，触发器只显示当前方向；创建作用域过期不回退根目录，显示隐藏项的选中态用强调色轻底而非灰边。
 
 ===/<repository>/ui/files/src/view/files/resources/===
 tests.rs[TQ4S]: F:验证文件树打开和复制动作的路径与过期目标语义 | R:code:ui/files/src/view/files/resources.rs | A:- | S:非 UTF-8 绝对路径拒绝而不有损转换
 
 ===/<repository>/ui/files/src/view/git/===
-presentation.rs[AU5M]: F:把概览投影为分支与状态分组，并渲染类型化差异结果 | R:code:ui/files/src/view/git.rs,code:ui/files/src/view/git/status.rs | A:status,diff_text | S:标题计完整分组而展示行数有上限；二进制、超限、编码不支持、子模块与仅元数据都不是文本补丁；目录图标取路径基名，行内统计保留固定列宽用透明代替隐藏，数字用等宽数字。
+presentation.rs[AU5M]: F:呈现 Git 分支、变更树和类型化差异结果 | R:code:ui/files/src/view/git.rs,code:ui/files/src/view/git/status.rs,code:ui/theme/src/style.rs | A:status,diff_text | S:标题计完整分组而展示行数有上限；非文本结果不当作文本补丁。只有非零的增删数字进布局，使用等宽数字且靠右，单侧不留空列。
 status.rs[DU5T]: F:按 Git 原始路径整理暂存、工作区与冲突行 | R:code:ui/files/src/view/git.rs | A:Group,Row,rows,change_label | S:冲突独占一行；非冲突变更可以同时出现在两个分组。
 tests.rs[TU4L]: F:验证 Git 状态分组、只读界面、本地化与按需查询 | R:code:ui/files/src/view/git.rs | A:- | S:加载期间不重复提交；错误不伪造干净状态，历史动作捕获的是当时的代次。
 changes.rs[AU5S]: F:把变更路径折叠进与文件树相同的展开树，目录折叠、文件打开差异 | R:code:ui/files/src/view/git.rs | A:ChangeRow,rows_of,rows | S:深度是唯一缩进来源，行本身不额外缩进。
@@ -2112,15 +2114,15 @@ Cargo.toml[FL4T]: F:声明 Fluent、本地化时间与领域依赖 | R:- | A:- |
 README.md[SL5T]: F:导航类型化文案与 Fluent 目录的维护方式 | R:code:ui/i18n/src/catalog.rs | A:- | S:只接收已解析语言，不翻译生产者原文。
 
 ===/<repository>/ui/i18n/locales/===
-en-US.ftl[FL5L]: F:提供应用英语 Fluent 文案与交互状态提示 | R:code:ui/i18n/src/message.rs | A:- | S:保留输入快捷键参数；退出确认、停服失败和原生退出交接失败各用独立文案，后两者的重试含义不同。
-zh-CN.ftl[FL5L]: F:提供应用简体中文 Fluent 文案与交互状态提示 | R:code:ui/i18n/src/message.rs | A:- | S:保留查询计数、阈值和快捷键参数；停服失败与原生退出交接失败分别提示，仅后者的重试不再次停服。
+en-US.ftl[FL5L]: F:提供英语 Fluent 文案，包括短复制标签、长消息披露和草稿检出选择 | R:code:ui/i18n/src/message.rs | A:- | S:保留快捷键参数；分支占用、目录选择与准备中是不同状态。停服和退出交接失败的重试含义不同。
+zh-CN.ftl[FL5L]: F:提供简体中文 Fluent 文案，包括复制、长消息展开收起和草稿目录及分支选择 | R:code:ui/i18n/src/message.rs | A:- | S:保留计数、阈值和快捷键参数；停服和退出交接失败分开提示，后者重试不再次停服。
 
 ===/<repository>/ui/i18n/src/===
 catalog.rs[LL6S]: F:嵌入并渲染双语目录，在错误或空白时逐级回退 | R:code:ui/i18n/locales/en-US.ftl,code:ui/i18n/locales/zh-CN.ftl | A:Catalog,resources | S:共享解析资源但每个实例有独立缓存；插值不添加隔离字符。
 diagnostics.rs[LO5S]: F:归并本地化诊断并向注入日志器发送受限标签 | R:code:ui/i18n/src/catalog.rs | A:- | S:日志不保留原始错误、参数或明文键
 format.rs[LL6S]: F:按语言格式化时间、倒计时和二进制字节量 | R:code:ui/i18n/src/catalog.rs | A:- | S:绝对时间可回退有标记的 UTC；消息发送时刻缺本地时区则省略
 lib.rs[LL6T]: F:为各窗口提供可切换语言的翻译与格式化入口 | R:code:ui/i18n/src/catalog.rs | A:- | S:切换不重建目录
-message.rs[LL5L]: F:定义类型化本地化键、有类型参数与延迟解析的界面文本 | R:code:ui/i18n/locales/zh-CN.ftl,code:ui/i18n/src/catalog.rs | A:MessageId,UiText,UiValue | S:原文不作为键解析；显示时使用当前语言。停服失败与原生退出交接失败使用不同的提示和重试键。
+message.rs[LL5L]: F:定义类型化双语消息键、参数和延迟解析文本 | R:code:ui/i18n/locales/zh-CN.ftl,code:ui/i18n/src/catalog.rs | A:MessageId,UiText,UiValue | S:原文不作为键解析；复制短标签和辅助名称分别定位。草稿项目目录和隔离检出及分支占用分别用稳定键，切换语言不改变动作。
 test_support.rs[TL4T]: F:验证语义键集合非空、格式正确且唯一 | R:code:ui/i18n/src/message/tests.rs | A:- | S:以排序集合返回
 
 ===/<repository>/ui/i18n/src/catalog/===
@@ -2149,7 +2151,7 @@ rows.rs[DU6L]: F:把活动分组转换为不可变阅读行并复用相等的记
 skill.rs[DU5M]: F:投影用户消息正文、附件与技能命令，隐藏有图消息末尾的 Pi 缩放提示 | R:code:ui/message/src/presentation.rs,code:crates/domain/src/session/prompt.rs | A:- | S:先去缩放提示再拆文件帧；原始提示不改，命令前缀不解析为 Markdown。
 tool_summary.rs[DU5T]: F:从适配器事实派生剥离控制字符的有界工具摘要 | R:code:ui/message/src/presentation.rs | A:- | S:不按工具名称猜类别
 transcripts.rs[AU7L]: F:按会话与读代次维护行投影，衔接已证历史与实时后缀，并可选索引已提交原文 | R:code:ui/message/src/transcripts/viewport.rs,code:ui/message/src/transcripts/history.rs | A:Transcripts,Projector | S:拼接必须有证据，未证实的部分以缺口表示而不是补齐；索引只覆盖已提交原文。
-view.rs[AU6L]: F:提供父子阅读共享的行渲染、组内虚拟滚动、复制与原生挂载 | R:code:ui/message/src/view/reply.rs,code:ui/message/src/view/header.rs,code:ui/message/src/rows.rs | A:RowStyle | S:复制前重验原文与当前所有者；折叠保留已访问组，展开组在父视口内用虚拟滚动承载子项；轮次间隔记在前一行上，前面补历史不会改变已可见行的首行内距或锚点；复制动作与正文左对齐，工具组用 TOOL_GROUP 表面与圆角。
+view.rs[AU6L]: F:挂载保留的父子阅读行、用户气泡、分组操作、复制与组内虚拟滚动 | R:code:ui/message/src/view/reply.rs,code:ui/message/src/view/header.rs,code:ui/message/src/view/user_preview.rs | A:Reading,RowStyle,message_row,TranscriptScrollAnchor | S:无正文或可用页脚时不占对应布局槽；轮次间距记到前一行以保持历史补页锚点。用户正文折叠只裁可视区；虚拟行披露状态仍由行键索引，复制复核当前所有者与原文。
 work_time.rs[LU3T]: F:把工作时长格式化为毫秒、秒或时分秒 | R:code:ui/message/src/view/header/activity.rs | A:duration_text,whole_duration_text | S:不足一分钟的秒数向下截取到十分位。
 
 ===/<repository>/ui/message/src/content/===
@@ -2179,12 +2181,13 @@ tests.rs[TU5M]: F:验证会话阅读身份、投影复用和正文视区提取 |
 viewport.rs[KU7L]: F:从当前连续实测视口提取可核验的已提交正文及少量邻行 | R:code:ui/message/src/transcripts.rs | A:CapturedViewport,CapturedRow,CapturedProse,ProseIndex | S:必须绑定唯一原生条目与块，不以相同文本定位；可见行优先占用预算，邻行不得挤掉可见正文。
 
 ===/<repository>/ui/message/src/view/===
-header.rs[AU5M]: F:构建带实时披露、活动时钟与无障碍状态的行头 | R:code:ui/message/src/view/header/activity.rs | A:can_disclose,toggle_current,disclosure_state,accessible_facts | S:点击时重验行键与能力；计时需要实际起点；组头用 TOOL_GROUP 圆角与 ToolGroup 底色，悬停取 TOOL_HOVER。
+header.rs[AU5L]: F:呈现行头、折叠操作计数、活动时钟与无障碍披露状态 | R:code:ui/message/src/view/header/activity.rs,code:ui/theme/src/style.rs | A:can_disclose,toggle_current,disclosure_state,accessible_facts,header | S:点击复核当前行键和能力，计时需要实际起点；折叠组保留尾部操作计数的空间，不让长标题挤掉入口。
 media.rs[AU5L]: F:按有键图片出现项挂载原生消息媒体，避免前一出现项或正文节消失时重挂存活图片 | R:code:ui/message/src/content/image.rs | A:sections,image | S:相同图片仍按出现项区分；文本不会产生媒体授权；附件间距取 DETAIL_GAP；弹层、预览与文件预览的尺寸上限取 viewport::size 而不是窗口读数。
 reading.rs[AU5M]: F:为正文和嵌套块设置 Modern 阅读排版 | R:code:ui/message/src/view.rs | A:- | S:局部替换保留原文映射和链接
-reply.rs[DU6S]: F:按用户边界把助手原文归给工作页脚或最后一行，供界面复制 | R:code:ui/message/src/view.rs | A:Reply,project,for_owner,copy_action | S:复制前重验完整有序文本与来源身份；现有行证据不能证明后续引导属于同一工作区间；复制按钮常态用 REPLY_COPY_OPACITY，悬停升到 REPLY_COPY_HOVER。
-tests.rs[TQ4L]: F:验证阅读行披露、无障碍、类型化状态与复制行为 | R:code:ui/message/src/view.rs | A:- | S:-
+reply.rs[DU6S]: F:按用户边界归属助手回复文本并校验复制动作 | R:code:ui/message/src/view.rs,code:ui/theme/src/style.rs | A:Reply,project,for_owner,has_copy,copy_action | S:有可用工作页脚则优先附着，否则落到末个有正文的行；空白文本不拥有复制。执行前核对有序全文、作用域和来源身份。
+tests.rs[TU4L]: F:覆盖阅读行披露、无障碍、类型化状态与复制归属 | R:code:ui/message/src/view.rs,code:ui/message/src/view/reply.rs | A:- | S:无时长的同一用户段只保留一次回退复制，不让无正文行成为拥有者。
 stream_fade.rs[AU6L]: F:为流式助手 Markdown 提供缓冲驱动的连续字符揭示与淡入排期 | R:code:ui/message/src/view.rs | A:FadeChunk,FadeSchedule | S:揭示按缓冲字节推进而不是按到达时刻猜测；已结算的块会被剪除，不重复淡入。
+user_preview.rs[AU5T]: F:按正文实际布局高度折叠长用户消息并提供可聚焦的展开收起操作 | R:code:ui/message/src/view.rs,code:ui/theme/src/design.rs | A:body | S:阈值以用户预览行数乘正文行高，软换行计入；内层测完整高度，外层只裁切，不改原文和复制。披露跨重挂载按 RowId 保留。
 
 ===/<repository>/ui/message/src/view/header/===
 activity.rs[DU5M]: F:投影行头的状态、结果、发送时间与耗时 | R:code:ui/message/src/view/header.rs,code:ui/message/src/work_time.rs | A:metadata,visible_activity_status | S:分组不伪造终态；已结算或减弱动效时不播放运行指示。
@@ -2247,14 +2250,14 @@ attachments.rs[AU6L]: F:派发来源隔离的粘贴，并按出现项呈现待�
 completion.rs[AU5M]: F:呈现有界的斜杠补全菜单、当前选择与命令预览 | R:code:ui/sessions/src/composer/completion.rs | A:panel,option,menu_height | S:激活时读取最新菜单授权；关注项只在被裁切时揭示。
 controls.rs[AU5T]: F:挂载独立滚动的连接及权限操作区 | R:code:ui/sessions/src/composer/view/permissions.rs | A:- | S:无操作时不占位
 draft_panel.rs[AU5S]: F:把保留原生编辑器和附件接到非会话草稿页，并可外传编辑器句柄 | R:code:ui/sessions/src/composer/local_draft.rs | A:draft_panel,draft_panel_with_ref,DraftAttachment | S:设置控件与发送由调用者提供，挂载不需要持久化也不需要活会话；编辑器高度按 viewport::size 解析而不是窗口读数。
-layout.rs[DU4T]: F:共享输入区宽度、整项换行和文本高度规则 | R:code:ui/sessions/src/composer/view/panel.rs | A:- | S:文本最少一行；工具栏项间距取 space::SM。
-panel.rs[AU6M]: F:挂载保留式会话输入区，复用点击发送与键盘动作，并分配控件与文本高度 | R:code:ui/sessions/src/composer/state.rs,code:ui/sessions/src/composer/view.rs | A:panel | S:发送与停止各自门控；点击发送先发 commitComposition 提交组字；等待状态不展示发送键位。
+layout.rs[DU4S]: F:共享输入区表面、工具行、选型组与原生文本区预算 | R:code:ui/sessions/src/composer/view/panel.rs,code:ui/theme/src/design.rs | A:composer_column,composer_surface,composer_toolbar,composer_textarea_height | S:工具行间距取统一动作令牌；即使附件或队列挤占预算，正文区仍保留最小原生输入高度。
+panel.rs[AU6M]: F:挂载保留式会话输入区并协调焦点、提交、停止和快捷键占位 | R:code:ui/sessions/src/composer/state.rs,code:ui/sessions/src/composer/view/context_meter.rs,code:ui/theme/src/style.rs | A:panel | S:焦点页和非焦点页快捷键行等高。停止和发送分开准入；点击发送先提交组字。进度环与发送共享分屏焦点事实，不用按钮自身焦点代替。
 permissions.rs[AU5M]: F:把真实权限请求呈现为显式选择按钮 | R:code:ui/sessions/src/controller/permissions.rs,code:ui/sessions/src/composer/view.rs | A:Choices,Capture,Custody | S:取消排在允许动作之前；原请求的工作器仍是回执与不重放的属主。
 probes.rs[LO4T]: F:统计测试中的关键视图属性回调次数 | R:code:ui/sessions/src/composer/view/panel.rs | A:- | S:计数不证明动作被采纳
 queue.rs[AU6M]: F:呈现后端队列的精确出现项及显式处理动作 | R:code:ui/sessions/src/controller/mailbox.rs | A:- | S:一般回执进度静默；不重写本地输入区草稿
 selectors.rs[AU6L]: F:用已公布的设置构造输入器的 Model/Thinking、Agent 与草稿目标选项及菜单 | R:code:ui/sessions/src/composer/view/selectors/search.rs | A:session_controls,MenuScope,draft_target_picker,PickerAction | S:只裁按钮显示，不改搜索与提交所用的原选项；重新打开会重置搜索并捕获新目标，提交前复核来源；草稿目标选择器带一个可禁用的动作槽用于加项目等入口；弹层尺寸取 viewport。
 source_editor.rs[AU5S]: F:把原生编辑器接到来源提案、回读、快捷键属性与手势观察 | R:code:ui/sessions/src/composer/protocol.rs | A:source_editor,SourceEditor,SourceEditorEvent | S:更新键位不替换编辑提案；遮挡时丢弃发送观察；原生颜色以 rgb 加角色 opacity 的 alpha 下发，不再是不透明整数
-context_meter.rs[AU6L]: F:呈现紧凑的上下文窗口读数与用量明细，累计消耗不会把环填满 | R:code:ui/sessions/src/context_usage.rs | A:meter,meter_from_usage,details,has_breakdown | S:环按窗口占用率而不是累计消耗填充，且固定用 accent 绘制，不再随占用率换色；读数状态色仍按阈值；按钮带 ACTION_EDGE 边线与 raised 悬停。
+context_meter.rs[AU6L]: F:呈现模型上下文窗口进度环与悬浮用量明细 | R:code:ui/sessions/src/context_usage.rs,code:ui/theme/src/style.rs | A:meter,meter_from_usage,details,has_breakdown | S:环反映当下占用率而非累计消耗，进度绘制固定用强调色，非焦点降低环墨水；读数状态色仍按占用阈值变化。
 
 ===/<repository>/ui/sessions/src/composer/view/attachments/===
 tests.rs[TQ4T]: F:验证粘贴文件 URL 对空格、UTF-8 和远程地址的处理 | R:code:ui/sessions/src/composer/view/attachments.rs | A:- | S:-
@@ -2266,7 +2269,7 @@ tests.rs[TQ4S]: F:验证选中项揭示、紧凑窗口及过期菜单回调 | R:
 tests.rs[TQ4S]: F:验证草稿移除两个相同附件之一时不会重挂其它附件或编辑器 | R:code:ui/sessions/src/composer/view/draft_panel.rs | A:- | S:-
 
 ===/<repository>/ui/sessions/src/composer/view/panel/===
-tests.rs[TQ4S]: F:验证输入区的测量、预算边界、快捷键与双语显示 | R:code:ui/sessions/src/composer/view/panel.rs | A:- | S:展示预算不得压塌保留的原生编辑器。
+tests.rs[TU4S]: F:验证输入面板尺寸、布局预算、快捷键及中英文本 | R:code:ui/sessions/src/composer/view/panel.rs | A:- | S:输入预算必须留出原生编辑的最小高度，外包装与不对称边距计入总预算。
 
 ===/<repository>/ui/sessions/src/composer/view/queue/===
 tests.rs[TQ5L]: F:验证队列目标、回执反馈及属性失效粒度 | R:code:ui/sessions/src/composer/view/queue.rs | A:- | S:候选文本或光标变化不重推不变的控件
@@ -2414,7 +2417,7 @@ README.md[SU5T]: F:说明共享页面、窗格、菜单与抽屉的所有权分�
 
 ===/<repository>/ui/surface/src/===
 dock.rs[AU5S]: F:按键保留 Dock 瓦片，并在标题下裁切主体 | R:code:ui/surface/src/dock/tiling.rs,code:ui/surface/src/dock/splitter.rs | A:retained_tiles | S:空间不足时正文最小为零，停放不卸载任何活着的主体。
-drawer.rs[AU5S]: F:呈现保留的停靠或浮层抽屉及其标签栏 | R:code:ui/surface/src/drawer/resize.rs,code:ui/surface/src/drawer/slide.rs | A:Drawer,OptionItem,Slide | S:闭合浮层保留宽度但不响应指针；选中指示器由共享组件绘制；仅非紧凑浮层提供头部关闭按钮。
+drawer.rs[AU5S]: F:呈现保留的停靠或浮层抽屉、分段标签和关闭动作 | R:code:ui/surface/src/drawer/resize.rs,code:ui/surface/src/drawer/slide.rs,code:ui/theme/src/style.rs | A:Drawer,OptionItem,Slide | S:闭合浮层保留宽度但不拦指针；只在非紧凑浮层显示关闭按钮。选中标签用共享填色和检查器专用淡边。
 lib.rs[LU4T]: F:定义带命名空间的界面贡献及挂载类型 | R:code:ui/surface/src/registry.rs | A:- | S:工厂只在宿主当前 NSH 所有者下挂载
 menu.rs[AU6M]: F:挂载锚定的固定命令菜单，并在每次打开时保存动作目标 | R:code:ui/theme/src/occlusion/menu_motion.rs | A:panel_menu,fit_menu_body,action | S:尺寸取不收缩的命令内容而非受限弹层；窄高空间不得把固定命令变成可滚动清单。
 naming.rs[AU5M]: F:呈现受控命名弹窗与当前动作门控 | R:code:ui/surface/src/naming/inline.rs | A:NamingForm,naming_dialog | S:撤权后可以本地结清既有组字，但不能提交旧操作。；命名对话框内边距取 DIALOG_INSET
@@ -2656,7 +2659,7 @@ references.rs[DU5T]: F:由语法树保留引用定义原文、偏移及类型化
 streaming.rs[DU6S]: F:延迟准备累积 Markdown 并复用已闭合的原生块 | R:code:ui/text/src/markdown/native.rs | A:- | S:仍完整解析，只有已证明不变的转换结果可复用
 tests.rs[TQ4S]: F:验证 Markdown 字面显示、引用、CRLF 与外链准入 | R:code:ui/text/src/markdown.rs | A:- | S:-
 updates.rs[DU5T]: F:更新文本分块和定义快照 | R:code:ui/text/src/markdown/references.rs | A:- | S:等值文本不重算；仅确切定义变化推进修订
-reading.rs[DU5S]: F:为原生 Markdown 提供共享的阅读排版样式，从不改写文档 | R:code:ui/text/src/markdown.rs,code:ui/message/src/view/reading.rs | A:reading_styles | S:只产出 PartStyle 与 TextViewStyles，不重写文档或链接目标；会话 Markdown 与文件预览共用同一套样式；标题与行内标记的间距、徽标底色一律取主题令牌与中性表面，不写裸像素或 tint 实色。
+reading.rs[DU5S]: F:生成跨会话和文件预览的原生 Markdown 排版样式 | R:code:ui/text/src/markdown.rs,code:ui/theme/src/design.rs | A:reading_styles | S:不改输入文档与链接目标。行内代码设圆角底、字号及内边距；锁定的 NSH 行内文本标记路径不绘制独立描边。
 
 ===/<repository>/ui/text/src/markdown/anchors/===
 tests.rs[TQ4T]: F:核对 Markdown 锚点解码、重复及列表内位置 | R:code:ui/text/src/markdown/anchors.rs | A:- | S:-
@@ -2682,18 +2685,18 @@ Cargo.toml[FV4T]: F:声明 NSH 主题适配及领域颜色依赖 | R:- | A:- | S
 README.md[SU5T]: F:说明设计角色到 NSH 的主题映射以及遮挡职责 | R:code:ui/theme/src/style.rs,code:ui/theme/src/design.rs | A:- | S:页面布局与运行时行为不由样式控制。
 
 ===/<repository>/ui/theme/src/===
-design.rs[DU6L]: F:定义 Modern 的浅深配色、几何、字体和材质令牌 | R:code:ui/theme/src/style.rs,code:ui/theme/src/style/surfaces.rs,code:docs/previews/modern.html | A:ColorRole,FeedbackLevel,ColorPair,opacity | S:透明度作为表面填色输入，不乘到前景子树；AppKit 全窗填色下限较低，满档与共享曲线同为实色；画布不随强度变化。
+design.rs[DU6L]: F:定义 Modern 深浅配色、材质、几何、字体和控件令牌 | R:code:ui/theme/src/style.rs,code:ui/theme/src/style/surfaces.rs,code:docs/previews/modern.html | A:ColorRole,FeedbackLevel,ColorPair,opacity | S:透明度作用于表面填色而非前景子树；AppKit 全窗填色下限较低，满档与共享曲线同为实色，画布不随强度变化。正文预览阈值复用正文行高，不能用字符数判折叠。
 fonts.rs[LU4T]: F:为 macOS 阅读替换私有系统字体家族名 | R:code:ui/theme/src/style.rs | A:- | S:不改变偏好存储
 icons.rs[DU5M]: F:将语义图标名称映射到嵌入的可着色 SVG | R:code:ui/theme/src/design.rs | A:- | S:保持名称唯一和状态图形区分
 lib.rs[LU3T]: F:公开主题角色、字体、图标、品牌、原生接缝与遮挡模块 | R:code:ui/theme/src/design.rs,code:ui/theme/src/occlusion.rs | A:- | S:不依赖具体 UI 框架的实现细节；viewport 是本次唯一持有宿主几何描述的部分
 native.rs[IU4T]: F:注入原生呈现和裁切策略，缺省沿用宿主视图 | R:code:ui/theme/src/lib.rs | A:- | S:没有运行时和输入所有权
 occlusion.rs[AU6M]: F:按窗口管理覆盖租约、遮挡区域与原生焦点托管 | R:code:ui/theme/src/occlusion/popup.rs,code:ui/theme/src/occlusion/menu_motion.rs | A:Occlusion,install,blocked,acquisition | S:未测到菜单几何也能先接管焦点，但不发布全窗遮罩；最后一个覆盖释放后才交还焦点。
-style.rs[AU6L]: F:把 Modern 角色、颜色预设与通用控件配方映射为 NSH 样式 | R:code:ui/theme/src/design.rs,code:ui/theme/src/style/preset.rs,code:ui/theme/src/style/surfaces.rs | A:neutral,ghost_icon,attachment_remove,quiet_scroll,appkit_shell_fill | S:样式不授予命令权限；滑动标签把选中绘制留给共享指示器；安静滚动只隐藏装饰，披露动画尊重减少动态效果。
+style.rs[AU6L]: F:把 Modern 主题令牌、颜色预设和共用控件样式映射为 NSH 元素 | R:code:ui/theme/src/design.rs,code:ui/theme/src/style/preset.rs,code:ui/theme/src/style/surfaces.rs | A:neutral,glass_icon,sidebar_footer_button,reply_copy_button,composer_send_action,git_tree_guides | S:样式不授予命令权限；焦点降对比不改变发送资格。Git 缩进线在父级图标中线下绘制，不改变当前行命中区；安静滚动只隐藏装饰。
 brand.rs[CU5T]: F:在产品界面共享官方 agent 图稿的取用入口 | R:code:ui/theme/src/icons.rs | A:agent_brand,composer_agent_mark,agent_icon | S:只识别已登记的原生 agent；未知键回退到通用图标。
 viewport.rs[LU4T]: F:描述自绘宿主如何解析窗口派生几何，以及窗口是否正在被拖动 | R:code:ui/theme/src/lib.rs,code:apps/octarium-client/src/nsh/host.rs | A:Viewport,new,install,length,size,live_resize | S:没装 Viewport 时按原值回答，测试、预览与不自绘窗口的宿主都走这条；断点永不经过这里，直接读窗口以保证跨断点落在跨界那一步；宿主只在 shell 之上安装一次。
 
 ===/<repository>/ui/theme/src/design/===
-tests.rs[TQ5S]: F:验证角色、图标、材质强度、间距与几何约束 | R:code:ui/theme/src/design.rs | A:- | S:间距步长必须落在基础网格上；宽几何与预览页的钳制一致；静默墨水与模态边线要在实色和材质两种情况下都校准。
+tests.rs[TQ5M]: F:验证主题角色、图标、材质强度、间距、字阶和控件几何 | R:code:ui/theme/src/design.rs | A:- | S:画布细边在两种材质保留配对深浅透明度；顶栏高度由按钮及上下内距决定；几何变更需同时验证紧凑变体。
 
 ===/<repository>/ui/theme/src/occlusion/===
 popup.rs[AU6M]: F:把弹层退出见证绑定到一次已提交的打开周期和对应覆盖租约 | R:code:ui/theme/src/occlusion.rs | A:- | S:关门与租约释放都发生才可交回；重开或其他覆盖即使短暂取得也作废旧见证。
@@ -2800,7 +2803,7 @@ sessions.md[SB5S]: F:描述会话的创建与打开、输入队列、transcript 
 workspaces.md[SB5S]: F:描述 Project 与 Workspace 生命周期、命名来源、工作区预留、Dock 布局、文件与编辑器以及客户端偏好和共享外观层 | R:code:docs/business/README.md,code:docs/business/code-and-terminal.md | A:- | S:新建工作区是带幂等原语的预留，不是先建设再提交；客户端偏好是客户端拥有的文档，daemon 不读。
 
 ===/<repository>/ui/sessions/src/composer/view/context_meter/===
-tests.rs[TU4M]: F:验证用量数字的进位与摘要格式、环的满格钳制以及状态色随占用率变化 | R:code:ui/sessions/src/composer/view/context_meter.rs | A:- | S:悬停才挂载明细，未悬停不构造明细节点。
+tests.rs[TU4S]: F:验证上下文用量摘要、进度钳制、分档色与明细挂载 | R:code:ui/sessions/src/composer/view/context_meter.rs | A:- | S:未悬停不构造详细节点；挂载夹具以焦点态校验环和提示。
 
 ===/<repository>/agents/claude/===
 Cargo.toml[FV4T]: F:声明 Claude Code 适配 crate 的依赖与测试配置 | R:code:agents/claude/src/lib.rs | A:- | S:-

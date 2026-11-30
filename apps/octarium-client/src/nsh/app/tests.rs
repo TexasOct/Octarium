@@ -131,25 +131,25 @@ fn shared_workspace_keeps_card_corners_and_shadows_only_the_outer_frame() {
             Points(dimension::BORDER)
         );
         let tile_root = app.parents[&app.parents[&nodes[0]]];
-        let tiles = app.frames[&tile_root];
-        assert_eq!(
-            tiles.origin.x + tiles.size.width,
-            app.frames[&inspector].origin.x
-        );
+        let tiles = app.core.measure(tile_root).unwrap();
+        let inspector = app.core.measure(inspector).unwrap();
+        assert_eq!(tiles.page.x + tiles.frame.size.width, inspector.page.x);
     });
     let label = octarium_i18n::I18n::new(SupportedLocale::EnUs)
         .tr(octarium_i18n::message::MessageId::WorkspaceResizePane, &[]);
     let seam = app.labels[&label];
-    assert_eq!(app.frames[&seam].size.width, Points(dimension::BORDER));
+    let grip = app.frames[&seam];
+    let center = grip.size.width.0 / 2.0;
+    assert!(grip.size.width.0 > dimension::RESIZE_HANDLE);
     assert!(
         app.parents.iter().any(|(child, parent)| {
             *parent == seam
-                && app.frames.get(child).is_some_and(|band| {
-                    band.size.width >= Points(dimension::RESIZE_HANDLE)
-                        && band.origin.x < Points::ZERO
+                && app.frames.get(child).is_some_and(|stroke| {
+                    stroke.size.width == Points(dimension::BORDER)
+                        && (stroke.origin.x.0 + stroke.size.width.0 / 2.0 - center).abs() <= 0.5
                 })
         }),
-        "the hairline must retain NSH's wider, straddling drag band"
+        "the resting hairline is centered in the wider drag target"
     );
     assert_eq!(app.styles[&frame].border_radius, Points(shape::CARD));
 }

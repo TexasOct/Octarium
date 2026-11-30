@@ -243,14 +243,14 @@ fn footer_actions_stay_aligned_and_settings_keeps_keyboard_feedback() {
         let a = ui.core.measure(archives).unwrap();
         let b = ui.core.measure(settings).unwrap();
         assert_eq!(a.frame.size, b.frame.size);
-        assert_eq!(a.frame.size.height, px(dimension::TOUCH_TARGET));
+        assert_eq!(a.frame.size.height, px(dimension::SIDEBAR_FOOTER_BUTTON));
         assert_eq!(a.page.y, b.page.y);
         assert!(a.page.x + a.frame.size.width < b.page.x);
         assert!(b.page.x + b.frame.size.width <= px(width));
         let rest = ui.styles[&settings].clone();
         assert_eq!(rest.background_color, ui.styles[&archives].background_color);
         assert_eq!(rest.border_radius, px(shape::CONTROL));
-        assert_eq!(rest.borders.widths.top, Points::ZERO);
+        assert_eq!(rest.borders.widths.top, px(dimension::BORDER));
         assert!(ui.styles[&archives].opacity < rest.opacity);
         ui.focus(settings);
         ui.core

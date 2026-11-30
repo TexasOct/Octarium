@@ -75,17 +75,18 @@ fn Fixture(props: FixtureProps) -> impl IntoElement {
 }
 
 #[test]
-fn workspace_metadata_has_one_line_and_separate_text_bounds_in_both_views() {
+fn long_workspace_metadata_truncates_as_one_line_in_both_views() {
     assert_metadata_layout(LONG_METADATA);
 }
 
 #[test]
-fn short_workspace_metadata_keeps_even_gaps_without_stretching() {
+fn short_workspace_metadata_starts_at_the_title_edge() {
     assert_metadata_layout(SHORT_METADATA);
 }
 
 fn assert_metadata_layout(captions: [&str; 4]) {
-    let [branch_caption, _project, host, worktree] = captions;
+    let [branch_caption, _, host, _] = captions;
+    let metadata = format!("{branch_caption} · {host}");
     let short = captions == SHORT_METADATA;
     for width in [132.0, 244.0, 312.0] {
         for activity_view in [false, true] {
@@ -104,7 +105,7 @@ fn assert_metadata_layout(captions: [&str; 4]) {
                 for item in batch.items {
                     if let MountItem::Text { id, text, .. } = item {
                         let caption = text.text.to_string();
-                        if caption == TITLE || captions.contains(&caption.as_str()) {
+                        if caption == TITLE || caption == metadata {
                             assert_eq!((text.max_lines, text.ellipsize), (1, EllipsizeMode::Tail));
                             texts.insert(caption, id);
                         }
@@ -113,40 +114,17 @@ fn assert_metadata_layout(captions: [&str; 4]) {
             }
             let measure = |caption: &str| core.measure(texts[caption]).unwrap();
             let title = measure(TITLE);
-            let metadata = if activity_view {
-                captions.to_vec()
-            } else {
-                vec![branch_caption, host, worktree]
-            };
-            let branch = measure(branch_caption);
-            assert!(title.page.y.0 < branch.page.y.0);
-            // The only inset from the title to the first caption is its icon and gap.
-            assert!(
-                (branch.page.x.0 - title.page.x.0 - (11.0 + 3.0)).abs() <= 0.5,
-                "metadata leading icon is not aligned with the title at {width} pt"
-            );
+            let caption = measure(&metadata);
+            assert!(title.page.y.0 < caption.page.y.0);
+            assert_eq!(caption.page.x, title.page.x, "metadata has no icon inset");
             assert!(title.page.x.0 + title.frame.size.width.0 <= width + 0.5);
-            let mut right = title.page.x.0;
-            for (index, caption) in metadata.into_iter().enumerate() {
-                let item = measure(caption);
-                assert!(
-                    (item.page.y.0 - branch.page.y.0).abs() <= 0.5,
-                    "metadata wraps: {caption}"
-                );
-                assert!(
-                    item.page.x.0 >= right - 0.5,
-                    "metadata overlaps: {caption} at {width} pt"
-                );
-                if short && width == 312.0 && index != 0 {
-                    let gap = item.page.x.0 - right;
-                    assert!(gap <= 24.0, "unexpected gap before {caption}: {gap} pt");
-                }
-                right = item.page.x.0 + item.frame.size.width.0;
-                assert!(
-                    right <= width + 0.5,
-                    "metadata leaves its cell: {caption} at {width} pt ({right})"
-                );
-            }
+            assert!(caption.frame.size.width.0 > 0.0);
+            assert!(caption.page.x.0 + caption.frame.size.width.0 <= width + 0.5);
+            assert!(
+                captions
+                    .iter()
+                    .all(|fragment| !texts.contains_key(*fragment))
+            );
         }
     }
 }
@@ -269,8 +247,7 @@ fn main_checkout_uses_localized_project_dir_and_renders_agent_icons() {
             }
         }
     }
-    assert!(texts.iter().any(|t| t == "main"));
-    assert!(texts.iter().any(|t| t == "mini-texas.local"));
+    assert!(texts.iter().any(|t| t == "main · mini-texas.local"));
     assert!(!texts.iter().any(|t| t == "项目目录"));
     assert!(!texts.iter().any(|t| t == "minipi-ui"));
     assert!(drawings >= 2);

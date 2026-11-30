@@ -59,6 +59,13 @@ pub enum ColorRole {
     Hover,
     Text,
     Body,
+    ReadingHeading,
+    InlineCode,
+    ReplyAction,
+    ReplyActionHover,
+    TabActive,
+    TabInactive,
+    SidebarGroup,
     Muted,
     Quiet,
     Border,
@@ -111,6 +118,11 @@ pub const fn color(role: ColorRole) -> ColorPair {
         ColorRole::Hover => (0xebedf0, 0x272c2f),
         ColorRole::Text => (0x18191b, 0xffffff),
         ColorRole::Body => (0x373a40, 0xffffff),
+        ColorRole::ReadingHeading | ColorRole::TabActive => (0x18191b, 0xffffff),
+        ColorRole::InlineCode | ColorRole::ReplyActionHover => (0x272b33, 0xffffff),
+        ColorRole::ReplyAction | ColorRole::TabInactive | ColorRole::SidebarGroup => {
+            (0x5d6169, 0xffffff)
+        }
         ColorRole::Muted => (0x5d6169, 0xffffff),
         ColorRole::Quiet => (0x0f172a, 0xffffff),
         ColorRole::Border | ColorRole::SoftBorder | ColorRole::InputBorder => (0x0f172a, 0xffffff),
@@ -154,13 +166,20 @@ pub const fn color(role: ColorRole) -> ColorPair {
 pub const fn opacity(role: ColorRole) -> [f32; 2] {
     match role {
         ColorRole::Text => [1.0, 0.92],
-        ColorRole::Body => [1.0, 0.84],
+        ColorRole::Body => [1.0, 0.85],
+        ColorRole::ReadingHeading => [1.0, 0.95],
+        ColorRole::InlineCode => [1.0, 0.90],
+        ColorRole::ReplyAction => [1.0, 0.48],
+        ColorRole::ReplyActionHover => [1.0, 0.88],
+        ColorRole::TabActive => [1.0, 0.93],
+        ColorRole::TabInactive => [1.0, 0.52],
+        ColorRole::SidebarGroup => [1.0, 0.46],
         ColorRole::Muted => [1.0, 0.56],
-        ColorRole::Quiet => [0.38, 0.32],
+        ColorRole::Quiet => [0.38, 0.33],
         ColorRole::Border | ColorRole::SoftBorder => [0.08, 0.06],
         ColorRole::InputBorder => [0.11, 0.09],
         ColorRole::UserMessage => [0.06, 0.075],
-        ColorRole::UserMessageBorder => [0.08, 0.06],
+        ColorRole::UserMessageBorder => [0.08, 0.08],
         ColorRole::SecondaryControl => [1.0, 0.82],
         ColorRole::AttachmentRemove => [0.82, 0.82],
         ColorRole::StopMark => [1.0, 0.88],
@@ -216,7 +235,7 @@ pub mod surfaces {
             (Solid, DialogField) => (paint(0xf5f6f8, 1.0), paint(0x14161b, 1.0)),
             (Vibrancy, DialogField) => (paint(INK_LIGHT, 0.035), paint(INK_DARK, 0.04)),
             (Solid, ToolGroup) => (paint(0xf8f9fb, 1.0), paint(0x15171d, 1.0)),
-            (Vibrancy, ToolGroup) => (paint(INK_LIGHT, 0.025), paint(INK_DARK, 0.025)),
+            (Vibrancy, ToolGroup) => (paint(INK_LIGHT, 0.025), paint(INK_DARK, 0.03)),
             (Vibrancy, Shell) => {
                 let alpha = super::material::shell_opacity(tint);
                 (paint(0xf0f2f6, alpha), paint(0x22242a, alpha))
@@ -228,11 +247,11 @@ pub mod surfaces {
         };
         let (light_edge, dark_edge) = match (mode, role) {
             (_, Shell) => (0.0, 0.0),
-            (_, Canvas) => (0.10, 0.11),
+            (_, Canvas) => (0.10, 0.085),
             (_, Card) => (0.08, 0.06),
             (_, Popover | Modal) => (0.10, 0.11),
             (_, DialogField) => (0.11, 0.09),
-            (_, ToolGroup) => (0.08, 0.055),
+            (_, ToolGroup) => (0.08, 0.065),
         };
         Palette {
             fill: [light, dark],
@@ -303,13 +322,37 @@ pub mod surface {
     pub const FOCUS_LIGHT_ALPHA: f32 = 0.18;
     pub const FOCUS_DARK_ALPHA: f32 = 0.12;
 
+    // Adaptive neutral glass: [Light slate, Dark white].
+    pub const GLASS_FILL: [f32; 2] = [0.04, 0.045];
+    pub const GLASS_EDGE: [f32; 2] = [0.085, 0.075];
+    pub const GLASS_ACTIVE: [f32; 2] = [0.09, 0.10];
+    pub const BADGE_FILL: [f32; 2] = [0.04, 0.04];
+    pub const BADGE_EDGE: [f32; 2] = [0.08, 0.07];
+    pub const GROOVE_EDGE: [f32; 2] = [0.08, 0.065];
+    pub const WORKSPACE_SELECTED: [f32; 2] = [0.075, 0.075];
+    pub const WORKSPACE_SELECTED_EDGE: [f32; 2] = [0.105, 0.09];
+    pub const FOOTER_HOVER_EDGE: [f32; 2] = [0.12, 0.11];
+    pub const TAB_EDGE: [f32; 2] = [0.10, 0.10];
+    pub const TAB_INACTIVE_FILL: [f32; 2] = [0.035, 0.04];
+    pub const TAB_INACTIVE_EDGE: [f32; 2] = [0.06, 0.05];
+    pub const DRAWER_TAB_EDGE: [f32; 2] = [0.085, 0.08];
+    pub const INLINE_CODE_FILL: [f32; 2] = [0.05, 0.065];
+    pub const TOOL_HOVER_EDGE: [f32; 2] = [0.105, 0.10];
+    pub const COMPOSER_IDLE_EDGE: [f32; 2] = [0.08, 0.06];
+    pub const COMPOSER_FOCUS_EDGE: [f32; 2] = [0.18, 0.13];
+    pub const COMPOSER_ACTION_FILL: [f32; 2] = [0.05, 0.055];
+    pub const COMPOSER_ACTION_EDGE: [f32; 2] = [0.10, 0.08];
+    pub const COMPOSER_INACTIVE_INK: f32 = 0.55;
+    pub const INSPECTOR_ACCENT_FILL: f32 = 0.16;
+    pub const TREE_GUIDE: [f32; 2] = [0.09, 0.06];
+
     pub const GHOST_HOVER: [f32; 2] = [0.05, 0.06];
     pub const GROOVE: [f32; 2] = [0.035, 0.04];
     pub const ACTION_EDGE: [f32; 2] = [0.08, 0.07];
     pub const ACTION_HOVER: [f32; 2] = [0.07, 0.08];
-    pub const ACTIVE_TAB: [f32; 2] = [0.075, 0.085];
+    pub const ACTIVE_TAB: [f32; 2] = [0.075, 0.08];
     pub const BADGE: [f32; 2] = [0.045, 0.05];
-    pub const TOOL_HOVER: [f32; 2] = [0.04, 0.045];
+    pub const TOOL_HOVER: [f32; 2] = [0.04, 0.05];
     pub const MEDIA_EDGE: [f32; 2] = [0.10, 0.10];
     pub const PREVIEW_EDGE: [f32; 2] = [0.12, 0.12];
     pub const REMOVE_EDGE: [f32; 2] = [0.15, 0.15];
@@ -365,12 +408,14 @@ pub mod shape {
     pub const CARD: f32 = 11.0;
     pub const DIALOG: f32 = 14.0;
     pub const TAB: f32 = CONTROL;
-    pub const COMPOSER: f32 = CARD;
+    pub const COMPOSER: f32 = 12.0;
     pub const COMPOSER_CONTROL: f32 = 6.0;
-    pub const INLINE: f32 = 4.0;
+    pub const INLINE: f32 = 4.5;
+    pub const BRANCH: f32 = 6.0;
+    pub const WORKSPACE_ROW: f32 = 8.0;
     pub const KEYCAP: f32 = 5.0;
     pub const FULL: f32 = 999.0;
-    pub const MESSAGE: f32 = 12.0;
+    pub const MESSAGE: f32 = 11.0;
     pub const TOOL_GROUP: f32 = 8.0;
     pub const MEDIA: f32 = 8.0;
     pub const STOP_MARK: f32 = 2.0;
@@ -464,7 +509,7 @@ pub mod typography {
         line_height: 18.0,
     };
     pub const SIDEBAR_HEADING: TypeRole = TypeRole {
-        size: 10.5,
+        size: 11.5,
         line_height: 15.0,
     };
     pub const KEYBOARD_HINT: TypeRole = TypeRole {
@@ -507,9 +552,17 @@ pub mod typography {
         size: 15.5,
         line_height: 23.5,
     };
+    pub const INLINE_CODE: TypeRole = TypeRole {
+        size: 11.8,
+        line_height: BODY.line_height,
+    };
+    pub const REPLY_ACTION: TypeRole = TypeRole {
+        size: 12.0,
+        line_height: 16.0,
+    };
     pub const PROJECT: TypeRole = TAB;
     pub const WORKSPACE_METADATA: TypeRole = TypeRole {
-        size: 11.0,
+        size: 11.5,
         line_height: 14.0,
     };
     pub const SIDEBAR_FOOTER: TypeRole = TypeRole {
@@ -621,12 +674,14 @@ pub mod dimension {
     pub const EMPTY_STATE_ICON: f32 = 24.0;
     /// Room the titlebar's icon buttons keep above and below them inside the
     /// bar. The bar is their height plus twice this padding.
-    pub const TITLEBAR_ACTION_PADDING: f32 = 9.0;
-    pub const WINDOW_HEADER: f32 = CONTROL_HEIGHT + TITLEBAR_ACTION_PADDING * 2.0;
+    pub const TITLEBAR_ACTION: f32 = 28.0;
+    pub const TITLEBAR_ACTION_PADDING: f32 = 10.0;
+    pub const WINDOW_HEADER: f32 = TITLEBAR_ACTION + TITLEBAR_ACTION_PADDING * 2.0;
     pub const WINDOW_HEADER_COMPACT: f32 = 48.0;
     pub const PANE_HEADER: f32 = 38.0;
     pub const COMPACT_SHEET_HEIGHT: f32 = 0.86;
     pub const CARD_GAP: f32 = 6.0;
+    pub const CANVAS_INSET: f32 = 7.0;
     pub const READING: f32 = 780.0;
     /// Compatibility spelling; not deprecated while downstream code migrates
     /// under `-D warnings`. Both names now resolve to the Modern measure.
@@ -648,7 +703,7 @@ pub mod dimension {
     /// BSP boundary keyboard/accessibility step in proportional units.
     pub const TILE_RATIO_STEP: f32 = 0.05;
     pub const SPLIT_PANE_MIN: f32 = 360.0;
-    pub const TAB_MAX: f32 = 270.0;
+    pub const TAB_MAX: f32 = 290.0;
     pub const TAB_INSET_X: f32 = 8.0;
     pub const TAB_INSET_Y: f32 = 5.25;
     /// One content rhythm from activity/terminal through product mark to title.
@@ -675,6 +730,7 @@ pub mod dimension {
     pub const STATUS_DOT: f32 = 6.0;
     pub const TAB_STATUS_DOT: f32 = 4.0;
     pub const COMPOSER_ACTION: f32 = 28.0;
+    pub const COMPOSER_ACTION_GAP: f32 = 8.0;
     pub const COMPOSER_ACTION_ICON: f32 = 15.0;
     pub const COMPOSER_AGENT_MARK: f32 = 14.0;
     pub const COMPOSER_CONTEXT_METER: f32 = 16.0;
@@ -687,16 +743,17 @@ pub mod dimension {
     pub const DIALOG_FIELD: f32 = 34.0;
     pub const DIALOG_ACTION: f32 = 32.0;
     pub const DIALOG_CLOSE: f32 = 26.0;
-    pub const TOOL_GROUP_HEIGHT: f32 = 33.0;
-    pub const TURN_GAP: f32 = 21.0;
+    pub const TOOL_GROUP_HEIGHT: f32 = 35.0;
+    pub const TOOL_GROUP_LABEL_GAP: f32 = 14.0;
+    pub const TURN_GAP: f32 = 19.0;
     pub const REPLY_GAP: f32 = 11.0;
     pub const DETAIL_GAP: f32 = 6.0;
-    pub const FILE_TREE_HIDDEN_OPACITY: f32 = 0.55;
+    pub const FILE_TREE_HIDDEN_OPACITY: f32 = 0.50;
     /// Context tooltip content width, inside the stock tooltip frame.
     pub const COMPOSER_CONTEXT_TOOLTIP: f32 = 216.0;
     pub const COMPOSER_CONTEXT_BAR: f32 = 4.0;
     pub const STOP_ICON: f32 = 13.5;
-    pub const COMPOSER_TEXTAREA: f32 = 44.0;
+    pub const COMPOSER_TEXTAREA: f32 = COMPOSER_LINE_MIN;
     /// Content-driven native textarea ceiling, further limited by pane height.
     pub const COMPOSER_TEXTAREA_MAX: f32 = 240.0;
     /// Compact pending media tile; the tray adds its own focus/scroll inset.
@@ -707,7 +764,7 @@ pub mod dimension {
     pub const TRANSCRIPT_MEDIA_POPUP_HEIGHT: f32 = 320.0;
     // Safety budget for real, arbitrarily long backend failures (not a
     // screenshot-specific fixed height). Text remains readable by scrolling.
-    pub const COMPOSER_INSET_TOP: f32 = 13.5;
+    pub const COMPOSER_INSET_TOP: f32 = 8.5;
     pub const COMPOSER_INSET_X: f32 = 15.0;
     pub const COMPOSER_INSET_BOTTOM: f32 = 7.5;
     /// Native NSTextView has symmetric y insets. A retained NSH wrapper
@@ -726,6 +783,18 @@ pub mod dimension {
     pub const USER_MESSAGE_INSET_Y: f32 = 9.0;
     pub const USER_MESSAGE_METADATA_HEIGHT: f32 = COMPACT_CONTROL_HEIGHT;
     pub const USER_MESSAGE_METADATA_GAP: f32 = 4.5;
+    pub const SIDEBAR_GROUP_GAP: f32 = 10.0;
+    pub const SIDEBAR_STATUS_GAP: f32 = 6.0;
+    pub const SIDEBAR_FOOTER_BUTTON: f32 = 30.0;
+    pub const MESSAGE_COPY_TOP: f32 = 8.0;
+    pub const MESSAGE_BUBBLE_X: f32 = 14.0;
+    pub const MESSAGE_BUBBLE_Y: f32 = 8.0;
+    pub const USER_PREVIEW_LINES: usize = 8;
+    pub const INLINE_CODE_X: f32 = 5.0;
+    pub const INLINE_CODE_Y: f32 = 1.0;
+    pub const READING_HEADING_TOP: f32 = 19.0;
+    pub const READING_HEADING_BOTTOM: f32 = 7.0;
+    pub const GIT_STAT_GAP: f32 = 6.0;
     pub const WORKSPACE_ROW_MIN: f32 = 34.5;
     /// Trailing actions stay clear of a row's title and metadata.
     pub const SIDEBAR_ROW_ACTION: f32 = 26.0;
@@ -841,7 +910,8 @@ pub mod dimension {
     pub const FILE_TREE_DEPTH: f32 = 14.0;
     /// Git trees are read, not navigated: a level costs less than in the Files
     /// tree, where the deep path is the destination.
-    pub const GIT_TREE_DEPTH: f32 = 10.0;
+    pub const GIT_TREE_DEPTH: f32 = 16.0;
+    pub const GIT_TREE_GUIDE_X: f32 = FILE_TREE_ROW_INSET_X + (FILE_TREE_ICON - BORDER) / 2.0;
     pub const FILE_TREE_GUIDE_WIDTH: f32 = 0.5;
     pub const FILE_ROW_INSET: f32 = 9.0;
     pub const FILE_ROW_GAP: f32 = 7.5;

@@ -970,6 +970,14 @@ fn git_overview_drives_visible_clients_without_fetching_history() {
 }
 
 fn observed_workspace_fixture() -> (Connection, DaemonGuard, WorkspaceKey, tempfile::TempDir) {
+    let fixture = registered_workspace_fixture(|_| {});
+    fixture.0.select(fixture.2.clone()).unwrap();
+    fixture
+}
+
+fn registered_workspace_fixture(
+    prepare: impl FnOnce(&std::path::Path),
+) -> (Connection, DaemonGuard, WorkspaceKey, tempfile::TempDir) {
     let program = std::env::var_os("OCTARIUM_TEST_DAEMON")
         .expect("run through scripts/test_client_daemon.py -- <test command>");
     let directory = tempfile::Builder::new()
@@ -979,6 +987,7 @@ fn observed_workspace_fixture() -> (Connection, DaemonGuard, WorkspaceKey, tempf
     let root = directory.path().join("project");
     std::fs::create_dir(&root).unwrap();
     let root = root.canonicalize().unwrap();
+    prepare(&root);
     let socket = directory.path().join("d.sock");
     let daemon = DaemonGuard(Some(
         LocalDaemon::start(
@@ -1008,8 +1017,191 @@ fn observed_workspace_fixture() -> (Connection, DaemonGuard, WorkspaceKey, tempf
     wait_model(&connection, |model| {
         model.connected && model.status == Status::SelectWorkspace
     });
-    connection.select(key.clone()).unwrap();
     (connection, daemon, key, directory)
+}
+
+#[test]
+fn draft_worktree_real_daemon_uses_isolated_root_and_preserves_source_checkout() {
+    use super::workspace::worktree::{Checkout, Request, ResultValue, Source};
+
+    fn git(root: &std::path::Path, args: &[&str]) -> String {
+        let output = std::process::Command::new("git")
+            .args(args)
+            .current_dir(root)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+
+    let (connection, daemon, key, directory) = registered_workspace_fixture(|root| {
+        git(root, &["init", "-b", "trunk"]);
+        git(
+            root,
+            &[
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "commit",
+                "--allow-empty",
+                "-m",
+                "seed",
+            ],
+        );
+        git(root, &["branch", "spare"]);
+        std::fs::write(root.join("untouched.txt"), b"untracked source file").unwrap();
+    });
+    let root = directory.path().join("project").canonicalize().unwrap();
+    let client = directory.path().join("client");
+    // Simulate a profile whose presentation and bookmark storage have never
+    // initialized the app data path. Registry access must not depend on them.
+    if client.exists() {
+        std::fs::remove_dir_all(&client).unwrap();
+    }
+    let control = daemon.0.as_ref().unwrap().control();
+    let service = control.daemon_service_id().unwrap();
+    let model = wait_model(&connection, |m| {
+        m.workspaces.iter().any(|row| row.key == key)
+            && m.daemons
+                .iter()
+                .any(|row| row.connected && row.service.as_ref() == Some(&service))
+    });
+    assert!(model.selected.is_none());
+    let source = Source {
+        request: model.request,
+        service: service.clone(),
+        project: model
+            .workspaces
+            .iter()
+            .find(|row| row.key == key)
+            .unwrap()
+            .project_id
+            .clone(),
+        workspace: key,
+    };
+    let request = |action| {
+        connection
+            .draft_worktree(source.clone(), action)
+            .unwrap()
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap()
+    };
+    let ResultValue::Branches(branches) = request(Request::Read).expect("branch list") else {
+        panic!("read should not create a worktree");
+    };
+    let trunk = branches
+        .iter()
+        .find(|branch| branch.name == "trunk")
+        .unwrap();
+    assert!(trunk.current && trunk.checked_out);
+    match request(Request::Create(Checkout::Existing("trunk".into()))) {
+        Err(error) if error.contains("no longer available") => {}
+        Err(error) => panic!("expected the in-use branch to be rejected: {error}"),
+        Ok(_) => panic!("checkout accepted an in-use branch"),
+    }
+    assert!(
+        !client.exists(),
+        "reading or rejecting a branch must not create storage"
+    );
+
+    let mut paths = Vec::new();
+    for (checkout, branch) in [
+        (
+            Checkout::New {
+                name: "draft-test".into(),
+                base: trunk.oid.clone(),
+            },
+            "draft-test",
+        ),
+        (Checkout::Existing("spare".into()), "spare"),
+    ] {
+        let ResultValue::Created(path) =
+            request(Request::Create(checkout)).expect("prepare worktree")
+        else {
+            panic!("checkout should create a worktree");
+        };
+        assert_eq!(
+            path.parent().unwrap(),
+            client.canonicalize().unwrap().join("worktrees")
+        );
+        let words: Vec<_> = path
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .split('-')
+            .collect();
+        assert_eq!(words.len(), 3);
+        assert!(
+            words
+                .iter()
+                .all(|word| !word.is_empty() && word.bytes().all(|b| b.is_ascii_lowercase()))
+        );
+        assert!(path.join(".git").is_file());
+        assert_eq!(git(&path, &["branch", "--show-current"]), branch);
+        assert_eq!(git(&path, &["rev-parse", "HEAD"]), trunk.oid);
+        assert!(!path.join("untouched.txt").exists());
+        paths.push(path);
+    }
+    assert_ne!(paths[0], paths[1]);
+    assert_eq!(git(&root, &["branch", "--show-current"]), "trunk");
+    assert_eq!(
+        std::fs::read(root.join("untouched.txt")).unwrap(),
+        b"untracked source file"
+    );
+    assert_eq!(control.registry_snapshot().unwrap().workspaces.len(), 1);
+
+    let project = connection
+        .add_project(paths[0].clone(), model.request, service.clone())
+        .unwrap()
+        .recv_timeout(Duration::from_secs(10))
+        .unwrap()
+        .expect("register linked project");
+    assert_eq!(project.as_path(), paths[0]);
+    let registry = wait_model(&connection, |m| {
+        m.projects.iter().any(|row| row.id == project)
+    });
+    assert_eq!(
+        registry.workspaces.len(),
+        1,
+        "preparation does not create a provisional workspace"
+    );
+    let result = connection
+        .create_workspace(
+            registry.request,
+            service,
+            project.clone(),
+            "Linked draft".into(),
+        )
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let linked = loop {
+        if let Some(result) = result.lock().unwrap().take() {
+            break result.expect("create workspace from registered linked project");
+        }
+        assert!(
+            Instant::now() < deadline,
+            "linked workspace creation deadline"
+        );
+        thread::sleep(Duration::from_millis(10));
+    };
+    let registry = wait_model(&connection, |m| {
+        m.workspaces.iter().any(|row| row.key == linked)
+    });
+    assert!(
+        registry
+            .workspaces
+            .iter()
+            .any(|row| row.key == linked && row.project_id == project)
+    );
+    connection.stop();
 }
 
 #[test]

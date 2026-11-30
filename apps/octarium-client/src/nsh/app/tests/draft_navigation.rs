@@ -39,6 +39,17 @@ fn DraftNavigationFixture() -> impl IntoElement {
                 .accessibility_label("Seed two hosts")
                 .on_press(move || seed_hosts.update(seed_draft_hosts)),
         )
+        .child(
+            nsh_base::button()
+                .accessibility_label("Disconnect local draft host")
+                .on_press(move || {
+                    seed_hosts.update(|model| {
+                        model.daemons[0].connected = false;
+                        model.registry_service = None;
+                        model.registry_request = None;
+                    });
+                }),
+        )
         .child({
             let state = state.clone();
             nsh_base::button()
@@ -198,6 +209,16 @@ fn seed_draft_hosts(model: &mut crate::nsh::window::model::Model) {
     model.registry_request = Some(model.request);
     model.registry_service = local.service.clone();
     model.projects = local.projects.clone();
+    model.workspaces = vec![crate::nsh::window::model::WorkspaceRow {
+        key: octarium_api::WorkspaceKey {
+            backend: local.service.as_ref().unwrap().backend.clone(),
+            workspace: octarium_domain::workspace::WorkspaceId::new(),
+        },
+        title: "Local source workspace".into(),
+        project: "/src/shared".into(),
+        project_id: local.projects[0].id.clone(),
+        naming: None,
+    }];
     model.daemons = vec![local, remote];
 }
 
@@ -231,6 +252,28 @@ fn draft_host_switch_scopes_project_search_and_keeps_the_editor_mounted() {
     assert!(ui.menu_items().contains("Add project"));
     ui.press("Tools");
     assert_eq!(draft_editor_id(&ui), editor);
+}
+
+#[test]
+fn draft_worktree_intent_survives_lease_loss_until_folder_is_explicitly_changed() {
+    let mut ui = MenuHarness::new(&Root::new::<DraftNavigationFixture>(|| ()), 1000.0, 900.0);
+    ui.press("Seed two hosts");
+    open_draft(&mut ui);
+    assert!(!ui.texts.values().any(|text| text == "Prepare worktree"));
+
+    ui.press("Isolated worktree");
+    assert!(ui.texts.values().any(|text| text == "Prepare worktree"));
+    ui.press("Disconnect local draft host");
+    assert!(ui.texts.values().any(|text| text == "Prepare worktree"));
+    ui.press("Seed two hosts");
+    assert!(ui.texts.values().any(|text| text == "Prepare worktree"));
+
+    ui.press("Project folder (current checkout)");
+    assert!(!ui.texts.values().any(|text| text == "Prepare worktree"));
+    ui.press("Isolated worktree");
+    ui.press("Host");
+    ui.press("remote-fixture");
+    assert!(!ui.texts.values().any(|text| text == "Prepare worktree"));
 }
 
 fn open_draft(ui: &mut MenuHarness) {

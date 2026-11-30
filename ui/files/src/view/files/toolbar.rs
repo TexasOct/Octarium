@@ -40,6 +40,13 @@ type CopySignal = ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>;
 fn label(copy: CopySignal, id: MessageId) -> String {
     copy.with(|i18n| i18n.borrow_mut().tr(id, &[]))
 }
+fn direction_id(direction: Direction) -> MessageId {
+    match direction {
+        Direction::Ascending => MessageId::FileSortAscending,
+        Direction::Descending => MessageId::FileSortDescending,
+    }
+}
+
 fn field_id(field: Field) -> MessageId {
     match field {
         Field::Name => MessageId::FileSortName,
@@ -134,8 +141,13 @@ pub(super) fn toolbar<M: FilesModel>(
                                         )
                                     })
                                     .disabled(move || !available.get())
-                                    .child(text(move || {
-                                        label(copy, field_id(preferences().field))
+                                    .child(text(move || label(copy, field_id(preferences().field))))
+                                    .gap(px(space::XS))
+                                    .child(dynamic(move || {
+                                        small(match preferences().direction {
+                                            Direction::Ascending => "arrow-up",
+                                            Direction::Descending => "arrow-down",
+                                        })
                                     })),
                             )
                             .child(each(
@@ -190,36 +202,27 @@ pub(super) fn toolbar<M: FilesModel>(
                                                 .child(text(move || label(copy, field_id(field)))),
                                         )
                                 },
-                            )),
-                    )
-                    .child(
-                        tool()
-                            .flex_none()
-                            .label(move || {
-                                label(
-                                    copy,
-                                    match preferences().direction {
-                                        Direction::Ascending => MessageId::FileSortAscending,
-                                        Direction::Descending => MessageId::FileSortDescending,
-                                    },
-                                )
-                            })
-                            .disabled(move || !available.get())
-                            .on_press(move || {
-                                dispatch.with(|dispatch| {
-                                    dispatch(FilesAction::SetPreferences(Change::ToggleDirection))
-                                });
-                            })
-                            .child(each(
-                                move || vec![preferences().direction],
-                                |direction| *direction as u8,
-                                move |direction, _| {
-                                    small(match direction.get_untracked() {
-                                        Direction::Ascending => "arrow-up",
-                                        Direction::Descending => "arrow-down",
+                            ))
+                            .child(
+                                style::picker_option()
+                                    .accessibility_label(move || {
+                                        Some(
+                                            label(copy, direction_id(preferences().direction))
+                                                .into(),
+                                        )
                                     })
-                                },
-                            )),
+                                    .disabled(move || !available.get())
+                                    .on_select(move || {
+                                        dispatch.with(|dispatch| {
+                                            dispatch(FilesAction::SetPreferences(
+                                                Change::ToggleDirection,
+                                            ))
+                                        });
+                                    })
+                                    .child(text(move || {
+                                        label(copy, direction_id(preferences().direction))
+                                    })),
+                            ),
                     )
                     .child(view().flex_1().min_w(px(0.0)))
                     .children(
@@ -294,11 +297,12 @@ pub(super) fn toolbar<M: FilesModel>(
                             .style_when(
                                 move || preferences().show_hidden,
                                 |s| {
-                                    s.bg(style::tint(
-                                        ColorRole::Accent,
-                                        style::surface::ACCENT_SELECTED,
-                                    ))
-                                    .text_color(style::color(ColorRole::Accent))
+                                    s.rounded(px(style::shape::COMPOSER_CONTROL))
+                                        .bg(style::tint(
+                                            ColorRole::Accent,
+                                            style::surface::INSPECTOR_ACCENT_FILL,
+                                        ))
+                                        .text_color(style::color(ColorRole::Accent))
                                 },
                             )
                             .disabled(move || !available.get())

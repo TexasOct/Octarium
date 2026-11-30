@@ -1,0 +1,95 @@
+//! The preview is a viewport over the retained body, not a shortened copy of
+//! the source. Measure the unconstrained inner flow so soft wraps count too.
+use nsh_core::prelude::*;
+use octarium_i18n::message::MessageId;
+use octarium_ui_theme::style::{
+    self, ColorRole, ModernStyled, dimension, shape, space, typography,
+};
+
+use super::{Disclosures, ViewCopy, header};
+use crate::rows::{RowPresentation, TranscriptRow, find_row};
+
+const PREVIEW_HEIGHT: f32 = dimension::USER_PREVIEW_LINES as f32 * typography::BODY.line_height;
+
+pub(super) fn body(
+    row: ReadSignal<TranscriptRow>,
+    disclosures: Disclosures,
+    current: Memo<Vec<TranscriptRow>>,
+    copy: ViewCopy,
+    content: impl IntoElement,
+) -> View {
+    let id = row.get_untracked().id;
+    let tall = signal(false);
+    let open =
+        computed(move || disclosures.with(|states| states.get(&id).copied().unwrap_or(false)));
+    let label = move || {
+        copy.with(|copy| {
+            copy.borrow_mut().tr(
+                if open.get() {
+                    MessageId::SessionCollapseUserMessage
+                } else {
+                    MessageId::SessionExpandUserMessage
+                },
+                &[],
+            )
+        })
+    };
+    view()
+        .flex_col()
+        .w_full()
+        .min_w(px(0.0))
+        .child(
+            view()
+                .flex_col()
+                .min_w(px(0.0))
+                .style_when(
+                    move || !open.get(),
+                    |s| s.max_h(px(PREVIEW_HEIGHT)).overflow_hidden(),
+                )
+                .child(
+                    view()
+                        .flex_col()
+                        .flex_none()
+                        .w_full()
+                        .min_w(px(0.0))
+                        .on_layout(move |bounds: &Bounds<Points>| {
+                            let next = bounds.size.height.0 > PREVIEW_HEIGHT;
+                            if tall.get_untracked() != next {
+                                tall.set(next);
+                            }
+                        })
+                        .child(content),
+                ),
+        )
+        .child(when(
+            move || tall.get(),
+            move || {
+                style::disclosure_action("chevron-down")
+                    .focusable(true)
+                    .w(auto())
+                    .h(px(dimension::COMPACT_CONTROL_HEIGHT))
+                    .mr(auto())
+                    .gap(px(space::XS))
+                    .px(px(space::XS))
+                    .mt(px(space::XS))
+                    .rounded(px(shape::CONTROL))
+                    .modern_type(typography::REPLY_ACTION)
+                    .text_color(style::color(ColorRole::Muted))
+                    .accessibility_state(move || header::disclosure_state(open.get()))
+                    .optional_label(move || Some(label().into()))
+                    .on_press(move || {
+                        if current.with_untracked(|rows| {
+                            find_row(rows, id)
+                                .is_some_and(|row| row.presentation == RowPresentation::User)
+                        }) && tall.get_untracked()
+                        {
+                            disclosures.update(|states| {
+                                let open = states.entry(id).or_insert(false);
+                                *open = !*open;
+                            });
+                        }
+                    })
+                    .child(text(label))
+            },
+        ))
+}

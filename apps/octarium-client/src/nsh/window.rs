@@ -56,7 +56,7 @@ use crate::runtime::{Connection, snapshot::WorkspaceRow};
 pub(in crate::nsh) use crate::runtime::{
     DAEMON_DISCONNECTED, DraftSettingsReceipt, DraftSettingsResult, ProfileChange,
     session::{FirstPromptReceipt, FirstSession},
-    workspace::controller::{self as workspace_order},
+    workspace::{controller as workspace_order, worktree as draft_checkout},
 };
 pub(in crate::nsh) type HostProfilesReply =
     std::sync::mpsc::Receiver<Result<crate::daemon::ProfileCatalog, String>>;

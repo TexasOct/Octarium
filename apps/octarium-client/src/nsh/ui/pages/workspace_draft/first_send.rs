@@ -25,6 +25,7 @@ pub(super) struct Input {
     pub confirmed_settings: Signal<Option<SettingsRequest>>,
     pub importing_attachments: Signal<bool>,
     pub project_add: Signal<crate::nsh::window::DraftProjectAdd>,
+    pub worktree_open: Signal<bool>,
     pub sending: Signal<bool>,
 }
 
@@ -212,6 +213,7 @@ pub(super) fn actions(
             && !occlusion.is_some_and(Occlusion::blocked)
             && !input.sending.get()
             && !input.importing_attachments.get()
+            && !input.worktree_open.get()
             && input.project_add.get() != crate::nsh::window::DraftProjectAdd::Pending
             && !blocked.get()
             && !input.save.error.with(Option::is_some)

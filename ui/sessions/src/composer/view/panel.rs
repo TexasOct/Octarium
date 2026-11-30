@@ -24,7 +24,6 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
 ) -> impl IntoElement {
     let controls = super::controls::controls(state.clone(), copy);
     let settings = super::selectors::toolbar(state.clone(), copy);
-    let context_meter = super::context_meter::meter(state.current(), copy);
     // Content-sized hit regions keep the left-aligned agent selector and the
     // centered jump action from intercepting the reading surface.
     let reading_controls = floating_anchor()
@@ -32,6 +31,8 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
         .child(super::selectors::agent_selector(state.clone(), copy));
     let pane_active = use_context::<super::ComposerPaneActive>();
     let pane_focused = move || pane_active.is_none_or(|active| active.0.get());
+    let focused = computed(pane_focused);
+    let context_meter = super::context_meter::meter(state.current(), focused, copy);
     let reading_action = centered_anchor()
         .child(reading_action)
         .test_id("session-jump-latest-anchor");
@@ -139,14 +140,13 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
         .map(|card| card.0)
         .unwrap_or_else(element_ref);
     let editor_ref = element_ref();
-    let resting_edge = style::surface_edge(style::SurfaceRole::Card);
     let editor = composer_surface()
         .border_color(move || {
-            if pane_focused() {
-                style::focus_border()
+            style::neutral(if focused.get() {
+                style::surface::COMPOSER_FOCUS_EDGE
             } else {
-                resting_edge()
-            }
+                style::surface::COMPOSER_IDLE_EDGE
+            })
         })
         .element_ref(&card_ref)
         .child(
@@ -203,15 +203,14 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
                 .child(context_meter)
                 .child(
                     style::stop_action()
-                        .style_when(move || !stop_visible.get(), |s| s.hidden())
                         .accessibility_label(move || {
                             Some(super::tr(copy, MessageId::SessionStopAccessibility, &[]).into())
                         })
-                        .disabled(move || stop_disabled.get())
+                        .disabled(move || !stop_visible.get() || stop_disabled.get())
                         .on_press(move || stop.stop_active_work()),
                 )
                 .child(
-                    style::send_action_with_status(send_disabled, sending)
+                    style::composer_send_action(send_disabled, sending, focused)
                         .accessibility_label(move || {
                             Some(super::tr(copy, send_label.get(), &[]).into())
                         })

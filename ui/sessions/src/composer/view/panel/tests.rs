@@ -41,7 +41,10 @@ fn native_wrapper_preserves_total_budget_and_asymmetric_insets() {
     }
     assert_eq!(native_textarea_height(0.0), 0.0);
     assert_eq!(native_textarea_height(-1.0), 0.0);
-    assert_eq!(native_textarea_height(66.0), 60.0);
+    assert_eq!(
+        native_textarea_height(66.0),
+        66.0 - dimension::COMPOSER_NATIVE_TOP
+    );
 }
 #[test]
 fn measured_native_content_grows_shrinks_and_caps_without_fake_line_counts() {
@@ -136,11 +139,11 @@ fn short_textarea_reserves_measured_attachments_queue_and_keeps_one_native_line(
         let bare = textarea_height(measured(900.0), height, true, 15.0);
         let attachments = textarea_height(measured(900.0), height, true, 79.0);
         let queue_and_attachments = textarea_height(measured(900.0), height, true, 179.0);
-        assert!((37.0..=dimension::COMPOSER_TEXTAREA_MAX).contains(&bare));
+        assert!((32.0..=dimension::COMPOSER_TEXTAREA_MAX).contains(&bare));
         assert!(queue_and_attachments <= attachments && attachments <= bare);
         assert!(bare <= textarea_height(measured(900.0), height, false, 15.0));
     }
-    assert_eq!(textarea_height(measured(900.0), 0.0, true, 100.0), 37.0);
+    assert_eq!(textarea_height(measured(900.0), 0.0, true, 100.0), 32.0);
     assert!(
         textarea_height(measured(900.0), 599.0, true, 15.0)
             > textarea_height(measured(900.0), 599.0, true, 79.0)

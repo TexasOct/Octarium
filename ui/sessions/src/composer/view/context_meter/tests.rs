@@ -62,7 +62,7 @@ fn MeterFixture() -> impl IntoElement {
         .w(px(400.0))
         .h(px(300.0))
         .p(px(20.0))
-        .child(meter_from_usage(usage, copy))
+        .child(meter_from_usage(usage, computed(|| true), copy))
 }
 
 #[test]

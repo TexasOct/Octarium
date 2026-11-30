@@ -19,13 +19,14 @@ pub fn reading_styles() -> TextViewStyles {
                 .min_w(px(0.0))
                 .modern_type(typography::BODY)
                 .text_color(style::color(ColorRole::Body))
-                .gap(px(space::MD)),
+                .gap(px(0.0)),
         ),
         heading: part(
             base()
                 .font_weight(weight::STRONG)
-                .text_color(style::color(ColorRole::Text)),
+                .text_color(style::color(ColorRole::ReadingHeading)),
         ),
+        paragraph: part(base().mb(px(space::SM))),
         heading1: part(
             base()
                 .modern_type(typography::READING_H1)
@@ -42,14 +43,14 @@ pub fn reading_styles() -> TextViewStyles {
         heading3: part(
             base()
                 .modern_type(typography::READING_H3)
-                .mt(px(space::LG))
-                .mb(px(space::XXS)),
+                .mt(px(dimension::READING_HEADING_TOP))
+                .mb(px(dimension::READING_HEADING_BOTTOM)),
         ),
         heading4: part(
             base()
-                .modern_type(typography::BODY)
-                .mt(px(space::MD))
-                .mb(px(space::XXS)),
+                .modern_type(typography::READING_H3)
+                .mt(px(dimension::READING_HEADING_TOP))
+                .mb(px(dimension::READING_HEADING_BOTTOM)),
         ),
         heading5: part(base().modern_type(typography::BODY).mt(px(space::XS))),
         heading6: part(
@@ -65,10 +66,11 @@ pub fn reading_styles() -> TextViewStyles {
         ),
         code: part(
             base()
-                .modern_type(typography::CODE)
-                .text_size(px(11.8))
-                .bg(style::neutral(style::surface::BADGE))
-                .px(px(space::XXS))
+                .modern_type(typography::INLINE_CODE)
+                .text_color(style::color(ColorRole::InlineCode))
+                .bg(style::neutral(style::surface::INLINE_CODE_FILL))
+                .px(px(dimension::INLINE_CODE_X))
+                .py(px(dimension::INLINE_CODE_Y))
                 .rounded(px(shape::INLINE)),
         ),
         link: part(

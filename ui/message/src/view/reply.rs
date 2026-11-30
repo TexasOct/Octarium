@@ -4,7 +4,7 @@
 use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
 use octarium_ui_text::TextDocument;
-use octarium_ui_theme::style::{self, dimension};
+use octarium_ui_theme::style;
 
 use super::ViewCopy;
 use crate::rows::{RowId, RowPresentation, SectionKey, TranscriptRow};
@@ -43,11 +43,17 @@ pub(super) fn project(rows: &[TranscriptRow]) -> std::collections::HashMap<RowId
             continue;
         }
         if row.presentation == RowPresentation::Assistant {
-            fallback = Some(row.id);
+            if row
+                .sections
+                .iter()
+                .any(|section| !section.text.trim().is_empty())
+            {
+                fallback = Some(row.id);
+            }
             sections.extend(
                 row.sections
                     .iter()
-                    .filter(|section| !section.text.is_empty())
+                    .filter(|section| !section.text.trim().is_empty())
                     .map(|section| (section.key, section.text.clone())),
             );
         }
@@ -80,7 +86,13 @@ pub(super) fn for_owner(rows: &[TranscriptRow], owner: RowId) -> Option<Reply> {
         }
         if rows[start..end]
             .iter()
-            .rposition(|row| row.presentation == RowPresentation::Assistant)
+            .rposition(|row| {
+                row.presentation == RowPresentation::Assistant
+                    && row
+                        .sections
+                        .iter()
+                        .any(|section| !section.text.trim().is_empty())
+            })
             .map(|i| i + start)
             != Some(index)
         {
@@ -92,7 +104,7 @@ pub(super) fn for_owner(rows: &[TranscriptRow], owner: RowId) -> Option<Reply> {
         .iter()
         .filter(|row| row.presentation == RowPresentation::Assistant)
         .flat_map(|row| row.sections.iter())
-        .filter(|section| !section.text.is_empty())
+        .filter(|section| !section.text.trim().is_empty())
         .map(|section| (section.key, section.text.clone()))
         .collect::<Vec<_>>();
     (!sections.is_empty()).then_some(Reply { owner, sections })
@@ -118,6 +130,16 @@ fn selected_reply(
     })
 }
 
+pub(super) fn has_copy(
+    row: ReadSignal<TranscriptRow>,
+    replies: Memo<std::collections::HashMap<RowId, Reply>>,
+    footer: bool,
+    enabled: bool,
+) -> Memo<bool> {
+    let selected = selected_reply(row, replies, footer, enabled);
+    computed(move || selected.with(Option::is_some))
+}
+
 pub(super) fn copy_action(
     row: ReadSignal<TranscriptRow>,
     current: Memo<Vec<TranscriptRow>>,
@@ -134,7 +156,7 @@ pub(super) fn copy_action(
         |reply| reply.owner,
         move |reply, _| {
             let owner = reply.get_untracked().owner;
-            style::copy_action_button(true, move || {
+            style::reply_copy_button(move || {
                 let captured = reply.get_untracked();
                 if current
                     .with_untracked(|rows| for_owner(rows, owner))
@@ -155,13 +177,12 @@ pub(super) fn copy_action(
                     false
                 }
             })
-            .opacity(style::state::REPLY_COPY_OPACITY)
-            .hover(|s| {
-                s.bg(style::hover_surface())
-                    .opacity(style::state::REPLY_COPY_HOVER)
-            })
-            .w(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
-            .h(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
+            .child(
+                text(move || {
+                    copy.with(|i18n| i18n.borrow_mut().tr(MessageId::SessionCopyShort, &[]))
+                })
+                .accessibility_elements_hidden(true),
+            )
             .accessibility_label(move || {
                 Some(
                     copy.with(|i18n| i18n.borrow_mut().tr(MessageId::SessionCopyReply, &[]))

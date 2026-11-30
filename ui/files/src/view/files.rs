@@ -518,10 +518,29 @@ fn tree_row<M: FilesModel>(
                 .child(
                     nsh_core::element::svg(move || {
                         let item = row.get().1;
-                        icons::source(&item.kind, &item.name, item.expanded, item.is_symlink)
+                        if core_folder(&item) {
+                            nsh_core::element::ImageSrc::svg_markup(
+                                octarium_ui_theme::icons::markup(if item.expanded {
+                                    "folder-open"
+                                } else {
+                                    "folder"
+                                })
+                                .unwrap_or_default(),
+                            )
+                        } else {
+                            icons::source(&item.kind, &item.name, item.expanded, item.is_symlink)
+                        }
                     })
                     .size(px(style::dimension::FILE_TREE_ICON))
-                    .text_color(move || style::color(icons::color_role(&row.get().1.kind)))
+                    .text_color(move || {
+                        row.with(|row| {
+                            style::color(if core_folder(&row.1) {
+                                ColorRole::Accent
+                            } else {
+                                icons::color_role(&row.1.kind)
+                            })
+                        })
+                    })
                     .opacity(move || dot_entry_opacity(&row.get().1.name))
                     .flex_none(),
                 )
@@ -535,6 +554,15 @@ fn tree_row<M: FilesModel>(
                     .whitespace_nowrap()
                     .opacity(move || dot_entry_opacity(&row.get().1.name)),
                 ),
+        )
+}
+
+fn core_folder(item: &crate::navigator::projection::TreeProjectionItem) -> bool {
+    !item.is_symlink
+        && matches!(item.kind, TreeProjectionKind::Directory)
+        && matches!(
+            item.name.as_str(),
+            "apps" | "crates" | "docs" | "scripts" | "ui"
         )
 }
 

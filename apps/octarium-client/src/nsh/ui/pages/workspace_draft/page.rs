@@ -144,6 +144,7 @@ pub(crate) fn page(
     };
     let importing_attachments = signal(false);
     let sending = signal(false);
+    let worktree_open = signal(false);
     let editor_ref = nsh_core::element::element_ref();
     let attachment_import::Actions {
         pick: add_attachment,
@@ -174,6 +175,7 @@ pub(crate) fn page(
             confirmed_settings,
             importing_attachments,
             project_add,
+            worktree_open,
             sending,
         },
     );
@@ -204,6 +206,14 @@ pub(crate) fn page(
     let project_label = move || pickers.project_label(model, copy);
     let remote_path = signal(None::<ServiceId>);
     let project_registration = pickers.registration(state.clone(), copy, remote_path);
+    let checkout = worktree::panel(
+        state.clone(),
+        selected_project,
+        project_add,
+        sending,
+        worktree_open,
+        copy,
+    );
     let choice_state = move || ChoiceState {
         target: target_view,
         save_error,
@@ -378,6 +388,7 @@ pub(crate) fn page(
                             },
                         )),
                 )
+                .child(checkout)
                 .child(project_registration)
                 .child(
                     text(move || {

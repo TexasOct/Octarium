@@ -159,6 +159,38 @@ impl ViewState {
                 .with_untracked(|model| model.draft_projects(service).is_some())
     }
 
+    pub(crate) fn draft_visit(&self) -> ReadSignal<u64> {
+        self.draft_visit.read_only()
+    }
+
+    pub(in crate::nsh) fn start_draft_checkout(
+        &self,
+        source: draft_checkout::Source,
+        action: draft_checkout::Request,
+    ) -> Result<draft_checkout::Receipt, String> {
+        self.connection
+            .as_ref()
+            .ok_or_else(|| "Daemon connection unavailable".to_owned())?
+            .draft_worktree(source, action)
+    }
+
+    /// Admit the already-created directory through the normal draft registration
+    /// lane. It must still be the same visit; failure never replays Git.
+    pub(crate) fn register_draft_worktree(
+        &self,
+        visit: u64,
+        service: ServiceId,
+        root: std::path::PathBuf,
+        status: Signal<DraftProjectAdd>,
+    ) -> bool {
+        if self.draft_visit.get_untracked() != visit || !self.can_add_draft_project(&service) {
+            return false;
+        }
+        status.set(DraftProjectAdd::Idle);
+        self.add_draft_project(service, root, status);
+        status.get_untracked() == DraftProjectAdd::Pending
+    }
+
     pub(crate) fn add_draft_project(
         &self,
         service: ServiceId,

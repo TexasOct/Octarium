@@ -72,7 +72,7 @@ fn quiet_ink_and_modal_edges_are_calibrated_in_both_materials() {
     use super::{ColorRole::*, opacity, surfaces::*};
     assert_eq!(
         [Text, Body, Muted, Quiet].map(|role| opacity(role)[1]),
-        [0.92, 0.84, 0.56, 0.32]
+        [0.92, 0.85, 0.56, 0.33]
     );
     assert_eq!(opacity(Quiet)[0], 0.38);
     assert_eq!(opacity(SoftBorder), [0.08, 0.06]);
@@ -80,6 +80,10 @@ fn quiet_ink_and_modal_edges_are_calibrated_in_both_materials() {
         let modal = palette(mode, SurfaceRole::Popover, 0.72);
         assert_eq!(modal.edge.map(|paint| paint.alpha), [0.10, 0.11]);
         assert!(modal.fill.iter().all(|paint| paint.alpha >= 0.90));
+        let canvas = palette(mode, SurfaceRole::Canvas, 0.72);
+        assert_eq!(canvas.edge.map(|paint| paint.alpha), [0.10, 0.085]);
+        let group = palette(mode, SurfaceRole::ToolGroup, 0.72);
+        assert_eq!(group.edge[1].alpha, 0.065);
     }
 }
 
@@ -128,11 +132,12 @@ fn wide_geometry_matches_the_preview_clamps() {
 
 #[test]
 fn modern_geometry_and_compatibility_names_are_explicit() {
-    assert_eq!(dimension::WINDOW_HEADER, 50.0);
+    assert_eq!(dimension::WINDOW_HEADER, 48.0);
+    assert_eq!(dimension::CANVAS_INSET, 7.0);
     assert_eq!(dimension::WINDOW_HEADER_COMPACT, 48.0);
     assert_eq!(
         dimension::WINDOW_HEADER,
-        dimension::CONTROL_HEIGHT + dimension::TITLEBAR_ACTION_PADDING * 2.0,
+        dimension::TITLEBAR_ACTION + dimension::TITLEBAR_ACTION_PADDING * 2.0,
     );
     // The native window buttons keep their own box line.
     assert_eq!(
@@ -159,9 +164,9 @@ fn modern_geometry_and_compatibility_names_are_explicit() {
     assert_eq!(dimension::SETTINGS_NAV_ROW_INSET_Y, 8.0);
     assert_eq!(shape::CARD, 11.0);
     assert_eq!(shape::TAB, 7.0);
-    assert_eq!(shape::COMPOSER, 11.0);
+    assert_eq!(shape::COMPOSER, 12.0);
     assert_eq!(shape::COMPOSER_CONTROL, 6.0);
-    assert_eq!(shape::MESSAGE, 12.0);
+    assert_eq!(shape::MESSAGE, 11.0);
     assert_eq!(shape::PANE, shape::CARD);
     assert_eq!(
         [
@@ -246,7 +251,7 @@ fn typography_and_weights_keep_preview_intermediate_values() {
             line_height: 22.32
         }
     );
-    assert_eq!(dimension::COMPOSER_TEXTAREA, 44.0);
+    assert_eq!(dimension::COMPOSER_TEXTAREA, 38.32);
     assert_eq!(dimension::COMPOSER_ACTION, 28.0);
     assert_eq!(dimension::STATUS_DOT, 6.0);
     assert_eq!(state::DISABLED_OPACITY, 0.45);

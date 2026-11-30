@@ -33,7 +33,7 @@ pub(super) fn hint(value: impl Fn() -> String + 'static) -> TooltipContent {
     )
 }
 
-pub(super) const TOOLBAR_HEIGHT: f32 = 28.0;
+pub(super) const TOOLBAR_HEIGHT: f32 = dimension::TITLEBAR_ACTION;
 
 pub(super) fn toolbar_icon(icon: &str) -> nsh_base::ButtonElement {
     style::ghost_icon(icon)
@@ -65,7 +65,7 @@ pub(super) fn view_switcher(mode: Signal<Mode>, copy: Copy) -> impl IntoElement 
         .rounded(px(shape::CONTROL))
         .bg(style::neutral(style::surface::GROOVE))
         .border(px(dimension::BORDER))
-        .border_color(style::surface_border())
+        .border_color(style::neutral(style::surface::GROOVE_EDGE))
         .child(option(
             Mode::Projects,
             "folder",
@@ -133,11 +133,6 @@ pub(super) fn new_workspace(copy: Copy) -> impl IntoElement {
                 .min_w(px(0.0))
                 .truncate(),
         )
-        .child(
-            style::icon("chevron-right")
-                .flex_none()
-                .text_color(style::color(ColorRole::Quiet)),
-        )
 }
 
 pub(super) fn row_content(row: ReadSignal<Row>, project: bool, copy: Copy) -> impl IntoElement {
@@ -190,7 +185,7 @@ pub(super) fn row_content(row: ReadSignal<Row>, project: bool, copy: Copy) -> im
                             .flex_row()
                             .flex_none()
                             .items_center()
-                            .gap(px(dimension::DETAIL_GAP))
+                            .gap(px(dimension::SIDEBAR_STATUS_GAP))
                             .child(status_light(row, copy))
                             .child(each(
                                 move || {
@@ -250,153 +245,34 @@ fn status_light(row: ReadSignal<Row>, copy: Copy) -> impl IntoElement {
 }
 
 fn metadata(row: ReadSignal<Row>, copy: Copy) -> impl IntoElement {
-    let daemon = move || {
-        row.with(|r| {
-            r.summary
-                .as_ref()
-                .map(|s| s.daemon.clone())
-                .unwrap_or_default()
-        })
-    };
-    let project = move || row.with(|r| r.summary.as_ref().and_then(|s| s.project.clone()));
-    let has_git = move || row.with(|r| r.summary.as_ref().is_some_and(|s| s.git.is_some()));
-    let has_linked_worktree = move || {
-        row.with(|r| {
-            r.summary
-                .as_ref()
-                .is_some_and(|s| s.git.as_ref().is_some_and(|git| git.linked_worktree))
-        })
-    };
-    let host_index = move || row.with(|r| r.summary.as_ref().map_or(0, |s| s.host_index));
-    let branch = move || {
-        row.with(|r| {
-            r.summary.as_ref().and_then(|s| s.git.as_ref()).map(|git| {
+    let label = move || {
+        row.with(|row| {
+            let Some(summary) = &row.summary else {
+                return String::new();
+            };
+            let branch = summary.git.as_ref().map(|git| {
                 git.branch
                     .clone()
                     .unwrap_or_else(|| tr(copy, MessageId::NavigatorDetachedHead))
-            })
+            });
+            match (branch, summary.daemon.is_empty()) {
+                (Some(branch), false) => format!("{branch} · {}", summary.daemon),
+                (Some(branch), true) => branch,
+                (None, _) => summary.daemon.clone(),
+            }
         })
     };
-    let tree = move |full| {
-        row.with(|r| {
-            r.summary.as_ref().and_then(|s| s.git.as_ref()).map(|git| {
-                let path = &git.worktree;
-                if full {
-                    path.to_string_lossy().into_owned()
-                } else if git.linked_worktree {
-                    path.file_name()
-                        .unwrap_or(path.as_os_str())
-                        .to_string_lossy()
-                        .into_owned()
-                } else {
-                    tr(copy, MessageId::NavigatorWorktreeMain)
-                }
-            })
-        })
-    };
-    // Pack by caption width rather than reserving columns. Long hostnames
-    // compress first so short branch/worktree labels stay legible.
     view()
-        .flex_row()
-        .min_w(px(0.0))
         .w_full()
-        .gap(px(5.0))
-        .font_weight(weight::REGULAR)
-        .child(when(has_git, move || {
-            value(
-                "git-branch",
-                ColorRole::Quiet,
-                0.35,
-                move || branch().unwrap_or_else(|| "–".into()),
-                move || branch().unwrap_or_else(|| tr(copy, MessageId::NavigatorBranchUnobserved)),
-            )
-        }))
-        .child(when(
-            move || project().is_some(),
-            move || {
-                value(
-                    "folder",
-                    ColorRole::Quiet,
-                    1.0,
-                    move || project().unwrap_or_default(),
-                    move || project().unwrap_or_default(),
-                )
-            },
-        ))
-        .child(host_value(host_index, daemon, daemon))
-        .child(when(has_linked_worktree, move || {
-            value(
-                "worktree",
-                ColorRole::Accent,
-                0.35,
-                move || tree(false).unwrap_or_else(|| "–".into()),
-                move || {
-                    tree(true).unwrap_or_else(|| tr(copy, MessageId::NavigatorWorktreeUnobserved))
-                },
-            )
-        }))
-}
-
-fn host_value(
-    host_index: impl Fn() -> usize + 'static,
-    short: impl Fn() -> String + 'static,
-    full: impl Fn() -> String + 'static,
-) -> impl IntoElement {
-    const ICON: f32 = 11.0;
-    view()
-        .flex_auto()
-        .flex_grow(0.0)
-        .flex_shrink(2.5)
-        .min_w(px(ICON + space::XS))
-        .flex_row()
-        .items_center()
-        .gap(px(3.0))
+        .min_w(px(0.0))
         .overflow_hidden()
-        .text_color(style::color(ColorRole::Muted))
-        .tooltip(hint(full))
+        .tooltip(hint(label))
         .child(
-            style::icon("server")
-                .flex_none()
-                .w(px(ICON))
-                .h(px(ICON))
-                .text_color(move || style::host_dot_color(host_index())),
-        )
-        .child(
-            view().flex_auto().min_w(px(0.0)).overflow_hidden().child(
-                text(short)
-                    .w_full()
-                    .modern_type(typography::WORKSPACE_METADATA)
-                    .truncate(),
-            ),
-        )
-}
-
-fn value(
-    icon: &str,
-    tone: ColorRole,
-    shrink: f32,
-    short: impl Fn() -> String + 'static,
-    full: impl Fn() -> String + 'static,
-) -> impl IntoElement {
-    const ICON: f32 = 11.0;
-    view()
-        .flex_auto()
-        .flex_grow(0.0)
-        .flex_shrink(shrink)
-        .min_w(px(ICON + space::XS))
-        .flex_row()
-        .items_center()
-        .gap(px(3.0))
-        .overflow_hidden()
-        .text_color(style::color(tone))
-        .tooltip(hint(full))
-        .child(style::icon(icon).flex_none().w(px(ICON)).h(px(ICON)))
-        .child(
-            view().flex_auto().min_w(px(0.0)).overflow_hidden().child(
-                text(short)
-                    .w_full()
-                    .modern_type(typography::WORKSPACE_METADATA)
-                    .truncate(),
-            ),
+            text(label)
+                .w_full()
+                .modern_type(typography::WORKSPACE_METADATA)
+                .font_weight(weight::REGULAR)
+                .text_color(style::color(ColorRole::Muted))
+                .truncate(),
         )
 }

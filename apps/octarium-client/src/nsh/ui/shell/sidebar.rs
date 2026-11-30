@@ -196,7 +196,7 @@ pub(crate) fn navigation(
                 .child(
                     view().flex_shrink(1.0).min_w(px(0.0))
                     .tooltip(presentation::hint(move || tr(MessageId::WorkspaceDraftOpen)))
-                    .child(style::label_action("plus")
+                    .child(style::ghost_label_button("plus")
                         .modern_type(typography::WORKSPACE)
                         .font_weight(weight::MEDIUM)
                         .h(px(presentation::TOOLBAR_HEIGHT))
@@ -205,20 +205,15 @@ pub(crate) fn navigation(
                         .flex_shrink(1.0)
                         .px(px(style::space::SM))
                         .gap(px(style::space::XS))
-                        .bg(style::surface_tint())
-                        .text_color(style::color(ColorRole::SecondaryControl))
-                        .border(px(dimension::BORDER))
-                        .border_color(style::neutral(style::surface::ACTION_EDGE))
-                        .hover(|s| s.bg(style::neutral(style::surface::ACTION_HOVER)))
-                        .focus_visible(|s| s.border_color(style::color(ColorRole::Focus)))
+                        .rounded(px(shape::CONTROL))
+                        .text_color(style::color(ColorRole::Muted))
+                        .hover(|s| s.bg(style::neutral(style::surface::GHOST_HOVER)).text_color(style::color(ColorRole::Text)))
+                        .focus_visible(|s| s.outline(px(dimension::BORDER)).outline_color(style::color(ColorRole::Focus)))
                         .disabled_style(|s| s.opacity(1.0))
                         .accessibility_label(move || Some(tr(MessageId::WorkspaceDraftOpen).into()))
                         .disabled(move || composing.get())
                         .selected(in_draft)
-                        .selected_style(|s| {
-                            s.bg(style::raised_surface())
-                                .text_color(style::color(ColorRole::Accent))
-                        })
+                        .selected_style(|s| s.text_color(style::color(ColorRole::Accent)))
                         .on_press(move || {
                             if open_draft.open_draft(None) {
                                 overlay_open.set(false);
@@ -272,7 +267,7 @@ pub(crate) fn navigation(
                             row.occurrence,
                         )
                     },
-                    move |row, _| {
+                    move |row, index| {
                         let captured = row.get_untracked();
                         let project = matches!(captured.target, Target::Project(_));
                         let placeholder = matches!(captured.target, Target::NewWorkspace(_));
@@ -293,6 +288,14 @@ pub(crate) fn navigation(
                         let handle_targets = targets.clone();
                         let is_drag_handle = computed(move || handle_targets.is_drag_handle(row));
                         let hovered = signal(false);
+                        let menu_state = state.clone();
+                        let has_options = computed(move || {
+                            !placeholder && row.with(|row| {
+                                row_can_rename(&menu_state, row) || archive::can_archive(&menu_state, row)
+                            })
+                        });
+                        let show_options = move || has_options.get() && !is_dragged.get()
+                            && (compact.get() || hovered.get());
                         let row_button = button()
                             .element_ref(&trigger)
                             .w_full()
@@ -312,7 +315,7 @@ pub(crate) fn navigation(
                             }))
                             .pr(move || {
                                 px(dimension::SIDEBAR_ROW_INSET_X
-                                    + if !placeholder && (compact.get() || hovered.get()) {
+                                    + if show_options() {
                                         dimension::SIDEBAR_ROW_ACTION_RESERVE
                                     } else {
                                         0.0
@@ -325,21 +328,21 @@ pub(crate) fn navigation(
                                     8.0
                                 })
                             })
-                            .rounded(px(shape::CONTROL))
+                            .rounded(px(if project || placeholder { shape::CONTROL } else { shape::WORKSPACE_ROW }))
                             .border(px(dimension::BORDER))
                             .border_color(AdaptiveColor::TRANSPARENT)
                             .modern_type(if project {
-                                typography::PROJECT
+                                typography::SIDEBAR_HEADING
                             } else {
                                 typography::WORKSPACE
                             })
-                            .text_color(style::color(ColorRole::Muted))
+                            .text_color(style::color(if project { ColorRole::SidebarGroup } else { ColorRole::Muted }))
                             .hover(|s| {
                                 s.bg(style::hover_surface())
                                     .text_color(style::color(ColorRole::Text))
                                     .selected(|s| {
-                                        s.bg(style::raised_surface())
-                                            .border_color(style::surface_border())
+                                        s.bg(style::neutral(style::surface::WORKSPACE_SELECTED))
+                                            .border_color(style::neutral(style::surface::WORKSPACE_SELECTED_EDGE))
                                             .text_color(style::color(ColorRole::Text))
                                     })
                             })
@@ -348,8 +351,8 @@ pub(crate) fn navigation(
                             .disabled_style(|s| s.opacity(1.0))
                             .selected(move || !in_draft() && row.get().selected)
                             .selected_style(|s| {
-                                s.bg(style::raised_surface())
-                                    .border_color(style::surface_border())
+                                s.bg(style::neutral(style::surface::WORKSPACE_SELECTED))
+                                    .border_color(style::neutral(style::surface::WORKSPACE_SELECTED_EDGE))
                                     .text_color(style::color(ColorRole::Text))
                                     .font_weight(weight::EMPHASIS)
                             })
@@ -480,7 +483,7 @@ pub(crate) fn navigation(
                                 },
                             )
                             .style_when(move || is_dragged.get(), |s| s.cursor(Cursor::Grabbing))
-                            .style_when(move || project, |s| s.pt(px(style::space::XS)))
+                            .style_when(move || project && index.get() > 0, |s| s.pt(px(dimension::SIDEBAR_GROUP_GAP)))
                             .accessibility_state(move || AccessibilityState {
                                 expanded: project.then(|| row.get().expanded),
                                 ..AccessibilityState::default()
@@ -501,20 +504,8 @@ pub(crate) fn navigation(
                                             .absolute()
                                             .top(px(3.0))
                                             .right(px(2.0))
-                                            .style_when(
-                                                move || {
-                                                    !is_dragged.get()
-                                                        && (compact.get() || hovered.get())
-                                                },
-                                                |s| s.opacity(1.0),
-                                            )
-                                            .style_when(
-                                                move || {
-                                                    is_dragged.get()
-                                                        || (!compact.get() && !hovered.get())
-                                                },
-                                                |s| s.opacity(0.0),
-                                            )
+                                            .style_when(move || !has_options.get() || is_dragged.get(), |s| s.hidden())
+                                            .style_when(move || !show_options(), |s| s.opacity(0.0).pointer_events(PointerEvents::None))
                                             .focus_within(|s| s.opacity(1.0))
                                             .child(action),
                                     ),
@@ -1010,10 +1001,10 @@ fn host_menu_pill(
         .px(px(8.0))
         .gap(px(5.0))
         .rounded(px(shape::CONTROL))
-        .bg(style::surface_tint())
+        .bg(style::neutral(style::surface::GLASS_FILL))
         .border(px(dimension::BORDER))
-        .border_color(style::surface_border())
-        .hover(|s| s.bg(style::hover_surface()))
+        .border_color(style::neutral(style::surface::GLASS_EDGE))
+        .hover(|s| s.bg(style::neutral(style::surface::ACTION_HOVER)))
         .child(
             view()
                 .flex_row()
@@ -1299,23 +1290,7 @@ fn host_menu_pill(
 /// The sidebar footer keeps non-healthy connection facts and the equal-width
 /// archive/settings pill pair, matching `.dr-foot` in the HTML reference.
 fn footer_action(icon: &str) -> nsh_base::ButtonElement {
-    style::ghost_label_button(icon)
-        .modern_type(typography::PROJECT)
-        .font_weight(weight::MEDIUM)
-        .justify_center()
-        .w_full()
-        .min_w(px(0.0))
-        .h(px(dimension::TOUCH_TARGET))
-        .min_h(px(dimension::TOUCH_TARGET))
-        .text_color(style::color(ColorRole::Muted))
-        .hover(|s| {
-            s.bg(style::hover_surface())
-                .text_color(style::color(ColorRole::Text))
-        })
-        .focus_visible(|s| {
-            s.outline(px(dimension::BORDER))
-                .outline_color(style::color(ColorRole::Focus))
-        })
+    style::sidebar_footer_button(icon).w_full().flex_none()
 }
 
 fn footer(

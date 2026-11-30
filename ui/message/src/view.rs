@@ -23,6 +23,7 @@ mod media;
 mod reading;
 mod reply;
 mod stream_fade;
+mod user_preview;
 
 use crate::rows::{
     ActivityVisual, RowId, RowPresentation, Section, SectionPresentation, TranscriptRow,
@@ -216,7 +217,7 @@ fn row_in_context(
 ) -> AnyElement {
     when(
         move || row.with(|row| row.presentation == RowPresentation::User),
-        move || user_message(row, current, tail, style_kind, copy),
+        move || user_message(row, current, disclosures, tail, style_kind, copy),
     )
     .otherwise(move || {
         standard_message(
@@ -287,7 +288,7 @@ fn standard_message(
             row.with(|row| {
                 row.sections
                     .iter()
-                    .filter(|s| !compact.get() || has_section_content(s))
+                    .filter(|section| has_section_content(section))
                     .cloned()
                     .collect::<Vec<_>>()
             })
@@ -363,10 +364,14 @@ fn standard_message(
         visited.get()
     });
     let empty = move || {
-        compact.get()
-            && row
-                .with(|row| !row.sections.iter().any(has_section_content) && row.summary.is_empty())
+        row.with(|row| {
+            !row.sections.iter().any(has_section_content)
+                && (!is_group || row.children.is_empty())
+                && (row.summary.is_empty() || is_group)
+        })
     };
+    let has_header = move || row.with(header::has_header);
+    let has_reply_copy = reply::has_copy(row, replies, false, style_kind == RowStyle::Session);
     let reveal_region = element_ref();
     let header_region = element_ref();
     let upward_open = Rc::new(std::cell::Cell::new(false));
@@ -530,7 +535,8 @@ fn standard_message(
         .w_full()
         .modern_type(typography::BODY)
         .text_color(style::color(ColorRole::Body))
-        .gap(px(space::XS))
+        // Explicit margins on nonempty regions, never a gap around an empty wrapper.
+        .gap(px(0.0))
         // One frame owns the activity group, even while collapsed. Its
         // children retain their own existing status and disclose behavior.
         .style_when(
@@ -542,6 +548,12 @@ fn standard_message(
                     .rounded(px(style::shape::TOOL_GROUP))
             },
         )
+        .hover(|s| {
+            s.style_when(
+                move || is_group && !grouped.get(),
+                |s| s.border_color(style::neutral(style::surface::TOOL_HOVER_EDGE)),
+            )
+        })
         // No clipping here: the disclosure button owns its focus ring.
         .style_when(
             move || compact.get() && (!disclosable.get() || open.get()),
@@ -550,7 +562,6 @@ fn standard_message(
                     .rounded(px(style::shape::CODE))
                     .border(px(dimension::BORDER))
                     .border_color(style::color(ColorRole::SoftBorder))
-                    .gap(px(0.0))
             },
         )
         // A folded notice or failure keeps a visible frame in its own tone.
@@ -568,12 +579,7 @@ fn standard_message(
                                 .map_or(ColorRole::SoftBorder, |level| level.color()),
                         )
                     })
-                    .gap(px(space::XS))
             },
-        )
-        .style_when(
-            move || empty() || (disclosable.get() && !open.get()),
-            |s| s.gap(px(0.0)),
         )
         .child(
             view()
@@ -581,7 +587,8 @@ fn standard_message(
                 .flex_row()
                 .items_center()
                 .min_w(px(0.0))
-                .gap(px(space::SM))
+                .gap(px(space::MD))
+                .style_when(move || !has_header(), |s| s.hidden())
                 .child(header::header(
                     row,
                     disclosures,
@@ -611,6 +618,10 @@ fn standard_message(
                 .w_full()
                 .gap(px(space::XS))
                 .style_when(
+                    move || has_header() && !is_group && (!disclosable.get() || open.get()),
+                    |s| s.mt(px(dimension::REPLY_GAP)),
+                )
+                .style_when(
                     move || compact.get(),
                     |s| s.modern_type(typography::TOOL_COMMAND).gap(px(0.0)),
                 )
@@ -628,7 +639,11 @@ fn standard_message(
                         )
                         .style_when(
                             move || {
-                                row.with(|row| row.summary.is_empty() || !row.sections.is_empty())
+                                row.with(|row| {
+                                    row.summary.is_empty()
+                                        || row.sections.iter().any(has_section_content)
+                                        || is_group
+                                })
                             },
                             |s| s.hidden(),
                         ),
@@ -638,6 +653,10 @@ fn standard_message(
                         .flex_col()
                         .min_w(px(0.0))
                         .w_full()
+                        .style_when(
+                            move || !row.with(|row| row.sections.iter().any(has_section_content)),
+                            |s| s.hidden(),
+                        )
                         .style_when(move || compact.get(), |s| s.gap(px(0.0)))
                         .style_when(
                             move || row.with(|row| row.activity_visual == ActivityVisual::Thinking),
@@ -652,6 +671,10 @@ fn standard_message(
                         .min_w(px(0.0))
                         .w_full()
                         .gap(px(space::XS))
+                        .style_when(
+                            move || !is_group && children_rows.with(Vec::is_empty),
+                            |s| s.hidden(),
+                        )
                         .style_when(
                             move || row.with(|row| row.group),
                             |s| {
@@ -835,6 +858,8 @@ fn standard_message(
                 .w_full()
                 .min_w(px(0.0))
                 .justify_start()
+                .mt(px(dimension::MESSAGE_COPY_TOP))
+                .style_when(move || !has_reply_copy.get(), |s| s.hidden())
                 .child(reply::copy_action(
                     row,
                     current,
@@ -907,6 +932,7 @@ fn sync_tail(rows: &[TranscriptRow], tail: &RefCell<TailTracker>, expecting_fres
 fn user_message(
     row: ReadSignal<TranscriptRow>,
     current: Memo<Vec<TranscriptRow>>,
+    disclosures: Disclosures,
     tail: ReadSignal<Rc<RefCell<TailTracker>>>,
     style_kind: RowStyle,
     copy: ViewCopy,
@@ -1046,16 +1072,13 @@ fn user_message(
                             .flex_col()
                             .min_w(px(0.0))
                             .w_full()
-                            .px(px(dimension::USER_MESSAGE_INSET_X))
-                            .py(px(dimension::USER_MESSAGE_INSET_Y))
+                            .px(px(dimension::MESSAGE_BUBBLE_X))
+                            .py(px(dimension::MESSAGE_BUBBLE_Y))
                             .bg(style::color(ColorRole::UserMessage))
                             .border(px(dimension::BORDER))
                             .border_color(style::color(ColorRole::UserMessageBorder))
                             .text_color(style::color(ColorRole::Text))
-                            .rounded_tl(px(16.0))
-                            .rounded_tr(px(16.0))
-                            .rounded_bl(px(16.0))
-                            .rounded_br(px(5.0))
+                            .rounded(px(style::shape::MESSAGE))
                             .style_when(
                                 move || style_kind == RowStyle::Session,
                                 |s| {
@@ -1066,30 +1089,36 @@ fn user_message(
                                         .ml(auto())
                                 },
                             )
-                            .child(each(
-                                move || {
-                                    row.with(|row| {
-                                        row.sections
-                                            .iter()
-                                            .filter(|s| !s.is_attachment())
-                                            .cloned()
-                                            .collect::<Vec<_>>()
-                                    })
-                                },
-                                |section| section.key,
-                                move |section, _| {
-                                    view().w_full().min_w(px(0.0)).child(section_body(
-                                        section,
-                                        row,
-                                        current,
-                                        style_kind,
-                                        copy,
-                                        computed(|| false),
-                                        computed(|| false),
-                                        computed(|| true),
-                                        false,
-                                    ))
-                                },
+                            .child(user_preview::body(
+                                row,
+                                disclosures,
+                                current,
+                                copy,
+                                each(
+                                    move || {
+                                        row.with(|row| {
+                                            row.sections
+                                                .iter()
+                                                .filter(|s| !s.is_attachment())
+                                                .cloned()
+                                                .collect::<Vec<_>>()
+                                        })
+                                    },
+                                    |section| section.key,
+                                    move |section, _| {
+                                        view().w_full().min_w(px(0.0)).child(section_body(
+                                            section,
+                                            row,
+                                            current,
+                                            style_kind,
+                                            copy,
+                                            computed(|| false),
+                                            computed(|| false),
+                                            computed(|| true),
+                                            false,
+                                        ))
+                                    },
+                                ),
                             ))
                     },
                 )),

@@ -404,7 +404,7 @@ fn reply_without_duration_uses_one_bottom_fallback_per_user_segment_and_skips_em
         .filter_map(|r| reply::for_owner(&rows, r.id))
         .collect::<Vec<_>>();
     assert_eq!(replies.len(), 2);
-    assert_eq!(replies[0].owner, rows[3].id);
+    assert_eq!(replies[0].owner, rows[2].id);
     assert_eq!(replies[0].sections.len(), 2);
     assert_eq!(replies[1].owner, rows[5].id);
 }

@@ -79,7 +79,7 @@ pub(crate) fn titlebar_attributes(height: f32) -> WindowAttributes {
 #[test]
 fn custom_titlebar_centers_native_controls_at_both_shell_heights() {
     for (height, mac_y) in [
-        (dimension::WINDOW_HEADER, 18.0),
+        (dimension::WINDOW_HEADER, 17.0),
         (dimension::WINDOW_HEADER_COMPACT, 17.0),
     ] {
         let attributes = titlebar_attributes(height);
@@ -384,8 +384,12 @@ pub(crate) fn titlebar(
                                                 .gap(px(style::space::XXS))
                                                 .px(px(dimension::BRANCH_INSET_X))
                                                 .py(px(style::space::XXS))
-                                                .rounded(px(style::shape::KEYCAP))
-                                                .bg(style::neutral(style::surface::BADGE))
+                                                .rounded(px(style::shape::BRANCH))
+                                                .bg(style::neutral(style::surface::BADGE_FILL))
+                                                .border(px(dimension::BORDER))
+                                                .border_color(style::neutral(
+                                                    style::surface::BADGE_EDGE,
+                                                ))
                                                 .child(
                                                     style::icon("git-branch")
                                                         .size(px(typography::BRANCH.size))
@@ -480,7 +484,7 @@ pub(crate) fn titlebar(
                 .style_when(move || compact_subscreen.get(), |s| s.hidden())
                 .child(naming_status(state.clone(), copy))
                 .child(
-                    style::ghost_icon("sun")
+                    style::glass_icon("sun")
                         .disabled_style(|s| s.opacity(1.0))
                         .disabled(move || blocked.get())
                         .accessibility_label(move || Some(tr(MessageId::SettingsTheme).into()))
@@ -509,25 +513,13 @@ pub(crate) fn titlebar(
                             .into_element(),
                         ))
                         .child(
-                            style::disclosure_action("panel-right-open")
-                                .size(px(dimension::COMPOSER_ACTION))
-                                .hover(|s| s.bg(style::neutral(style::surface::GHOST_HOVER)))
-                                .style_when(
-                                    move || inspector_open.get(),
-                                    |s| {
-                                        s.bg(style::raised_surface())
-                                            .text_color(style::color(ColorRole::Text))
-                                    },
-                                )
+                            style::glass_icon("panel-right-open")
+                                .selected(move || inspector_open.get())
                                 .disabled_style(|s| s.opacity(1.0))
                                 .element_ref(&inspector_trigger)
-                                .accessibility_state(move || AccessibilityState {
-                                    expanded: Some(inspector_open.get()),
-                                    ..AccessibilityState::default()
-                                })
                                 .style_when(move || settings_open.get(), |s| s.hidden())
                                 .disabled(move || blocked.get())
-                                .optional_label(move || {
+                                .accessibility_label(move || {
                                     Some(
                                         tr(if inspector_open.get() {
                                             MessageId::ShellHideInspector

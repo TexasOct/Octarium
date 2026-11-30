@@ -60,6 +60,8 @@ fn explicit_toolbar_sort_menu_and_toggles_dispatch_deltas_on_the_same_root() {
         AccessibilityRole::MenuItemRadio
     );
     ui.press(by_type);
+    ui.focus(sort);
+    ui.key("down");
     ui.press(ui.target("Ascending"));
     ui.press(ui.target("Show hidden files"));
     INTENTS.with(|slot| {
@@ -87,8 +89,11 @@ fn explicit_toolbar_sort_menu_and_toggles_dispatch_deltas_on_the_same_root() {
             model.files.preferences.show_hidden = false;
         })
     });
-    ui.target("Sort by: Modified");
+    let sort = ui.target("Sort by: Modified");
+    ui.focus(sort);
+    ui.key("down");
     ui.target("Descending");
+    ui.key("escape");
     assert!(
         !ui.accessibility[&ui.target("Show hidden files")]
             .state
@@ -135,6 +140,9 @@ fn unsupported_folder_reason_tracks_locale_on_the_same_disabled_control() {
 #[test]
 fn queued_toolbar_toggles_cannot_use_a_replacement_scope_or_selection() {
     let mut ui = Mounted::new();
+    let sort = ui.target("Sort by: Name");
+    ui.focus(sort);
+    ui.key("down");
     let direction = ui.target("Ascending");
     let hidden = ui.target("Show hidden files");
     ui.update(|model| model.update(|model| model.files.scope.as_mut().unwrap().incarnation += 1));
@@ -149,12 +157,11 @@ fn queued_toolbar_toggles_cannot_use_a_replacement_scope_or_selection() {
 }
 
 #[test]
-fn narrow_toolbar_is_one_scrollable_row_with_all_six_controls_in_order() {
+fn narrow_toolbar_keeps_five_controls_in_one_scrollable_row() {
     for dark in [false, true] {
         let mut ui = Mounted::with_width(dark, 160.0);
         let labels = [
             "Sort by: Name",
-            "Ascending",
             "New file",
             "New folder · Unsupported: safe exclusive folder creation is unavailable",
             "Show hidden files",
@@ -187,18 +194,15 @@ fn narrow_toolbar_is_one_scrollable_row_with_all_six_controls_in_order() {
             frame.origin.y = ui.core.measure(id).expect("tool layout").page.y;
             frame
         };
-        let mut frames: Vec<_> = labels[..2]
-            .iter()
-            .map(|label| geometry(&ui, label))
-            .collect();
+        let mut frames = vec![geometry(&ui, labels[0])];
         // Core mounts distant scroll content when it approaches the viewport.
         let max_x = ui.scroll_content[&id].width - ui.frames[&id].size.width;
         ui.core
             .set_scroll_offset(id, nsh_core::Point::new(max_x, Points(0.0)), 0);
         ui.commit();
-        let folder = ui.target(labels[3]);
+        let folder = ui.target(labels[2]);
         assert!(ui.accessibility[&folder].state.disabled);
-        for label in &labels[2..] {
+        for label in &labels[1..] {
             frames.push(geometry(&ui, label));
         }
         assert!(
@@ -218,7 +222,7 @@ fn narrow_toolbar_is_one_scrollable_row_with_all_six_controls_in_order() {
             );
         }
         assert!(
-            (frames[5].origin.x + frames[5].size.width).0 > 160.0,
+            (frames[4].origin.x + frames[4].size.width).0 > 160.0,
             "the compacted toolbar still scrolls to reveal the full last control"
         );
     }

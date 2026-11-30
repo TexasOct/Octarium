@@ -209,11 +209,9 @@ impl Mounted {
             b,
             (octarium_ui_theme::design::opacity(ColorRole::UserMessage)[0] * 255.0).round() as u8,
         );
-        self.styles.iter().find_map(|(&id, style)| {
-            (style.background_color == color
-                && style.corner_radius.bottom_right == Some(Points(5.0)))
-            .then_some(id)
-        })
+        self.styles
+            .iter()
+            .find_map(|(&id, style)| (style.background_color == color).then_some(id))
     }
     fn is_inside(&self, mut id: NodeId, ancestor: NodeId) -> bool {
         while let Some(&parent) = self.parents.get(&id) {

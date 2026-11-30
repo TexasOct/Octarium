@@ -32,6 +32,15 @@ fn fixture(multiline: bool, child: bool) -> impl IntoElement {
 }
 
 fn fixture_row(row: TranscriptRow, child: bool, stale: bool) -> AnyElement {
+    fixture_row_with_disclosures(row, child, stale, signal(HashMap::new()))
+}
+
+fn fixture_row_with_disclosures(
+    row: TranscriptRow,
+    child: bool,
+    stale: bool,
+    disclosures: Disclosures,
+) -> AnyElement {
     let source = signal(row);
     let current = computed(move || {
         let mut live = source.get();
@@ -40,7 +49,6 @@ fn fixture_row(row: TranscriptRow, child: bool, stale: bool) -> AnyElement {
         }
         vec![live]
     });
-    let disclosures = signal(HashMap::new());
     let copy = signal_with(
         std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
         SignalEquals::Never,
@@ -143,6 +151,15 @@ impl Mount {
                         // focusable=None => press targets are keyboard stops.
                         self.focusable.insert(id, props.focus_stop(true));
                         if let Some(label) = props.accessibility.label {
+                            if label.as_ref() == "Copy reply" {
+                                self.reply_copy_nodes.insert(id);
+                            }
+                            self.labels.insert(label.to_string(), id);
+                        }
+                    }
+                    MountItem::AccessibilityLabel { id, label } => {
+                        self.labels.retain(|_, node| *node != id);
+                        if let Some(label) = label {
                             if label.as_ref() == "Copy reply" {
                                 self.reply_copy_nodes.insert(id);
                             }
@@ -298,17 +315,22 @@ fn actual_external_copy_rejects_stale_source_and_nonuser_actions_stay_inside() {
             },
             &[],
         );
-        let copy = mount.labels[&label];
+        let copy = *mount
+            .labels
+            .get(&label)
+            .unwrap_or_else(|| panic!("missing {label:?} for {expected:?}: {:?}", mount.labels));
         if expected != "sentinel" {
             assert_eq!(
-                mount.styles[&copy].opacity,
-                if expected == "assistant source" {
-                    style::state::REPLY_COPY_OPACITY
-                } else {
-                    1.0
-                },
+                mount.styles.get(&copy).map_or(1.0, |style| style.opacity),
+                1.0,
                 "nonuser action remains visible"
             );
+            if expected == "assistant source" {
+                assert!(
+                    mount.texts.contains_key("Copy"),
+                    "reply copy has a visible label"
+                );
+            }
             let (copy_x, copy_y) = mount.origin(copy);
             let (text_x, text_y) = mount.origin(mount.texts[expected]);
             assert!(
@@ -328,6 +350,123 @@ fn actual_external_copy_rejects_stale_source_and_nonuser_actions_stay_inside() {
         mount.collect(&mut core);
         assert_eq!(clipboard.text().as_deref(), Some(expected));
     }
+}
+
+const WRAPPING_USER_TEXT: &str = concat!(
+    "This message is one long paragraph, with no explicit line breaks. ",
+    "The preview is based on the actual width of the text. ",
+    "A narrow pane should count soft wraps and expose an expansion control. ",
+    "A wide pane should show the entire paragraph without offering an action."
+);
+
+#[component]
+fn UserPreviewFixture() -> impl IntoElement {
+    let slot = signal(false);
+    let disclosures = signal(HashMap::new());
+    view()
+        .flex_col()
+        .w_full()
+        .child(
+            view()
+                .optional_label("Swap user row")
+                .on_press(move || slot.update(|value| *value = !*value)),
+        )
+        .child(each(
+            move || vec![slot.get()],
+            |slot| *slot,
+            move |slot, _| {
+                let id = if slot.get_untracked() { 2 } else { 1 };
+                fixture_row_with_disclosures(
+                    row(996, id, WRAPPING_USER_TEXT),
+                    false,
+                    false,
+                    disclosures,
+                )
+            },
+        ))
+}
+
+#[test]
+fn wrapped_user_preview_keeps_full_copy_and_remembers_expansion_by_row_id() {
+    use nsh_core::clipboard::ClipboardBackend;
+    let mut core = Core::new(ApproxTextEngine, nsh_core::Size::new(px(208.0), px(720.0)));
+    core.set_components(nsh_base::registry());
+    let clipboard = std::sync::Arc::new(nsh_core::clipboard::MemoryClipboard::default());
+    core.set_clipboard(Some(clipboard.clone()));
+    core.mount_root(&Root::new::<UserPreviewFixture>(|| ()));
+    let mut mount = Mount::default();
+    let commit = |mount: &mut Mount, core: &mut Core<ApproxTextEngine>| {
+        // Native hosts deliver these callbacks between commits. A layout
+        // callback can schedule another commit to mount the disclosure.
+        for _ in 0..4 {
+            mount.collect(core);
+            let mut events = Vec::new();
+            core.take_events(&mut events);
+            for event in events {
+                match event {
+                    nsh_core::element::JsEvent::LayoutListener {
+                        host,
+                        id,
+                        listener,
+                        frame,
+                    } => {
+                        core.component_layout(host, id, &listener, frame);
+                    }
+                    nsh_core::element::JsEvent::Event(id, kind, payload) => {
+                        core.component_event(id, kind, &payload);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    };
+    let press = |mount: &mut Mount, core: &mut Core<ApproxTextEngine>, label: &str| {
+        let id = *mount
+            .labels
+            .get(label)
+            .unwrap_or_else(|| panic!("missing {label}: {:?}", mount.labels));
+        assert!(core.component_event(
+            id,
+            nsh_core::EventKind::Press,
+            &nsh_core::EventPayload::None
+        ));
+        commit(mount, core);
+    };
+    commit(&mut mount, &mut core);
+    let expand = "Expand message";
+    let collapse = "Collapse message";
+    let copy = I18n::new(Default::default()).tr(MessageId::SubagentsCopy, &[]);
+    let disclosure = *mount
+        .labels
+        .get(expand)
+        .expect("soft wraps exceed the preview");
+    assert!(mount.focusable[&disclosure]);
+    let collapsed_y = mount.origin(mount.labels[&copy]).1;
+    press(&mut mount, &mut core, &copy);
+    assert_eq!(clipboard.text().as_deref(), Some(WRAPPING_USER_TEXT));
+    press(&mut mount, &mut core, expand);
+    assert!(mount.labels.contains_key(collapse));
+    assert!(mount.origin(mount.labels[&copy]).1 > collapsed_y + typography::BODY.line_height);
+
+    press(&mut mount, &mut core, "Swap user row");
+    assert!(
+        mount.labels.contains_key(expand),
+        "a distinct id starts collapsed"
+    );
+    press(&mut mount, &mut core, "Swap user row");
+    assert!(
+        mount.labels.contains_key(collapse),
+        "remount restores this id's expansion"
+    );
+    press(&mut mount, &mut core, collapse);
+    assert_eq!(mount.origin(mount.labels[&copy]).1, collapsed_y);
+
+    core.set_viewport(nsh_core::Size::new(px(640.0), px(720.0)));
+    commit(&mut mount, &mut core);
+    assert!(
+        !mount.labels.contains_key(expand),
+        "no control when the whole message fits"
+    );
 }
 
 #[test]

@@ -237,7 +237,10 @@ pub(crate) fn tabs(
                                     .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
                                     .style_when(
                                         move || selected.get().as_ref() == Some(&row.get().item),
-                                        |s| s.bg(style::neutral(style::surface::ACTIVE_TAB)).border_color(style::surface_border()),
+                                        |s| {
+                                            s.bg(move || style::neutral(if pane_active.get() { style::surface::ACTIVE_TAB } else { style::surface::TAB_INACTIVE_FILL }))
+                                                .border_color(move || style::neutral(if pane_active.get() { style::surface::TAB_EDGE } else { style::surface::TAB_INACTIVE_EDGE }))
+                                        },
                                     )
                                     .style_when(
                                         move || {
@@ -259,7 +262,7 @@ pub(crate) fn tabs(
                                             style::tab()
                                                 .disabled_style(|s| s.opacity(move || style::availability_opacity(unavailable.get(), 1.0)))
                                                 .flex_shrink(1.0)
-                                                .selected_style(|s| s.bg(nsh_core::element::AdaptiveColor::TRANSPARENT).text_color(move || style::color(if pane_active.get() { ColorRole::Text } else { ColorRole::Muted })))
+                                                .selected_style(|s| s.bg(nsh_core::element::AdaptiveColor::TRANSPARENT).text_color(move || style::color(if pane_active.get() { ColorRole::TabActive } else { ColorRole::TabInactive })))
                                                 .selected(move || {
                                                     selected.get().as_ref() == Some(&row.get().item)
                                                 })

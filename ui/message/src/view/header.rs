@@ -12,6 +12,10 @@ use crate::{
 
 pub(super) mod activity;
 
+pub(super) fn has_header(row: &TranscriptRow) -> bool {
+    !row.title.is_empty() || !row.status.is_empty() || row.work_started_at.is_some()
+}
+
 pub(super) fn can_disclose(row: &TranscriptRow) -> bool {
     row.group || row.disclosure || row.expandable
 }
@@ -125,14 +129,7 @@ pub(super) fn header(
         .min_w(px(0.0))
         .w_full()
         .style_when(move || row.with(|row| row.work_footer), |s| s.w(auto()))
-        .style_when(
-            move || {
-                row.with(|row| {
-                    row.title.is_empty() && row.status.is_empty() && row.work_started_at.is_none()
-                })
-            },
-            |s| s.hidden(),
-        )
+        .style_when(move || !row.with(has_header), |s| s.hidden())
         .child(
             // `row` already owns all five shared feedback skins. A single View
             // carries press, focus, label and expanded (ButtonElement does not
@@ -149,6 +146,10 @@ pub(super) fn header(
                 .style_when(
                     move || group.get() && hovered.get(),
                     |s| s.bg(style::neutral(style::surface::TOOL_HOVER)),
+                )
+                .style_when(
+                    move || group.get(),
+                    |s| s.gap(px(dimension::TOOL_GROUP_LABEL_GAP)),
                 )
                 .modern_type(typography::TOOL)
                 .style_when(

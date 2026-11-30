@@ -419,6 +419,44 @@ pub fn action() -> View {
     action_frame(control_feedback(view()))
 }
 
+/// Matched light-glass titlebar and sidebar toolbar controls.
+pub fn glass_icon(name: &str) -> nsh_base::ButtonElement {
+    glass_control(neutral(surface::GLASS_FILL), neutral(surface::GLASS_EDGE))
+        .size(px(dimension::TITLEBAR_ACTION))
+        .child(icon(name))
+}
+
+pub fn sidebar_footer_button(name: &str) -> nsh_base::ButtonElement {
+    glass_control(neutral(surface::BADGE_FILL), neutral(surface::BADGE_EDGE))
+        .min_w(px(0.0))
+        .h(px(dimension::SIDEBAR_FOOTER_BUTTON))
+        .gap(px(space::XS))
+        .modern_type(typography::SIDEBAR_FOOTER)
+        .hover(|s| s.border_color(neutral(surface::FOOTER_HOVER_EDGE)))
+        .child(icon(name).size(px(dimension::COMPACT_ICON)))
+}
+
+fn glass_control(fill: AdaptiveColor, edge: AdaptiveColor) -> nsh_base::ButtonElement {
+    quiet_button()
+        .rounded(px(shape::CONTROL))
+        .bg(fill)
+        .border(px(dimension::BORDER))
+        .border_color(edge)
+        .hover(|s| {
+            s.bg(neutral(surface::ACTION_HOVER))
+                .text_color(color(ColorRole::Text))
+        })
+        .active(|s| s.bg(neutral(surface::GLASS_ACTIVE)))
+        .selected_style(|s| {
+            s.bg(neutral(surface::GLASS_ACTIVE))
+                .text_color(color(ColorRole::Text))
+        })
+        .focus_visible(|s| {
+            s.outline(px(dimension::BORDER))
+                .outline_color(color(ColorRole::Focus))
+        })
+}
+
 /// The standard quiet command with button semantics and visible keyboard focus.
 pub fn action_button() -> nsh_base::ButtonElement {
     action_frame(
@@ -535,7 +573,29 @@ pub fn files_tree_row() -> View {
 /// hairline joins across adjacent rows, including an expanded empty row.
 /// This is decoration only: it owns neither focus nor business identity.
 pub fn git_tree_guides(depth: usize) -> View {
-    tree_guides(depth, dimension::GIT_TREE_DEPTH)
+    // Guide n runs under the icon in the ancestor at depth n. The guide
+    // sits inside the indent, without moving the current row's hit target.
+    view()
+        .flex_row()
+        .h_full()
+        .flex_none()
+        .children((0..depth).map(|_| {
+            view()
+                .relative()
+                .w(px(dimension::GIT_TREE_DEPTH))
+                .h_full()
+                .flex_none()
+                .child(
+                    view()
+                        .absolute()
+                        .top(px(0.0))
+                        .bottom(px(0.0))
+                        .left(px(dimension::GIT_TREE_GUIDE_X))
+                        .w(px(dimension::BORDER))
+                        .bg(neutral(surface::TREE_GUIDE))
+                        .pointer_events(PointerEvents::None),
+                )
+        }))
 }
 
 pub fn files_tree_guides(depth: usize) -> View {
@@ -753,6 +813,35 @@ pub fn copy_action_button(
     compact: bool,
     on_copy: impl Fn() -> bool + 'static,
 ) -> nsh_base::ButtonElement {
+    copy_feedback(icon_action_base(), compact, on_copy)
+}
+
+pub fn reply_copy_button(on_copy: impl Fn() -> bool + 'static) -> nsh_base::ButtonElement {
+    copy_feedback(
+        quiet_button()
+            .justify_start()
+            .h(px(typography::REPLY_ACTION.line_height))
+            .gap(px(space::XS))
+            .modern_type(typography::REPLY_ACTION)
+            .text_color(color(ColorRole::ReplyAction))
+            .hover(|s| {
+                s.bg(AdaptiveColor::TRANSPARENT)
+                    .text_color(color(ColorRole::ReplyActionHover))
+            })
+            .focus_visible(|s| {
+                s.outline(px(dimension::BORDER))
+                    .outline_color(color(ColorRole::Focus))
+            }),
+        true,
+        on_copy,
+    )
+}
+
+fn copy_feedback(
+    base: nsh_base::ButtonElement,
+    compact: bool,
+    on_copy: impl Fn() -> bool + 'static,
+) -> nsh_base::ButtonElement {
     let icon_size = if compact {
         dimension::COMPACT_ICON
     } else {
@@ -767,8 +856,7 @@ pub fn copy_action_button(
             handle.cancel();
         }
     });
-    icon_action_base()
-        .style_when(move || copied.get(), |s| s.opacity(1.0_f32))
+    base.style_when(move || copied.get(), |s| s.opacity(1.0_f32))
         .on_press(move || {
             if on_copy() {
                 copied.set(true);
@@ -1098,7 +1186,7 @@ pub fn segmented_option(icon: &str) -> nsh_base::ButtonElement {
         .selected_style(|style| {
             style
                 .bg(neutral(surface::ACTIVE_TAB))
-                .border_color(surface_border())
+                .border_color(neutral(surface::GROOVE_EDGE))
                 .text_color(color(ColorRole::Text))
                 .font_weight(weight::EMPHASIS)
         })
@@ -1199,26 +1287,41 @@ pub fn send_action_with_status(
     unavailable: Memo<bool>,
     sending: Memo<bool>,
 ) -> nsh_base::ButtonElement {
+    composer_send_action(unavailable, sending, computed(|| true))
+}
+
+pub fn composer_send_action(
+    unavailable: Memo<bool>,
+    sending: Memo<bool>,
+    focused: Memo<bool>,
+) -> nsh_base::ButtonElement {
     let ready = move || sending.get() || !unavailable.get();
+    let emphasis = move || {
+        if focused.get() {
+            1.0
+        } else {
+            surface::COMPOSER_INACTIVE_INK
+        }
+    };
     let background = move || {
         if ready() {
-            color(ColorRole::Accent).into()
+            tint(ColorRole::Accent, emphasis()).into()
         } else {
-            surface_tint()
+            neutral(surface::COMPOSER_ACTION_FILL)
         }
     };
     let foreground = move || {
         if ready() {
             color(ColorRole::OnAccent)
         } else {
-            color(ColorRole::Quiet)
+            tint(ColorRole::Muted, emphasis())
         }
     };
     let edge = move || {
         if ready() {
             AdaptiveColor::TRANSPARENT
         } else {
-            neutral(crate::design::surface::ACTION_EDGE)
+            neutral(surface::COMPOSER_ACTION_EDGE)
         }
     };
     quiet_button()
@@ -1260,28 +1363,18 @@ pub fn send_action_with_status(
 /// The running session's stop command (C22). Caller owns whether it is shown,
 /// its accessible name and cancellation callback; no running state is created.
 pub fn stop_action() -> nsh_base::ButtonElement {
-    use crate::design::surface::{STOP_EDGE, STOP_FILL, STOP_HOVER};
     round_icon_button()
-        .border(px(dimension::BORDER))
-        .border_color(neutral(STOP_EDGE))
-        .bg(neutral(STOP_FILL))
-        .hover(|style| style.bg(neutral(STOP_HOVER)))
-        .active(|style| style.bg(raised_surface()))
-        .child(
-            view()
-                .size(px(dimension::COMPOSER_STOP_MARK))
-                .rounded(px(shape::STOP_MARK))
-                .bg(color(ColorRole::StopMark)),
-        )
+        .text_color(color(ColorRole::StopMark))
+        .disabled_style(|s| s.opacity(1.0).text_color(color(ColorRole::Quiet)))
+        .child(icon("square").size(px(dimension::COMPOSER_ACTION_ICON)))
 }
 
 /// Localized sidebar section copy, not a new hard-coded product string.
 pub fn sidebar_heading_text(text: impl Into<SharedString>) -> impl IntoElement {
     self::text(text.into())
         .modern_type(typography::SIDEBAR_HEADING)
-        .font_weight(weight::STRONG)
-        .letter_spacing(px(typography::SIDEBAR_HEADING_TRACKING))
-        .text_color(color(ColorRole::Quiet))
+        .font_weight(weight::MEDIUM)
+        .text_color(color(ColorRole::SidebarGroup))
 }
 
 pub fn ghost_icon(name: &str) -> nsh_base::ButtonElement {
@@ -1328,8 +1421,13 @@ pub fn round_icon_button() -> nsh_base::ButtonElement {
         .w(px(dimension::COMPOSER_ACTION))
         .h(px(dimension::COMPOSER_ACTION))
         .rounded_full()
-        .bg(surface_tint())
-        .hover(|s| s.bg(hover_surface()).text_color(color(ColorRole::Text)))
+        .bg(neutral(surface::COMPOSER_ACTION_FILL))
+        .border(px(dimension::BORDER))
+        .border_color(neutral(surface::COMPOSER_ACTION_EDGE))
+        .hover(|s| {
+            s.bg(neutral(surface::ACTION_HOVER))
+                .text_color(color(ColorRole::Text))
+        })
 }
 
 pub fn equal_segment(icon: &str) -> nsh_base::ButtonElement {

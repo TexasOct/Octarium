@@ -62,6 +62,7 @@ impl Drop for Refresh {
 }
 
 pub(in crate::runtime) enum Queued {
+    DraftWorktree(super::worktree::Queued),
     DraftSettings {
         backend: BackendId,
         service: ServiceId,
@@ -84,6 +85,7 @@ pub(in crate::runtime) enum Queued {
 impl Queued {
     pub(in crate::runtime) fn dispatch(self, worker: &mut Worker) {
         match self {
+            Self::DraftWorktree(job) => job.dispatch(worker),
             Self::DraftSettings {
                 backend,
                 service,

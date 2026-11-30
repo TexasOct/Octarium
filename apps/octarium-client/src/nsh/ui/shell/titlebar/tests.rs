@@ -248,9 +248,9 @@ fn status_action_reopens_the_same_hidden_original_even_after_selection_disappear
                 m.selected.clone().unwrap(),
             )
         });
-        state.rename_workspace(request, service, key, element_ref());
+        state.rename_workspace(request, service, key.clone(), element_ref());
         let naming = state.naming.get_untracked().unwrap();
-        *saved.borrow_mut() = Some(naming.token.clone());
+        *saved.borrow_mut() = Some((naming.token.clone(), key));
         naming
             .phase
             .set(Some(Phase::Unknown("original reply unavailable".into())));
@@ -261,16 +261,20 @@ fn status_action_reopens_the_same_hidden_original_even_after_selection_disappear
             m.selected = None;
         });
     });
-    assert!(ui.modals.is_empty());
+    assert!(!ui.has_test_id("shared-naming-dialog"));
     let status = ui.labels["Rename status…"];
     assert_eq!(ui.accessibility[&status].role, AccessibilityRole::Button);
     ui.focus(status);
     ui.key("enter");
-    assert_eq!(ui.modals.len(), 1);
-    let saved = identity.borrow().as_ref().unwrap().clone();
+    assert!(ui.has_test_id("shared-naming-dialog"));
+    let (dismissed, key) = identity.borrow().as_ref().unwrap().clone();
     run(&mut ui, move |state| {
-        assert!(state.name_is_current(&saved));
+        assert!(!state.name_is_current(&dismissed));
         let naming = state.naming.get_untracked().unwrap();
+        assert!(state.name_is_current(&naming.token));
+        assert!(
+            matches!(&naming.capture, crate::nsh::window::rename::Target::Workspace(c) if c.workspace == key)
+        );
         assert!(naming.visible.get_untracked());
         assert!(matches!(
             naming.phase.get_untracked(),
@@ -360,7 +364,12 @@ fn branch_and_worktree_follow_the_workspace_title_on_the_header_axis() {
         assert!(x(metadata) > right(title), "facts follow the title");
     }
     // The measured label follows its branch icon inside the packed group.
-    let packed = dimension::BREADCRUMB_GAP + style::space::XXS + dimension::FILE_TREE_ICON + 1.5;
+    let packed = dimension::BREADCRUMB_GAP
+        + dimension::BRANCH_INSET_X
+        + dimension::BORDER
+        + style::typography::BRANCH.size
+        + style::space::XXS
+        + 1.0; // Layout pixel snapping.
     assert!(
         x(branch) - right(title) <= packed,
         "the branch group is packed left against the title: gap={} limit={packed}",

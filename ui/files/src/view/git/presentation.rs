@@ -232,55 +232,35 @@ fn status_row(
         }))
 }
 
-/// Added and removed lines at the right edge of a file row: an icon and a count
-/// per side. Empty sides keep their slot so the other side never jumps columns.
+/// Render only nonzero stats, flush right even for a one-sided diff.
 fn line_stats(
     lines: impl Fn() -> Option<octarium_api::git::GitLineStats> + Copy + 'static,
 ) -> impl IntoElement {
-    let side = move |icon: &'static str, role: style::ColorRole, count: fn(u64, u64) -> u64| {
-        view()
-            .flex_row()
-            .items_center()
-            .flex_none()
-            .gap(px(2.0))
-            .min_w(px(dimension::GIT_STAT_COLUMN))
-            .justify_end()
-            .opacity(move || {
-                if lines().is_none_or(|l| count(l.added, l.removed) == 0) {
-                    0.0_f32
-                } else {
-                    1.0_f32
-                }
-            })
-            .accessibility_elements_hidden(move || {
-                lines().is_none_or(|l| count(l.added, l.removed) == 0)
-            })
-            .child(
-                style::icon(icon)
-                    .w(px(dimension::COMPACT_ICON))
-                    .h(px(dimension::COMPACT_ICON))
-                    .text_color(style::color(role)),
-            )
-            .child(
-                text(move || {
-                    lines()
-                        .map(|l| count(l.added, l.removed).to_string())
-                        .unwrap_or_default()
-                })
-                .modern_secondary()
-                .tabular_nums()
-                .text_color(style::color(role))
-                .flex_none()
-                .whitespace_nowrap(),
-            )
+    let side = move |sign, role, count: fn(octarium_api::git::GitLineStats) -> u64| {
+        let value = move || lines().map_or(0, count);
+        when(
+            move || value() > 0,
+            move || {
+                text(move || format!("{sign}{}", value()))
+                    .modern_secondary()
+                    .tabular_nums()
+                    .text_color(style::color(role))
+                    .flex_none()
+                    .whitespace_nowrap()
+            },
+        )
     };
     view()
         .flex_row()
         .items_center()
         .flex_none()
-        .gap(px(space::XS))
-        .child(side("plus", style::ColorRole::GitAdded, |a, _| a))
-        .child(side("minus", style::ColorRole::GitDeleted, |_, r| r))
+        .gap(px(dimension::GIT_STAT_GAP))
+        .style_when(
+            move || lines().is_none_or(|n| n.added == 0 && n.removed == 0),
+            |s| s.hidden(),
+        )
+        .child(side('+', style::ColorRole::GitAdded, |n| n.added))
+        .child(side('-', style::ColorRole::GitDeleted, |n| n.removed))
 }
 
 pub(super) fn diff_text(content: &GitDiffContent, copy: GitCopy) -> String {

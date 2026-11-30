@@ -14,13 +14,21 @@ use crate::{
 const WARNING_THRESHOLD: f64 = 0.80;
 const DANGER_THRESHOLD: f64 = 0.95;
 
-pub(super) fn meter(row: Memo<Option<SessionRow>>, copy: Translations) -> impl IntoElement {
+pub(super) fn meter(
+    row: Memo<Option<SessionRow>>,
+    focused: Memo<bool>,
+    copy: Translations,
+) -> impl IntoElement {
     let usage =
         computed(move || row.with(|row| row.as_ref().and_then(|row| row.composer.context_usage)));
-    meter_from_usage(usage, copy)
+    meter_from_usage(usage, focused, copy)
 }
 
-fn meter_from_usage(usage: Memo<Option<ContextUsage>>, copy: Translations) -> impl IntoElement {
+fn meter_from_usage(
+    usage: Memo<Option<ContextUsage>>,
+    focused: Memo<bool>,
+    copy: Translations,
+) -> impl IntoElement {
     let ratio = move || {
         usage
             .get()
@@ -55,16 +63,23 @@ fn meter_from_usage(usage: Memo<Option<ContextUsage>>, copy: Translations) -> im
         })
         .trigger(
             style::round_icon_button()
-                .border(px(dimension::BORDER))
-                .border_color(style::neutral(style::surface::ACTION_EDGE))
-                .hover(|s| s.bg(style::raised_surface()))
                 .accessibility_label(move || Some(context_label(copy, usage.get()).into()))
                 .test_id("session-context-meter")
-                .child(style::progress_ring(
-                    ratio,
-                    dimension::COMPOSER_CONTEXT_METER,
-                    || ColorRole::Accent,
-                )),
+                .child(
+                    view()
+                        .opacity(move || {
+                            if focused.get() {
+                                1.0
+                            } else {
+                                style::surface::COMPOSER_INACTIVE_INK
+                            }
+                        })
+                        .child(style::progress_ring(
+                            ratio,
+                            dimension::COMPOSER_CONTEXT_METER,
+                            || ColorRole::Accent,
+                        )),
+                ),
         )
         .child(dynamic(move || {
             view().child(guard.guard()).child(details(copy, usage))
