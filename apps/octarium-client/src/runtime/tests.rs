@@ -45,7 +45,7 @@ fn no_connection_even_for_queued_reconnect_before_local_settings_are_applied() {
     listener.set_nonblocking(true).unwrap();
     let ready = Arc::new(AtomicBool::new(false));
     let connection = Connection::start_in(
-        octarium_daemon_manager::LocalProfile::attach(socket),
+        crate::management::LocalProfile::attach(socket),
         directory.path().join("client"),
         ready.clone(),
     )
@@ -1022,7 +1022,7 @@ fn registered_workspace_fixture(
 
 #[test]
 fn draft_worktree_real_daemon_uses_isolated_root_and_preserves_source_checkout() {
-    use super::workspace::worktree::{Checkout, Request, ResultValue, Source};
+    use super::workspace::worktree::Source;
 
     fn git(root: &std::path::Path, args: &[&str]) -> String {
         let output = std::process::Command::new("git")
@@ -1086,105 +1086,36 @@ fn draft_worktree_real_daemon_uses_isolated_root_and_preserves_source_checkout()
             .clone(),
         workspace: key,
     };
-    let request = |action| {
-        connection
-            .draft_worktree(source.clone(), action)
-            .unwrap()
-            .recv_timeout(Duration::from_secs(10))
-            .unwrap()
-    };
-    let ResultValue::Branches(branches) = request(Request::Read).expect("branch list") else {
-        panic!("read should not create a worktree");
-    };
+    let branches = connection
+        .draft_worktree(source.clone())
+        .unwrap()
+        .recv_timeout(Duration::from_secs(10))
+        .unwrap()
+        .expect("branch list");
     let trunk = branches
         .iter()
         .find(|branch| branch.name == "trunk")
         .unwrap();
-    assert!(trunk.current && trunk.checked_out);
-    match request(Request::Create(Checkout::Existing("trunk".into()))) {
-        Err(error) if error.contains("no longer available") => {}
-        Err(error) => panic!("expected the in-use branch to be rejected: {error}"),
-        Ok(_) => panic!("checkout accepted an in-use branch"),
-    }
+    assert!(trunk.current);
     assert!(
         !client.exists(),
-        "reading or rejecting a branch must not create storage"
-    );
-
-    let mut paths = Vec::new();
-    for (checkout, branch) in [
-        (
-            Checkout::New {
-                name: "draft-test".into(),
-                base: trunk.oid.clone(),
-            },
-            "draft-test",
-        ),
-        (Checkout::Existing("spare".into()), "spare"),
-    ] {
-        let ResultValue::Created(path) =
-            request(Request::Create(checkout)).expect("prepare worktree")
-        else {
-            panic!("checkout should create a worktree");
-        };
-        assert_eq!(
-            path.parent().unwrap(),
-            client.canonicalize().unwrap().join("worktrees")
-        );
-        let words: Vec<_> = path
-            .file_name()
-            .unwrap()
-            .to_str()
-            .unwrap()
-            .split('-')
-            .collect();
-        assert_eq!(words.len(), 3);
-        assert!(
-            words
-                .iter()
-                .all(|word| !word.is_empty() && word.bytes().all(|b| b.is_ascii_lowercase()))
-        );
-        assert!(path.join(".git").is_file());
-        assert_eq!(git(&path, &["branch", "--show-current"]), branch);
-        assert_eq!(git(&path, &["rev-parse", "HEAD"]), trunk.oid);
-        assert!(!path.join("untouched.txt").exists());
-        paths.push(path);
-    }
-    assert_ne!(paths[0], paths[1]);
-    assert_eq!(git(&root, &["branch", "--show-current"]), "trunk");
-    assert_eq!(
-        std::fs::read(root.join("untouched.txt")).unwrap(),
-        b"untracked source file"
+        "reading branches must not create client storage"
     );
     assert_eq!(control.registry_snapshot().unwrap().workspaces.len(), 1);
 
-    let project = connection
-        .add_project(paths[0].clone(), model.request, service.clone())
-        .unwrap()
-        .recv_timeout(Duration::from_secs(10))
-        .unwrap()
-        .expect("register linked project");
-    assert_eq!(project.as_path(), paths[0]);
-    let registry = wait_model(&connection, |m| {
-        m.projects.iter().any(|row| row.id == project)
-    });
-    assert_eq!(
-        registry.workspaces.len(),
-        1,
-        "preparation does not create a provisional workspace"
-    );
     let result = connection
         .create_workspace(
-            registry.request,
+            model.request,
             service,
-            project.clone(),
+            source.project,
             "Linked draft".into(),
+            Some(trunk.oid.clone()),
         )
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let linked = loop {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let (linked, project) = loop {
         if let Some(result) = result.lock().unwrap().take() {
-            break result.expect("create workspace from registered linked project");
+            break result.expect("daemon creates and registers the worktree before returning");
         }
         assert!(
             Instant::now() < deadline,
@@ -1192,6 +1123,25 @@ fn draft_worktree_real_daemon_uses_isolated_root_and_preserves_source_checkout()
         );
         thread::sleep(Duration::from_millis(10));
     };
+    let path = project.as_path();
+    assert_ne!(path, root);
+    assert!(!path.starts_with(&client));
+    assert_eq!(path.parent().unwrap().file_name().unwrap(), "worktrees");
+    let name = path.file_name().unwrap().to_str().unwrap();
+    assert_eq!(name.split('-').count(), 4);
+    assert!(name.bytes().all(|b| b == b'-' || b.is_ascii_lowercase()));
+    assert!(path.join(".git").is_file());
+    assert_eq!(
+        git(path, &["branch", "--show-current"]),
+        format!("octarium/{name}")
+    );
+    assert_eq!(git(path, &["rev-parse", "HEAD"]), trunk.oid);
+    assert!(!path.join("untouched.txt").exists());
+    assert_eq!(git(&root, &["branch", "--show-current"]), "trunk");
+    assert_eq!(
+        std::fs::read(root.join("untouched.txt")).unwrap(),
+        b"untracked source file"
+    );
     let registry = wait_model(&connection, |m| {
         m.workspaces.iter().any(|row| row.key == linked)
     });
@@ -1408,7 +1358,7 @@ fn attach_client_recovers_file_tree_after_daemon_starts_and_reconnects() {
     let socket = directory.path().join("d.sock");
     let client_dir = directory.path().join("client");
     std::fs::create_dir_all(&client_dir).unwrap();
-    let profile = octarium_daemon_manager::LocalProfile::attach(&socket);
+    let profile = crate::management::LocalProfile::attach(&socket);
     let ready = Arc::new(AtomicBool::new(false));
     let connection =
         Connection::start_in(profile.clone(), client_dir.clone(), ready.clone()).unwrap();

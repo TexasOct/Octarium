@@ -144,7 +144,8 @@ pub(crate) fn page(
     };
     let importing_attachments = signal(false);
     let sending = signal(false);
-    let worktree_open = signal(false);
+    let (folder_picker, branch_picker, checkout_error, worktree_base, isolated) =
+        worktree::controls(state.clone(), selected_project, project_add, sending, copy);
     let editor_ref = nsh_core::element::element_ref();
     let attachment_import::Actions {
         pick: add_attachment,
@@ -175,7 +176,8 @@ pub(crate) fn page(
             confirmed_settings,
             importing_attachments,
             project_add,
-            worktree_open,
+            worktree_base,
+            isolated,
             sending,
         },
     );
@@ -206,14 +208,6 @@ pub(crate) fn page(
     let project_label = move || pickers.project_label(model, copy);
     let remote_path = signal(None::<ServiceId>);
     let project_registration = pickers.registration(state.clone(), copy, remote_path);
-    let checkout = worktree::panel(
-        state.clone(),
-        selected_project,
-        project_add,
-        sending,
-        worktree_open,
-        copy,
-    );
     let choice_state = move || ChoiceState {
         target: target_view,
         save_error,
@@ -249,6 +243,30 @@ pub(crate) fn page(
             .get()
             .and_then(|target| draft_agent_mark(&target.agent))
     });
+
+    let agent_picker = composer_pill_picker(
+        || ComposerPickerKind::Agent,
+        copy,
+        ComposerPickerSearch::new(),
+        move || {
+            !discovery.with(
+                |value| matches!(value, Discovery::Ready(settings) if !settings.agents.is_empty()),
+            )
+        },
+        agent_label_text,
+        agent_label_text,
+        move || agent_choices(discovery, &choice_state(), copy),
+        move || agent_kind.get().is_some(),
+        move || {
+            dynamic(move || {
+                let Some(mark) = agent_kind.get() else {
+                    return view().into_element();
+                };
+                octarium_ui_theme::brand::composer_mark(mark).into_element()
+            })
+            .into_element()
+        },
+    );
 
     let motion = state.clone();
     let docking = computed(move || {
@@ -355,10 +373,7 @@ pub(crate) fn page(
                 )
                 .child(
                     view()
-                        .flex_row()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(px(space::XS))
+                        .min_w(px(0.0))
                         .opacity(move || 1.0 - progress())
                         .style_when(move || progress() == 1.0, |s| s.hidden())
                         .pointer_events(move || if docking.get().is_some() {
@@ -366,29 +381,28 @@ pub(crate) fn page(
                         } else {
                             PointerEvents::Auto
                         })
-                        .child(pickers.host(state.clone(), copy))
-                        .child(pickers.project(state.clone(), copy, remote_path))
-                        .child(composer_pill_picker(
-                            || ComposerPickerKind::Agent,
-                            copy,
-                            ComposerPickerSearch::new(),
-                            move || !discovery.with(|value| matches!(value, Discovery::Ready(settings) if !settings.agents.is_empty())),
-                            agent_label_text,
-                            agent_label_text,
-                            move || agent_choices(discovery, &choice_state(), copy),
-                            move || agent_kind.get().is_some(),
-                            move || {
-                                dynamic(move || {
-                                    let Some(mark) = agent_kind.get() else {
-                                        return view().into_element();
-                                    };
-                                    octarium_ui_theme::brand::composer_mark(mark).into_element()
-                                })
-                                .into_element()
-                            },
-                        )),
+                        .child(
+                            style::quiet_scroll_x().w_full().min_w(px(0.0)).child(
+                                view()
+                                    .flex_row()
+                                    .flex_none()
+                                    .items_center()
+                                    .gap(px(space::XS))
+                                    .child(view().flex_none().child(pickers.host(state.clone(), copy)))
+                                    .child(
+                                        view().flex_none().child(pickers.project(
+                                            state.clone(),
+                                            copy,
+                                            remote_path,
+                                        )),
+                                    )
+                                    .child(view().flex_none().child(agent_picker))
+                                    .child(folder_picker)
+                                    .child(branch_picker),
+                            ),
+                        ),
                 )
-                .child(checkout)
+                .child(checkout_error)
                 .child(project_registration)
                 .child(
                     text(move || {

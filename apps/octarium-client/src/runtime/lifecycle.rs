@@ -6,14 +6,14 @@ use crate::runtime::*;
 
 impl Connection {
     pub(crate) fn start(
-        profile: octarium_daemon_manager::LocalProfile,
+        profile: crate::management::LocalProfile,
         local_ready: Arc<AtomicBool>,
     ) -> std::io::Result<Self> {
         Self::start_in(profile, crate::preferences::client_directory(), local_ready)
     }
 
     pub(super) fn start_in(
-        profile: octarium_daemon_manager::LocalProfile,
+        profile: crate::management::LocalProfile,
         client_directory: std::path::PathBuf,
         local_ready: Arc<AtomicBool>,
     ) -> std::io::Result<Self> {
@@ -176,7 +176,7 @@ impl Connection {
         client_directory: std::path::PathBuf,
     ) -> std::io::Result<Self> {
         Self::start_in(
-            octarium_daemon_manager::LocalProfile::attach(socket),
+            crate::management::LocalProfile::attach(socket),
             client_directory,
             Arc::new(AtomicBool::new(true)),
         )

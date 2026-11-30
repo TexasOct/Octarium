@@ -46,8 +46,8 @@ fn managed_local_worker_connects_without_a_registration_catalog() {
     let data = root.path().join("data");
     let home = root.path().join("home");
     let deployment = data.join("manager/local");
-    octarium_daemon_manager::ensure_private_directory(&deployment).unwrap();
-    octarium_daemon_manager::ensure_private_directory(&home).unwrap();
+    crate::management::ensure_private_directory(&deployment).unwrap();
+    crate::management::ensure_private_directory(&home).unwrap();
     let environment = BTreeMap::from([
         ("HOME".into(), home.to_str().unwrap().into()),
         ("PATH".into(), "/usr/bin:/bin".into()),
@@ -61,7 +61,7 @@ fn managed_local_worker_connects_without_a_registration_catalog() {
             root.path().join("logs").to_str().unwrap().into(),
         ),
     ]);
-    let launch = octarium_daemon_manager::LocalLaunch::new(
+    let launch = crate::management::LocalLaunch::new(
         daemon,
         supervisor.clone(),
         &data,
@@ -105,7 +105,7 @@ fn managed_local_worker_connects_without_a_registration_catalog() {
     assert!(!socket.exists(), "the worker must start on demand");
     assert!(!client_directory.exists());
     let mut owner = BackendOwner::new(
-        octarium_daemon_manager::LocalProfile::managed(&socket, launch)
+        crate::management::LocalProfile::managed(&socket, launch)
             .with_timeout(Duration::from_secs(10)),
         client_directory.clone(),
     );

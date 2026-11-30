@@ -347,6 +347,9 @@ pub enum GitMutation {
     SwitchBranch {
         name: String,
     },
+    AddManagedWorktree {
+        base: String,
+    },
     AddWorktree {
         path: PathBuf,
         checkout: GitWorktreeCheckout,
@@ -372,6 +375,7 @@ pub struct GitMutationReceipt {
     pub service: ServiceId,
     pub workspace: WorkspaceKey,
     pub repository: GitRepository,
+    pub created_worktree: Option<PathBuf>,
     /// Invalidates earlier observations. Refresh separately after success.
     pub revision: u64,
 }

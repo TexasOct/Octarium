@@ -311,6 +311,7 @@ impl GitController {
                 workspace: self.workspace.clone(),
                 repository: self.repository.clone(),
                 revision,
+                created_worktree: None,
             })
         })
     }

@@ -261,23 +261,51 @@ fn draft_worktree_intent_survives_lease_loss_until_folder_is_explicitly_changed(
     open_draft(&mut ui);
     assert!(!ui.texts.values().any(|text| text == "Prepare worktree"));
 
+    assert_eq!(height(&ui, "Host"), height(&ui, "Checkout folder"));
+    ui.press("Checkout folder");
+    assert!(
+        ui.menu_items()
+            .contains("Project folder (current checkout)")
+    );
     ui.press("Isolated worktree");
-    assert!(ui.texts.values().any(|text| text == "Prepare worktree"));
-    ui.press("Disconnect local draft host");
-    assert!(ui.texts.values().any(|text| text == "Prepare worktree"));
-    ui.press("Seed two hosts");
-    assert!(ui.texts.values().any(|text| text == "Prepare worktree"));
-
-    ui.press("Project folder (current checkout)");
+    let visible_branch = |ui: &MenuHarness| {
+        ui.labels
+            .get("Base branch")
+            .and_then(|id| ui.core.measure(*id))
+            .is_some_and(|bounds| bounds.frame.size.width.0 > 0.0)
+    };
+    assert!(visible_branch(&ui));
     assert!(!ui.texts.values().any(|text| text == "Prepare worktree"));
+    assert_eq!(height(&ui, "Host"), height(&ui, "Base branch"));
+    // Closing the menu or losing the lease does not switch to the original folder.
+    ui.press("Checkout folder");
+    ui.key("Escape");
+    assert!(visible_branch(&ui));
+    ui.press("Disconnect local draft host");
+    assert!(visible_branch(&ui));
+    ui.press("Checkout folder");
+    ui.press("Project folder (current checkout)");
+    assert!(!visible_branch(&ui));
+    ui.press("Seed two hosts");
+    ui.press("Checkout folder");
     ui.press("Isolated worktree");
     ui.press("Host");
     ui.press("remote-fixture");
-    assert!(!ui.texts.values().any(|text| text == "Prepare worktree"));
+    assert!(!visible_branch(&ui));
 }
 
 fn open_draft(ui: &mut MenuHarness) {
     ui.press("Open draft fixture");
+}
+
+fn height(ui: &MenuHarness, label: &str) -> f32 {
+    ui.core
+        .measure(ui.labels[label])
+        .unwrap()
+        .frame
+        .size
+        .height
+        .0
 }
 
 fn width(ui: &MenuHarness, label: &str) -> f32 {

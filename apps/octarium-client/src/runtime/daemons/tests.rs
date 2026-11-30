@@ -85,7 +85,7 @@ fn secondary_dial_does_not_publish_after_registration_is_replaced() {
         let backend = BackendId::parse("secondary-backend").unwrap();
         let service = ServiceId { backend, epoch: 7 };
         let mut primary = BackendOwner::new(
-            octarium_daemon_manager::LocalProfile::attach(root.path().join("primary.sock")),
+            crate::management::LocalProfile::attach(root.path().join("primary.sock")),
             client_directory,
         );
         let (socket_dir, socket, server) = crate::ipc::fixtures::scripted_registry_daemon(
@@ -177,7 +177,7 @@ fn stalled_secondary_dial_does_not_block_other_hosts_or_publish_after_disconnect
     let client_directory = root.path().join("client");
     let store = ProfileStore::new(client_directory.clone()).unwrap();
     let mut primary = BackendOwner::new(
-        octarium_daemon_manager::LocalProfile::attach(root.path().join("primary.sock")),
+        crate::management::LocalProfile::attach(root.path().join("primary.sock")),
         client_directory,
     );
     let wire_service = |name: &str| WireServiceId {
@@ -420,12 +420,13 @@ fn multi_daemon_pool_keeps_host_projects_separate_and_isolates_failures() {
             observing_b.registry_service.clone().unwrap(),
             projects_b[0].id.clone(),
             "Created On B".into(),
+            None,
         )
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     let created_key = loop {
         if let Some(result) = created_rx.lock().unwrap().take() {
-            break result.unwrap();
+            break result.unwrap().0;
         }
         assert!(Instant::now() < deadline, "create_workspace on B deadline");
         thread::sleep(Duration::from_millis(10));
@@ -645,7 +646,7 @@ fn dead_link_closes_zombie_primary_lane_and_schedules_reconnect() {
     ));
     let mut worker = crate::runtime::session::closing::tests::worker();
     worker.backend = BackendOwner::new(
-        octarium_daemon_manager::LocalProfile::attach(socket),
+        crate::management::LocalProfile::attach(socket),
         directory.path().join("client"),
     );
     let runtime = tokio::runtime::Builder::new_current_thread()

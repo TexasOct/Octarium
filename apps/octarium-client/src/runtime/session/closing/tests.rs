@@ -79,7 +79,7 @@ pub(in crate::runtime) fn worker() -> Worker {
         terminals: Arc::default(),
         editors: Arc::default(),
         backend: BackendOwner::new(
-            octarium_daemon_manager::LocalProfile::attach(std::path::PathBuf::new()),
+            crate::management::LocalProfile::attach(std::path::PathBuf::new()),
             std::path::PathBuf::new(),
         ),
         daemons: daemons::DaemonPool::default(),

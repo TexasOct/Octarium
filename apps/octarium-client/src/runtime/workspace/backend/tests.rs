@@ -44,11 +44,11 @@ fn backend_owner_replacement_and_failure_leave_another_backend_usable() {
         .unwrap(),
     ));
     let mut a = BackendOwner::new(
-        octarium_daemon_manager::LocalProfile::attach(socket_a),
+        crate::management::LocalProfile::attach(socket_a),
         directory.path().join("client"),
     );
     let mut b = BackendOwner::new(
-        octarium_daemon_manager::LocalProfile::attach(socket_b),
+        crate::management::LocalProfile::attach(socket_b),
         directory.path().join("client"),
     );
     let (_, service_a) = a

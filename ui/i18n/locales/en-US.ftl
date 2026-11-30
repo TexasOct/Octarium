@@ -1272,17 +1272,11 @@ session-history-unavailable = Earlier messages could not be connected to this co
 
 # Client-only logical window and local draft custody (not Send readiness).
 workspace-draft-open = New workspace
+workspace-draft-checkout-folder = Checkout folder
 workspace-draft-folder-project = Project folder (current checkout)
 workspace-draft-folder-worktree = Isolated worktree
-workspace-draft-checkout-unavailable = An isolated worktree requires a local Git project with an existing workspace.
-workspace-draft-checkout-hint = The checkout goes in Octarium’s data folder. The project’s current checkout does not change.
-workspace-draft-checkout-prepare = Prepare worktree
-workspace-draft-checkout-busy = Reading or preparing the local checkout…
+workspace-draft-checkout-unavailable = Could not load base branches. An isolated worktree requires a Git project with an existing workspace and a branch.
 workspace-draft-branch-base = Base branch
-workspace-draft-branch-existing = Existing branch
-workspace-draft-branch-new = New branch
-workspace-draft-branch-name = New branch name
-workspace-draft-branch-in-use = Already checked out
 workspace-draft-title = New workspace
 workspace-draft-hero = Start on { $host } · { $project }
 workspace-draft-hero-project-only = Start on { $project }

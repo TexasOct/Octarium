@@ -335,6 +335,9 @@ pub enum WireGitMutation {
     SwitchBranch {
         name: String,
     },
+    AddManagedWorktree {
+        base: String,
+    },
     AddWorktree {
         path: WirePath,
         checkout: WireGitWorktreeCheckout,
@@ -360,6 +363,8 @@ pub struct WireGitMutationReceipt {
     pub workspace: WireWorkspaceKey,
     pub repository: WireGitRepository,
     pub revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_worktree: Option<WirePath>,
 }
 
 // Every conversion is explicit and validated. These private helpers only remove
@@ -611,7 +616,8 @@ fields!(
         service,
         workspace,
         repository,
-        revision
+        revision,
+        created_worktree
     }
 );
 
@@ -624,7 +630,7 @@ macro_rules! variants {
 }
 variants!(WireGitChange, GitChange { Unchanged, Added, Modified, Deleted, Renamed, Copied, TypeChanged, Unmerged, Untracked; });
 variants!(WireGitWorktreeCheckout, GitWorktreeCheckout { ; ExistingBranch { name }, NewBranch { name, start_point }, Detached { start_point } });
-variants!(WireGitMutation, GitMutation { ; Stage { paths }, Unstage { paths }, Commit { message }, SetIdentity { identity }, AddRemote { name, url }, CreateBranch { name, start_point }, SwitchBranch { name }, AddWorktree { path, checkout }, MoveWorktree { path, destination }, RemoveWorktree { path }, LockWorktree { path, reason }, UnlockWorktree { path } });
+variants!(WireGitMutation, GitMutation { ; Stage { paths }, Unstage { paths }, Commit { message }, SetIdentity { identity }, AddRemote { name, url }, CreateBranch { name, start_point }, SwitchBranch { name }, AddManagedWorktree { base }, AddWorktree { path, checkout }, MoveWorktree { path, destination }, RemoveWorktree { path }, LockWorktree { path, reason }, UnlockWorktree { path } });
 variants!(WireGitUnusable, GitUnusable { BareRepository, Metadata; });
 variants!(WireGitTool, GitTool { Missing; Available { version }, TooOld { version, requirement } });
 impl TryFrom<&api::GitRepositoryState> for WireGitRepositoryState {

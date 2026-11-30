@@ -1236,17 +1236,11 @@ session-history-unavailable = 无法将更早消息衔接到当前会话。
 
 # 仅客户端逻辑窗口与本地草稿保管（不代表可以发送）。
 workspace-draft-open = 新建工作区
+workspace-draft-checkout-folder = 检出目录
 workspace-draft-folder-project = 项目目录（当前分支）
 workspace-draft-folder-worktree = 隔离 Worktree
-workspace-draft-checkout-unavailable = 隔离 Worktree 需要本机 Git 项目已有一个工作区。
-workspace-draft-checkout-hint = 检出的文件放在 Octarium 的数据目录，原项目不会切换分支。
-workspace-draft-checkout-prepare = 准备 Worktree
-workspace-draft-checkout-busy = 正在读取或准备本机检出目录…
+workspace-draft-checkout-unavailable = 无法读取基准分支。隔离 Worktree 需要 Git 项目已有工作区和可用分支。
 workspace-draft-branch-base = 基准分支
-workspace-draft-branch-existing = 已有分支
-workspace-draft-branch-new = 新建分支
-workspace-draft-branch-name = 新分支名称
-workspace-draft-branch-in-use = 已在其他目录检出
 workspace-draft-title = 新建工作区
 workspace-draft-hero = 在 { $host } · { $project } 上开始
 workspace-draft-hero-project-only = 在 { $project } 上开始

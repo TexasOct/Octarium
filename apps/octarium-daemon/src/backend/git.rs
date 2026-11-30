@@ -21,6 +21,7 @@ use octarium_wire::{
     },
 };
 
+mod managed_worktree;
 pub(crate) mod overview;
 
 const MAX_JOBS: usize = 256;
@@ -323,9 +324,13 @@ impl GitService {
                 let mutation = mutation
                     .try_into()
                     .and_then(|mutation| {
-                        controller
+                        let (mutation, path) =
+                            managed_worktree::resolve(daemon, controller, mutation)?;
+                        let mut receipt = controller
                             .mutate(mutation, &cancel)
-                            .map_err(|e| WireBackendError::from(&e))
+                            .map_err(|e| WireBackendError::from(&e))?;
+                        receipt.created_worktree = path;
+                        Ok(receipt)
                     })
                     .and_then(|receipt| WireGitMutationReceipt::try_from(&receipt));
                 // A failed refresh must not erase the independent mutation receipt.

@@ -456,6 +456,10 @@ impl DaemonState {
     /// Registry mutation belongs to the process that owns the store, so the
     /// daemon writes it here instead of asking a workspace backend that does
     /// not exist yet.
+    pub(super) fn data_root(&self) -> std::path::PathBuf {
+        self.owner.lock_or_recover().paths().root().to_path_buf()
+    }
+
     pub fn register_project(
         &self,
         root: &std::path::Path,

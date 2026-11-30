@@ -138,7 +138,7 @@ impl SecondaryDaemon {
             .map(|backend| backend.as_str().to_owned());
         let owner = match &record.configuration.endpoint {
             ProfileEndpoint::Unix { socket } => {
-                let mut profile = octarium_daemon_manager::LocalProfile::attach(socket);
+                let mut profile = crate::management::LocalProfile::attach(socket);
                 if let Some(backend) = &expected {
                     profile = profile.with_expected_backend(backend.as_str());
                 }
@@ -735,7 +735,7 @@ impl DaemonPool {
                     self.dirty = true;
                     return Err(message);
                 }
-                let mut profile = octarium_daemon_manager::LocalProfile::attach(socket);
+                let mut profile = crate::management::LocalProfile::attach(socket);
                 if let Some(backend) = &expected_backend {
                     profile = profile.with_expected_backend(backend.as_str());
                 }

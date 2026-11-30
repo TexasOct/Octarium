@@ -19,7 +19,7 @@ pub(in crate::runtime) enum MemberUpdate {
 }
 
 enum BackendTarget {
-    Local(octarium_daemon_manager::LocalProfile),
+    Local(crate::management::LocalProfile),
     Remote {
         host: String,
         port: u16,
@@ -38,7 +38,7 @@ pub(in crate::runtime) struct BackendOwner {
 
 impl BackendOwner {
     pub(in crate::runtime) fn new(
-        profile: octarium_daemon_manager::LocalProfile,
+        profile: crate::management::LocalProfile,
         client_directory: PathBuf,
     ) -> Self {
         Self {

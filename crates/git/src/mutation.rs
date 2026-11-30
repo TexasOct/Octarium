@@ -121,6 +121,12 @@ impl GitController {
                 )?
                 .success()?;
             }
+            GitMutation::AddManagedWorktree { .. } => {
+                return Err(BackendError::new(
+                    ErrorCode::Unsupported,
+                    "managed worktrees must be resolved by the daemon",
+                ));
+            }
             GitMutation::AddWorktree { path, checkout } => {
                 let path = destination(&path)?;
                 let mut args = process::arguments(&["worktree", "add"]);

@@ -19,7 +19,8 @@ pub(crate) struct DraftSettingsReceipt {
 }
 
 pub(crate) type DraftSettingsResult = Arc<Mutex<Option<DraftSettingsReceipt>>>;
-pub(crate) type CreateWorkspaceResult = Arc<Mutex<Option<Result<WorkspaceKey, String>>>>;
+pub(crate) type CreateWorkspaceResult =
+    Arc<Mutex<Option<Result<(WorkspaceKey, octarium_domain::workspace::ProjectId), String>>>>;
 
 #[cfg(test)]
 #[derive(Default)]
@@ -78,6 +79,7 @@ pub(in crate::runtime) enum Queued {
         service: ServiceId,
         project: octarium_domain::workspace::ProjectId,
         title: String,
+        worktree_base: Option<String>,
         result: CreateWorkspaceResult,
     },
 }
@@ -99,9 +101,11 @@ impl Queued {
                 service,
                 project,
                 title,
+                worktree_base,
                 result,
             } => {
-                let created = worker.create_workspace(request, &service, project, &title);
+                let created =
+                    worker.create_workspace(request, &service, project, &title, worktree_base);
                 *result.lock_or_recover() = Some(created);
             }
             #[cfg(test)]
@@ -147,6 +151,7 @@ impl Connection {
         service: ServiceId,
         project: octarium_domain::workspace::ProjectId,
         title: String,
+        worktree_base: Option<String>,
     ) -> Result<CreateWorkspaceResult, String> {
         let result = Arc::new(Mutex::new(None));
         self.panes
@@ -155,6 +160,7 @@ impl Connection {
                 service,
                 project,
                 title,
+                worktree_base,
                 result: result.clone(),
             }))
             .map_err(|_| "Workspace creation mailbox busy or unavailable".to_string())?;
@@ -247,7 +253,8 @@ impl Worker {
         service: &ServiceId,
         project: octarium_domain::workspace::ProjectId,
         title: &str,
-    ) -> Result<WorkspaceKey, String> {
+        worktree_base: Option<String>,
+    ) -> Result<(WorkspaceKey, octarium_domain::workspace::ProjectId), String> {
         use octarium_domain::workspace::{WorkspaceDefinition, WorkspaceId};
 
         if self.stop.load(Ordering::Acquire) || !self.current_registry(request, service) {
@@ -262,6 +269,32 @@ impl Worker {
         let workspaces = self
             .daemons
             .workspaces_for_backend(&service.backend, &self.model.workspaces);
+        let project = if let Some(base) = worktree_base {
+            let source = workspaces
+                .iter()
+                .find(|row| row.project_id == project)
+                .ok_or("No source workspace is registered for the selected project")?;
+            let source = super::worktree::Source {
+                request,
+                service: service.clone(),
+                project,
+                workspace: source.key.clone(),
+            };
+            let control = self.daemons.control_for_service(&self.backend, service)?;
+            let path = super::worktree::create_managed(control, &source, base)?;
+            let name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .ok_or("The daemon returned an invalid worktree name")?;
+            control
+                .register_checkout_at(service, &path, name)
+                .map_err(|error| {
+                    format!("Could not register worktree {}: {error}", path.display())
+                })?
+                .id
+        } else {
+            project
+        };
         let used: HashSet<_> = workspaces
             .iter()
             .filter(|row| row.project_id == project)
@@ -279,7 +312,7 @@ impl Worker {
             .expect("one more candidate than occupied names");
         let definition = WorkspaceDefinition {
             id: WorkspaceId::new(),
-            project_id: project,
+            project_id: project.clone(),
             name,
             session_ids: Vec::new(),
         };
@@ -289,7 +322,7 @@ impl Worker {
             .register_workspace_at(service, &definition)
             .map_err(|error| error.to_string())?;
         self.refresh_registry(request, service);
-        Ok(key)
+        Ok((key, project))
     }
 
     fn read_draft_settings(
