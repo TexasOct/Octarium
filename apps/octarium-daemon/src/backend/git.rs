@@ -362,11 +362,15 @@ impl GitService {
                 WireErrorCode::Unsupported,
                 "presence operations do not dispatch to a controller",
             )),
-            WireGitOperation::CommitDiff { target, file } => {
+            WireGitOperation::CommitDiff {
+                target,
+                file,
+                ignore_whitespace,
+            } => {
                 let (target, file) = (target.try_into()?, file.try_into()?);
                 Ok(WireGitResult::CommitDiff {
                     observation: controller
-                        .commit_diff(&target, &file, &cancel)
+                        .commit_diff_with_options(&target, &file, ignore_whitespace, &cancel)
                         .map_err(|e| WireBackendError::from(&e))
                         .and_then(|v| WireGitObservation::try_from(&v))?,
                 })
@@ -441,6 +445,7 @@ pub fn answer(
                     schema: WIRE_SCHEMA_VERSION,
                     graph: true,
                     topology: true,
+                    diff_whitespace: true,
                     job: id,
                 })
                 .map_err(|e| WireBackendError::invalid(e.to_string()))

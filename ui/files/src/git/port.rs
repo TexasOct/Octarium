@@ -108,6 +108,7 @@ pub trait GitService: Send + Sync {
         &self,
         _target: octarium_api::git::GitCommitTarget,
         _file: octarium_api::git::GitCommitFile,
+        _ignore_whitespace: bool,
     ) -> Result<Box<dyn GitReadJob<octarium_api::git::GitCommitDiff>>, BackendError> {
         Err(BackendError::new(
             octarium_api::ErrorCode::Unsupported,

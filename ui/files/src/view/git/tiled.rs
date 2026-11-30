@@ -209,6 +209,7 @@ pub fn pane<M: FilesModel>(
                 })
                 .child(text(move || tr(copy, MessageId::GitTopology)).modern_secondary()),
         );
+    let detail_header = detail_metadata(model, scoped, controls.open.clone(), copy);
     let detail_body = view()
         .flex_col()
         .flex_1()
@@ -245,14 +246,16 @@ pub fn pane<M: FilesModel>(
                     })
                     .modern_secondary()
                     .tabular_nums(),
-                ),
+                )
+                .child(detail_header),
         )
         .child(when(
             move || detail.get() && model.with(|m| m.git().loading),
             move || text(move || tr(copy, MessageId::GitLoading)).modern_secondary(),
         ))
         .child(
-            style::quiet_scroll()
+            view()
+                .flex_col()
                 .flex_1()
                 .min_h(px(0.0))
                 .style_when(move || !target_ready.get(), |s| s.hidden())
@@ -261,7 +264,7 @@ pub fn pane<M: FilesModel>(
                     submit,
                     computed(move || !target_ready.get() || model.with(|m| m.git().loading)),
                     copy,
-                    true,
+                    Some(maximized),
                 )),
         );
     let hide_graph = computed(move || detail.get() || topology_open.get());
@@ -294,6 +297,177 @@ pub fn pane<M: FilesModel>(
         .child(detail_body)
         .child(graph_body)
         .child(topology_body)
+}
+
+fn detail_metadata<M: FilesModel>(
+    model: Signal<M>,
+    tile: Memo<Option<GitTile>>,
+    open: Open,
+    copy: GitCopy,
+) -> impl IntoElement {
+    let selected = computed(move || tile.get().and_then(|t| t.target));
+    let changes = computed(move || {
+        model.with(|m| {
+            (m.git().target.as_ref() == selected.get().as_ref())
+                .then(|| m.git().changes.clone())
+                .flatten()
+        })
+    });
+    let candidates = computed(move || {
+        model.with(|m| {
+            let git = m.git();
+            let Some(target) = selected.get() else {
+                return Vec::new();
+            };
+            let commits = git
+                .graph
+                .as_ref()
+                .filter(|s| {
+                    s.repository == target.repository
+                        && s.service == target.service
+                        && s.workspace == target.workspace
+                        && s.value.commits.contains(&target.commit)
+                })
+                .map(|s| &s.value.commits)
+                .or_else(|| {
+                    git.snapshot
+                        .as_ref()
+                        .filter(|s| {
+                            s.repository == target.repository
+                                && s.service == target.service
+                                && s.workspace == target.workspace
+                        })
+                        .map(|s| &s.value.log)
+                });
+            commits.map_or_else(Vec::new, |commits| {
+                commits
+                    .iter()
+                    .map(|commit| GitCommitTarget {
+                        commit: commit.clone(),
+                        range_base: None,
+                        ..target.clone()
+                    })
+                    .filter(|t| git.knows_commit(t))
+                    .collect()
+            })
+        })
+    });
+    let adjacent = move |older: bool| {
+        candidates.with(|targets| {
+            let selected = selected.get()?;
+            let index = targets
+                .iter()
+                .position(|t| t.commit.oid == selected.commit.oid)?;
+            let index = if older {
+                index.checked_add(1)?
+            } else {
+                index.checked_sub(1)?
+            };
+            targets.get(index).cloned()
+        })
+    };
+    let navigate = |icon, label, older| {
+        let open = open.clone();
+        icon_action(icon, copy, label)
+            .disabled(move || adjacent(older).is_none())
+            .on_press(move || {
+                if let (Some(tile), Some(target)) = (tile.get_untracked(), adjacent(older)) {
+                    open(tile.scope, Some(target));
+                }
+            })
+    };
+    view()
+        .flex_col()
+        .gap(px(space::XS))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(space::XS))
+                .child(navigate("arrow-up", MessageId::GitNewerCommit, false))
+                .child(navigate("arrow-down", MessageId::GitOlderCommit, true))
+                .child(
+                    icon_action("copy", copy, MessageId::GitCopyCommitSha).on_press(move || {
+                        if let Some(target) = selected.get_untracked() {
+                            nsh_core::element::set_clipboard(target.commit.oid);
+                        }
+                    }),
+                )
+                .child(
+                    text(move || {
+                        changes.with(|c| {
+                            c.as_ref()
+                                .map(|c| c.author_email.clone())
+                                .unwrap_or_default()
+                        })
+                    })
+                    .truncate()
+                    .modern_secondary(),
+                )
+                .child(dynamic(move || {
+                    changes.with(|c| {
+                        let c = c.as_ref()?;
+                        let mut known = c.lines.iter().flatten().peekable();
+                        known.peek()?;
+                        let total = known.fold(
+                            octarium_api::git::GitLineStats::default(),
+                            |mut acc, line| {
+                                acc.added = acc.added.saturating_add(line.added);
+                                acc.removed = acc.removed.saturating_add(line.removed);
+                                acc
+                            },
+                        );
+                        Some(super::line_counts(total))
+                    })
+                })),
+        )
+        .child(when(
+            move || changes.with(|c| c.as_ref().is_some_and(|c| !c.body.is_empty())),
+            move || {
+                style::quiet_scroll().max_h(px(92.0)).child(
+                    text(move || {
+                        changes.with(|c| c.as_ref().map(|c| c.body.clone()).unwrap_or_default())
+                    })
+                    .modern_secondary(),
+                )
+            },
+        ))
+        .child(when(
+            move || changes.with(|c| c.as_ref().is_some_and(|c| !c.refs.is_empty())),
+            move || {
+                text(move || {
+                    changes.with(|c| c.as_ref().map(|c| c.refs.join(" · ")).unwrap_or_default())
+                })
+                .truncate()
+                .modern_secondary()
+            },
+        ))
+        .child(
+            style::quiet_scroll_x().child(view().flex_row().gap(px(space::XS)).child(each(
+                move || selected.get().map(|t| t.commit.parents).unwrap_or_default(),
+                String::clone,
+                move |oid, _| {
+                    let open = open.clone();
+                    let target = computed(move || {
+                        candidates.with(|ts| ts.iter().find(|t| t.commit.oid == oid.get()).cloned())
+                    });
+                    read_button()
+                        .disabled(move || target.get().is_none())
+                        .on_press(move || {
+                            if let (Some(tile), Some(target)) =
+                                (tile.get_untracked(), target.get_untracked())
+                            {
+                                open(tile.scope, Some(target));
+                            }
+                        })
+                        .child(
+                            text(move || head::short_oid(&oid.get()))
+                                .modern_secondary()
+                                .tabular_nums(),
+                        )
+                },
+            ))),
+        )
 }
 
 mod topology;
@@ -428,33 +602,69 @@ fn graph<M: FilesModel>(
             }
         }
     };
+    let selected = signal(None::<GitCommitTarget>);
+    let preview = computed(move || {
+        let target = selected.get()?;
+        rows.with(|rows| rows.iter().any(|(_, row)| row == &target).then_some(target))
+    });
+    effect({
+        let read = read.clone();
+        move || {
+            if detail.get() {
+                return;
+            }
+            let Some(target) = preview.get() else {
+                return;
+            };
+            if model.with(|m| {
+                !m.git().loading
+                    && m.git().target.as_ref() != Some(&target)
+                    && m.git().knows_commit(&target)
+            }) {
+                read(GitAction::Changes(target));
+            }
+        }
+    });
+    let graph_focus = element_ref();
+    let show_commit = {
+        let open = open.clone();
+        move |target: GitCommitTarget| {
+            if let Some(tile) = tile.get_untracked() {
+                open(tile.scope, Some(target));
+            }
+        }
+    };
+    let show_preview = show_commit.clone();
+    let show_key = show_commit.clone();
     let scroll_older = load_older.clone();
     let list = virtual_list(
         move || rows.with(Vec::len),
         move |position| {
-            let open = open.clone();
+            let show_commit = show_commit.clone();
             let row = computed(move || rows.with(|rows| rows.get(position.index()).cloned()));
             view().min_w(px(0.0)).child(each(
                 move || row.get().into_iter().collect::<Vec<_>>(),
                 |(_, t)| t.commit.oid.clone(),
                 move |entry, _| {
-                    let open = open.clone();
-                    read_button()
+                    let show_commit = show_commit.clone();
+                    view()
                         .h(px(ROW))
                         .w_full()
                         .min_w(px(0.0))
-                        .selected(move || {
-                            model.with(|m| m.git().target.as_ref() == Some(&entry.get().1))
-                        })
-                        .on_press(move || {
-                            let Some(tile) = tile.get_untracked() else {
-                                return;
-                            };
+                        .px(px(space::XS))
+                        .rounded(px(style::shape::CODE))
+                        .items_center()
+                        .flex_row()
+                        .style_when(
+                            move || preview.with(|p| p.as_ref() == Some(&entry.get().1)),
+                            |s| s.bg(style::color(ColorRole::Selection)),
+                        )
+                        .on_press(move |event: &nsh_core::element::PressEvent| {
                             let target = entry.get_untracked().1;
-                            if model.with_untracked(|m| {
-                                !m.git().loading && m.git().knows_commit(&target)
-                            }) {
-                                open(tile.scope, Some(target));
+                            selected.set(Some(target.clone()));
+                            graph_focus.focus();
+                            if event.clicks >= 2 {
+                                show_commit(target);
                             }
                         })
                         .child(
@@ -626,7 +836,129 @@ fn graph<M: FilesModel>(
                     .modern_secondary()
             },
         ))
-        .child(list)
+        .child(
+            view()
+                .flex_col()
+                .flex_1()
+                .min_h(px(0.0))
+                .focusable(true)
+                .element_ref(&graph_focus)
+                .accessibility_description(move || {
+                    SharedString::from(tr(copy, MessageId::GitTileGraph))
+                })
+                .capture_keys(nsh_core::keyboard::KeyCapture::keys({
+                    use nsh_core::keymap::{Key, Keystroke, Modifiers};
+                    [Key::Up, Key::Down, Key::Enter].map(|key| Keystroke {
+                        key,
+                        modifiers: Modifiers::default(),
+                    })
+                }))
+                .on_key_down(move |event: &nsh_core::keyboard::KeyEvent| {
+                    if !event.default_prevented {
+                        return;
+                    }
+                    if event.key.as_ref() == "Enter" {
+                        if let Some(target) = preview.get_untracked() {
+                            show_key(target);
+                        }
+                        return;
+                    }
+                    if !matches!(event.key.as_ref(), "ArrowDown" | "ArrowUp") {
+                        return;
+                    }
+                    let target = rows.with_untracked(|rows| {
+                        let current = preview
+                            .get_untracked()
+                            .and_then(|target| rows.iter().position(|(_, t)| t == &target));
+                        let last = rows.len().checked_sub(1)?;
+                        let index = match (event.key.as_ref(), current) {
+                            ("ArrowDown", Some(index)) => index.saturating_add(1).min(last),
+                            ("ArrowUp", Some(index)) => index.saturating_sub(1),
+                            _ => 0,
+                        };
+                        Some((index, rows.get(index)?.1.clone()))
+                    });
+                    if let Some((index, target)) = target {
+                        selected.set(Some(target));
+                        scroll.scroll_to_offset(px(index as f32 * ROW), false);
+                    }
+                })
+                .child(list),
+        )
+        .child(when(
+            move || preview.with(Option::is_some),
+            move || {
+                let show_preview = show_preview.clone();
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(space::SM))
+                    .px(px(space::SM))
+                    .py(px(space::XS))
+                    .modern_inset()
+                    .child(
+                        view()
+                            .flex_col()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .child(
+                                text(move || {
+                                    preview.get().map(|t| t.commit.subject).unwrap_or_default()
+                                })
+                                .truncate()
+                                .modern_secondary(),
+                            )
+                            .child(
+                                text(move || {
+                                    preview
+                                        .get()
+                                        .map(|t| {
+                                            head::commit_meta(
+                                                copy,
+                                                &t.commit.oid,
+                                                &t.commit.author,
+                                                t.commit.committed_at,
+                                            )
+                                        })
+                                        .unwrap_or_default()
+                                })
+                                .truncate()
+                                .modern_secondary(),
+                            )
+                            .child(
+                                text(move || {
+                                    model.with(|m| {
+                                        let git = m.git();
+                                        if git.target.as_ref() != preview.get().as_ref() {
+                                            return String::new();
+                                        }
+                                        git.changes
+                                            .as_ref()
+                                            .map(|c| {
+                                                c.files
+                                                    .iter()
+                                                    .take(3)
+                                                    .map(super::changes::path)
+                                                    .collect::<Vec<_>>()
+                                                    .join(" · ")
+                                            })
+                                            .unwrap_or_default()
+                                    })
+                                })
+                                .truncate()
+                                .modern_secondary(),
+                            ),
+                    )
+                    .child(
+                        icon_action("external-link", copy, MessageId::GitOpenCommitDetails)
+                            .on_press(move || {
+                                if let Some(target) = preview.get_untracked() {
+                                    show_preview(target);
+                                }
+                            }),
+                    )
+            },
+        ))
 }
 
 fn graph_action(filter: GitGraphFilter, cursor: Option<GitGraphCursor>) -> GitAction {

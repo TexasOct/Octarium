@@ -18,7 +18,7 @@ impl GitController {
         target: &GitCommitTarget,
         cancel: &super::GitCancellation,
     ) -> Result<GitObservation<GitCommitChanges>, BackendError> {
-        self.observe_with(cancel, |op| self.read_changes(op, target))
+        self.observe_with(cancel, |op| self.read_changes(op, target, true))
     }
     pub fn commit_diff(
         &self,
@@ -26,14 +26,24 @@ impl GitController {
         file: &GitCommitFile,
         cancel: &super::GitCancellation,
     ) -> Result<GitObservation<GitCommitDiff>, BackendError> {
+        self.commit_diff_with_options(target, file, false, cancel)
+    }
+
+    pub fn commit_diff_with_options(
+        &self,
+        target: &GitCommitTarget,
+        file: &GitCommitFile,
+        ignore_whitespace: bool,
+        cancel: &super::GitCancellation,
+    ) -> Result<GitObservation<GitCommitDiff>, BackendError> {
         self.observe_with(cancel, |op| {
-            let changes = self.read_changes(op, target)?;
+            let changes = self.read_changes(op, target, false)?;
             if !changes.files.contains(file) {
                 return Err(process::invalid(
                     "file is not an exact member of the captured commit comparison",
                 ));
             }
-            let content = self.read_patch(op, file)?;
+            let content = self.read_patch(op, file, ignore_whitespace)?;
             Ok(GitCommitDiff {
                 oid: changes.commit.oid,
                 base: changes.base,
@@ -46,6 +56,7 @@ impl GitController {
         &self,
         op: &Operation<'_>,
         target: &GitCommitTarget,
+        enrich: bool,
     ) -> Result<GitCommitChanges, BackendError> {
         if target.service != self.service
             || target.workspace != self.workspace
@@ -114,16 +125,76 @@ impl GitController {
             .run(&self.repository.worktree_root, &args, &[])?
             .success()?;
         let files = parse_files(&bytes)?;
-        Ok(GitCommitChanges {
+        let mut changes = GitCommitChanges {
             commit: target.commit.clone(),
             base,
             files,
-        })
+            author_email: String::new(),
+            body: String::new(),
+            refs: Vec::new(),
+            lines: Vec::new(),
+        };
+        if !enrich {
+            return Ok(changes);
+        }
+        let root = &self.repository.worktree_root;
+        if let Ok(metadata) = op.read(
+            root,
+            &[
+                "show",
+                "-s",
+                "--no-show-signature",
+                "--no-notes",
+                "--no-color",
+                "--no-decorate",
+                "--encoding=UTF-8",
+                "--format=%ae%x00%b",
+                &target.commit.oid,
+                "--",
+            ],
+        ) && let Some((email, body)) = String::from_utf8_lossy(&metadata).split_once('\0')
+        {
+            changes.author_email = email.chars().take(320).collect();
+            changes.body = body.trim_end().chars().take(8192).collect();
+        }
+        if let Ok(refs) = op.read(
+            root,
+            &[
+                "for-each-ref",
+                "--count=32",
+                "--format=%(refname)",
+                &format!("--points-at={}", target.commit.oid),
+                "refs/heads",
+                "refs/remotes",
+                "refs/tags",
+            ],
+        ) {
+            changes.refs = String::from_utf8_lossy(&refs)
+                .lines()
+                .map(str::to_owned)
+                .collect();
+        }
+        if let Some(flag) = args.iter_mut().find(|arg| *arg == "--raw") {
+            *flag = "--numstat".into();
+            if let Ok(stats) = op
+                .run(root, &args, &[])
+                .and_then(|out| out.success())
+                .and_then(|bytes| super::parse::numstat(&bytes))
+            {
+                changes.lines = changes
+                    .files
+                    .iter()
+                    .map(|file| stats.get(file.path.as_bytes()).copied())
+                    .collect();
+            }
+        }
+        Ok(changes)
     }
     fn read_patch(
         &self,
         op: &Operation<'_>,
         file: &GitCommitFile,
+        ignore_whitespace: bool,
     ) -> Result<GitDiffContent, BackendError> {
         if file.old_mode == "160000" || file.new_mode == "160000" {
             return Ok(GitDiffContent::Submodule);
@@ -181,8 +252,11 @@ impl GitController {
             "--diff-algorithm=myers",
             "--no-indent-heuristic",
             "--unified=3",
-            "--",
         ]);
+        if ignore_whitespace {
+            args.push("--ignore-all-space".into());
+        }
+        args.push("--".into());
         args.extend([
             if zero(&file.old_oid) {
                 std::ffi::OsString::from("/dev/null")

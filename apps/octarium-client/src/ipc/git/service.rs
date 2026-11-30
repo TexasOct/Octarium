@@ -84,10 +84,11 @@ impl GitService for RemoteGit {
         &self,
         target: GitCommitTarget,
         file: GitCommitFile,
+        ignore_whitespace: bool,
     ) -> Result<Box<dyn GitReadJob<GitCommitDiff>>, BackendError> {
         Ok(Box::new(Job {
             remote: self.clone(),
-            operation: RemoteGitOperation::CommitDiff(target, file),
+            operation: RemoteGitOperation::CommitDiff(target, file, ignore_whitespace),
             cancel: GitCancellation::default(),
         }))
     }

@@ -67,14 +67,17 @@ impl RemoteGit {
             RemoteGitOperation::CommitChanges(v) => WireGitOperation::CommitChanges {
                 target: (&v).try_into().map_err(|e: WireBackendError| e.to_api())?,
             },
-            RemoteGitOperation::CommitDiff(target, file) => WireGitOperation::CommitDiff {
-                target: (&target)
-                    .try_into()
-                    .map_err(|e: WireBackendError| e.to_api())?,
-                file: (&file)
-                    .try_into()
-                    .map_err(|e: WireBackendError| e.to_api())?,
-            },
+            RemoteGitOperation::CommitDiff(target, file, ignore_whitespace) => {
+                WireGitOperation::CommitDiff {
+                    ignore_whitespace,
+                    target: (&target)
+                        .try_into()
+                        .map_err(|e: WireBackendError| e.to_api())?,
+                    file: (&file)
+                        .try_into()
+                        .map_err(|e: WireBackendError| e.to_api())?,
+                }
+            }
         };
         let reservation: WireGitJob = self.client.call(OPERATION_GIT_BEGIN, serde_json::json!({"schema": WIRE_SCHEMA_VERSION, "workspace": WireWorkspaceKey::from(&self.workspace)})).map_err(remote_failed)?;
         if !octarium_wire::schema_is_supported(reservation.schema) {
@@ -85,7 +88,14 @@ impl RemoteGit {
         }
         cancel.arm(self.client.clone(), reservation.job);
         let _completion = Completion(cancel);
-        if matches!(operation, WireGitOperation::Graph { .. }) && !reservation.graph
+        if matches!(
+            &operation,
+            WireGitOperation::CommitDiff {
+                ignore_whitespace: true,
+                ..
+            }
+        ) && !reservation.diff_whitespace
+            || matches!(operation, WireGitOperation::Graph { .. }) && !reservation.graph
             || matches!(&operation, WireGitOperation::Graph { query } if query.topology)
                 && !reservation.topology
             || matches!(&operation, WireGitOperation::CommitChanges { target } | WireGitOperation::CommitDiff { target, .. } if target.range_base.is_some())
@@ -94,7 +104,7 @@ impl RemoteGit {
             cancel.cancel();
             return Err(BackendError::new(
                 ErrorCode::Unsupported,
-                "Daemon does not support graph history",
+                "Daemon does not support the requested Git inspection option",
             ));
         }
         let result: WireGitResult = self.client.call(OPERATION_GIT_RUN, serde_json::json!({"schema": WIRE_SCHEMA_VERSION, "job": reservation.job, "operation": operation})).map_err(remote_failed)?;
@@ -144,7 +154,7 @@ pub enum RemoteGitOperation {
     Init(GitInitRequest),
     Mutate(GitMutation),
     CommitChanges(GitCommitTarget),
-    CommitDiff(GitCommitTarget, GitCommitFile),
+    CommitDiff(GitCommitTarget, GitCommitFile, bool),
 }
 pub enum RemoteGitResult {
     Probe(GitProbe),

@@ -98,6 +98,45 @@ fn root_and_parent_diffs_are_immutable_readonly_and_keep_exact_original_bytes() 
     assert_eq!(again.value.oid, root.commit.oid);
 }
 #[test]
+fn commit_details_include_stats_and_whitespace_only_patch_can_be_hidden() {
+    let repo = Repository::committed();
+    repo.write("tracked.txt", "  base  \n");
+    git(&repo.root, &["add", "tracked.txt"]);
+    git(&repo.root, &["commit", "-m", "format", "-m", "Commit body"]);
+    git(&repo.root, &["tag", "format-test"]);
+    let controller = repo.controller();
+    let target = target(&controller);
+    let cancel = GitCancellation::default();
+    let changes = controller.commit_changes(&target, &cancel).unwrap().value;
+    assert_eq!(changes.body, "Commit body");
+    assert!(!changes.author_email.is_empty());
+    assert!(
+        changes
+            .refs
+            .iter()
+            .any(|name| name == "refs/tags/format-test")
+    );
+    assert_eq!(
+        changes.lines,
+        vec![Some(GitLineStats {
+            added: 1,
+            removed: 1
+        })]
+    );
+    let file = &changes.files[0];
+    for (ignore, expected_hunk) in [(false, true), (true, false)] {
+        let result = controller
+            .commit_diff_with_options(&target, file, ignore, &cancel)
+            .unwrap();
+        let GitDiffContent::Sides { patch, .. } = result.value.content else {
+            panic!("expected text comparison");
+        };
+        assert_eq!(patch.contains("@@"), expected_hunk);
+        assert_eq!(&result.value.file, file);
+    }
+}
+
+#[test]
 fn rename_binary_oversized_and_foreign_file_are_explicit_outcomes() {
     let repo = Repository::committed();
     git(&repo.root, &["mv", "tracked.txt", "renamed"]);

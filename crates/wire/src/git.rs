@@ -72,6 +72,8 @@ pub struct WireGitJob {
     pub graph: bool,
     #[serde(default)]
     pub topology: bool,
+    #[serde(default)]
+    pub diff_whitespace: bool,
 }
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct WireGitRequest {
@@ -111,6 +113,8 @@ pub enum WireGitOperation {
     CommitDiff {
         target: WireGitCommitTarget,
         file: WireGitCommitFile,
+        #[serde(default)]
+        ignore_whitespace: bool,
     },
 }
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -244,6 +248,14 @@ pub struct WireGitCommitChanges {
     pub commit: WireGitCommit,
     pub base: Option<String>,
     pub files: Vec<WireGitCommitFile>,
+    #[serde(default)]
+    pub author_email: String,
+    #[serde(default)]
+    pub body: String,
+    #[serde(default)]
+    pub refs: Vec<String>,
+    #[serde(default)]
+    pub lines: Vec<Option<WireGitLineStats>>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WireGitCommitDiff {
@@ -628,6 +640,10 @@ fields!(
     GitCommitChanges {
         commit,
         base,
+        author_email,
+        body,
+        refs,
+        lines,
         files
     }
 );

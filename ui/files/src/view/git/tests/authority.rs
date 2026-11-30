@@ -35,6 +35,10 @@ fn immutable_history_and_file_authority_fences_reject_replacements() {
         commit,
         base: None,
         files: vec![file.clone()],
+        author_email: String::new(),
+        body: String::new(),
+        refs: Vec::new(),
+        lines: Vec::new(),
     }));
     let file_identity = FileIdentity(identity.clone(), file);
     assert!(file_available(&m.git, &file_identity));

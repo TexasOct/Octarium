@@ -4,16 +4,36 @@ use octarium_api::git::{GitDiffContent, GitPath};
 use octarium_i18n::message::MessageId;
 use octarium_ui_theme::style::{self, ColorRole, ModernStyled, space};
 
-use super::{FilesModel, GitCopy, presentation, read_button, tr};
-use crate::git::patch::{self, Kind, Patch, Row};
+use super::{FilesModel, GitCopy, Submit, presentation, read_button, tiled::icon_action, tr};
+use crate::git::{
+    patch::{self, Kind, Patch, Row},
+    reader::{GitAction, GitIntent},
+};
 
-pub(super) fn patch_view<M: FilesModel>(model: Signal<M>, copy: GitCopy) -> impl IntoElement {
-    let allowed = signal(None::<(String, Option<String>, GitPath)>);
+pub(super) fn patch_view<M: FilesModel>(
+    model: Signal<M>,
+    copy: GitCopy,
+    maximized: Signal<bool>,
+    submit: Submit,
+    show_files: Signal<bool>,
+) -> impl IntoElement {
+    let wrap = signal(false);
+    let layout = signal(None::<bool>);
+    let split = computed(move || layout.get().unwrap_or_else(|| maximized.get()));
+    let native = computed(move || split.get() || wrap.get());
+    let ignore = computed(move || model.with(|m| m.git().diff_ignores_whitespace));
+    let allowed = signal(None::<(String, Option<String>, GitPath, bool)>);
     let input = computed(move || model.with(|m| m.git().diff.clone()));
     let key = computed(move || {
         input.with(|diff| {
-            diff.as_ref()
-                .map(|d| (d.oid.clone(), d.base.clone(), d.file.path.clone()))
+            diff.as_ref().map(|d| {
+                (
+                    d.oid.clone(),
+                    d.base.clone(),
+                    d.file.path.clone(),
+                    ignore.get(),
+                )
+            })
         })
     });
     let expanded = computed(move || key.get().is_some() && allowed.get() == key.get());
@@ -27,10 +47,116 @@ pub(super) fn patch_view<M: FilesModel>(model: Signal<M>, copy: GitCopy) -> impl
             Some(patch::parse_hunks(text, expanded.get()))
         })
     });
+    let toolbar = view()
+        .flex_row()
+        .items_center()
+        .gap(px(space::XS))
+        .child(
+            icon_action("panel-left", copy, MessageId::GitToggleFileList)
+                .selected(move || show_files.get())
+                .on_press(move || show_files.update(|v| *v = !*v)),
+        )
+        .child(
+            text(move || {
+                input.with(|d| {
+                    d.as_ref()
+                        .map(|d| String::from_utf8_lossy(d.file.path.as_bytes()).into_owned())
+                        .unwrap_or_default()
+                })
+            })
+            .truncate()
+            .flex_1()
+            .modern_secondary(),
+        )
+        .child(
+            icon_action("copy", copy, MessageId::GitDiffCopyPath).on_press(move || {
+                if let Some(diff) = input.get_untracked() {
+                    nsh_core::element::set_clipboard(
+                        String::from_utf8_lossy(diff.file.path.as_bytes()).into_owned(),
+                    );
+                }
+            }),
+        )
+        .child(
+            icon_action("code", copy, MessageId::GitDiffIgnoreWhitespace)
+                .selected(move || ignore.get())
+                .disabled(move || model.with(|m| m.git().loading || m.git().diff.is_none()))
+                .on_press(move || {
+                    let request = model.with_untracked(|m| {
+                        let git = m.git();
+                        Some((
+                            git.scope.clone()?,
+                            git.generation,
+                            git.target.clone()?,
+                            git.diff.as_ref()?.file.clone(),
+                        ))
+                    });
+                    if let Some((scope, generation, target, file)) = request {
+                        let next = !ignore.get_untracked();
+                        let _ = submit(GitIntent {
+                            scope,
+                            generation,
+                            action: GitAction::Diff(target, file, next),
+                        });
+                    }
+                }),
+        )
+        .child(
+            icon_action("list", copy, MessageId::GitDiffWrap)
+                .selected(move || wrap.get())
+                .on_press(move || wrap.update(|v| *v = !*v)),
+        )
+        .child(
+            icon_action("columns-2", copy, MessageId::GitDiffSplit)
+                .selected(move || split.get())
+                .on_press(move || layout.set(Some(!split.get_untracked()))),
+        );
     view()
         .flex_col()
         .min_w(px(0.0))
         .gap(px(space::XS))
+        .child(toolbar)
+        .child(when(
+            move || {
+                native.get()
+                    && parsed.with(|p| p.as_ref().is_some_and(|p| !p.limited && !p.rows.is_empty()))
+            },
+            move || {
+                use nsh_base::DiffLayout;
+                nsh_base::diff_view()
+                    .patch(move || {
+                        input.with(|d| match &d.as_ref()?.content {
+                            GitDiffContent::Text(patch) | GitDiffContent::Sides { patch, .. } => {
+                                Some(patch.clone().into())
+                            }
+                            _ => None,
+                        })
+                    })
+                    .layout(move || {
+                        if split.get() {
+                            DiffLayout::Split
+                        } else {
+                            DiffLayout::Unified
+                        }
+                    })
+                    .language(move || {
+                        input.with(|diff| {
+                            Some(
+                                String::from_utf8_lossy(diff.as_ref()?.file.path.as_bytes())
+                                    .into_owned()
+                                    .into(),
+                            )
+                        })
+                    })
+                    .soft_wrap(move || wrap.get())
+                    .h(px(420.0))
+                    .w_full()
+            },
+        ))
+        .child(when(
+            move || parsed.with(|p| p.as_ref().is_some_and(|p| !p.limited && p.rows.is_empty())),
+            move || text(move || tr(copy, MessageId::GitNoCommitChanges)).modern_secondary(),
+        ))
         .child(when(
             move || parsed.with(|p| p.as_ref().is_some_and(|p| p.limited)),
             move || {
@@ -66,7 +192,17 @@ pub(super) fn patch_view<M: FilesModel>(model: Signal<M>, copy: GitCopy) -> impl
         ))
         .child(
             virtual_list(
-                move || parsed.with(|p| p.as_ref().map_or(0, |p: &Patch| p.rows.len())),
+                move || {
+                    parsed.with(|p| {
+                        p.as_ref().map_or(0, |p: &Patch| {
+                            if native.get() && !p.limited {
+                                0
+                            } else {
+                                p.rows.len()
+                            }
+                        })
+                    })
+                },
                 move |position| {
                     let bound = computed(move || {
                         parsed.with(|p| p.as_ref()?.rows.get(position.index()).cloned())

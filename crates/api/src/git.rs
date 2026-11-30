@@ -198,6 +198,11 @@ pub struct GitCommitChanges {
     pub base: Option<String>,
     /// Repository-wide, not limited to a selected workspace subdirectory.
     pub files: Vec<GitCommitFile>,
+    pub author_email: String,
+    pub body: String,
+    pub refs: Vec<String>,
+    /// Aligned with `files`; absent entries are binary or unavailable.
+    pub lines: Vec<Option<GitLineStats>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

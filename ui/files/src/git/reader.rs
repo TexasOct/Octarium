@@ -69,7 +69,7 @@ pub enum GitAction {
         message: String,
     },
     Changes(GitCommitTarget),
-    Diff(GitCommitTarget, GitCommitFile),
+    Diff(GitCommitTarget, GitCommitFile, bool),
 }
 
 /// Whether this root can be used as a repository at all. Absence is a rendered
@@ -126,6 +126,7 @@ pub struct GitView {
     pub target: Option<GitCommitTarget>,
     pub changes: Option<Arc<GitCommitChanges>>,
     pub diff: Option<Arc<GitCommitDiff>>,
+    pub diff_ignores_whitespace: bool,
 }
 
 impl GitView {
@@ -316,6 +317,8 @@ pub struct GitReader {
     executor: GitExecutor,
     results: Arc<Mutex<Option<Completed>>>,
     active: Option<Cancel>,
+    diff_cache:
+        std::collections::VecDeque<(GitCommitTarget, GitCommitFile, bool, Arc<GitCommitDiff>)>,
     service: Option<Arc<dyn GitService>>,
     workspace_root: Option<std::path::PathBuf>,
     pub view: GitView,
@@ -348,6 +351,7 @@ impl GitReader {
             executor,
             results,
             active: None,
+            diff_cache: Default::default(),
             service: None,
             workspace_root: None,
             view: GitView::default(),
@@ -383,6 +387,7 @@ impl GitReader {
         self.service = None;
         self.workspace_root = None;
         self.view = GitView::default();
+        self.diff_cache.clear();
     }
 
     pub fn submit(&mut self, intent: GitIntent) {
@@ -421,7 +426,7 @@ impl GitReader {
                     && self.view.graph.as_ref().and_then(|g| g.value.next.as_ref()) == Some(cursor)
             }),
             GitAction::Changes(target) => valid_target(target),
-            GitAction::Diff(target, file) => {
+            GitAction::Diff(target, file, _) => {
                 valid_target(target)
                     && self.view.target.as_ref() == Some(target)
                     && self
@@ -438,6 +443,24 @@ impl GitReader {
             self.view.error = Some("Git selection sequence exhausted".into());
             return;
         };
+        if let GitAction::Diff(target, file, ignore) = &intent.action
+            && let Some(index) = self
+                .diff_cache
+                .iter()
+                .position(|(t, f, i, _)| t == target && f == file && i == ignore)
+            && let Some(entry) = self.diff_cache.remove(index)
+        {
+            if let Some(cancel) = self.active.take() {
+                cancel.cancel();
+            }
+            self.view.generation = generation;
+            self.view.loading = false;
+            self.view.error = None;
+            self.view.diff = Some(entry.3.clone());
+            self.view.diff_ignores_whitespace = *ignore;
+            self.diff_cache.push_back(entry);
+            return;
+        }
         // Prepare before retiring the active read: a refused preparation leaves
         // the current read and view untouched.
         let work = match &intent.action {
@@ -466,8 +489,8 @@ impl GitReader {
             GitAction::Changes(target) => service
                 .prepare_commit_files(target.clone())
                 .map(Work::Changes),
-            GitAction::Diff(target, file) => service
-                .prepare_commit_diff(target.clone(), file.clone())
+            GitAction::Diff(target, file, ignore) => service
+                .prepare_commit_diff(target.clone(), file.clone(), *ignore)
                 .map(Work::Diff),
         };
         let work = match work {
@@ -526,7 +549,16 @@ impl GitReader {
                 self.view.changes = None;
                 self.view.diff = None;
             }
-            GitAction::Diff(_, _) => self.view.diff = None,
+            GitAction::Diff(_, file, _) => {
+                if self
+                    .view
+                    .diff
+                    .as_ref()
+                    .is_some_and(|diff| &diff.file != file)
+                {
+                    self.view.diff = None;
+                }
+            }
         }
         let cancel = Cancel::new(work.cancellation());
         self.active = Some(cancel.clone());
@@ -685,7 +717,7 @@ impl GitReader {
                 }
                 self.view.changes = Some(Arc::new(observation.value));
             }
-            (GitAction::Diff(target, file), Outcome::Diff(observation)) => {
+            (GitAction::Diff(target, file, ignore), Outcome::Diff(observation)) => {
                 let observation = observation.map_err(|e| e.to_string())?;
                 self.validate(&target, &observation)?;
                 if observation.value.oid != target.commit.oid
@@ -694,7 +726,14 @@ impl GitReader {
                 {
                     return Err("Foreign commit file comparison refused".into());
                 }
-                self.view.diff = Some(Arc::new(observation.value));
+                let diff = Arc::new(observation.value);
+                self.view.diff = Some(diff.clone());
+                self.view.diff_ignores_whitespace = ignore;
+                const DIFF_CACHE_ENTRIES: usize = 8;
+                if self.diff_cache.len() == DIFF_CACHE_ENTRIES {
+                    self.diff_cache.pop_front();
+                }
+                self.diff_cache.push_back((target, file, ignore, diff));
             }
             _ => return Err("Unexpected Git read result refused".into()),
         }
