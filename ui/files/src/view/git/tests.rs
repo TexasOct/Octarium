@@ -198,6 +198,110 @@ fn drawer_fixture(model: Signal<Model>, submit: Submit, copy: GitCopy) -> AnyEle
     pages.mount(drawer, GIT_DRAWER.id).unwrap().into_element()
 }
 #[test]
+fn tiled_graph_row_previews_then_opens_exact_commit() {
+    let mut ui = Mounted::mount(true);
+    ui.update(|| {
+        let scope = MODEL.with(|slot| {
+            slot.borrow()
+                .unwrap()
+                .with_untracked(|m| m.git.scope.clone().unwrap())
+        });
+        TILE.with(|slot| {
+            slot.borrow().unwrap().set(Some(tiled::GitTile {
+                scope,
+                target: None,
+            }))
+        });
+    });
+    let query = INTENTS.with(|slot| {
+        let mut intents = slot.borrow_mut();
+        assert_eq!(intents.len(), 1);
+        let GitAction::Graph(query) = intents.pop().unwrap().action else {
+            panic!("expected graph query")
+        };
+        query
+    });
+    ui.update(move || {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                let snapshot = m.git.snapshot.as_ref().unwrap();
+                let older = GitCommit {
+                    oid: "b".repeat(40),
+                    subject: "other commit".into(),
+                    ..snapshot.value.log[0].clone()
+                };
+                let commit = GitCommit {
+                    oid: "a".repeat(40),
+                    parents: vec![older.oid.clone()],
+                    subject: "graph-only commit".into(),
+                    ..older.clone()
+                };
+                m.git.graph_filter = Some(query.filter);
+                m.git.graph = Some(Arc::new(GitObservation {
+                    workspace: snapshot.workspace.clone(),
+                    service: snapshot.service.clone(),
+                    repository: snapshot.repository.clone(),
+                    revision: 2,
+                    observed_at: snapshot.observed_at,
+                    value: GitGraphPage {
+                        branches: vec![],
+                        commits: vec![commit, older],
+                        next: None,
+                        topology: None,
+                    },
+                }));
+            })
+        })
+    });
+    let row_label = format!("graph-only commit · {}", head::short_oid(&"a".repeat(40)));
+    let row = ui.target(&row_label);
+    ui.press_with_clicks(row, 1);
+    let target = INTENTS.with(|slot| {
+        let mut intents = slot.borrow_mut();
+        assert_eq!(intents.len(), 1);
+        let GitAction::Changes(target) = intents.pop().unwrap().action else {
+            panic!("expected preview read")
+        };
+        assert_eq!(target.commit.oid, "a".repeat(40));
+        target
+    });
+    ui.update(move || {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                m.git.changes = Some(Arc::new(GitCommitChanges {
+                    commit: target.commit.clone(),
+                    base: target.commit.parents.first().cloned(),
+                    files: Vec::new(),
+                    parent_commits: Vec::new(),
+                    author_email: String::new(),
+                    body: "mounted fixture commit body".into(),
+                    refs: Vec::new(),
+                    lines: Vec::new(),
+                }));
+                m.git.target = Some(target);
+            })
+        })
+    });
+    ui.update(|| {
+        TILE.with(|slot| {
+            assert!(
+                slot.borrow().unwrap().with_untracked(|tile| tile
+                    .as_ref()
+                    .unwrap()
+                    .target
+                    .is_none())
+            );
+        })
+    });
+    ui.press_with_clicks(ui.target(&row_label), 2);
+    assert!(ui.has("mounted fixture commit body"));
+    assert!(
+        INTENTS.with(|slot| slot.borrow().is_empty()),
+        "opening cached preview must not issue another read"
+    );
+}
+
+#[test]
 fn tiled_inspector_reads_latest_target_when_competing_read_settles() {
     let mut ui = Mounted::mount(true);
     ui.update(|| {
@@ -366,6 +470,17 @@ impl Mounted {
             .component_event(id, EventKind::Press, &EventPayload::None);
         self.commit();
     }
+    fn press_with_clicks(&mut self, id: NodeId, clicks: u32) {
+        assert!(self.core.component_event(
+            id,
+            EventKind::Press,
+            &EventPayload::Press(nsh_core::PressEvent {
+                clicks,
+                ..Default::default()
+            })
+        ));
+        self.commit();
+    }
     fn update(&mut self, f: impl FnOnce() + 'static) {
         STEP.with(|slot| *slot.borrow_mut() = Some(Box::new(f)));
         self.press(self.target("Fixture step"));
@@ -466,6 +581,10 @@ fn mounted_tabs_switch_auto_refresh_and_resize_commit_detail_split() {
     ui.commit();
     let after_y = ui.core.measure(grip).expect("divider geometry").page.y.0;
     assert!(after_y > before_y, "upper commit list must grow");
+    ui.press_with_clicks(grip, 1);
+    assert_eq!(ui.core.measure(grip).unwrap().page.y.0, after_y);
+    ui.press_with_clicks(grip, 2);
+    assert_eq!(ui.core.measure(grip).unwrap().page.y.0, before_y);
 
     // When scrolled into an older window, "Latest" jumps back and refreshes.
     ui.update(|| {

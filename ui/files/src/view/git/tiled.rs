@@ -745,6 +745,18 @@ fn graph<M: FilesModel>(
                         .rounded(px(style::shape::CODE))
                         .items_center()
                         .flex_row()
+                        .optional_label(move || {
+                            entry.with(|(_, target)| {
+                                Some(
+                                    format!(
+                                        "{} · {}",
+                                        target.commit.subject,
+                                        head::short_oid(&target.commit.oid)
+                                    )
+                                    .into(),
+                                )
+                            })
+                        })
                         .style_when(
                             move || preview.with(|p| p.as_ref() == Some(&entry.get().1)),
                             |s| s.bg(style::color(ColorRole::Selection)),
