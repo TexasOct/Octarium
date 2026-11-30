@@ -167,6 +167,102 @@ fn compact_terminal_touch_keys_write_to_the_same_pty() {
     assert_eq!(writes, expected);
 }
 
+#[component]
+fn GridWithOtherFocus() -> impl IntoElement {
+    view()
+        .size_full()
+        .child(GridFixture::element(()))
+        .child(view().absolute().focusable(true).test_id("other-focus"))
+}
+
+#[test]
+fn terminal_keeps_static_rows_when_focus_returns_after_transient_layout() {
+    let lane = Arc::new(Lane::default());
+    let controller = TerminalController::start().unwrap();
+    let scope = TerminalScope::new(
+        WorkspaceKey {
+            backend: BackendId::parse("local").unwrap(),
+            workspace: WorkspaceId::new(),
+        },
+        std::env::temp_dir(),
+        WorkspaceTerminalId::new(),
+    );
+    let opener = Arc::new(Opener(lane.clone()));
+    controller.launch(1, scope.clone(), opener.clone()).unwrap();
+    FIXTURE.with(|fixture| {
+        *fixture.borrow_mut() = Some(Fixture {
+            controller: controller.clone(),
+            scope,
+            opener,
+            touch_keys: false,
+        });
+    });
+    let mut app = MenuHarness::new(&Root::new::<GridWithOtherFocus>(|| ()), 640.0, 326.0);
+    let settle = |app: &mut MenuHarness| {
+        for _ in 0..24 {
+            std::thread::sleep(Duration::from_millis(12));
+            app.settle();
+        }
+    };
+    settle(&mut app);
+    let sink = *app.inputs.keys().next().expect("mounted input sink");
+    let sibling = app.test_ids["other-focus"];
+    app.focus(sink);
+    lane.output
+        .lock()
+        .unwrap()
+        .extend_from_slice(b"\x1b[?1049h\x1b[5;1Hstatic label");
+    let has_text = |app: &MenuHarness, text: &str| {
+        app.texts.iter().any(|(id, row)| {
+            row == text
+                && app.core.measure(*id).is_some_and(|measured| {
+                    measured.page.y.0 >= 8.0
+                        && measured.page.y.0 + measured.frame.size.height.0 <= 318.0
+                })
+        })
+    };
+    settle(&mut app);
+    assert!(has_text(&app, "static label"), "initial terminal paint");
+    let resize_count = lane.resizes.lock().unwrap().len();
+    app.focus(sibling);
+    settle(&mut app);
+    assert_eq!(app.focused, Some(sibling));
+    app.focus(sink);
+    settle(&mut app);
+    assert_eq!(app.focused, Some(sink));
+    assert!(
+        has_text(&app, "static label"),
+        "focus alone must preserve static rows"
+    );
+    app.focus(sibling);
+    // Simulate a terminal host temporarily getting a sub-row layout while
+    // focus is elsewhere. The restored viewport has the same size as before.
+    app.core
+        .set_viewport(nsh_core::Size::new(px(640.0), px(17.0)));
+    settle(&mut app);
+    app.core
+        .set_viewport(nsh_core::Size::new(px(640.0), px(326.0)));
+    app.focus(sink);
+    settle(&mut app);
+    assert!(
+        has_text(&app, "static label"),
+        "static row disappeared on return"
+    );
+    lane.output
+        .lock()
+        .unwrap()
+        .extend_from_slice(b"\x1b[2;1Hupdated field");
+    settle(&mut app);
+    assert!(has_text(&app, "updated field"));
+    assert!(has_text(&app, "static label"));
+    assert_eq!(
+        lane.resizes.lock().unwrap().len(),
+        resize_count,
+        "transient layout must not resize the PTY"
+    );
+    controller.dispose();
+}
+
 #[test]
 fn in_tree_grid_renders_the_pty_text() {
     // Default is the in-tree grid; keep the native escape out of this test.
@@ -187,10 +283,6 @@ fn in_tree_grid_renders_the_pty_text() {
     );
     let opener = Arc::new(Opener(lane.clone()));
     controller.launch(1, scope.clone(), opener.clone()).unwrap();
-    lane.output
-        .lock()
-        .unwrap()
-        .extend_from_slice(b"hello-grid\r\n");
     FIXTURE.with(|fixture| {
         *fixture.borrow_mut() = Some(Fixture {
             controller: controller.clone(),
@@ -199,7 +291,34 @@ fn in_tree_grid_renders_the_pty_text() {
             touch_keys: false,
         })
     });
-    let mut app = MenuHarness::new(&Root::new::<GridFixture>(|| ()), 640.0, 320.0);
+    // Leave part of a row at the bottom. Wait for the mounted grid's real
+    // size before drawing the label so it starts on screen, not in history.
+    let mut app = MenuHarness::new(&Root::new::<GridFixture>(|| ()), 640.0, 326.0);
+    for _ in 0..100 {
+        if lane
+            .resizes
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|size| size.columns > 80)
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+        app.settle();
+    }
+    assert!(
+        lane.resizes
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|size| size.columns > 80),
+        "mounted grid did not settle to the test viewport"
+    );
+    lane.output
+        .lock()
+        .unwrap()
+        .extend_from_slice(b"hello-grid\r\n");
     let mut rendered = false;
     for _ in 0..160 {
         std::thread::sleep(Duration::from_millis(20));
@@ -210,17 +329,16 @@ fn in_tree_grid_renders_the_pty_text() {
         }
     }
     if rendered {
-        // Resize follows the mounted grid, not a fixed default.
-        for _ in 0..20 {
-            if !lane.resizes.lock().unwrap().is_empty() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-            app.settle();
-        }
-        let resizes = lane.resizes.lock().unwrap().clone();
-        assert!(!resizes.is_empty(), "grid never resized the PTY");
-        let first = *resizes.last().unwrap();
+        let text = *app
+            .texts
+            .iter()
+            .find(|(_, text)| text.as_str() == "hello-grid")
+            .expect("mounted terminal row")
+            .0;
+        let grid_row = app.core.measure(app.parents[&text]).unwrap();
+        assert_eq!(grid_row.page.x.0, 8.0, "first row starts at the left inset");
+        assert_eq!(grid_row.page.y.0, 8.0, "first row starts at the top inset");
+        let first = *lane.resizes.lock().unwrap().last().unwrap();
         // A smaller viewport reflows the program, not just the frame.
         app.core
             .set_viewport(nsh_core::geometry::Size::new(px(640.0), px(160.0)));

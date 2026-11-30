@@ -122,3 +122,28 @@ changes), or its AppKit mounting in `src/view/appkit/termini.rs`.
 ```sh
 cargo nextest run -p octarium-ui-terminal --lib
 ```
+
+### Display replays
+
+```sh
+cargo nextest run -p octarium-ui-terminal --lib view::emulator::replay::
+```
+
+[`src/view/emulator/replay.rs`](src/view/emulator/replay.rs) feeds bytes into
+the emulator used by the default NSH grid and checks the rows and cursor it
+returns to the renderer. Each case runs with whole writes and one-byte reads
+to catch split UTF-8 and escape sequences. These tests do not open a window,
+exercise PTY/daemon transport, or check native/AppKit drawing or glyph metrics.
+
+For a display bug, start with the shortest reproducible PTY output (strip any
+private data). Record the initial columns and rows, any resize in order, and
+the expected visible rows and zero-based `(row, col)` at the failure point.
+Use an independently checked expectation; confirm the test fails before
+changing production code. Use a window-level test if the returned rows and
+cursor are correct but the pixels are wrong.
+
+The carriage-return case follows the MIT-licensed
+[Termless/libvterm fixture](https://github.com/beorn/termless/blob/main/corpus/libvterm/cases/11state_movecursor/0004-carriage-return.json);
+the other scenarios are local. For control-sequence expectations, consult
+[XTerm Control Sequences](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html).
+The suite runs offline and does not fetch either reference.

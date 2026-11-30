@@ -351,6 +351,13 @@ impl Grid {
     }
 
     fn resize_from(&self, columns: u32, rows: u32) {
+        // NSH clamps an unlaid-out or collapsed viewport to one cell. The
+        // Alacritty adapter keeps its last real size in that case; do not
+        // shrink the controller grid or tell the program to redraw either.
+        if columns < 2 || rows < 2 {
+            self.deferred.set(None);
+            return;
+        }
         let metrics = self.metrics.get();
         let cell_width = metrics.cell_width.ceil().clamp(1.0, 512.0) as u16;
         let cell_height = metrics.line_height.ceil().clamp(1.0, 512.0) as u16;
@@ -888,9 +895,19 @@ impl Grid {
                 .on_wheel(wheel)
                 .into_element()
         });
+        // Keep the list bottom-aligned for scrollback, but give it a viewport
+        // of whole rows. The fractional row belongs below the grid rather
+        // than adding to the pane's top inset. Images and mouse reports use
+        // the same rectangle as the text.
+        let remainder = move || {
+            let metrics = measured.get();
+            px(pane.get().map_or(0.0, |size| {
+                let (_, rows) = metrics.cells(size);
+                (size.height.0 - rows as f32 * metrics.line_height).max(0.0)
+            }))
+        };
         let grid = self.clone();
         view()
-            .relative()
             .flex_1()
             .w_full()
             .min_h(px(0.0))
@@ -899,10 +916,18 @@ impl Grid {
                     pane.set(Some(bounds.size));
                 }
             })
-            .on_wheel(move |event: &WheelEvent| grid.wheel_fallback(event))
-            .child(pictures)
-            .child(terminal)
-            .child(overlay)
+            .child(
+                view()
+                    .relative()
+                    .flex_1()
+                    .w_full()
+                    .min_h(px(0.0))
+                    .on_wheel(move |event: &WheelEvent| grid.wheel_fallback(event))
+                    .child(pictures)
+                    .child(terminal)
+                    .child(overlay),
+            )
+            .child(view().flex_none().h(remainder))
             .into_element()
     }
 }
