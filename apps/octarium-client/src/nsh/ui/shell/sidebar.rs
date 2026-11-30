@@ -4,6 +4,7 @@ mod binding;
 pub(crate) mod hosts;
 mod model;
 mod presentation;
+pub(crate) mod project_actions;
 mod reorder;
 mod summary;
 #[cfg(test)]
@@ -300,7 +301,7 @@ pub(crate) fn navigation(
                         let menu_state = state.clone();
                         let has_options = computed(move || {
                             !placeholder && row.with(|row| {
-                                row_can_rename(&menu_state, row) || archive::can_archive(&menu_state, row)
+                                row_has_actions(&menu_state, row)
                             })
                         });
                         let show_options = move || has_options.get() && !is_dragged.get()
@@ -325,7 +326,7 @@ pub(crate) fn navigation(
                             }))
                             .pr(move || {
                                 px(dimension::SIDEBAR_ROW_INSET_X
-                                    + if show_options() {
+                                    + if !project && show_options() {
                                         dimension::SIDEBAR_ROW_ACTION_RESERVE
                                     } else {
                                         0.0
@@ -425,7 +426,7 @@ pub(crate) fn navigation(
                             .child(if placeholder {
                                 presentation::new_workspace(copy).into_element()
                             } else {
-                                presentation::row_content(row, project, copy).into_element()
+                                presentation::row_content(row, project, copy, move || hovered.get() || show_options()).into_element()
                             })
                             .child(when(
                                 move || row.get().diagnostic.is_some(),
@@ -454,11 +455,12 @@ pub(crate) fn navigation(
                             },
                             row_button,
                         );
-                        let row_button = rename_menu(state.clone(), row, trigger, row_button, copy);
+                        let row_button = row_menu(state.clone(), row, trigger, row_button, copy, None);
                         // The same captured actions stay reachable without a right click:
                         // quiet on hover/focus, always visible where hovering is absent.
                         let action_trigger = element_ref();
-                        let action = rename_menu(
+                        let action_open = signal(false);
+                        let action = row_menu(
                             state.clone(),
                             row,
                             action_trigger.clone(),
@@ -466,6 +468,7 @@ pub(crate) fn navigation(
                                 style::icon_action("ellipsis")
                                     .w(px(dimension::SIDEBAR_ROW_ACTION))
                                     .h(px(dimension::SIDEBAR_ROW_ACTION))
+                                    .on_press(move || action_open.update(|open| *open = !*open))
                                     .accessibility_label(move || {
                                         Some(
                                             tr(if project {
@@ -478,6 +481,7 @@ pub(crate) fn navigation(
                                     }),
                             ),
                             copy,
+                            Some(action_open),
                         );
                         view()
                             .element_ref(&row_el)
@@ -512,8 +516,11 @@ pub(crate) fn navigation(
                                     .child(
                                         view()
                                             .absolute()
-                                            .top(px(3.0))
-                                            .right(px(2.0))
+                                            .top(px(0.0))
+                                            .bottom(px(0.0))
+                                            .right(px(if project { dimension::SIDEBAR_ROW_INSET_X } else { 2.0 }))
+                                            .items_center()
+                                            .justify_center()
                                             .style_when(move || !has_options.get() || is_dragged.get(), |s| s.hidden())
                                             .style_when(move || !show_options(), |s| s.opacity(0.0).pointer_events(PointerEvents::None))
                                             .focus_within(|s| s.opacity(1.0))
@@ -528,20 +535,28 @@ pub(crate) fn navigation(
 }
 
 // Context-menu handlers retain this exact row identity; opening never selects it.
-fn rename_menu(
+fn row_menu(
     state: ViewState,
     row: ReadSignal<Row>,
     trigger: ElementRef,
     button: impl IntoElement,
     copy: ReadSignal<std::rc::Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
+    open: Option<Signal<bool>>,
 ) -> impl IntoElement {
     let guarded = state.clone();
     let archive_state = state.clone();
+    let open_project = state.clone();
+    let remove_project = state.clone();
+    let removal = use_context::<project_actions::Removal>();
     let content_height = signal(None::<f32>);
     octarium_ui_theme::occlusion::context_menu(|_| {})
-        .disabled(move || {
-            !row_can_rename(&guarded, &row.get()) && !archive::can_archive(&guarded, &row.get())
+        .open(move || open.map(|open| open.get()))
+        .on_open_change(move |event: &nsh_base::ContextMenuEvents| {
+            if let (Some(open), nsh_base::ContextMenuEvents::OpenChange(next, _)) = (open, event) {
+                open.set(*next);
+            }
         })
+        .disabled(move || !row_has_actions(&guarded, &row.get()))
         .margin(Points(dimension::COMPOSER_POPUP_VIEWPORT_INSET / 2.0))
         .popup_style(move |s| {
             octarium_ui_surface::menu::fit_menu_popup_style(
@@ -686,6 +701,42 @@ fn rename_menu(
                     })
                 }))
                 .child(when(
+                    {
+                        let state = open_project.clone();
+                        move || project_actions::can_open(&state, &row.get())
+                    },
+                    move || {
+                        let state = open_project.clone();
+                        octarium_ui_surface::menu::action(
+                            "folder-open",
+                            copy.with(|i| {
+                                i.borrow_mut()
+                                    .tr(MessageId::NavigatorOpenProjectFolder, &[])
+                            }),
+                        )
+                        .on_select(move || project_actions::open(&state, &row.get_untracked()))
+                    },
+                ))
+                .child(when(
+                    move || removal.is_some() && matches!(row.get().target, Target::Project(_)),
+                    move || {
+                        let state = remove_project.clone();
+                        let enabled = state.clone();
+                        octarium_ui_surface::menu::action(
+                            "trash-2",
+                            copy.with(|i| {
+                                i.borrow_mut().tr(MessageId::NavigatorRemoveProject, &[])
+                            }),
+                        )
+                        .disabled(move || !project_actions::can_remove(&enabled, &row.get()))
+                        .on_select(move || {
+                            if let Some(removal) = removal {
+                                project_actions::confirm(&state, &row.get_untracked(), removal);
+                            }
+                        })
+                    },
+                ))
+                .child(when(
                     move || matches!(row.get().target, Target::Workspace(..)),
                     move || {
                         let enabled = archive_state.clone();
@@ -735,6 +786,13 @@ fn context_meta_row(
                 .text_color(style::color(ColorRole::Text))
                 .truncate(),
         )
+}
+
+fn row_has_actions(state: &ViewState, row: &Row) -> bool {
+    row_can_rename(state, row)
+        || archive::can_archive(state, row)
+        || project_actions::can_open(state, row)
+        || project_actions::can_remove(state, row)
 }
 
 fn row_can_rename(state: &ViewState, row: &Row) -> bool {

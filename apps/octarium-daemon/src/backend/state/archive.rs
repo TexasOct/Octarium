@@ -86,7 +86,11 @@ impl DaemonState {
                     "Workspace not found",
                 ));
             }
-            self.drain_workspace_for_archive(origin, &workspace)?;
+            self.drain_workspace_for_archive(
+                origin,
+                &workspace,
+                Instant::now() + RETIREMENT_TIMEOUT,
+            )?;
         }
         registry
             .set_workspace_archived(
@@ -98,10 +102,11 @@ impl DaemonState {
             .map_err(|e| WireBackendError::from(&e))
     }
 
-    fn drain_workspace_for_archive(
+    pub(super) fn drain_workspace_for_archive(
         &self,
         origin: u64,
         workspace: &WorkspaceKey,
+        deadline: Instant,
     ) -> Result<(), WireBackendError> {
         if self
             .tickets
@@ -132,7 +137,6 @@ impl DaemonState {
                 None
             }
         };
-        let deadline = Instant::now() + RETIREMENT_TIMEOUT;
         if let Some((token, handle)) = slot {
             let pending = handle
                 .query(Query::CheckWorkspaceArchive)

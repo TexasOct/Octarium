@@ -77,6 +77,7 @@ enum PaneIntent {
     RecoverFileCreate(files::create::RecoveryQueued),
     RenameRegistry(rename::Queued),
     WorkspaceArchive(archive::Action),
+    RemoveProject(archive::RemoveProject),
     RenameSession(rename::SessionQueued),
     CloseSession(session::closing::Queued),
     Files(FilesIntent),

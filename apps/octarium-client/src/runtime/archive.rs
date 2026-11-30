@@ -1,6 +1,6 @@
 //! Background archive management for the authenticated daemon registry.
 use octarium_api::snapshots::RegistryVersion;
-use octarium_domain::workspace::WorkspaceDefinition;
+use octarium_domain::workspace::{ProjectId, WorkspaceDefinition};
 
 use super::*;
 
@@ -19,7 +19,20 @@ pub(super) struct Action {
     change: Option<(WorkspaceKey, RegistryVersion, bool)>,
 }
 
+pub(crate) struct RemoveProject {
+    pub request: u64,
+    pub service: ServiceId,
+    pub project: ProjectId,
+    pub version: RegistryVersion,
+}
+
 impl Connection {
+    pub(crate) fn remove_project(&self, action: RemoveProject) -> Result<(), String> {
+        self.panes
+            .try_send(PaneIntent::RemoveProject(action))
+            .map_err(|_| "Unable to queue project removal".into())
+    }
+
     pub(crate) fn install_presentation_store(
         &self,
         store: octarium_store::persistence::client_store::ClientStore,
@@ -44,6 +57,129 @@ impl Connection {
 }
 
 impl Worker {
+    pub(super) fn remove_project(&mut self, action: RemoveProject) {
+        let RemoveProject {
+            request,
+            service,
+            project,
+            version,
+        } = action;
+        if !self.current_registry(request, &service) {
+            return;
+        }
+        let result = self.remove_project_inner(&service, &project, version);
+        self.model.error = result.err();
+        self.refresh_registry(request, &service);
+        if self
+            .model
+            .archive
+            .scope
+            .as_ref()
+            .is_some_and(|(_, owner)| owner == &service)
+        {
+            self.workspace_archive(Action {
+                request,
+                service,
+                change: None,
+            });
+        }
+        self.publish();
+    }
+
+    fn remove_project_inner(
+        &mut self,
+        service: &ServiceId,
+        project: &ProjectId,
+        version: RegistryVersion,
+    ) -> Result<(), String> {
+        use octarium_store::persistence::client_store::{FlushOutcome, Patch, Selector};
+        let control = self.daemons.control_for_service(&self.backend, service)?;
+        let registry = control.registry_snapshot_at(service).map_err(detail)?;
+        if registry.version.as_ref() != Some(&version) {
+            return Err("The project registry changed; refresh and try again".into());
+        }
+        let (archive_version, archives) = control
+            .control_client()
+            .map_err(detail)?
+            .workspace_archives()?;
+        if archive_version != version {
+            return Err("The project registry changed; refresh and try again".into());
+        }
+        let keys: Vec<_> = registry
+            .workspaces
+            .into_iter()
+            .chain(archives)
+            .filter(|row| &row.project_id == project)
+            .map(|row| WorkspaceKey {
+                backend: service.backend.clone(),
+                workspace: row.id,
+            })
+            .collect();
+        let mut guards = Vec::new();
+        for key in &keys {
+            let editor = self
+                .editors
+                .lock()
+                .map_err(|_| "Editor registry unavailable")?
+                .get(key)
+                .cloned();
+            if let Some(editor) = editor {
+                guards.push(editor.prepare_archive()?);
+            }
+        }
+        if let Some(store) = self.presentation.get()
+            && !matches!(
+                store.flush(Duration::from_secs(2)),
+                FlushOutcome::Durable { .. }
+            )
+        {
+            return Err("Unable to save client state before removing the project".into());
+        }
+        let selected = self.model.selected.clone().filter(|key| keys.contains(key));
+        let lane = selected
+            .as_ref()
+            .and_then(|key| self.workspace_lanes.get(key))
+            .and_then(std::sync::Weak::upgrade)
+            .filter(|lane| {
+                lane.invalidation().is_none()
+                    && lane
+                        .daemon_service_id()
+                        .as_ref()
+                        .is_ok_and(|id| id == service)
+            });
+        if let Some(lane) = lane {
+            lane.archive_client()
+                .remove_project(service, project, version)?;
+        } else {
+            control
+                .control_client()
+                .map_err(detail)?
+                .remove_project(service, project, version)?;
+        }
+        for guard in guards {
+            guard.commit();
+        }
+        for key in &keys {
+            self.workspace_lanes.remove(key);
+            self.retire_close_workspace(key);
+        }
+        if let Some(key) = selected {
+            self.clear_archived_selection(&key);
+        }
+        if let Some(store) = self.presentation.get() {
+            for key in keys {
+                let epoch = store.read(&Selector::layout(key.clone())).value.epoch;
+                store
+                    .submit(Patch::ClearWorkspaceReferences {
+                        workspace: key,
+                        epoch,
+                    })
+                    .map_err(detail)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn workspace_archive(&mut self, action: Action) {
         let Action {
             request,
@@ -186,23 +322,7 @@ impl Worker {
             self.retire_close_workspace(key);
         }
         if archived && self.model.selected.as_ref() == Some(key) {
-            self.withdraw_files();
-            self.session.withdraw();
-            self.withdraw_sessions();
-            self.retire_sessions();
-            self.snapshots.clear();
-            if let Ok(mut terminals) = self.terminals.lock() {
-                terminals.current.remove(key);
-            }
-            self.model.archive.deselected = Some(key.clone());
-            self.model.selected = None;
-            self.model.service = None;
-            self.model.sessions.clear();
-            self.model.session_tabs.clear();
-            self.model.sessions_reset = true;
-            self.model.git = Default::default();
-            self.model.files = Default::default();
-            self.model.status = Status::SelectWorkspace;
+            self.clear_archived_selection(key);
         }
         // The daemon has already confirmed the change. Fence outstanding layout captures
         // independently of whether this workspace happened to be selected in a window.
@@ -226,6 +346,25 @@ impl Worker {
         }
         self.model.error = None;
         Ok(())
+    }
+    fn clear_archived_selection(&mut self, key: &WorkspaceKey) {
+        self.withdraw_files();
+        self.session.withdraw();
+        self.withdraw_sessions();
+        self.retire_sessions();
+        self.snapshots.clear();
+        if let Ok(mut terminals) = self.terminals.lock() {
+            terminals.current.remove(key);
+        }
+        self.model.archive.deselected = Some(key.clone());
+        self.model.selected = None;
+        self.model.service = None;
+        self.model.sessions.clear();
+        self.model.session_tabs.clear();
+        self.model.sessions_reset = true;
+        self.model.git = Default::default();
+        self.model.files = Default::default();
+        self.model.status = Status::SelectWorkspace;
     }
 }
 

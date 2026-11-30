@@ -865,8 +865,9 @@ navigator-rename-check = Check original receipt
 navigator-rename-failed = Couldn’t save the new name. Please try again.
 navigator-rename-duplicate = A workspace with that name already exists in this project. Try a different name.
 navigator-rename-invalid = This name contains characters that can’t be used. Try typing it again.
-navigator-remove-project = Remove project
-navigator-remove-project-confirm = Remove { $project } and its workspaces from this app? Project files and Pi sessions stay on disk.
+navigator-open-project-folder = Open in Finder
+navigator-remove-project = Delete project
+navigator-remove-project-confirm = Permanently delete { $project } and all its workspaces from Octarium? Adding the folder again will not restore them. Files on disk are kept.
 navigator-remove-workspace = Remove workspace
 navigator-remove-workspace-confirm = Remove { $workspace } from this app? Active work will stop and drafts will be preserved. Project files and Pi sessions stay on disk.
 

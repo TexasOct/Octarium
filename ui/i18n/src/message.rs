@@ -915,6 +915,7 @@ messages! {
     NavigatorRenameFailed,
     NavigatorRenameDuplicate,
     NavigatorRenameInvalid,
+    NavigatorOpenProjectFolder,
     NavigatorRemoveProject,
     NavigatorRemoveProjectConfirm,
     NavigatorRemoveWorkspace,

@@ -1024,6 +1024,70 @@ fn registered_workspace_fixture(
 }
 
 #[test]
+fn deleting_project_removes_active_and_archived_workspaces_without_deleting_files() {
+    let (connection, daemon, active, directory) = registered_workspace_fixture(|_| {});
+    let control = daemon.0.as_ref().unwrap().control();
+    let root = directory.path().join("project").canonicalize().unwrap();
+    let marker = root.join("keep.txt");
+    std::fs::write(&marker, b"keep me").unwrap();
+    let archived = control
+        .register_workspace(WireWorkspaceDefinition {
+            id: "archived-member".into(),
+            project: WirePath::from_path(&root).unwrap(),
+            checkout: None,
+            name: "Archived member".into(),
+            sessions: vec![],
+        })
+        .unwrap()
+        .workspace
+        .to_api()
+        .unwrap();
+    let service = control.daemon_service_id().unwrap();
+    let client = control.control_client().unwrap();
+    let version = control.registry_snapshot().unwrap().version.unwrap();
+    client
+        .set_workspace_archived(&service, &archived, version, true)
+        .unwrap();
+    connection.select(active.clone()).unwrap();
+    let snapshot = control.registry_snapshot().unwrap();
+    let project = snapshot.projects[0].id.clone();
+    let version = snapshot.version.unwrap();
+    let model = wait_model(&connection, |model| {
+        model.matches_registry(model.request, &service)
+            && model.selected.as_ref() == Some(&active)
+            && model.status == Status::Observing
+    });
+    connection
+        .remove_project(super::archive::RemoveProject {
+            request: model.request,
+            service: service.clone(),
+            project: project.clone(),
+            version,
+        })
+        .unwrap();
+    let removed = wait_model(&connection, |model| {
+        model.error.is_some() || model.projects.is_empty()
+    });
+    assert!(removed.error.is_none(), "{:?}", removed.error);
+    assert!(removed.projects.is_empty());
+    assert!(removed.workspaces.is_empty());
+    assert!(removed.selected.is_none());
+    let snapshot = control.registry_snapshot().unwrap();
+    assert!(snapshot.projects.is_empty());
+    assert!(snapshot.workspaces.is_empty());
+    assert!(client.workspace_archives().unwrap().1.is_empty());
+    control
+        .register_project(&root, "Worker again", None)
+        .unwrap();
+    let restored = control.registry_snapshot().unwrap();
+    assert_eq!(restored.projects[0].id, project);
+    assert!(restored.workspaces.is_empty());
+    assert!(client.workspace_archives().unwrap().1.is_empty());
+    assert_eq!(std::fs::read(marker).unwrap(), b"keep me");
+    connection.stop();
+}
+
+#[test]
 fn draft_worktree_real_daemon_uses_isolated_root_and_preserves_source_checkout() {
     use super::workspace::worktree::Source;
 

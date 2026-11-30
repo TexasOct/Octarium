@@ -36,6 +36,28 @@ impl RemoteClient {
         ))
     }
 
+    pub(crate) fn remove_project(
+        &self,
+        service: &ServiceId,
+        project: &octarium_domain::workspace::ProjectId,
+        version: RegistryVersion,
+    ) -> Result<(), String> {
+        let path = octarium_wire::ids::WirePath::from_path(project.as_path())
+            .map_err(|error| error.to_string())?;
+        let arguments = serde_json::to_value(WireRemoveProject {
+            schema: octarium_wire::WIRE_SCHEMA_VERSION,
+            service: WireServiceId::from(service),
+            project: path,
+            version: WireRegistryVersion {
+                generation: version.generation,
+                revision: version.revision,
+            },
+        })
+        .map_err(|error| error.to_string())?;
+        self.call(OPERATION_REMOVE_PROJECT, arguments)
+            .map_err(|error| error.to_string())
+    }
+
     pub(crate) fn set_workspace_archived(
         &self,
         service: &ServiceId,

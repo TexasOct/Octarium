@@ -98,6 +98,20 @@ pub(super) fn set_workspace_archived(
     }
 }
 
+pub(super) fn remove_project(
+    state: &DaemonState,
+    origin: u64,
+    request: &OperationRequest,
+) -> Outcome {
+    match serde_json::from_value(request.arguments.clone()) {
+        Ok(payload) => match state.remove_project_and_workspaces(origin, payload) {
+            Ok(()) => completed(&()),
+            Err(error) => failed(error),
+        },
+        Err(error) => failed(WireBackendError::invalid(error.to_string())),
+    }
+}
+
 pub(super) fn remove_registry(state: &DaemonState, request: &OperationRequest) -> Outcome {
     match serde_json::from_value::<octarium_wire::registry::WireRegistryRemoval>(
         request.arguments.clone(),

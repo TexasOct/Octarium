@@ -93,6 +93,9 @@ pub(crate) fn answer(state: &DaemonState, origin: u64, request: &OperationReques
         octarium_wire::registry::OPERATION_WORKSPACE_ARCHIVES => {
             registry::workspace_archives(state, request)
         }
+        octarium_wire::registry::OPERATION_REMOVE_PROJECT => {
+            registry::remove_project(state, origin, request)
+        }
         octarium_wire::registry::OPERATION_SET_WORKSPACE_ARCHIVED => {
             registry::set_workspace_archived(state, origin, request)
         }

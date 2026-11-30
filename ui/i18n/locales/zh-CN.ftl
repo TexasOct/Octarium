@@ -808,8 +808,9 @@ navigator-rename-check = 查询原请求回执
 navigator-rename-failed = 没能保存新名称，请再试一次。
 navigator-rename-duplicate = 这个项目里已经有同名的工作区，换个名字试试。
 navigator-rename-invalid = 名称里有不能使用的字符，试试只用普通文字。
-navigator-remove-project = 移除项目
-navigator-remove-project-confirm = 从应用中移除“{ $project }”及其工作区？项目文件和 Pi 会话仍保留在磁盘上。
+navigator-open-project-folder = 在访达中打开
+navigator-remove-project = 删除项目
+navigator-remove-project-confirm = 永久删除 Octarium 中的“{ $project }”及其所有工作区？重新添加目录不会恢复它们。磁盘上的文件将保留。
 navigator-remove-workspace = 移除工作区
 navigator-remove-workspace-confirm = 从应用中移除“{ $workspace }”？运行中的任务将停止，草稿会保留。项目文件和 Pi 会话仍保留在磁盘上。
 

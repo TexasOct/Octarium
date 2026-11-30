@@ -52,6 +52,8 @@ fn Fixture() -> impl IntoElement {
         SignalEquals::Never,
     );
     let drive = state.clone();
+    let removal = project_actions::Removal(signal(None));
+    provide_context(removal);
     view()
         .flex_row()
         .w_full()
@@ -67,6 +69,11 @@ fn Fixture() -> impl IntoElement {
                 .accessibility_label("Drive sidebar")
                 .on_press(move || ACTION.with(|s| s.borrow_mut().take().unwrap())(drive.clone())),
         )
+        .child(project_actions::modal(
+            state.clone(),
+            removal,
+            copy.read_only(),
+        ))
         .child(naming(state, copy.read_only()))
 }
 fn ui(h: &mut Harness) -> MenuHarness {
@@ -106,6 +113,33 @@ fn open_row(ui: &mut MenuHarness, label: &str, keyboard: bool) {
     );
     ui.settle();
     assert!(ui.menu_items().contains("Rename…"));
+}
+
+#[test]
+fn project_options_and_right_click_share_the_delete_confirmation() {
+    for ellipsis in [false, true] {
+        let peer = peer(|_| None);
+        let mut h = Harness::new(peer.control.clone());
+        let mut ui = ui(&mut h);
+        if ellipsis {
+            ui.press("Project options");
+        } else {
+            open_row(&mut ui, "Collapse project Project", false);
+        }
+        assert!(ui.menu_items().contains("Rename…"));
+        assert!(ui.menu_items().contains("Delete project"));
+        assert!(!ui.menu_items().contains("Open in Finder"));
+        ui.press("Delete project");
+        assert!(
+            ui.texts
+                .values()
+                .any(|text| text.contains("Adding the folder again will not restore them"))
+        );
+        ui.press("Cancel");
+        run(&mut ui, |state| {
+            assert_eq!(state.model.get_untracked().projects.len(), 1)
+        });
+    }
 }
 
 #[test]

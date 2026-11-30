@@ -153,7 +153,12 @@ pub(super) fn new_workspace(copy: Copy) -> impl IntoElement {
         )
 }
 
-pub(super) fn row_content(row: ReadSignal<Row>, project: bool, copy: Copy) -> impl IntoElement {
+pub(super) fn row_content(
+    row: ReadSignal<Row>,
+    project: bool,
+    copy: Copy,
+    hide_chevron: impl Fn() -> bool + std::marker::Copy + 'static,
+) -> impl IntoElement {
     view()
         .flex_col()
         .w_full()
@@ -226,20 +231,30 @@ pub(super) fn row_content(row: ReadSignal<Row>, project: bool, copy: Copy) -> im
                 .child(when(
                     move || project,
                     move || {
-                        style::icon("chevron-right")
-                            .w(px(12.0))
-                            .h(px(12.0))
-                            .text_color(style::color(ColorRole::Quiet))
-                            .rotate(move || {
-                                nsh_core::geometry::Radians(if row.with(|row| row.expanded) {
-                                    std::f32::consts::FRAC_PI_2
-                                } else {
-                                    0.0
-                                })
-                            })
-                            .style_when(
-                                || !reduce_motion(),
-                                |s| s.transition_transform().duration(160.0).ease_out(),
+                        view()
+                            .w(px(dimension::SIDEBAR_ROW_ACTION))
+                            .flex_none()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                style::icon("chevron-right")
+                                    .style_when(hide_chevron, |s| s.opacity(0.0))
+                                    .w(px(12.0))
+                                    .h(px(12.0))
+                                    .text_color(style::color(ColorRole::Quiet))
+                                    .rotate(move || {
+                                        nsh_core::geometry::Radians(
+                                            if row.with(|row| row.expanded) {
+                                                std::f32::consts::FRAC_PI_2
+                                            } else {
+                                                0.0
+                                            },
+                                        )
+                                    })
+                                    .style_when(
+                                        || !reduce_motion(),
+                                        |s| s.transition_transform().duration(160.0).ease_out(),
+                                    ),
                             )
                     },
                 )),

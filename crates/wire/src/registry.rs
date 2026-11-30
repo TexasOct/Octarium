@@ -29,6 +29,17 @@ use crate::{
     ids::WireBackendId,
     session::WireReleasePreparation,
 };
+pub const OPERATION_REMOVE_PROJECT: &str = "registry.remove_project";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WireRemoveProject {
+    pub schema: u32,
+    pub service: crate::ids::WireServiceId,
+    pub project: crate::ids::WirePath,
+    pub version: crate::catalog::WireRegistryVersion,
+}
+
 pub const OPERATION_REGISTRY_AUTHORITY: &str = "registry.authority";
 pub const OPERATION_PROJECT_VALIDATE: &str = "project.validate";
 /// Side-effect-free folder validation; filesystem authority stays in daemon.
