@@ -970,6 +970,7 @@ git-open-commit-details = 打开提交详情
 git-open-linked-workspace = 打开关联工作区
 git-commit-selection-expired = 当前视图已不包含此提交。请在历史、图谱或分支中重新选择。
 git-graph-all-branches = 全部分支
+git-graph-all-parents = 显示全部父提交
 git-graph-search = 搜索提交
 git-graph-more = 加载更多提交
 git-graph-continue-search = 此段历史中没有匹配项，可继续搜索更早的提交。

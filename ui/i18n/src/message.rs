@@ -1089,6 +1089,7 @@ messages! {
     GitOpenLinkedWorkspace,
     GitCommitSelectionExpired,
     GitGraphAllBranches,
+    GitGraphAllParents,
     GitGraphSearch,
     GitGraphMore,
     GitGraphContinueSearch,

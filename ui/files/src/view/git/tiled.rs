@@ -922,7 +922,7 @@ fn graph<M: FilesModel>(
                         .min_w(px(0.0)),
                 )
                 .child(
-                    icon_action("git-branch", copy, MessageId::GitTileGraph)
+                    icon_action("git-branch", copy, MessageId::GitGraphAllParents)
                         .selected(move || !linear.get())
                         .on_press(move || linear.set(false)),
                 )

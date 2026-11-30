@@ -1030,6 +1030,7 @@ git-open-commit-details = Open commit details
 git-open-linked-workspace = Open linked workspace
 git-commit-selection-expired = This commit is no longer in the current view. Select it again from history, graph, or branches.
 git-graph-all-branches = All branches
+git-graph-all-parents = Show all commit parents
 git-graph-search = Search commits
 git-graph-more = Load more commits
 git-graph-continue-search = No matches in this part of history. Load more to keep searching.
