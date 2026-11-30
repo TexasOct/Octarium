@@ -216,6 +216,7 @@ fn seed_draft_hosts(model: &mut crate::nsh::window::model::Model) {
         },
         title: "Local source workspace".into(),
         project: "/src/shared".into(),
+        checkout: None,
         project_id: local.projects[0].id.clone(),
         naming: None,
     }];

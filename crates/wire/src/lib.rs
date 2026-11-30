@@ -50,7 +50,7 @@ use error::{WireBackendError, WireErrorCode};
 /// unnamed fields. Schema 27 delivers an active streaming draft as a bounded
 /// UTF-8 suffix delta instead of a full draft replacement. Keep the paired
 /// client/daemon upgrade explicit.
-pub const MIN_WIRE_SCHEMA_VERSION: u32 = 28;
+pub const MIN_WIRE_SCHEMA_VERSION: u32 = 29;
 
 /// Highest payload schema this build can decode.
 ///
@@ -71,7 +71,7 @@ pub const MIN_WIRE_SCHEMA_VERSION: u32 = 28;
 /// v26 adds the strict source-bound SessionHistoryAround query.
 /// v27 replaces the whole-draft streaming field with `WireStreamDelta` suffixes
 /// whenever the exact active-stream identity and layout still hold.
-pub const WIRE_SCHEMA_VERSION: u32 = 28;
+pub const WIRE_SCHEMA_VERSION: u32 = 29;
 
 /// Whether this build accepts `schema` as a payload schema.
 pub const fn schema_is_supported(schema: u32) -> bool {
@@ -138,14 +138,14 @@ mod tests {
 
     #[test]
     fn schema_window_refuses_older_peers() {
-        assert_eq!((MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION), (28, 28));
-        for previous in [14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27] {
+        assert_eq!((MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION), (29, 29));
+        for previous in [14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28] {
             assert_eq!(
                 check_schema(previous).unwrap_err().code,
                 WireErrorCode::Unsupported
             );
         }
-        assert!(check_schema(28).is_ok());
+        assert!(check_schema(29).is_ok());
     }
 
     #[test]

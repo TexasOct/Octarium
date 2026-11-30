@@ -51,6 +51,7 @@ impl Fixture {
             .register_workspace(WireWorkspaceDefinition {
                 id: "output-test".into(),
                 project: WirePath::from_path(&root).unwrap(),
+                checkout: None,
                 name: "Output".into(),
                 sessions: vec![],
             })

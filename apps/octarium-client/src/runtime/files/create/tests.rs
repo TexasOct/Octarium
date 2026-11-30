@@ -67,6 +67,7 @@ fn registry() -> WireRegistrySnapshot {
         id: workspace().workspace,
         project_id: ProjectId::from_persisted_path(std::path::Path::new("/captured-project"))
             .unwrap(),
+        checkout: None,
         name: "Captured".into(),
         session_ids: vec![],
     };

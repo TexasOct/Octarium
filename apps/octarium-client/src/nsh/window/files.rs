@@ -86,7 +86,7 @@ impl ViewState {
                         return Some(target.path.clone());
                     }
                     let row = m.workspaces.iter().find(|row| &row.key == workspace)?;
-                    Some(row.project_id.as_path().join(&target.path))
+                    Some(row.root().join(&target.path))
                 })
                 .ok_or_else(unavailable)?;
             let file = WorkspaceFileId::from_absolute_path(path).map_err(|_| unavailable())?;

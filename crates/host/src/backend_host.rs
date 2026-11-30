@@ -540,14 +540,7 @@ impl LocalBackendHost {
             .backend_state
             .workspaces
             .get(&workspace.workspace)
-            .and_then(|definition| {
-                adopted
-                    .published
-                    .backend_state
-                    .projects
-                    .get(&definition.project_id)
-            })
-            .map(|project| project.id.as_path().to_path_buf())
+            .map(|definition| definition.root().to_path_buf())
             .ok_or_else(|| {
                 HostError::Workspace(format!(
                     "workspace {} is not registered in the activated backend state",

@@ -87,6 +87,7 @@ fn background_activity(streaming: bool) {
         .register_workspace(WireWorkspaceDefinition {
             id: "members-a".into(),
             project: WirePath::from_path(&root).unwrap(),
+            checkout: None,
             name: "A".into(),
             sessions: vec![],
         })
@@ -96,6 +97,7 @@ fn background_activity(streaming: bool) {
         .register_workspace(WireWorkspaceDefinition {
             id: "members-b".into(),
             project: WirePath::from_path(&root).unwrap(),
+            checkout: None,
             name: "B".into(),
             sessions: vec![],
         })
@@ -297,6 +299,7 @@ fn unix_daemon_reopens_only_the_detail_stream_that_lost_updates() {
         .register_workspace(WireWorkspaceDefinition {
             id: "detail".into(),
             project: WirePath::from_path(&root).unwrap(),
+            checkout: None,
             name: "Detail".into(),
             sessions: vec![],
         })
@@ -534,6 +537,7 @@ fn unix_daemon_sends_streaming_body_only_to_the_detail_observer() {
         .register_workspace(WireWorkspaceDefinition {
             id: "delta-test".into(),
             project: WirePath::from_path(&root).unwrap(),
+            checkout: None,
             name: "Delta".into(),
             sessions: vec![],
         })
@@ -658,6 +662,7 @@ fn unix_dormant_slash_discovery_keeps_workspace_observation_and_rpc_alive() {
         .register_workspace(WireWorkspaceDefinition {
             id: "slash-test".into(),
             project: WirePath::from_path(&root).unwrap(),
+            checkout: None,
             name: "Slash".into(),
             sessions: vec![],
         })

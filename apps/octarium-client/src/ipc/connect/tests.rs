@@ -218,6 +218,7 @@ fn injected_connector_drives_control_workspace_and_replacement_without_unix() {
             workspaces: vec![WireWorkspaceDefinition {
                 id: "memory-workspace".into(),
                 project: WirePath::from_path(&root).unwrap(),
+                checkout: None,
                 name: "Memory".into(),
                 sessions: vec![],
             }],

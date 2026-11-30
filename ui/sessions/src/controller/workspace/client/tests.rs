@@ -269,6 +269,7 @@ impl CommandBackend {
                 workspaces: vec![WorkspaceDefinition {
                     id: workspace.workspace.clone(),
                     project_id: ProjectId::from_persisted_path(Path::new("/workspace")).unwrap(),
+                    checkout: None,
                     name: "Typed project".into(),
                     session_ids: Vec::new(),
                 }],

@@ -276,6 +276,7 @@ pub(crate) fn stores() -> Stores {
         WorkspaceDefinition {
             id: workspace.clone(),
             project_id: project,
+            checkout: None,
             name: "Settled".into(),
             session_ids: vec![],
         },

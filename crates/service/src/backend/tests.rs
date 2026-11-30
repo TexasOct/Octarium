@@ -713,6 +713,7 @@ fn harness_with_agent_and_placeholder_policy(
             .register_workspace(WorkspaceDefinition {
                 id: id.clone(),
                 project_id: project.id.clone(),
+                checkout: None,
                 name: "Main".into(),
                 session_ids: vec![],
             })

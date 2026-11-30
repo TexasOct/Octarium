@@ -162,6 +162,7 @@ impl BackendStateV5 {
         }
         let mut owners = HashSet::new();
         let mut names = HashSet::new();
+        let mut checkouts = HashSet::new();
         if !self
             .archived_workspaces
             .iter()
@@ -173,6 +174,11 @@ impl BackendStateV5 {
             if workspace_id != &definition.id
                 || !self.projects.contains_key(&definition.project_id)
                 || !valid_text(&definition.name, MAX_NAME_BYTES)
+                || definition.checkout.as_ref().is_some_and(|root| {
+                    !valid_project_root(root)
+                        || root == definition.project_id.as_path()
+                        || !checkouts.insert(root)
+                })
             {
                 return Err(BackendStateError::InvalidWorkspace);
             }
@@ -481,6 +487,11 @@ impl BackendStateV5 {
                 .workspaces
                 .get(&definition.id)
                 .ok_or(BackendStateError::MissingWorkspace)?;
+            if current.checkout != definition.checkout
+                || (current.checkout.is_some() && current.project_id != definition.project_id)
+            {
+                return Err(BackendStateError::InvalidWorkspace);
+            }
             if current.name != definition.name {
                 return Err(BackendStateError::NameMutationRequiresCas);
             }
@@ -755,14 +766,14 @@ pub fn validate_registered_workspace<R: WorkspaceRestoreResolver>(
         .workspaces
         .get(workspace)
         .ok_or(BackendStateError::MissingWorkspace)?;
-    let project = state
+    state
         .projects
         .get(&definition.project_id)
         .ok_or(BackendStateError::InvalidProject)?;
     if resolver.workspace_identity().ok().as_ref() != Some(workspace) {
         return Err(BackendStateError::WorkspaceIdentityMismatch);
     }
-    if resolver.workspace_root() != project.id.as_path() {
+    if resolver.workspace_root() != definition.root() {
         return Err(BackendStateError::WorkspaceRootMismatch);
     }
     Ok(())

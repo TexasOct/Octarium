@@ -68,6 +68,7 @@ impl BackendStateV3 {
             let definition = WorkspaceDefinition {
                 id: WorkspaceId::new(),
                 project_id: project.clone(),
+                checkout: None,
                 name: candidate
                     .available_name(project, None, "New workspace")
                     .unwrap(),

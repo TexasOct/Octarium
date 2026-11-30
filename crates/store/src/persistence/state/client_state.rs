@@ -215,11 +215,11 @@ impl ClientStateV4 {
             let Some(definition) = backend.workspaces.get(workspace_id) else {
                 return Err(ClientStateError::SnapshotWithoutWorkspace);
             };
-            let Some(project) = backend.projects.get(&definition.project_id) else {
+            let Some(_) = backend.projects.get(&definition.project_id) else {
                 return Err(ClientStateError::SnapshotWithoutWorkspace);
             };
             if workspace_id != &snapshot.workspace_id
-                || snapshot.workspace_root != project.id.as_path()
+                || snapshot.workspace_root != definition.root()
             {
                 return Err(ClientStateError::WorkspaceKeyMismatch);
             }

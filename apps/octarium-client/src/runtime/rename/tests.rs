@@ -50,6 +50,7 @@ pub(crate) fn model() -> (Snapshot, Capture) {
         key: workspace,
         title: "Old name".into(),
         project: "Project".into(),
+        checkout: None,
         project_id: ProjectId::from_persisted_path(std::path::Path::new("/rename-fixture"))
             .unwrap(),
         naming: Some(naming),
@@ -78,6 +79,7 @@ fn registry(workspace: &WorkspaceKey) -> WireRegistrySnapshot {
         id: workspace.workspace.clone(),
         project_id: ProjectId::from_persisted_path(std::path::Path::new("/captured-project"))
             .unwrap(),
+        checkout: None,
         name: "Captured".into(),
         session_ids: vec![],
     };

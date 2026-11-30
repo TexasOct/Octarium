@@ -53,6 +53,7 @@ pub const OPERATION_WORKSPACE_RELEASE: &str = "workspace.release";
 pub const OPERATION_WORKSPACE_RESOLVE: &str = "workspace.resolve";
 pub const OPERATION_BOOTSTRAP: &str = "backend.bootstrap";
 pub const OPERATION_REGISTRY_REGISTER_PROJECT: &str = "registry.register_project";
+pub const OPERATION_REGISTRY_PROJECT_BRANCHES: &str = "registry.project_branches";
 pub const OPERATION_REGISTRY_REGISTER_WORKSPACE: &str = "registry.register_workspace";
 pub const OPERATION_REGISTRY_COMMAND: &str = "registry.command";
 
@@ -705,6 +706,8 @@ impl WireProjectMetadata {
 pub struct WireWorkspaceDefinition {
     pub id: String,
     pub project: WirePath,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<WirePath>,
     pub name: String,
     pub sessions: Vec<String>,
 }
@@ -714,6 +717,10 @@ impl From<&WorkspaceDefinition> for WireWorkspaceDefinition {
         Self {
             id: value.id.as_str().to_owned(),
             project: WirePath::new(value.project_id.as_str()).expect("validated project id"),
+            checkout: value
+                .checkout
+                .as_deref()
+                .map(|path| WirePath::from_path(path).expect("validated checkout")),
             name: value.name.clone(),
             sessions: value
                 .session_ids
@@ -741,9 +748,19 @@ impl WireWorkspaceDefinition {
                 ));
             }
         }
+        let checkout = self
+            .checkout
+            .as_ref()
+            .map(|path| {
+                ProjectId::from_persisted_path(path.as_path())
+                    .map(|id| id.as_path().to_path_buf())
+                    .map_err(|error| WireBackendError::invalid(format!("checkout root: {error}")))
+            })
+            .transpose()?;
         Ok(WorkspaceDefinition {
             id,
             project_id,
+            checkout,
             name: self.name.clone(),
             session_ids: self
                 .sessions
@@ -2362,6 +2379,8 @@ pub struct WireRegisterWorkspaceRequest {
     #[serde(default = "current_schema")]
     pub schema: u32,
     pub definition: WireWorkspaceDefinition,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_base: Option<String>,
 }
 
 impl WireRegisterWorkspaceRequest {
@@ -2369,6 +2388,7 @@ impl WireRegisterWorkspaceRequest {
         Self {
             schema: current_schema(),
             definition,
+            worktree_base: None,
         }
     }
 }
@@ -2704,6 +2724,7 @@ mod tests {
         let definition = WireWorkspaceDefinition {
             id: "has space".into(),
             project: WirePath::new("/tmp/project").expect("literal path"),
+            checkout: None,
             name: "workspace".into(),
             sessions: Vec::new(),
         };
@@ -2932,6 +2953,7 @@ mod tests {
         WireWorkspaceDefinition {
             id: "workspace".into(),
             project: WirePath::new("/tmp/project").expect("literal project path"),
+            checkout: None,
             name: "Fixture workspace".into(),
             sessions: vec!["session".into()],
         }

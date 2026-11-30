@@ -26,6 +26,7 @@ fn registry(root: &std::path::Path) -> RegistrySnapshot {
     let workspace = WorkspaceDefinition {
         id: WorkspaceId::new(),
         project_id: project.id.clone(),
+        checkout: None,
         name: "Workspace".into(),
         session_ids: vec![SessionId::new("admitted")],
     };

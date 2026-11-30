@@ -90,6 +90,7 @@ fn daemon_multiple_terminal_layout_round_trip_preserves_exact_owners() {
         .register_workspace(octarium_wire::catalog::WireWorkspaceDefinition {
             id: "terminal-restore".into(),
             project: octarium_wire::ids::WirePath::from_path(&root).unwrap(),
+            checkout: None,
             name: "Restore".into(),
             sessions: vec![],
         })

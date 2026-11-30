@@ -319,7 +319,7 @@ impl RemoteWorkspace {
                 "workspace destination project changed",
             )));
         }
-        Ok(definition.project_id.as_path().to_path_buf())
+        Ok(definition.root().to_path_buf())
     }
 
     async fn acquire_key_async<F: std::future::Future<Output = ()>>(

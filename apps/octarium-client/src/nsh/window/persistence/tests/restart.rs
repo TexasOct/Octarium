@@ -15,6 +15,7 @@ fn startup_waits_for_saved_backends_live_registry_even_with_matching_ids() {
             key,
             title: "Same name".into(),
             project: "/project".into(),
+            checkout: None,
             project_id: octarium_domain::workspace::ProjectId::from_persisted_path(
                 std::path::Path::new("/project"),
             )
@@ -365,6 +366,7 @@ fn daemon_cold_dock_leaves_background_history_unopened_until_selection() {
             .register_workspace(octarium_wire::catalog::WireWorkspaceDefinition {
                 id: "restore-probe".into(),
                 project: octarium_wire::ids::WirePath::from_path(&root).unwrap(),
+                checkout: None,
                 name: "Restore probe".into(),
                 sessions: vec![],
             })

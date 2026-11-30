@@ -72,6 +72,7 @@ fn assert_native_completion(
         WorkspaceDefinition {
             id: workspace.clone(),
             project_id: project,
+            checkout: None,
             name: "Native completion".into(),
             session_ids: vec![],
         },

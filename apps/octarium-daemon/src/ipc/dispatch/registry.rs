@@ -57,8 +57,20 @@ pub(super) fn register_workspace(state: &DaemonState, request: &OperationRequest
             format!("wire schema {} is not served", payload.schema),
         ));
     }
-    match state.register_workspace(&payload.definition) {
+    match state.register_workspace_with_checkout(&payload.definition, payload.worktree_base) {
         Ok(registered) => completed(&registered),
+        Err(error) => failed(error),
+    }
+}
+
+pub(super) fn project_branches(state: &DaemonState, request: &OperationRequest) -> Outcome {
+    let path: octarium_wire::ids::WirePath = match serde_json::from_value(request.arguments.clone())
+    {
+        Ok(path) => path,
+        Err(error) => return failed(WireBackendError::invalid(error.to_string())),
+    };
+    match state.project_branches(path.as_path()) {
+        Ok(branches) => completed(&branches),
         Err(error) => failed(error),
     }
 }

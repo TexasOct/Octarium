@@ -1,16 +1,10 @@
-//! Read source branch facts and request daemon-owned worktree creation.
-use std::path::PathBuf;
-
-use octarium_api::{
-    ServiceId, WorkspaceKey,
-    git::{GitMutation, GitObservation, GitSnapshot},
-};
+//! Read branch facts from the selected registered project, without a workspace lease.
+use octarium_api::ServiceId;
 use octarium_domain::workspace::ProjectId;
 
 use super::registry;
 use crate::{
     async_runtime,
-    ipc::{ClientControl, GitCancellation, RemoteGitOperation, RemoteGitResult, RemoteWorkspace},
     runtime::{Connection, PaneIntent, Worker},
 };
 
@@ -19,7 +13,6 @@ pub(crate) struct Source {
     pub request: u64,
     pub service: ServiceId,
     pub project: ProjectId,
-    pub workspace: WorkspaceKey,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -52,14 +45,14 @@ impl Connection {
 impl Queued {
     pub(in crate::runtime) fn dispatch(self, worker: &Worker) {
         let Self { source, reply } = self;
-        let admitted = worker.current_registry(source.request, &source.service)
-            && worker
+        if !worker.current_registry(source.request, &source.service)
+            || !worker
                 .daemons
-                .workspaces_for_backend(&source.service.backend, &worker.model.workspaces)
+                .projects_for_backend(&source.service.backend, &worker.model.projects)
                 .iter()
-                .any(|row| row.key == source.workspace && row.project_id == source.project);
-        if !admitted {
-            let _ = reply.try_send(Err("The source workspace changed".into()));
+                .any(|row| row.id == source.project)
+        {
+            let _ = reply.try_send(Err("The source project changed".into()));
             return;
         }
         let control = match worker
@@ -76,98 +69,31 @@ impl Queued {
         let stop = worker.stop.clone();
         async_runtime::spawn_blocking(move || {
             use std::sync::atomic::Ordering;
-            let result = with_source(&control, &source, |workspace| {
-                if request.load(Ordering::Acquire) != source.request || stop.load(Ordering::Acquire)
-                {
-                    return Err("The source workspace changed before the Git request".into());
-                }
-                Ok(branches(&observe(workspace)?.value))
-            });
+            let result = if request.load(Ordering::Acquire) != source.request
+                || stop.load(Ordering::Acquire)
+            {
+                Err("The source project changed before the Git request".into())
+            } else {
+                control
+                    .project_branches_at(&source.service, &source.project)
+                    .map_err(|error| error.to_string())
+                    .map(|branches| {
+                        branches
+                            .into_iter()
+                            .filter_map(|branch| {
+                                let name = branch.reference.strip_prefix("refs/heads/")?;
+                                (!branch.remote && branch.symbolic_target.is_none()).then(|| {
+                                    Branch {
+                                        name: name.into(),
+                                        oid: branch.oid,
+                                        current: branch.current,
+                                    }
+                                })
+                            })
+                            .collect()
+                    })
+            };
             let _ = reply.try_send(result);
         });
     }
-}
-
-fn with_source<T>(
-    control: &ClientControl,
-    source: &Source,
-    run: impl FnOnce(&RemoteWorkspace) -> Result<T, String>,
-) -> Result<T, String> {
-    let workspace = async_runtime::block_on(control.open_workspace_key_at_async(
-        source.workspace.clone(),
-        &source.service,
-        &source.project,
-        tokio::time::sleep,
-    ))
-    .map_err(|error| error.to_string())?;
-    let result = run(&workspace);
-    let _ = workspace.shutdown();
-    result
-}
-
-pub(super) fn create_managed(
-    control: &ClientControl,
-    source: &Source,
-    base: String,
-) -> std::result::Result<PathBuf, String> {
-    with_source(control, source, |workspace| {
-        let observation = observe(workspace)?;
-        if observation.workspace != source.workspace
-            || observation.service.backend != source.service.backend
-        {
-            return Err("The Git result belongs to a different workspace".into());
-        }
-        match workspace
-            .git()
-            .execute(
-                RemoteGitOperation::Mutate(GitMutation::AddManagedWorktree { base }),
-                &GitCancellation::default(),
-            )
-            .map_err(|error| error.to_string())?
-        {
-            RemoteGitResult::Snapshot {
-                mutation: Some(Ok(receipt)),
-                ..
-            } if receipt.workspace == source.workspace
-                && receipt.service == observation.service
-                && receipt.repository == observation.repository =>
-            {
-                receipt
-                    .created_worktree
-                    .ok_or_else(|| "The daemon did not confirm the worktree path".into())
-            }
-            RemoteGitResult::Snapshot {
-                mutation: Some(Err(error)),
-                ..
-            } => Err(error.to_string()),
-            _ => Err("The daemon did not confirm worktree creation".into()),
-        }
-    })
-}
-
-fn observe(
-    workspace: &RemoteWorkspace,
-) -> std::result::Result<GitObservation<GitSnapshot>, String> {
-    match workspace.git().execute(
-        RemoteGitOperation::Observe { skip: 0, log: None },
-        &GitCancellation::default(),
-    ) {
-        Ok(RemoteGitResult::Snapshot { observation, .. }) => observation.map_err(|e| e.to_string()),
-        Ok(_) => Err("The Git service did not return a branch list".into()),
-        Err(error) => Err(error.to_string()),
-    }
-}
-fn branches(snapshot: &GitSnapshot) -> Vec<Branch> {
-    snapshot
-        .branches
-        .iter()
-        .filter_map(|branch| {
-            let name = branch.reference.strip_prefix("refs/heads/")?;
-            (!branch.remote && branch.symbolic_target.is_none()).then(|| Branch {
-                name: name.into(),
-                oid: branch.oid.clone(),
-                current: branch.current,
-            })
-        })
-        .collect()
 }

@@ -323,6 +323,7 @@ fn registered_non_pi_opaque_owner_flow_preserves_conflicts_and_releases_after_st
             WorkspaceDefinition {
                 id: id.clone(),
                 project_id: project,
+                checkout: None,
                 name: id.as_str().into(),
                 session_ids: vec![],
             },

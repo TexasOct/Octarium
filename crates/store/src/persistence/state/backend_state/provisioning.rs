@@ -296,6 +296,7 @@ impl BackendStateV4 {
                 WorkspaceDefinition {
                     id: original.workspace.clone(),
                     project_id: project.clone(),
+                    checkout: None,
                     name,
                     session_ids: vec![original.session.clone()],
                 },

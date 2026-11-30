@@ -471,6 +471,7 @@ fn fixture(selected: bool) -> Fixture {
             WorkspaceDefinition {
                 id: id.clone(),
                 project_id: project.clone(),
+                checkout: None,
                 name: name.into(),
                 session_ids: vec![],
             },

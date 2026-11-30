@@ -51,6 +51,7 @@ pub(crate) fn fixture_with_dependencies(
             definition: WorkspaceDefinition {
                 id: WorkspaceId::parse("preselection-workspace").unwrap(),
                 project_id: project.id,
+                checkout: None,
                 name: "Original".into(),
                 session_ids: vec![],
             },

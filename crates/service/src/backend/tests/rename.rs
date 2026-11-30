@@ -100,6 +100,7 @@ fn title_rejects_a_genuinely_registered_foreign_workspace_without_effects() {
         .register_workspace(crate::domain::workspace::WorkspaceDefinition {
             id: workspace.clone(),
             project_id: project.id,
+            checkout: None,
             name: "Foreign".into(),
             session_ids: vec![],
         })

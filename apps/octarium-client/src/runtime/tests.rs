@@ -184,6 +184,7 @@ fn revisiting_and_archiving_a_workspace_does_not_block_its_same_root_neighbor() 
             id: "same-root".into(),
             project: WirePath::from_path(&directory.path().join("project").canonicalize().unwrap())
                 .unwrap(),
+            checkout: None,
             name: "Same root".into(),
             sessions: vec![],
         })
@@ -408,6 +409,7 @@ fn excerpt_on_return_and_restart(following: bool, deep_restart: bool) {
         .register_workspace(WireWorkspaceDefinition {
             id: "worker-other".into(),
             project: WirePath::from_path(&root).unwrap(),
+            checkout: None,
             name: "Other".into(),
             sessions: vec![],
         })
@@ -1006,6 +1008,7 @@ fn registered_workspace_fixture(
         .register_workspace(WireWorkspaceDefinition {
             id: "worker-test".into(),
             project: WirePath::from_path(&root).unwrap(),
+            checkout: None,
             name: "Worker".into(),
             sessions: vec![],
         })
@@ -1084,7 +1087,6 @@ fn draft_worktree_real_daemon_uses_isolated_root_and_preserves_source_checkout()
             .unwrap()
             .project_id
             .clone(),
-        workspace: key,
     };
     let branches = connection
         .draft_worktree(source.clone())
@@ -1123,7 +1125,16 @@ fn draft_worktree_real_daemon_uses_isolated_root_and_preserves_source_checkout()
         );
         thread::sleep(Duration::from_millis(10));
     };
-    let path = project.as_path();
+    let snapshot = control.registry_snapshot().unwrap();
+    assert_eq!(
+        snapshot.projects.len(),
+        1,
+        "isolation must not register a project"
+    );
+    assert_eq!(snapshot.workspaces.len(), 2);
+    assert_eq!(project.as_path(), root);
+    let workspace = control.open_workspace_key(linked.clone()).unwrap();
+    let path = workspace.workspace_root();
     assert_ne!(path, root);
     assert!(!path.starts_with(&client));
     assert_eq!(path.parent().unwrap().file_name().unwrap(), "worktrees");
@@ -1170,6 +1181,7 @@ fn select_with_hints_loads_session_detail_without_waiting_for_reading_demand() {
         .register_workspace(WireWorkspaceDefinition {
             id: "worker-other".into(),
             project: WirePath::from_path(&root).unwrap(),
+            checkout: None,
             name: "Other".into(),
             sessions: vec![],
         })
@@ -1248,6 +1260,7 @@ fn warm_workspace_switch_publishes_all_split_panes_on_first_observing_frame() {
         .register_workspace(WireWorkspaceDefinition {
             id: "worker-warm-other".into(),
             project: WirePath::from_path(&root).unwrap(),
+            checkout: None,
             name: "Other".into(),
             sessions: vec![],
         })
@@ -1425,6 +1438,7 @@ fn attach_client_recovers_file_tree_after_daemon_starts_and_reconnects() {
         .register_workspace(WireWorkspaceDefinition {
             id: "attach-tree-ws".into(),
             project: WirePath::from_path(&root).unwrap(),
+            checkout: None,
             name: "AttachTree".into(),
             sessions: vec![],
         })

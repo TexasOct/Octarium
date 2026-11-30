@@ -242,6 +242,7 @@ fn register_project_with_workspace(
     let definition = WorkspaceDefinition {
         id: WorkspaceId::new(),
         project_id: project.id,
+        checkout: None,
         name: "Default".into(),
         session_ids: vec![],
     };
@@ -270,6 +271,7 @@ fn captured_registry_batch_second_member_aba_and_new_member_delete_nothing() {
         let second = WorkspaceDefinition {
             id: WorkspaceId::parse("batch-second").unwrap(),
             project_id: first.project_id.clone(),
+            checkout: None,
             name: "Second".into(),
             session_ids: vec![],
         };
@@ -335,6 +337,7 @@ fn captured_registry_batch_client_success_one_revision_receipt_and_recreation() 
         .register_workspace(WorkspaceDefinition {
             id: WorkspaceId::parse("batch-second").unwrap(),
             project_id: first.project_id.clone(),
+            checkout: None,
             name: "Second".into(),
             session_ids: vec![],
         })
@@ -634,6 +637,7 @@ fn registry_mutations_and_flush_retain_client_added_session_membership() {
         .register_workspace(WorkspaceDefinition {
             id: WorkspaceId::parse("new-workset").unwrap(),
             project_id: definition.project_id,
+            checkout: None,
             name: "Second".into(),
             session_ids: vec![],
         })
@@ -716,6 +720,7 @@ fn workspace_archive_survives_reopen_and_restores_the_same_membership() {
         .register_workspace(WorkspaceDefinition {
             id: workspace.clone(),
             project_id: project.id,
+            checkout: None,
             name: "Saved".into(),
             session_ids: vec![],
         })
@@ -786,6 +791,7 @@ fn workspace_registration_and_session_assignment_are_scoped() {
         .register_workspace(WorkspaceDefinition {
             id: workspace.clone(),
             project_id: project.id.clone(),
+            checkout: None,
             name: "Main".into(),
             session_ids: vec![],
         })
@@ -829,6 +835,7 @@ fn cloned_registry_scopes_share_committed_records_and_rejected_mutations() {
     let definition = WorkspaceDefinition {
         id: id.clone(),
         project_id: project.id,
+        checkout: None,
         name: "Second scope".into(),
         session_ids: vec![],
     };
@@ -893,6 +900,7 @@ fn concurrent_registry_scopes_keep_both_original_mutation_results() {
             .register_workspace(WorkspaceDefinition {
                 id: WorkspaceId::new(),
                 project_id: project.id.clone(),
+                checkout: None,
                 name: "Default".into(),
                 session_ids: vec![],
             })

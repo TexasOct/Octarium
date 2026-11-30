@@ -297,6 +297,7 @@ fn appearance_worker_preserves_nondefault_fonts_syntax_file_overrides_navigation
     let workspace = WorkspaceDefinition {
         id: WorkspaceId::new(),
         project_id: project.id.clone(),
+        checkout: None,
         name: "Sentinel workspace".into(),
         session_ids: vec![],
     };

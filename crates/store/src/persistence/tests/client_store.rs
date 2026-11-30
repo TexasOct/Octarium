@@ -756,6 +756,7 @@ fn rich_v3(root: &std::path::Path) -> (UiStateV3, WorkspaceId, ProjectId) {
         WorkspaceDefinition {
             id: workspace.clone(),
             project_id: project.clone(),
+            checkout: None,
             name: "Default".into(),
             session_ids: vec![SessionId::new("sess-1")],
         },

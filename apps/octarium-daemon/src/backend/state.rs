@@ -40,6 +40,7 @@ use super::{
 use crate::ipc::control::ledger::Ledger;
 
 mod archive;
+mod checkout;
 mod provisioning;
 mod removal;
 #[cfg(test)]
@@ -534,7 +535,7 @@ impl DaemonState {
             .iter()
             .find(|workspace| {
                 snapshot.projects.iter().any(|project| {
-                    project.id == workspace.project_id && project.id.as_path() == normalized
+                    project.id == workspace.project_id && workspace.root() == normalized
                 })
             })
             .map(octarium_wire::catalog::WireWorkspaceDefinition::from)
@@ -567,7 +568,7 @@ impl DaemonState {
                         .workspaces
                         .iter()
                         .find(|definition| definition.id == workspace.workspace)
-                        .map(|definition| definition.project_id.as_path().to_path_buf())
+                        .map(|definition| definition.root().to_path_buf())
                         .ok_or_else(|| {
                             WireBackendError::new(WireErrorCode::NotFound, "workspace disappeared")
                         });
@@ -716,7 +717,14 @@ impl DaemonState {
                         name,
                     })
             }
-            Command::RegisterWorkspace { definition } => registry.register_workspace(definition),
+            Command::RegisterWorkspace { definition } => {
+                if definition.checkout.is_some() {
+                    return Err(WireBackendError::invalid(
+                        "Only the daemon can assign a workspace checkout",
+                    ));
+                }
+                registry.register_workspace(definition)
+            }
             Command::UpdateWorkspace { definition } => registry.update_workspace(definition),
             Command::RenameWorkspace {
                 workspace,

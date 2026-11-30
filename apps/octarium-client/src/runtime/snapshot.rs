@@ -21,7 +21,16 @@ pub(crate) struct WorkspaceRow {
     pub(crate) title: String,
     pub(crate) project: String,
     pub(crate) project_id: ProjectId,
+    pub(crate) checkout: Option<std::path::PathBuf>,
     pub(crate) naming: Option<octarium_domain::workspace::WorkspaceNaming>,
+}
+
+impl WorkspaceRow {
+    pub(crate) fn root(&self) -> &std::path::Path {
+        self.checkout
+            .as_deref()
+            .unwrap_or_else(|| self.project_id.as_path())
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -268,6 +277,7 @@ pub(super) fn project_registry_rows(
             title: workspace.name.clone(),
             naming: registry.workspace_naming.get(&workspace.id).cloned(),
             project_id: workspace.project_id.clone(),
+            checkout: workspace.checkout.clone(),
             project: registry
                 .projects
                 .iter()
@@ -322,6 +332,7 @@ mod tests {
         WorkspaceDefinition {
             id: WorkspaceId::parse(id).unwrap(),
             project_id: project.id.clone(),
+            checkout: None,
             name: id.into(),
             session_ids: Vec::new(),
         }

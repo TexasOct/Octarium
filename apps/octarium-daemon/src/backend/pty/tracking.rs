@@ -28,6 +28,7 @@ fn metadata(root: &std::path::Path) -> UiStateV3 {
         WorkspaceDefinition {
             id: workspace.clone(),
             project_id: project,
+            checkout: None,
             name: "Terminal".into(),
             session_ids: vec![],
         },

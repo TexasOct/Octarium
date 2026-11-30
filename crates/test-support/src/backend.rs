@@ -189,6 +189,7 @@ impl ControlledBackend {
                 workspaces: vec![WorkspaceDefinition {
                     id: workspace.workspace.clone(),
                     project_id: ProjectId::from_persisted_path(Path::new("/workspace")).unwrap(),
+                    checkout: None,
                     name: "Controlled project".into(),
                     session_ids: vec![],
                 }],

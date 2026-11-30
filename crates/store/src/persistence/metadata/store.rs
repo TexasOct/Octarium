@@ -295,7 +295,7 @@ impl UiMetadataStore {
                 },
             };
         }
-        if resolver.workspace_root() != project.id.as_path() {
+        if resolver.workspace_root() != definition.root() {
             return WorkspaceRestoreLoad {
                 load,
                 selected: SelectedWorkspaceRestore::Unavailable {

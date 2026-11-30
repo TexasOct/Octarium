@@ -83,6 +83,9 @@ pub(crate) fn answer(state: &DaemonState, origin: u64, request: &OperationReques
         | octarium_wire::pty::OPERATION_PTY_CLOSE => pty::answer(state, origin, request),
         OPERATION_REGISTRY_REGISTER_PROJECT => registry::register_project(state, request),
         OPERATION_REGISTRY_REGISTER_WORKSPACE => registry::register_workspace(state, request),
+        octarium_wire::catalog::OPERATION_REGISTRY_PROJECT_BRANCHES => {
+            registry::project_branches(state, request)
+        }
         OPERATION_REGISTRY_SNAPSHOT => registry::registry_snapshot(state, request),
         octarium_wire::registry::OPERATION_REGISTRY_AUTHORITY => {
             registry::registry_authority(state, request)

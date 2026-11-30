@@ -10,7 +10,7 @@ use super::{super::state::DaemonState, WireBackendError};
 use octarium_api::git::{GitMutation, GitWorktreeCheckout};
 use octarium_git::GitController;
 
-pub(super) fn resolve(
+pub(in crate::backend) fn resolve(
     daemon: &DaemonState,
     controller: &GitController,
     mutation: GitMutation,

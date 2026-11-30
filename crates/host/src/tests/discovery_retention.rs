@@ -378,6 +378,7 @@ fn exact_retention_rejects_alias_changed_locator_and_foreign_owner_before_commit
     let foreign = WorkspaceDefinition {
         id: WorkspaceId::new(),
         project_id: f.project.clone(),
+        checkout: None,
         name: "Foreign".into(),
         session_ids: vec![],
     };

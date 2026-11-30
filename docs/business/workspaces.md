@@ -35,8 +35,12 @@ RegisterWorkspace(definition)
   → 移除：RemoveWorkspace（必须先释放执行权）
 ```
 
-`WorkspaceDefinition { id, project_id, name, session_ids }` 是持久定义；会话成员关系是
-显式列表，不是扫描磁盘得到的结果。
+`WorkspaceDefinition { id, project_id, checkout, name, session_ids }` 是持久定义；会话成员关系是
+显式列表，不是扫描磁盘得到的结果。`project_id` 决定归属；`checkout` 存在时决定该 Workspace
+的工作目录，否则使用 Project 根目录。托管 checkout 丢失时不能回退到 Project 根目录。
+
+新建草稿选择隔离 worktree 时，首次发送由 daemon 基于原 Project 创建 checkout，并将绑定与
+Workspace 一起持久化，不注册额外的 Project。已有记录不迁移。
 
 - **归档**：`registry.set_workspace_archived` 用 generation + revision 栅栏；归档后的工作区
   从快照与解析中消失（访问返回不可用），恢复只是撤销标记。归档前的预检是

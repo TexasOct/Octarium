@@ -298,24 +298,21 @@ impl ClientControl {
             .map_err(|error| RemoteError::Closed(error.to_string()))
     }
 
-    pub(crate) fn register_checkout_at(
+    pub(crate) fn project_branches_at(
         &self,
         expected: &octarium_api::ServiceId,
-        path: &Path,
-        name: &str,
-    ) -> Result<octarium_domain::workspace::ProjectMetadata, RemoteError> {
+        project: &octarium_domain::workspace::ProjectId,
+    ) -> Result<Vec<octarium_wire::git::WireGitBranch>, RemoteError> {
         if &self.daemon_service_id()? != expected {
             return Err(RemoteError::Operation(octarium_api::BackendError::new(
                 octarium_api::ErrorCode::StaleService,
-                "checkout registry belongs to a different daemon service",
+                "project branches belong to a different daemon service",
             )));
         }
-        let request = WireRegisterProjectRequest::new(WirePath::from_path(path)?, name, None);
-        let registered: WireProjectRegistered = self.client.call(
-            OPERATION_REGISTRY_REGISTER_PROJECT,
-            serde_json::to_value(request)?,
-        )?;
-        Ok(registered.project.to_api()?)
+        Ok(self.client.call(
+            octarium_wire::catalog::OPERATION_REGISTRY_PROJECT_BRANCHES,
+            serde_json::to_value(WirePath::from_path(project.as_path())?)?,
+        )?)
     }
 
     /// Register on the captured daemon lane; never reconnect a stale mutation.
@@ -323,6 +320,7 @@ impl ClientControl {
         &self,
         expected: &octarium_api::ServiceId,
         definition: &octarium_domain::workspace::WorkspaceDefinition,
+        worktree_base: Option<String>,
     ) -> Result<octarium_api::WorkspaceKey, RemoteError> {
         if &self.daemon_service_id()? != expected {
             return Err(RemoteError::Operation(octarium_api::BackendError::new(
@@ -330,7 +328,8 @@ impl ClientControl {
                 "workspace registry belongs to a different daemon service",
             )));
         }
-        let request = WireRegisterWorkspaceRequest::new(definition.into());
+        let mut request = WireRegisterWorkspaceRequest::new(definition.into());
+        request.worktree_base = worktree_base;
         let registered: WireWorkspaceRegistered = self.client.call(
             OPERATION_REGISTRY_REGISTER_WORKSPACE,
             serde_json::to_value(request)?,

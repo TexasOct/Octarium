@@ -6,6 +6,7 @@ fn foreign_workspace(f: &Fixture) -> WorkspaceDefinition {
     let foreign = WorkspaceDefinition {
         id: WorkspaceId::new(),
         project_id: f.project.clone(),
+        checkout: None,
         name: "Other workspace".into(),
         session_ids: vec![],
     };

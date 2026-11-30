@@ -88,6 +88,7 @@ fn exercise_services_dependencies(controlled: bool, separate_discovery: bool) {
         WorkspaceDefinition {
             id: workspace.clone(),
             project_id: project,
+            checkout: None,
             name: "Injected".into(),
             session_ids: vec![],
         },

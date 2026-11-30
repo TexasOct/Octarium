@@ -309,6 +309,7 @@ fn multi_daemon_pool_keeps_host_projects_separate_and_isolates_failures() {
         .register_workspace(WireWorkspaceDefinition {
             id: "shared-workspace".into(),
             project: WirePath::from_path(&canonical_project).unwrap(),
+            checkout: None,
             name: "Workspace A".into(),
             sessions: vec![],
         })
@@ -320,6 +321,7 @@ fn multi_daemon_pool_keeps_host_projects_separate_and_isolates_failures() {
         .register_workspace(WireWorkspaceDefinition {
             id: "shared-workspace".into(),
             project: WirePath::from_path(&canonical_project).unwrap(),
+            checkout: None,
             name: "Workspace B".into(),
             sessions: vec![],
         })
@@ -719,6 +721,7 @@ fn remote_url_daemon_connects_over_tcp_and_serves_workspace_without_auth() {
         .register_workspace(WireWorkspaceDefinition {
             id: "ws-remote".into(),
             project: WirePath::from_path(&canonical_b).unwrap(),
+            checkout: None,
             name: "Remote Workspace".into(),
             sessions: vec![],
         })

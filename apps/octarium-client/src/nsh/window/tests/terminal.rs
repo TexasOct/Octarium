@@ -33,6 +33,7 @@ fn daemon_terminal_survives_workspace_navigation_and_retires_after_close() {
             .register_workspace(octarium_wire::catalog::WireWorkspaceDefinition {
                 id: id.into(),
                 project: octarium_wire::ids::WirePath::from_path(&root).unwrap(),
+                checkout: None,
                 name: id.into(),
                 sessions: vec![],
             })

@@ -564,6 +564,7 @@ fn preview_scope_source_and_budget_refusals_precede_the_reader() {
                         definition: WorkspaceDefinition {
                             id: foreign.clone(),
                             project_id: project,
+                            checkout: None,
                             name: "Other".into(),
                             session_ids: vec![],
                         },

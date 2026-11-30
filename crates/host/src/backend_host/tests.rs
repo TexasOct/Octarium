@@ -41,6 +41,7 @@ fn metadata_with_workspace(root: &Path) -> UiStateV3 {
         WorkspaceDefinition {
             id: workspace_id.clone(),
             project_id,
+            checkout: None,
             name: "Main".into(),
             session_ids: vec![],
         },

@@ -399,6 +399,7 @@ fn explicit_file_link_uses_the_originating_leaf_and_reuses_the_external_tab() {
                 key: scope.workspace.clone(),
                 title: "Workspace".into(),
                 project: "Project".into(),
+                checkout: None,
                 project_id: octarium_domain::workspace::ProjectId::from_persisted_path(
                     std::path::Path::new("/daemon/project"),
                 )
