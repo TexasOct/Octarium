@@ -75,6 +75,7 @@ fn root_and_parent_diffs_are_immutable_readonly_and_keep_exact_original_bytes() 
         .unwrap();
     assert_eq!(files.value.base.as_deref(), Some(root.commit.oid.as_str()));
     assert_eq!(files.value.files.len(), 2);
+    assert_eq!(files.value.parent_commits, vec![root.commit.clone()]);
     repo.write("tracked.txt", "unsaved unrelated disk\n");
     let index = std::fs::read(repo.root.join(".git/index")).unwrap();
     let entry = files

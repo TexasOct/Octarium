@@ -8,14 +8,29 @@ const MAX_BRANCHES: usize = 24;
 const MAX_COMMITS: usize = 100;
 const FORMAT: &str = "--format=%H%x00%P%x00%ct%x00%an%x00%s";
 
-fn read_commit(
+pub(super) fn read_commit(
     op: &Operation<'_>,
     root: &std::path::Path,
     oid: &str,
 ) -> Result<GitCommit, BackendError> {
-    parse::log(&op.read(root, &["log", "-1", "-z", FORMAT, oid, "--"])?)?
-        .pop()
-        .ok_or_else(parse::malformed)
+    parse::log(&op.read(
+        root,
+        &[
+            "log",
+            "-1",
+            "-z",
+            "--no-show-signature",
+            "--no-notes",
+            "--no-color",
+            "--no-decorate",
+            "--encoding=UTF-8",
+            FORMAT,
+            oid,
+            "--",
+        ],
+    )?)?
+    .pop()
+    .ok_or_else(parse::malformed)
 }
 
 impl GitController {

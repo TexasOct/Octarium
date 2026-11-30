@@ -129,6 +129,15 @@ pub struct GitView {
     pub diff_ignores_whitespace: bool,
 }
 
+fn valid_parents(changes: &GitCommitChanges) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    changes.parent_commits.len() <= 16
+        && changes
+            .parent_commits
+            .iter()
+            .all(|parent| changes.commit.parents.contains(&parent.oid) && seen.insert(&parent.oid))
+}
+
 impl GitView {
     pub fn knows_commit(&self, target: &GitCommitTarget) -> bool {
         fn matches<T>(source: &GitObservation<T>, target: &GitCommitTarget) -> bool {
@@ -160,6 +169,17 @@ impl GitView {
                 .as_ref()
                 .is_some_and(|s| matches(s, target) && s.value.commits.contains(&target.commit))
             || self.target.as_ref() == Some(target)
+            || self
+                .target
+                .as_ref()
+                .zip(self.changes.as_ref())
+                .is_some_and(|(child, changes)| {
+                    child.workspace == target.workspace
+                        && child.service == target.service
+                        && child.repository == target.repository
+                        && changes.commit == child.commit
+                        && changes.parent_commits.contains(&target.commit)
+                })
     }
 
     pub fn status(&self) -> Option<&GitStatus> {
@@ -712,6 +732,7 @@ impl GitReader {
                 self.validate(&target, &observation)?;
                 if observation.value.commit != target.commit
                     || observation.value.base != target.comparison_base()
+                    || !valid_parents(&observation.value)
                 {
                     return Err("Foreign commit comparison refused".into());
                 }

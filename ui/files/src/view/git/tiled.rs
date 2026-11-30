@@ -388,7 +388,7 @@ fn detail_metadata<M: FilesModel>(
                 .child(
                     icon_action("copy", copy, MessageId::GitCopyCommitSha).on_press(move || {
                         if let Some(target) = selected.get_untracked() {
-                            nsh_core::element::set_clipboard(target.commit.oid);
+                            let _ = nsh_core::element::set_clipboard(target.commit.oid);
                         }
                     }),
                 )
@@ -448,7 +448,25 @@ fn detail_metadata<M: FilesModel>(
                 move |oid, _| {
                     let open = open.clone();
                     let target = computed(move || {
-                        candidates.with(|ts| ts.iter().find(|t| t.commit.oid == oid.get()).cloned())
+                        let oid = oid.get();
+                        candidates
+                            .with(|ts| ts.iter().find(|t| t.commit.oid == oid).cloned())
+                            .or_else(|| {
+                                let child = selected.get()?;
+                                let commit = changes.with(|changes| {
+                                    changes
+                                        .as_ref()?
+                                        .parent_commits
+                                        .iter()
+                                        .find(|p| p.oid == oid)
+                                        .cloned()
+                                })?;
+                                Some(GitCommitTarget {
+                                    commit,
+                                    range_base: None,
+                                    ..child
+                                })
+                            })
                     });
                     read_button()
                         .disabled(move || target.get().is_none())
@@ -541,6 +559,9 @@ fn graph<M: FilesModel>(
                     .map(|commit| commit.oid.as_str())
                     .collect::<std::collections::HashSet<_>>();
                 for commit in &mut layout_input {
+                    if query.first_parent {
+                        commit.parents.truncate(1);
+                    }
                     commit.parents.retain(|oid| visible.contains(oid.as_str()));
                 }
             }
@@ -601,14 +622,15 @@ fn graph<M: FilesModel>(
     });
     let load_older = {
         let read = read.clone();
-        move || {
+        move |automatic: bool| {
             if !can_page.get_untracked() {
                 return;
             }
             if let Some((revision, cursor)) = model.with_untracked(|m| {
                 let graph = m.git().graph.as_ref()?;
                 Some((graph.revision, graph.value.next.clone()?))
-            }) && asked.get_untracked().as_ref() != Some(&(revision, cursor.clone()))
+            }) && (!automatic
+                || asked.get_untracked().as_ref() != Some(&(revision, cursor.clone())))
             {
                 asked.set(Some((revision, cursor.clone())));
                 read(graph_action(desired.get_untracked(), Some(cursor)));
@@ -749,7 +771,7 @@ fn graph<M: FilesModel>(
     .load_more_threshold(0.5)
     .on_load_more(move || {
         if !detail.get_untracked() && tile.get_untracked().is_some() {
-            scroll_older();
+            scroll_older(true);
         }
     })
     .keys(move || {
@@ -842,7 +864,7 @@ fn graph<M: FilesModel>(
                 .child(
                     icon_action("chevron-down", copy, MessageId::GitGraphMore)
                         .disabled(move || !can_page.get())
-                        .on_press(load_older),
+                        .on_press(move || load_older(false)),
                 ),
         )
         .child(when(

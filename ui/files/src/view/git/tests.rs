@@ -352,6 +352,7 @@ fn mounted_tabs_switch_auto_refresh_and_resize_commit_detail_split() {
                     commit: snapshot.value.log[0].clone(),
                     base: None,
                     files: Vec::new(),
+                    parent_commits: Vec::new(),
                     author_email: String::new(),
                     body: String::new(),
                     refs: Vec::new(),

@@ -71,7 +71,7 @@ pub(super) fn patch_view<M: FilesModel>(
         .child(
             icon_action("copy", copy, MessageId::GitDiffCopyPath).on_press(move || {
                 if let Some(diff) = input.get_untracked() {
-                    nsh_core::element::set_clipboard(
+                    let _ = nsh_core::element::set_clipboard(
                         String::from_utf8_lossy(diff.file.path.as_bytes()).into_owned(),
                     );
                 }

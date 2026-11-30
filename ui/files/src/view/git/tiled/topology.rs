@@ -183,7 +183,7 @@ pub(super) fn panel<M: FilesModel>(
                     )
                     .child(
                         icon_action("copy", copy, MessageId::GitCopyBranch).on_press(move || {
-                            nsh_core::element::set_clipboard(copy_name.clone());
+                            let _ = nsh_core::element::set_clipboard(copy_name.clone());
                         }),
                     )
                     .child(

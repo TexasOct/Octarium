@@ -129,6 +129,7 @@ impl GitController {
             commit: target.commit.clone(),
             base,
             files,
+            parent_commits: Vec::new(),
             author_email: String::new(),
             body: String::new(),
             refs: Vec::new(),
@@ -138,6 +139,13 @@ impl GitController {
             return Ok(changes);
         }
         let root = &self.repository.worktree_root;
+        changes.parent_commits = target
+            .commit
+            .parents
+            .iter()
+            .take(16)
+            .filter_map(|parent| super::topology::read_commit(op, root, parent).ok())
+            .collect();
         if let Ok(metadata) = op.read(
             root,
             &[

@@ -198,6 +198,8 @@ pub struct GitCommitChanges {
     pub base: Option<String>,
     /// Repository-wide, not limited to a selected workspace subdirectory.
     pub files: Vec<GitCommitFile>,
+    /// Available direct parents, in commit order.
+    pub parent_commits: Vec<GitCommit>,
     pub author_email: String,
     pub body: String,
     pub refs: Vec<String>,

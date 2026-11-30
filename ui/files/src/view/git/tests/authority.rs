@@ -35,6 +35,7 @@ fn immutable_history_and_file_authority_fences_reject_replacements() {
         commit,
         base: None,
         files: vec![file.clone()],
+        parent_commits: Vec::new(),
         author_email: String::new(),
         body: String::new(),
         refs: Vec::new(),
@@ -52,6 +53,54 @@ fn immutable_history_and_file_authority_fences_reject_replacements() {
         .service
         .epoch += 1;
     assert!(!history_available(&m.git, &identity));
+}
+
+#[test]
+fn direct_parent_authority_is_exact_and_limited_to_the_observed_comparison() {
+    let mut m = model();
+    let snapshot = m.git.snapshot.as_ref().unwrap();
+    let parent = GitCommit {
+        oid: "b".repeat(40),
+        parents: vec![],
+        author: "author".into(),
+        committed_at: 0,
+        subject: "parent".into(),
+    };
+    let child = GitCommit {
+        oid: "a".repeat(40),
+        parents: vec![parent.oid.clone()],
+        subject: "child".into(),
+        ..parent.clone()
+    };
+    let target = GitCommitTarget {
+        workspace: snapshot.workspace.clone(),
+        service: snapshot.service.clone(),
+        repository: snapshot.repository.clone(),
+        commit: child.clone(),
+        range_base: None,
+    };
+    let mut candidate = GitCommitTarget {
+        commit: parent.clone(),
+        ..target.clone()
+    };
+    m.git.target = Some(target);
+    assert!(!m.git.knows_commit(&candidate));
+    m.git.changes = Some(Arc::new(GitCommitChanges {
+        commit: child,
+        base: Some(parent.oid.clone()),
+        files: vec![],
+        parent_commits: vec![parent.clone()],
+        author_email: String::new(),
+        body: String::new(),
+        refs: vec![],
+        lines: vec![],
+    }));
+    assert!(m.git.knows_commit(&candidate));
+    candidate.commit.subject = "substituted".into();
+    assert!(!m.git.knows_commit(&candidate));
+    candidate.commit = parent;
+    candidate.service.epoch += 1;
+    assert!(!m.git.knows_commit(&candidate));
 }
 
 #[test]

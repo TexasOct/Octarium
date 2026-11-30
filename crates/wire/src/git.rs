@@ -249,6 +249,8 @@ pub struct WireGitCommitChanges {
     pub base: Option<String>,
     pub files: Vec<WireGitCommitFile>,
     #[serde(default)]
+    pub parent_commits: Vec<WireGitCommit>,
+    #[serde(default)]
     pub author_email: String,
     #[serde(default)]
     pub body: String,
@@ -640,6 +642,7 @@ fields!(
     GitCommitChanges {
         commit,
         base,
+        parent_commits,
         author_email,
         body,
         refs,
