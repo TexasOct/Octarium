@@ -9,6 +9,7 @@ fn target(controller: &octarium_git::GitController) -> GitCommitTarget {
         workspace: observation.workspace,
         repository: observation.repository,
         commit: observation.value.log[0].clone(),
+        range_base: None,
     }
 }
 #[cfg(unix)]

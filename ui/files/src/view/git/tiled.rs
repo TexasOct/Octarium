@@ -51,6 +51,17 @@ pub fn pane<M: FilesModel>(
         let tile = tile.get()?;
         model.with(|m| (m.git().scope.as_ref() == Some(&tile.scope)).then_some(tile))
     });
+    let topology_open = signal(false);
+    let branch = signal(
+        model
+            .with_untracked(|m| m.git().graph_filter.clone())
+            .and_then(|filter| filter.branch),
+    );
+    effect(move || {
+        if scoped.with(|tile| tile.as_ref().is_some_and(|tile| tile.target.is_some())) {
+            topology_open.set(false);
+        }
+    });
     let detail = computed(move || {
         scoped.with(|tile| tile.as_ref().is_some_and(|tile| tile.target.is_some()))
     });
@@ -98,6 +109,9 @@ pub fn pane<M: FilesModel>(
         .child(style::icon("git-branch"))
         .child(
             text(move || {
+                if topology_open.get() {
+                    return format!("Git · {}", tr(copy, MessageId::GitTopology));
+                }
                 let title = scoped.get().and_then(|tile| tile.target).map_or_else(
                     || tr(copy, MessageId::GitTileGraph),
                     |target| head::short_oid(&target.commit.oid),
@@ -111,6 +125,10 @@ pub fn pane<M: FilesModel>(
         )
         .child(
             icon_action("refresh-cw", copy, MessageId::GitRefresh).on_press(move || {
+                if topology_open.get_untracked() {
+                    refresh(topology::query());
+                    return;
+                }
                 let action = scoped.get_untracked().and_then(|tile| tile.target).map_or(
                     graph_action(
                         model
@@ -139,6 +157,7 @@ pub fn pane<M: FilesModel>(
             },
         ))
         .child(icon_action("close", copy, MessageId::GitTileClose).on_press(move || close()));
+    let controls_for_topology = controls.open.clone();
     let tabs = view()
         .flex_row()
         .items_center()
@@ -166,13 +185,29 @@ pub fn pane<M: FilesModel>(
         )
         .child(
             read_button()
-                .selected(move || !detail.get())
+                .selected(move || !detail.get() && !topology_open.get())
                 .on_press(move || {
+                    topology_open.set(false);
                     if let Some(tile) = scoped.get_untracked() {
                         show_graph(tile.scope, None)
                     }
                 })
                 .child(text(move || tr(copy, MessageId::GitTileGraph)).modern_secondary()),
+        )
+        .child(
+            read_button()
+                .selected(move || topology_open.get())
+                .on_press({
+                    let read = read.clone();
+                    move || {
+                        if let Some(tile) = scoped.get_untracked() {
+                            (controls_for_topology)(tile.scope, None);
+                        }
+                        topology_open.set(true);
+                        read(topology::query());
+                    }
+                })
+                .child(text(move || tr(copy, MessageId::GitTopology)).modern_secondary()),
         );
     let detail_body = view()
         .flex_col()
@@ -229,7 +264,17 @@ pub fn pane<M: FilesModel>(
                     true,
                 )),
         );
-    let graph_body = graph(model, scoped, detail, read, controls.open, copy);
+    let hide_graph = computed(move || detail.get() || topology_open.get());
+    let graph_body = graph(
+        model,
+        scoped,
+        hide_graph,
+        read,
+        controls.open.clone(),
+        copy,
+        branch,
+    );
+    let topology_body = topology::panel(model, scoped, topology_open, controls.open, branch, copy);
     view()
         .flex_col()
         .flex_1()
@@ -248,7 +293,10 @@ pub fn pane<M: FilesModel>(
         ))
         .child(detail_body)
         .child(graph_body)
+        .child(topology_body)
 }
+
+mod topology;
 
 const ROW: f32 = 32.0;
 const STEP: f32 = 10.0;
@@ -263,12 +311,12 @@ fn graph<M: FilesModel>(
     read: Read,
     open: Open,
     copy: GitCopy,
+    branch: Signal<Option<String>>,
 ) -> impl IntoElement {
     let initial = model
         .with_untracked(|m| m.git().graph_filter.clone())
         .unwrap_or_default();
     let linear = signal(initial.first_parent);
-    let branch = signal(initial.branch);
     let search = signal(initial.search.unwrap_or_default());
     let settled_search = signal(search.get_untracked());
     let search_revision = signal(0u64);
@@ -332,6 +380,7 @@ fn graph<M: FilesModel>(
                         service: snapshot.service.clone(),
                         repository: snapshot.repository.clone(),
                         commit,
+                        range_base: None,
                     };
                     (Rc::new(rail), target)
                 })
@@ -584,6 +633,7 @@ fn graph_action(filter: GitGraphFilter, cursor: Option<GitGraphCursor>) -> GitAc
     GitAction::Graph(GitGraphQuery {
         filter,
         cursor,
+        topology: false,
         limit: 100,
     })
 }

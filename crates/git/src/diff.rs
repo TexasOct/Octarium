@@ -79,7 +79,15 @@ impl GitController {
                 "captured commit metadata does not match the repository",
             ));
         }
-        let base = target.commit.parents.first().cloned();
+        let base = target.comparison_base();
+        if let Some(base) = &target.range_base {
+            oid(base)?;
+            if !self.is_ancestor(op, base, &target.commit.oid)? {
+                return Err(process::invalid(
+                    "cumulative comparison requires an ancestor",
+                ));
+            }
+        }
         let mut args = process::arguments(&[
             "diff-tree",
             "--no-commit-id",

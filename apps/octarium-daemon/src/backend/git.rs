@@ -440,6 +440,7 @@ pub fn answer(
                 serde_json::to_value(WireGitJob {
                     schema: WIRE_SCHEMA_VERSION,
                     graph: true,
+                    topology: true,
                     job: id,
                 })
                 .map_err(|e| WireBackendError::invalid(e.to_string()))

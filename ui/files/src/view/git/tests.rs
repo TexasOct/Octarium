@@ -345,6 +345,7 @@ fn mounted_tabs_switch_auto_refresh_and_resize_commit_detail_split() {
                     workspace: snapshot.workspace.clone(),
                     repository: snapshot.repository.clone(),
                     commit: snapshot.value.log[0].clone(),
+                    range_base: None,
                 };
                 m.git.target = Some(target);
                 m.git.changes = Some(Arc::new(GitCommitChanges {

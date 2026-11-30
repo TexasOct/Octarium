@@ -9,6 +9,23 @@ use crate::{
     ids::{WirePath, WireServiceId, WireWorkspaceKey},
 };
 
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct WireGitBranchTopology {
+    pub baseline: Option<String>,
+    pub nodes: Vec<WireGitBranchNode>,
+    pub limited: bool,
+}
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct WireGitBranchNode {
+    pub branch: WireGitBranch,
+    pub tip: WireGitCommit,
+    pub parent: Option<String>,
+    pub base: Option<WireGitCommit>,
+    pub ahead: Option<u64>,
+    pub behind: Option<u64>,
+    pub commits: Vec<WireGitCommit>,
+}
+
 pub const OPERATION_GIT_BEGIN: &str = "git.begin";
 pub const OPERATION_GIT_RUN: &str = "git.run";
 pub const OPERATION_GIT_CANCEL: &str = "git.cancel";
@@ -24,6 +41,8 @@ pub struct WireGitGraphQuery {
     pub filter: WireGitGraphFilter,
     pub limit: u32,
     pub cursor: Option<WireGitGraphCursor>,
+    #[serde(default)]
+    pub topology: bool,
 }
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct WireGitGraphCursor {
@@ -36,6 +55,8 @@ pub struct WireGitGraphPage {
     pub branches: Vec<WireGitBranch>,
     pub commits: Vec<WireGitCommit>,
     pub next: Option<WireGitGraphCursor>,
+    #[serde(default)]
+    pub topology: Option<WireGitBranchTopology>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -49,6 +70,8 @@ pub struct WireGitJob {
     pub job: u64,
     #[serde(default)]
     pub graph: bool,
+    #[serde(default)]
+    pub topology: bool,
 }
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct WireGitRequest {
@@ -203,6 +226,8 @@ pub struct WireGitCommitTarget {
     pub workspace: WireWorkspaceKey,
     pub repository: WireGitRepository,
     pub commit: WireGitCommit,
+    #[serde(default)]
+    pub range_base: Option<String>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WireGitCommitFile {
@@ -535,7 +560,8 @@ fields!(
     GitGraphQuery {
         filter,
         limit,
-        cursor
+        cursor,
+        topology
     }
 );
 fields!(
@@ -551,7 +577,28 @@ fields!(
     GitGraphPage {
         branches,
         commits,
-        next
+        next,
+        topology
+    }
+);
+fields!(
+    WireGitBranchTopology,
+    GitBranchTopology {
+        baseline,
+        nodes,
+        limited
+    }
+);
+fields!(
+    WireGitBranchNode,
+    GitBranchNode {
+        branch,
+        tip,
+        parent,
+        base,
+        ahead,
+        behind,
+        commits
     }
 );
 fields!(
@@ -560,7 +607,8 @@ fields!(
         service,
         workspace,
         repository,
-        commit
+        commit,
+        range_base
     }
 );
 fields!(
@@ -853,6 +901,7 @@ mod tests {
         };
         let native = api::GitGraphQuery {
             limit: 100,
+            topology: false,
             filter: filter.clone(),
             cursor: Some(api::GitGraphCursor {
                 filter,

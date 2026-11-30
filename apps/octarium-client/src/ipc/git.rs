@@ -85,7 +85,12 @@ impl RemoteGit {
         }
         cancel.arm(self.client.clone(), reservation.job);
         let _completion = Completion(cancel);
-        if matches!(operation, WireGitOperation::Graph { .. }) && !reservation.graph {
+        if matches!(operation, WireGitOperation::Graph { .. }) && !reservation.graph
+            || matches!(&operation, WireGitOperation::Graph { query } if query.topology)
+                && !reservation.topology
+            || matches!(&operation, WireGitOperation::CommitChanges { target } | WireGitOperation::CommitDiff { target, .. } if target.range_base.is_some())
+                && !reservation.topology
+        {
             cancel.cancel();
             return Err(BackendError::new(
                 ErrorCode::Unsupported,

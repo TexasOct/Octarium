@@ -8,6 +8,7 @@ mod graph;
 mod mutation;
 mod parse;
 mod process;
+mod topology;
 
 #[cfg(test)]
 mod tests;

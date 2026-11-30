@@ -114,6 +114,7 @@ impl Hash for HistoryIdentity {
         self.1.repository.worktree_root.hash(state);
         self.1.repository.workspace_root.hash(state);
         self.1.commit.oid.hash(state);
+        self.1.range_base.hash(state);
     }
 }
 
@@ -157,10 +158,14 @@ fn repository<M: FilesModel>(model: &Signal<M>) -> bool {
 }
 
 fn file_available(view: &GitView, identity: &FileIdentity) -> bool {
-    history_available(view, &identity.0)
+    !view.loading
+        && view.scope.as_ref() == Some(&identity.0.0)
+        && view.knows_commit(&identity.0.1)
         && view.target.as_ref() == Some(&identity.0.1)
         && view.changes.as_ref().is_some_and(|changes| {
-            changes.commit == identity.0.1.commit && changes.files.contains(&identity.1)
+            changes.commit == identity.0.1.commit
+                && changes.base == identity.0.1.comparison_base()
+                && changes.files.contains(&identity.1)
         })
 }
 
@@ -590,6 +595,7 @@ pub fn git_panel_localized<M: FilesModel>(
                                     workspace: snapshot.workspace.clone(),
                                     repository: snapshot.repository.clone(),
                                     commit: commit.clone(),
+                                    range_base: None,
                                 },
                                 index > 0 || view.log_offset > 0,
                                 index + 1 < len || view.log_has_older,

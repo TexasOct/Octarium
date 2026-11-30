@@ -119,6 +119,8 @@ pub struct GitView {
     /// Whether older commits may exist past `log_offset + snapshot.value.log.len()`.
     pub log_has_older: bool,
     pub graph: Option<Arc<GitObservation<GitGraphPage>>>,
+    pub topology: Option<Arc<GitObservation<GitBranchTopology>>>,
+    pub topology_error: Option<String>,
     pub graph_filter: Option<GitGraphFilter>,
     pub graph_error: Option<String>,
     pub target: Option<GitCommitTarget>,
@@ -133,7 +135,23 @@ impl GitView {
                 && source.service == target.service
                 && source.repository == target.repository
         }
-        self.snapshot
+        if let Some(base) = &target.range_base {
+            return self.topology.as_ref().is_some_and(|s| {
+                matches(s, target)
+                    && s.value.nodes.iter().any(|n| {
+                        n.tip == target.commit && n.base.as_ref().is_some_and(|b| &b.oid == base)
+                    })
+            });
+        }
+        self.topology.as_ref().is_some_and(|s| {
+            matches(s, target)
+                && s.value.nodes.iter().any(|n| {
+                    n.tip == target.commit
+                        || n.base.as_ref() == Some(&target.commit)
+                        || n.commits.contains(&target.commit)
+                })
+        }) || self
+            .snapshot
             .as_ref()
             .is_some_and(|s| matches(s, target) && s.value.log.contains(&target.commit))
             || self
@@ -479,6 +497,7 @@ impl GitReader {
         };
         self.view.setup.busy = busy;
         match &intent.action {
+            GitAction::Graph(query) if query.topology => self.view.topology_error = None,
             GitAction::Graph(query) => {
                 self.view.graph_error = None;
                 if self.view.graph_filter.as_ref() != Some(&query.filter)
@@ -574,9 +593,12 @@ impl GitReader {
                     | GitAction::Mutate(_)
                     | GitAction::FirstCommit { .. }
             );
+            let topology = matches!(&done.action, GitAction::Graph(query) if query.topology);
             let graph = matches!(&done.action, GitAction::Graph(_));
             if let Err(error) = self.accept(done) {
-                if graph {
+                if topology {
+                    self.view.topology_error = Some(error);
+                } else if graph {
                     self.view.graph_error = Some(error);
                 } else if setup_scoped {
                     self.view.setup.refusal = Some(error);
@@ -634,6 +656,22 @@ impl GitReader {
                     action: follow_up.unwrap_or(GitAction::Probe),
                 });
             }
+            (GitAction::Graph(query), Outcome::Graph(observation)) if query.topology => {
+                let page = observation.map_err(|e| e.to_string())?;
+                self.validate_observation(&scope, &page)?;
+                let topology = page
+                    .value
+                    .topology
+                    .ok_or_else(|| "Missing Git branch topology".to_owned())?;
+                self.view.topology = Some(Arc::new(GitObservation {
+                    service: page.service,
+                    workspace: page.workspace,
+                    repository: page.repository,
+                    revision: page.revision,
+                    observed_at: page.observed_at,
+                    value: topology,
+                }));
+            }
             (GitAction::Graph(query), Outcome::Graph(observation)) => {
                 self.accept_graph(&scope, &query, observation.map_err(|e| e.to_string())?)?;
             }
@@ -641,7 +679,7 @@ impl GitReader {
                 let observation = observation.map_err(|e| e.to_string())?;
                 self.validate(&target, &observation)?;
                 if observation.value.commit != target.commit
-                    || observation.value.base != target.commit.parents.first().cloned()
+                    || observation.value.base != target.comparison_base()
                 {
                     return Err("Foreign commit comparison refused".into());
                 }
@@ -652,7 +690,7 @@ impl GitReader {
                 self.validate(&target, &observation)?;
                 if observation.value.oid != target.commit.oid
                     || observation.value.file != file
-                    || observation.value.base != target.commit.parents.first().cloned()
+                    || observation.value.base != target.comparison_base()
                 {
                     return Err("Foreign commit file comparison refused".into());
                 }

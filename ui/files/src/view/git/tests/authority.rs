@@ -17,6 +17,7 @@ fn immutable_history_and_file_authority_fences_reject_replacements() {
         service: snapshot.service.clone(),
         repository: snapshot.repository.clone(),
         commit: commit.clone(),
+        range_base: None,
     };
     let identity = HistoryIdentity(m.git.scope.clone().unwrap(), target.clone());
     assert!(history_available(&m.git, &identity));
@@ -141,9 +142,12 @@ fn absence_is_a_pane_state_and_only_failures_interrupt_the_window() {
 
 #[test]
 fn reader_sliding_window_pages_both_older_and_newer_commits() {
-    use crate::git::port::{GitCancel, GitCompletion, GitJob, GitService};
-    use crate::git::reader::{GitReader, LOG_WINDOW_MAX};
     use std::sync::atomic::{AtomicU64, Ordering};
+
+    use crate::git::{
+        port::{GitCancel, GitCompletion, GitJob, GitService},
+        reader::{GitReader, LOG_WINDOW_MAX},
+    };
 
     struct PagedService {
         commits: Vec<GitCommit>,

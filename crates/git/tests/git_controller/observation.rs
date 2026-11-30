@@ -92,6 +92,7 @@ fn graph_pages_and_searches_beyond_the_sidebar_head() {
                 filter,
                 limit: 1,
                 cursor,
+                topology: false,
             },
             &GitCancellation::default(),
         )
@@ -133,6 +134,7 @@ fn graph_pages_and_searches_beyond_the_sidebar_head() {
     assert_eq!(commit.subject, "leaf");
     let target = GitCommitTarget {
         commit: commit.clone(),
+        range_base: None,
         service: searched.service,
         workspace: searched.workspace,
         repository: searched.repository,
@@ -167,6 +169,71 @@ fn graph_pages_and_searches_beyond_the_sidebar_head() {
 }
 
 #[test]
+fn topology_infers_nested_branch_and_uses_its_merge_base_for_a_range_diff() {
+    let repo = Repository::committed();
+    git(&repo.root, &["switch", "-c", "feature"]);
+    git(
+        &repo.root,
+        &["commit", "--allow-empty", "-m", "feature base"],
+    );
+    git(&repo.root, &["switch", "-c", "nested"]);
+    repo.write("one", "first\n");
+    git(&repo.root, &["add", "one"]);
+    git(&repo.root, &["commit", "-m", "first change"]);
+    repo.write("two", "second\n");
+    git(&repo.root, &["add", "two"]);
+    git(&repo.root, &["commit", "-m", "second change"]);
+    let controller = repo.controller();
+    let cancel = GitCancellation::default();
+    let page = controller
+        .graph(
+            &GitGraphQuery {
+                filter: GitGraphFilter::default(),
+                limit: 100,
+                cursor: None,
+                topology: true,
+            },
+            &cancel,
+        )
+        .unwrap();
+    let topology = page.value.topology.unwrap();
+    assert_eq!(topology.baseline.as_deref(), Some("refs/heads/main"));
+    let nested = topology
+        .nodes
+        .into_iter()
+        .find(|n| n.branch.reference == "refs/heads/nested")
+        .unwrap();
+    assert_eq!(nested.parent.as_deref(), Some("refs/heads/feature"));
+    assert_eq!((nested.ahead, nested.behind), (Some(2), Some(0)));
+    let base = nested.base.unwrap();
+    assert_eq!(base.subject, "feature base");
+    let target = GitCommitTarget {
+        service: page.service,
+        workspace: page.workspace,
+        repository: page.repository,
+        commit: nested.tip,
+        range_base: Some(base.oid.clone()),
+    };
+    let manifest = controller.commit_changes(&target, &cancel).unwrap().value;
+    assert_eq!(
+        manifest
+            .files
+            .iter()
+            .map(|f| f.path.as_bytes())
+            .collect::<Vec<_>>(),
+        [b"one", b"two"]
+    );
+    let diff = controller
+        .commit_diff(&target, &manifest.files[0], &cancel)
+        .unwrap()
+        .value;
+    assert_eq!(diff.base, Some(base.oid));
+    assert!(
+        matches!(diff.content, octarium_api::git::GitDiffContent::Sides { after, .. } if after == "first\n")
+    );
+}
+
+#[test]
 fn graph_handles_unborn_and_detached_head() {
     let repo = Repository::new();
     let controller = repo.controller();
@@ -177,6 +244,7 @@ fn graph_handles_unborn_and_detached_head() {
                     filter: GitGraphFilter::default(),
                     limit: 10,
                     cursor: None,
+                    topology: false,
                 },
                 &GitCancellation::default(),
             )

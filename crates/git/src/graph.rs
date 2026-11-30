@@ -32,6 +32,15 @@ impl GitController {
             }
             let mut branches = read_branches(op, &self.repository)?;
             branches.retain(|branch| branch.symbolic_target.is_none());
+            if query.topology {
+                let topology = self.read_topology(op, &branches)?;
+                return Ok(GitGraphPage {
+                    branches,
+                    commits: Vec::new(),
+                    next: None,
+                    topology: Some(topology),
+                });
+            }
             let tips = self.graph_tips(op, query, &branches)?;
             let offset = match &query.cursor {
                 None => 0,
@@ -53,6 +62,7 @@ impl GitController {
             Ok(GitGraphPage {
                 branches,
                 commits,
+                topology: None,
                 next: next.map(|offset| GitGraphCursor {
                     filter: query.filter.clone(),
                     tips,

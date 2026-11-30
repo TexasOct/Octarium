@@ -951,6 +951,7 @@ fn git_overview_drives_visible_clients_without_fetching_history() {
                     limit: 1,
                     filter: filter.clone(),
                     cursor,
+                    topology: false,
                 }),
             })
             .unwrap();
@@ -983,6 +984,7 @@ fn git_overview_drives_visible_clients_without_fetching_history() {
         workspace: page.workspace.clone(),
         repository: page.repository.clone(),
         commit: page.value.commits[0].clone(),
+        range_base: None,
     };
     assert!(!snapshot.value.log.contains(&target.commit));
     other

@@ -8,10 +8,13 @@ use super::{FilesModel, GitCopy, presentation, read_button, tr};
 use crate::git::patch::{self, Kind, Patch, Row};
 
 pub(super) fn patch_view<M: FilesModel>(model: Signal<M>, copy: GitCopy) -> impl IntoElement {
-    let allowed = signal(None::<(String, GitPath)>);
+    let allowed = signal(None::<(String, Option<String>, GitPath)>);
     let input = computed(move || model.with(|m| m.git().diff.clone()));
     let key = computed(move || {
-        input.with(|diff| diff.as_ref().map(|d| (d.oid.clone(), d.file.path.clone())))
+        input.with(|diff| {
+            diff.as_ref()
+                .map(|d| (d.oid.clone(), d.base.clone(), d.file.path.clone()))
+        })
     });
     let expanded = computed(move || key.get().is_some() && allowed.get() == key.get());
     let parsed = computed(move || {
