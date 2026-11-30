@@ -1,6 +1,27 @@
 use super::*;
 
 #[test]
+fn early_font_size_does_not_override_loaded_line_height() {
+    let mut state = SettingsState::default();
+    state.select(SettingsIntent::TerminalFontSize(99)).unwrap();
+    state.adopt(SettingsPreferences {
+        fonts: FontPreferences {
+            terminal_font_size: Some(18),
+            terminal_line_height_scale: octarium_domain::settings::fonts::TerminalLineHeight::new(
+                1.25,
+            ),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    assert_eq!(state.preferences().fonts.terminal_font_size, Some(32));
+    assert_eq!(
+        state.preferences().fonts.terminal_line_height_scale.scale(),
+        1.25
+    );
+}
+
+#[test]
 fn early_material_choices_merge_per_field_and_reset_wins_over_late_hydration() {
     let saved = SettingsPreferences {
         materials: MaterialPreferences {
@@ -63,6 +84,7 @@ fn startup_adopts_saved_fonts_but_preserves_explicit_inherit_and_early_selection
             ui: Some("Saved UI".into()),
             terminal: None,
             file: Some("Saved file".into()),
+            ..Default::default()
         },
         ..Default::default()
     });

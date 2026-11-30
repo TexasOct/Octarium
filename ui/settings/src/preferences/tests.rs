@@ -318,6 +318,7 @@ fn appearance_worker_preserves_nondefault_fonts_syntax_file_overrides_navigation
         ui: Some("Fixture UI".into()),
         terminal: Some("Fixture Mono".into()),
         file: Some("Fixture File".into()),
+        ..Default::default()
     };
     seed.syntax_themes = SyntaxThemePreferences {
         light: Some("fixture-light".into()),

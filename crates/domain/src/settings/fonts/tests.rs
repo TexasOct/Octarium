@@ -1,4 +1,45 @@
-use super::{FontPreferences, FontTarget};
+use super::{FontPreferences, FontTarget, TerminalLineHeight};
+
+#[test]
+fn terminal_typography_defaults_round_trips_and_clamps() {
+    let old: FontPreferences = serde_json::from_str(r#"{"terminal":"Agave"}"#).unwrap();
+    assert_eq!(old.terminal_size(13), 13);
+    assert_eq!(old.terminal_line_height_scale.scale(), 1.0);
+    for (json, expected) in [
+        (
+            r#"{"terminalFontSize":99,"terminalLineHeightScale":1.9}"#,
+            (32, 1.5),
+        ),
+        (
+            r#"{"terminalFontSize":-1,"terminalLineHeightScale":0.2}"#,
+            (8, 1.0),
+        ),
+        (
+            r#"{"terminalFontSize":18,"terminalLineHeightScale":1.229}"#,
+            (18, 1.25),
+        ),
+        (
+            r#"{"terminalFontSize":"bad","terminalLineHeightScale":null}"#,
+            (13, 1.0),
+        ),
+    ] {
+        let fonts: FontPreferences = serde_json::from_str(json).unwrap();
+        assert_eq!(
+            (
+                fonts.terminal_size(13),
+                fonts.terminal_line_height_scale.scale()
+            ),
+            expected
+        );
+        let stored = serde_json::to_string(&fonts).unwrap();
+        assert_eq!(
+            serde_json::from_str::<FontPreferences>(&stored).unwrap(),
+            fonts
+        );
+    }
+    assert_eq!(TerminalLineHeight::new(f64::NAN).scale(), 1.0);
+    assert_eq!(TerminalLineHeight::new(f64::INFINITY).scale(), 1.5);
+}
 
 #[test]
 fn each_override_inherits_independently_and_can_be_cleared() {

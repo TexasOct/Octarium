@@ -808,6 +808,88 @@ fn font_page_uses_one_primary_selector_and_retains_custom_entry_on_request() {
 }
 
 #[test]
+fn terminal_font_stepper_validates_input_and_keeps_its_geometry() {
+    let mut ui = Ui::new(Err("offline fixture".into()));
+    ui.press("Settings");
+    ui.press("Fonts");
+    let size = || "Terminal font size";
+    let minus = "Decrease terminal font size";
+    let plus = "Increase terminal font size";
+    let input = ui.target(size());
+    let effective = |ui: &mut Ui| ui.engine(|panel| panel.terminal_typography().get().0);
+    assert_eq!(effective(&mut ui), 13);
+    ui.press(plus);
+    assert_eq!(effective(&mut ui), 14);
+    let edit = |ui: &mut Ui, value: &str, event| {
+        let payload = EventPayload::Text {
+            text: value.into(),
+            count: 1,
+        };
+        assert!(
+            ui.core
+                .component_event(input, EventKind::ChangeText, &payload)
+        );
+        ui.commit();
+        let payload = if event == EventKind::Blur {
+            EventPayload::None
+        } else {
+            payload
+        };
+        assert!(ui.core.component_event(input, event, &payload));
+        ui.commit();
+    };
+    edit(&mut ui, "99", EventKind::SubmitEditing);
+    assert_eq!(effective(&mut ui), 32);
+    assert!(ui.props[&ui.target(plus)].accessibility.state.disabled);
+    edit(&mut ui, "oops", EventKind::Blur);
+    assert_eq!(ui.inputs[&input], "32");
+    edit(&mut ui, "", EventKind::SubmitEditing);
+    assert_eq!(ui.inputs[&input], "32");
+    edit(&mut ui, "1", EventKind::Blur);
+    assert_eq!(effective(&mut ui), 8);
+    assert!(ui.props[&ui.target(minus)].accessibility.state.disabled);
+    ui.press(plus);
+    ui.press(minus);
+    assert_eq!(effective(&mut ui), 8);
+
+    let selector_label = ui
+        .labels
+        .values()
+        .find(|s| s.starts_with("Terminal:"))
+        .unwrap()
+        .clone();
+    let selector = ui.target(&selector_label);
+    let stepper = ui.parents[&input];
+    for (window_width, content_width) in [(1440.0, 1120.0), (560.0, 524.0), (320.0, 284.0)] {
+        let window = nsh_core::Size::new(Points(window_width), Points(1800.0));
+        ui.core.set_environment(nsh_core::element::Environment {
+            window,
+            ..Default::default()
+        });
+        ui.core
+            .set_viewport(nsh_core::Size::new(Points(content_width), Points(1800.0)));
+        ui.commit();
+        let trigger = ui.core.measure(selector).unwrap();
+        let step = ui.core.measure(stepper).unwrap();
+        assert_eq!(step.frame.size.width.0, dimension::SETTINGS_FONT_STEPPER);
+        if window_width > dimension::SETTINGS_FONT_STEPPER_STACK_WINDOW {
+            assert_eq!(
+                trigger.page.y, step.page.y,
+                "{window_width}: {trigger:?} / {step:?}"
+            );
+            assert!(trigger.page.x.0 + trigger.frame.size.width.0 <= step.page.x.0);
+        } else {
+            assert!(step.page.y.0 >= trigger.page.y.0 + trigger.frame.size.height.0);
+        }
+        assert_eq!(trigger.frame.size.height, step.frame.size.height);
+        assert!(step.page.x.0 + step.frame.size.width.0 <= content_width);
+        if window_width > dimension::SETTINGS_STACK_WINDOW {
+            assert_eq!(trigger.frame.size.width.0, dimension::SETTINGS_FONT_SELECT);
+        }
+    }
+}
+
+#[test]
 fn injected_font_catalog_is_searchable_without_mutating_saved_overrides() {
     let mut ui = Ui::split(Err("offline fixture".into()));
     ui.press("Settings");

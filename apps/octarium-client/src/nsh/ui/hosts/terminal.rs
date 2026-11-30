@@ -16,7 +16,7 @@ pub(crate) fn retained(
     geometry: Memo<octarium_ui_surface::dock::tiling::Projection>,
     workspace_visible: Memo<bool>,
     compact: Memo<bool>,
-    family: Memo<String>,
+    font: Memo<TerminalFont>,
     copy: ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
 ) -> impl IntoElement {
     use crate::nsh::window::pane::{
@@ -204,10 +204,7 @@ pub(crate) fn retained(
                 .with_external_input_recovery()
                 .with_visibility(move || visible.get())
                 .with_touch_keys(compact)
-                .with_font(move || TerminalFont {
-                    family: Some(family.get()),
-                    size: None,
-                });
+                .with_font(move || font.get());
             notifications.terminal_input(request, terminal_input_recovery(leaf.clone(), None));
             let translations = Rc::new(move |message| {
                 copy.with(|i18n| localize_terminal_page_text(&mut i18n.borrow_mut(), message))

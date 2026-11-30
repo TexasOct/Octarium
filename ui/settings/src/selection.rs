@@ -125,6 +125,10 @@ impl Selection {
         self.submit(SettingsIntent::MaterialEnabled(enabled), worker);
     }
 
+    pub fn select_terminal_font_size(&mut self, size: u8, worker: Option<&Preferences>) {
+        self.submit(SettingsIntent::TerminalFontSize(size), worker);
+    }
+
     pub fn select_material_intensity(
         &mut self,
         intensity: MaterialIntensity,
@@ -384,7 +388,9 @@ fn category_of(intent: &SettingsIntent) -> Category {
         SettingsIntent::MaterialEnabled(_)
         | SettingsIntent::MaterialIntensity(_)
         | SettingsIntent::ResetMaterials => Category::Materials,
-        SettingsIntent::Font(..) | SettingsIntent::ResetFonts => Category::Fonts,
+        SettingsIntent::Font(..)
+        | SettingsIntent::TerminalFontSize(_)
+        | SettingsIntent::ResetFonts => Category::Fonts,
         SettingsIntent::Shortcuts(_) => Category::Shortcuts,
         SettingsIntent::Locale(_) => Category::Locale,
         SettingsIntent::SyntaxTheme { dark: true, .. } => Category::SyntaxDark,

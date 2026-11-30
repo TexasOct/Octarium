@@ -121,12 +121,12 @@ pub(in crate::nsh) fn workspace_tiles(
         Memo<bool>,
         Option<Memo<Option<octarium_ui_surface::dock::tiling::LeafId>>>,
     ),
-    content_fonts: (Memo<String>, Memo<String>),
+    content_fonts: (Memo<String>, Memo<octarium_ui_terminal::view::TerminalFont>),
     copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
     syntax: Option<octarium_ui_syntax::service::SyntaxService>,
 ) -> impl IntoElement {
     use crate::nsh::ui::dock::projection as tiles;
-    let (file_family, terminal_family) = content_fonts;
+    let (file_family, terminal_font) = content_fonts;
     let (workspace_visible, early_header) = presentation;
     let model = state.model;
     let opening = computed(move || model.with(|model| model.status == Status::OpeningWorkspace));
@@ -236,7 +236,7 @@ pub(in crate::nsh) fn workspace_tiles(
         projection,
         workspace_visible,
         layout.compact,
-        terminal_family,
+        terminal_font,
         copy,
     ));
     let host_state = state.clone();

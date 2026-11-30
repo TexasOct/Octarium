@@ -452,6 +452,26 @@ impl SettingsPanel {
                 )
         })
     }
+    /// Live terminal typography in points and relative line-height ticks.
+    pub fn terminal_typography(
+        &self,
+    ) -> Memo<(u8, octarium_domain::settings::fonts::TerminalLineHeight)> {
+        let feedback = self.feedback;
+        computed(move || {
+            let fonts = feedback.get().preferences.fonts;
+            (
+                fonts.terminal_size(octarium_ui_theme::design::typography::CODE.size as u8),
+                fonts.terminal_line_height_scale,
+            )
+        })
+    }
+
+    pub(super) fn choose_terminal_font_size(&self, size: u8) {
+        self.selection
+            .with(|selection| selection.select_terminal_font_size(size, self.worker.as_deref()));
+        self.publish();
+    }
+
     /// Raw resolved UI family for native consumers with their own system fallback.
     pub fn resolved_ui_font_family(&self) -> Memo<Option<String>> {
         let feedback = self.feedback;

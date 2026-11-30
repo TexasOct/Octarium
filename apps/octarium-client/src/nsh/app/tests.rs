@@ -42,7 +42,7 @@ fn WorkspaceFixture() -> impl IntoElement {
         (computed(|| true), None),
         (
             computed(|| "monospace".to_owned()),
-            computed(|| "monospace".to_owned()),
+            computed(octarium_ui_terminal::view::TerminalFont::default),
         ),
         copy.read_only(),
         None,

@@ -346,7 +346,7 @@ pub trait ModernStyled: Styled + Sized {
     /// retained custom-family inputs. Focus/expanded state stays on the host.
     fn modern_value_field(self) -> Self {
         self.min_w(px(0.0))
-            .min_h(px(38.0))
+            .min_h(px(dimension::SETTINGS_VALUE_HEIGHT))
             .px(px(dimension::SETTINGS_FONT_SELECT_INSET_X))
             .py(px(dimension::SETTINGS_FONT_SELECT_INSET_Y))
             .modern_type(typography::SETTINGS_ROW)

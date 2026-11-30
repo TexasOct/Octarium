@@ -132,6 +132,9 @@ fn fonts_default_on_old_documents_and_coalesce_without_erasing_other_preferences
     assert_eq!(store.load_fonts().unwrap(), fonts);
     assert_eq!(store.load().unwrap().appearance, AppearancePreference::Dark);
     fonts.set(FontTarget::Terminal, Some("Terminal".into()));
+    fonts.terminal_font_size = Some(18);
+    fonts.terminal_line_height_scale =
+        octarium_domain::settings::fonts::TerminalLineHeight::new(1.25);
     writer
         .schedule(ClientPreferences::new(
             AppearancePreference::Light,

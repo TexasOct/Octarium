@@ -38,25 +38,19 @@ pub(super) struct Metrics {
     pub line_height: f32,
 }
 
-impl Default for Metrics {
-    fn default() -> Self {
-        Self {
-            cell_width: 8.0,
-            line_height: 19.0,
-        }
-    }
-}
-
-fn font_size(font: &TerminalFont) -> f32 {
-    font.size
-        .map(|size| size as f32)
-        .unwrap_or(octarium_ui_theme::design::typography::CODE.size)
-}
-
-/// A terminal row is one line of the font, not the UI's code line height
-/// (`CODE` is 20 for 13pt; terminal fonts and their pill prompts assume ~1.38).
-fn line_height(size: f32) -> f32 {
-    (size * 1.384_6).round().max(12.0)
+/// Canvas descent is a positive magnitude. Exclude the engine's leading.
+fn line_height(natural: f32, size: f32, scale: f32, ratio: f32) -> f32 {
+    let natural = if natural.is_finite() && natural > 0.0 {
+        natural
+    } else {
+        size
+    };
+    let ratio = if ratio.is_finite() && ratio > 0.0 {
+        ratio
+    } else {
+        1.0
+    };
+    (natural.max(1.0) * scale * ratio).ceil() / ratio
 }
 
 fn css(font: &TerminalFont) -> String {
@@ -64,7 +58,7 @@ fn css(font: &TerminalFont) -> String {
     let families = nsh_core::css_font_families(&family);
     format!(
         "{}px {}",
-        font_size(font),
+        font.effective_size(),
         if families.is_empty() {
             "monospace"
         } else {
@@ -74,12 +68,52 @@ fn css(font: &TerminalFont) -> String {
 }
 
 fn metrics(font: &TerminalFont) -> Metrics {
-    let width = nsh_core::element::measure_text(&css(font), "0000000000").0 / 10.0;
-    let size = font_size(font);
+    let text = nsh_core::element::text_metrics(&css(font), "0000000000");
+    let width = text.width.0 / 10.0;
+    let size = font.effective_size() as f32;
     Metrics {
-        cell_width: if width > 0.0 { width } else { 8.0 },
-        line_height: line_height(size),
+        // nsh-base uses this same fractional advance and NSH snaps each shared
+        // boundary at layout time. Rounding the pitch here alone causes drift.
+        cell_width: if width.is_finite() && width > 0.0 {
+            width
+        } else {
+            size * 0.6
+        },
+        line_height: line_height(
+            text.ascent.0 + text.descent.0,
+            size,
+            font.line_height_scale.scale() as f32,
+            pixel_ratio(),
+        ),
     }
+}
+
+impl Metrics {
+    fn cells(self, pane: nsh_core::Size<Points>) -> (u32, u32) {
+        let count =
+            |span: f32, pitch: f32| (span / pitch).floor().clamp(1.0, f32::from(u16::MAX)) as u32;
+        (
+            count(pane.width.0, self.cell_width),
+            count(pane.height.0, self.line_height),
+        )
+    }
+}
+
+/// Pinned nsh-base resizes its emulator from the list's layout event, not
+/// from reactive font metrics. Change the list's *local* origin by two
+/// points when its pitch changes, cancelling that inset on the terminal
+/// element. This wakes the layout listener without moving the visible grid,
+/// losing selection/scrollback, or bypassing the emulator's resize settle.
+fn relayout_inset(measured: Memo<Metrics>) -> Signal<f32> {
+    let inset = signal(0.0);
+    let previous = Cell::new(measured.get_untracked());
+    effect(move || {
+        let next = measured.get();
+        if previous.replace(next) != next {
+            inset.set(2.0 - inset.get_untracked());
+        }
+    });
+    inset
 }
 
 fn debug_line(message: impl std::fmt::Display) {
@@ -135,6 +169,7 @@ pub(super) struct Grid {
     focus_attempts: Cell<u8>,
     setup: Cell<bool>,
     metrics: Cell<Metrics>,
+    settled_cells: Signal<Option<(u32, u32)>>,
     sent: Cell<Option<Size>>,
     /// A drag's latest size that has not reached the program yet, and when it
     /// was first held: see [`resize_step`].
@@ -162,11 +197,7 @@ pub(super) struct Grid {
 
 impl Grid {
     pub(super) fn new(inputs: Inputs) -> Rc<Self> {
-        let initial = inputs
-            .font
-            .as_ref()
-            .map(|font| metrics(&font()))
-            .unwrap_or_default();
+        let initial = metrics(&inputs.font.as_ref().map(|font| font()).unwrap_or_default());
         let stream = mailbox::termini(inputs.worker.mount());
         Rc::new(Self {
             notice: inputs.notice,
@@ -189,6 +220,7 @@ impl Grid {
             focus_attempts: Cell::new(0),
             setup: Cell::new(false),
             metrics: Cell::new(initial),
+            settled_cells: signal(None),
             sent: Cell::new(None),
             deferred: Cell::new(None),
             sequence: Cell::new(0),
@@ -683,18 +715,6 @@ impl Grid {
     }
 
     pub(super) fn view(self: &Rc<Self>) -> AnyElement {
-        if debug_line_enabled() {
-            let font = self.font();
-            let metrics = metrics(&font);
-            debug_line(format_args!(
-                "nsh-terminal font family={:?} size={:?} cell={}x{} line={}",
-                font.family,
-                font.size,
-                metrics.cell_width,
-                metrics.line_height,
-                line_height(font_size(&font))
-            ));
-        }
         let shell = self.shell.clone();
         let local_clear = self.local_clear.clone();
         provide_context(TerminalEmulatorFactory::new(move |size, scrollback| {
@@ -703,26 +723,23 @@ impl Grid {
                     .with_local_clear(local_clear.clone()),
             )
         }));
-        let measured = self.clone();
-        let metrics = computed(move || {
-            let next = measured
-                .font
-                .as_ref()
-                .map(|font| metrics(&font()))
-                .unwrap_or_default();
-            if measured.metrics.get() != next {
-                measured.metrics.set(next);
+        let grid = self.clone();
+        let font = computed(move || grid.font());
+        let measured = computed(move || metrics(&font.get()));
+        let pane = signal(None::<nsh_core::Size<Points>>);
+        let inset = relayout_inset(measured);
+        let grid = self.clone();
+        effect(move || {
+            let next = measured.get();
+            grid.metrics.set(next);
+            // NSH only emits Resize when the settled counts change. A new
+            // pitch can still require a PTY update for the same cell counts.
+            if let (Some(pane), Some((columns, rows))) = (pane.get(), grid.settled_cells.get())
+                && next.cells(pane) == (columns, rows)
+            {
+                grid.resize_from(columns, rows);
             }
-            next
         });
-        let sized = self.clone();
-        let size = computed(move || font_size(&sized.font()));
-        let font = self.font.clone();
-        let family = move || {
-            font.as_ref()
-                .and_then(|font| font().family)
-                .unwrap_or_else(|| "monospace".to_owned())
-        };
         let events = {
             let grid = self.clone();
             move |event: &TerminalEvent| match event {
@@ -741,12 +758,11 @@ impl Grid {
                     grid.send(Command::Text(data.to_string()));
                 }
                 TerminalEvent::Resize(columns, rows) => {
-                    grid.resize_from(*columns, *rows);
+                    grid.settled_cells.set(Some((*columns, *rows)));
                 }
                 TerminalEvent::TitleChange(_) | TerminalEvent::Bell => {}
             }
         };
-        let line = move || px(metrics.get().line_height);
         // Decoded images from the byte journal, under the glyphs. Placement is in
         // screen cells; while the component's local scrollback is scrolled the
         // overlay keeps screen coordinates (documented limitation).
@@ -773,9 +789,8 @@ impl Grid {
                     .collect::<Vec<_>>()
             })
         };
-        let picture_grid = self.clone();
         let pictures = dynamic(move || {
-            let metrics = picture_grid.metrics.get();
+            let metrics = measured.get();
             let mut layer = Vec::new();
             for (row, placement, rgba) in pictures.get() {
                 layer.push(
@@ -801,9 +816,16 @@ impl Grid {
         });
         let terminal = Terminal::element(TerminalProps {
             scrollback: Prop::new(5_000),
-            font_family: Prop::new(Some(family().into())),
-            font_size: Prop::new(px(size.get())),
-            line_height: Prop::new(line()),
+            font_family: Prop::bind(move || {
+                Some(
+                    font.get()
+                        .family
+                        .unwrap_or_else(|| "monospace".into())
+                        .into(),
+                )
+            }),
+            font_size: Prop::bind(move || px(font.get().effective_size() as f32)),
+            line_height: Prop::bind(move || px(measured.get().line_height)),
             accessibility_label: Prop::new(Some(SharedString::from("Terminal"))),
             // The component draws the cursor box with this class; without it
             // the block is transparent.
@@ -821,7 +843,9 @@ impl Grid {
         .on_event(events)
         .flex_1()
         .w_full()
-        .min_h(px(0.0));
+        .min_h(px(0.0))
+        .pt(move || px(inset.get()))
+        .mt(move || px(-inset.get()));
         // While the program tracks the mouse, a transparent layer reports
         // clicks, drags and the wheel; otherwise the component keeps local
         // selection and its own scrollback scrolling.
@@ -870,6 +894,11 @@ impl Grid {
             .flex_1()
             .w_full()
             .min_h(px(0.0))
+            .on_layout(move |bounds: &Bounds<Points>| {
+                if pane.get_untracked() != Some(bounds.size) {
+                    pane.set(Some(bounds.size));
+                }
+            })
             .on_wheel(move |event: &WheelEvent| grid.wheel_fallback(event))
             .child(pictures)
             .child(terminal)
@@ -962,6 +991,128 @@ fn debug_line_enabled() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn natural_metrics_distinguish_compact_and_roomy_fonts() {
+        assert_eq!(line_height(13.8, 13.0, 1.0, 2.0), 14.0);
+        assert_eq!(line_height(17.1, 13.0, 1.0, 2.0), 17.5);
+        assert_eq!(line_height(20.0, 18.0, 1.25, 2.0), 25.0);
+        assert_eq!(line_height(f32::NAN, 8.0, 1.0, 1.0), 8.0);
+        let mut font = TerminalFont::default();
+        assert_eq!(
+            font.effective_size(),
+            f64::from(octarium_ui_theme::design::typography::CODE.size)
+        );
+        font.size = Some(20.0);
+        assert_eq!(font.effective_size(), 20.0);
+        font.size = Some(100.0);
+        assert_eq!(font.effective_size(), 32.0);
+    }
+
+    #[test]
+    fn font_pitch_change_relayouts_the_retained_nsh_terminal() {
+        use nsh_core::{
+            ApproxTextEngine, Core,
+            element::{JsEvent, Root},
+        };
+
+        thread_local! {
+            static RESIZES: std::cell::RefCell<Vec<(u32, u32)>> = const { std::cell::RefCell::new(Vec::new()) };
+        }
+        #[component]
+        fn Fixture() -> impl IntoElement {
+            let pitch = signal(Metrics {
+                cell_width: 8.0,
+                line_height: 16.0,
+            });
+            let measured = computed(move || pitch.get());
+            let inset = relayout_inset(measured);
+            view()
+                .w_full()
+                .h_full()
+                .label("resize fixture")
+                .on_press(move || pitch.update(|pitch| pitch.line_height = 20.0))
+                .child(
+                    Terminal::element(TerminalProps {
+                        scrollback: Prop::new(20),
+                        font_family: Prop::new(Some("monospace".into())),
+                        font_size: Prop::new(px(13.0)),
+                        line_height: Prop::bind(move || px(pitch.get().line_height)),
+                        accessibility_label: Prop::new(None),
+                        cursor_class: Prop::new(None),
+                        cursor_style: Prop::new(Default::default()),
+                    })
+                    .on_event(|event: &TerminalEvent| {
+                        if let TerminalEvent::Resize(cols, rows) = *event {
+                            RESIZES.with(|resizes| resizes.borrow_mut().push((cols, rows)));
+                        }
+                    })
+                    .flex_1()
+                    .w_full()
+                    .min_h(px(0.0))
+                    .pt(move || px(inset.get()))
+                    .mt(move || px(-inset.get())),
+                )
+        }
+        fn flush(core: &mut Core<ApproxTextEngine>) {
+            for _ in 0..5 {
+                core.run_component_tasks();
+                core.commit();
+                let mut events = Vec::new();
+                core.take_events(&mut events);
+                for event in events {
+                    match event {
+                        JsEvent::Event(id, kind, payload) => {
+                            core.component_event(id, kind, &payload);
+                        }
+                        JsEvent::LayoutListener {
+                            host,
+                            id,
+                            listener,
+                            frame,
+                        } => {
+                            core.component_layout(host, id, &listener, frame);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        let mut core = Core::new(ApproxTextEngine, nsh_core::Size::new(px(320.0), px(160.0)));
+        core.set_components(nsh_base::registry());
+        core.mount_root(&Root::new::<Fixture>(|| ()));
+        let root = core
+            .commit()
+            .unwrap()
+            .items
+            .into_iter()
+            .find_map(|item| match item {
+                nsh_core::MountItem::ViewProps { id, props }
+                    if props.accessibility.label.as_deref() == Some("resize fixture") =>
+                {
+                    Some(id)
+                }
+                _ => None,
+            })
+            .expect("fixture root");
+        flush(&mut core);
+        assert_eq!(
+            RESIZES.with(|r| r.borrow().last().map(|size| size.1)),
+            Some(10)
+        );
+        assert!(core.component_event(
+            root,
+            nsh_core::EventKind::Press,
+            &nsh_core::EventPayload::None
+        ));
+        flush(&mut core);
+        std::thread::sleep(Duration::from_millis(100));
+        flush(&mut core);
+        assert_eq!(
+            RESIZES.with(|r| r.borrow().last().map(|size| size.1)),
+            Some(8)
+        );
+    }
 
     #[test]
     fn a_drag_holds_the_pty_resize_until_it_settles() {

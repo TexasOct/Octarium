@@ -46,7 +46,15 @@ cargo run --locked --bin octarium --no-default-features --features gpui
 OCTARIUM_TERMINAL_GRID=native cargo run --locked --bin octarium     # native AppKit grid
 ```
 
-The in-tree grid is the default. OSC 52 clipboard writes are applied; OSC 9,
+The in-tree grid is the default. Settings → Fonts → Terminal sets the font
+family and size (8–32 pt, default 13 pt). The client-local
+`client-state-v4.json` also accepts `fonts.terminalLineHeightScale`: edit it
+with the client closed, then reopen the client. It defaults to `1.0` and is
+clamped to `1.0–1.5` in `0.05` steps. Each font's ascent plus descent, not
+a fixed multiple of its point size, defines its `1.0` height. The optional
+Termini bridge accepts the size but uses Ghostty's own cell height.
+
+OSC 52 clipboard writes are applied; OSC 9,
 OSC 777 and slow finished commands (OSC 133 `D`, ≥10s, terminal unfocused) show
 desktop notifications. OSC 7/133 also track the program's cwd and command
 boundaries for the view. Kitty and iTerm2 images render from the decoded image

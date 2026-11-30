@@ -50,6 +50,8 @@ pub(super) struct Frame {
 pub(super) struct Font {
     pub(super) family: Option<String>,
     pub(super) size: Option<f64>,
+    #[serde(default)]
+    pub(super) line_height_scale: octarium_domain::settings::fonts::TerminalLineHeight,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

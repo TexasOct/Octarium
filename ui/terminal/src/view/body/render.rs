@@ -282,8 +282,9 @@ pub fn terminal_body(
                 Some(font) => grid.prop("font", move || {
                     let font = font();
                     serde_json::to_value(protocol::Font {
+                        size: Some(font.effective_size()),
                         family: font.family,
-                        size: font.size,
+                        line_height_scale: font.line_height_scale,
                     })
                     .unwrap_or(serde_json::Value::Null)
                 }),

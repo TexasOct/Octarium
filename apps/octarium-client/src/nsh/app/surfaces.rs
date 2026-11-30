@@ -91,6 +91,15 @@ pub(super) fn mount(
         .expect("unique settings page");
     let file_family = settings.font_family(FontTarget::File);
     let terminal_family = settings.font_family(FontTarget::Terminal);
+    let typography = settings.terminal_typography();
+    let terminal_font = computed(move || {
+        let (size, line_height) = typography.get();
+        octarium_ui_terminal::view::TerminalFont {
+            family: Some(terminal_family.get()),
+            size: Some(f64::from(size)),
+            line_height_scale: line_height,
+        }
+    });
     let compact = layout.compact;
     let workspace_visible = workspace_visible(&state, settings_open);
     let draft_visible =
@@ -159,7 +168,7 @@ pub(super) fn mount(
                                     workspace_layout.clone(),
                                     native_ui_family,
                                     (dock_visible, Some(early_header)),
-                                    (file_family, terminal_family),
+                                    (file_family, terminal_font),
                                     copy,
                                     syntax.clone(),
                                 )))

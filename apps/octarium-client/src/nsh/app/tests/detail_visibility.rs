@@ -61,7 +61,7 @@ fn DetailTiles() -> impl IntoElement {
                     (visible, None),
                     (
                         computed(|| "monospace".into()),
-                        computed(|| "monospace".into()),
+                        computed(octarium_ui_terminal::view::TerminalFont::default),
                     ),
                     copy.read_only(),
                     None,

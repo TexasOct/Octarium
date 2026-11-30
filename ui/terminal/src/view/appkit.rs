@@ -16,10 +16,10 @@ use objc2::{
 };
 use objc2_app_kit::{
     NSBezierPath, NSBitmapImageFileType, NSBitmapImageRep, NSColor, NSCursor, NSEvent,
-    NSEventModifierFlags, NSFont, NSFontAttributeName, NSForegroundColorAttributeName,
-    NSGraphicsContext, NSPasteboard, NSPasteboardTypeFileURL, NSPasteboardTypePNG,
-    NSPasteboardTypeString, NSPasteboardTypeTIFF, NSResponder, NSTextInputClient, NSTrackingArea,
-    NSTrackingAreaOptions, NSValidatedUserInterfaceItem, NSView,
+    NSEventModifierFlags, NSFont, NSFontAttributeName, NSFontManager, NSFontTraitMask,
+    NSForegroundColorAttributeName, NSGraphicsContext, NSPasteboard, NSPasteboardTypeFileURL,
+    NSPasteboardTypePNG, NSPasteboardTypeString, NSPasteboardTypeTIFF, NSResponder,
+    NSTextInputClient, NSTrackingArea, NSTrackingAreaOptions, NSValidatedUserInterfaceItem, NSView,
 };
 use objc2_foundation::{
     NSArray, NSAttributedString, NSAttributedStringKey, NSData, NSDictionary, NSNotFound, NSObject,
@@ -646,10 +646,17 @@ impl Grid {
     /// Native measured monospace metrics, not product spacing constants.
     fn metrics(&self) -> (Retained<NSFont>, f64, f64) {
         let injected = self.ivars().font.borrow().clone();
-        let size = injected
+        let default_size = f64::from(octarium_ui_theme::design::typography::CODE.size);
+        let size = octarium_domain::settings::fonts::terminal_font_size(
+            injected
+                .as_ref()
+                .and_then(|font| font.size)
+                .unwrap_or(default_size),
+            default_size,
+        );
+        let line_height_scale = injected
             .as_ref()
-            .and_then(|font| font.size)
-            .unwrap_or(octarium_ui_theme::design::typography::CODE.size as f64);
+            .map_or(1.0, |font| font.line_height_scale.scale());
         let font = injected
             .as_ref()
             .and_then(|font| font.family.as_deref())
@@ -662,20 +669,32 @@ impl Grid {
                 ) {
                     Some(NSFont::monospacedSystemFontOfSize_weight(size, 0.0))
                 } else {
-                    NSFont::fontWithName_size(&NSString::from_str(&family), size)
+                    let name = NSString::from_str(&family);
+                    NSFont::fontWithName_size(&name, size).or_else(|| {
+                        NSFontManager::sharedFontManager(self.mtm())
+                            .fontWithFamily_traits_weight_size(
+                                &name,
+                                NSFontTraitMask::empty(),
+                                5,
+                                size,
+                            )
+                    })
                 }
             })
             .unwrap_or_else(|| NSFont::monospacedSystemFontOfSize_weight(size, 0.0));
         let attributes: Retained<NSDictionary<NSAttributedStringKey, AnyObject>> =
             NSDictionary::from_slices(&[unsafe { NSFontAttributeName }], &[font.as_ref()]);
-        let size: NSSize =
-            unsafe { msg_send![&*NSString::from_str("M"), sizeWithAttributes: &*attributes] };
+        let size: NSSize = unsafe {
+            msg_send![&*NSString::from_str("0000000000"), sizeWithAttributes: &*attributes]
+        };
         let scale = self
             .window()
             .map_or(1.0, |window| window.backingScaleFactor())
             .max(1.0);
-        let width = (size.width * scale).ceil() / scale;
-        let height = ((font.ascender() - font.descender() + font.leading()) * scale).ceil() / scale;
+        let width = (size.width / 10.0 * scale).round() / scale;
+        let height = ((font.ascender() - font.descender()).max(1.0) * line_height_scale * scale)
+            .ceil()
+            / scale;
         (font, width.max(1.0), height.max(1.0))
     }
 

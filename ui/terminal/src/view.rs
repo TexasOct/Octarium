@@ -100,6 +100,14 @@ pub fn native_host_over_workspace(
 pub struct TerminalFont {
     pub family: Option<String>,
     pub size: Option<f64>,
+    pub line_height_scale: octarium_domain::settings::fonts::TerminalLineHeight,
+}
+
+impl TerminalFont {
+    fn effective_size(&self) -> f64 {
+        let default = f64::from(octarium_ui_theme::design::typography::CODE.size);
+        octarium_domain::settings::fonts::terminal_font_size(self.size.unwrap_or(default), default)
+    }
 }
 /// How the window focuses this terminal.
 pub type FocusRestore = Rc<dyn Fn()>;
