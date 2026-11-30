@@ -1078,6 +1078,7 @@ messages! {
     GitDiffIgnoreWhitespace,
     GitDiffWrap,
     GitDiffSplit,
+    GitDiffUnifiedFallback,
     GitToggleFileList,
     GitFilterFiles,
     GitFlatFiles,

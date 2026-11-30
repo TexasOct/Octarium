@@ -959,6 +959,7 @@ git-diff-copy-path = 复制文件路径
 git-diff-ignore-whitespace = 忽略空白
 git-diff-wrap = 自动换行
 git-diff-split = 切换双栏对比
+git-diff-unified-fallback = 大型补丁以不换行的单栏视图显示。
 git-toggle-file-list = 收起或展开文件列表
 git-filter-files = 筛选文件
 git-flat-files = 切换平铺文件列表

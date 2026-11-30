@@ -1019,6 +1019,7 @@ git-diff-copy-path = Copy file path
 git-diff-ignore-whitespace = Ignore whitespace
 git-diff-wrap = Wrap lines
 git-diff-split = Toggle side-by-side diff
+git-diff-unified-fallback = Large patches are shown in unified view without wrapping.
 git-toggle-file-list = Toggle file list
 git-filter-files = Filter files
 git-flat-files = Toggle flat file list

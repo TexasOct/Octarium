@@ -1511,20 +1511,9 @@ fn commit_detail<M: FilesModel>(
             move || maximized.is_none() && model.with(|m| m.git().diff.is_none()),
             |s| s.hidden(),
         )
-        .child(if let Some(maximized) = maximized {
-            patch_view::patch_view(model, copy, maximized, retry_diff, show_files).into_element()
-        } else {
-            text(move || {
-                model.with(|m| {
-                    m.git().diff.as_ref().map_or_else(String::new, |diff| {
-                        presentation::diff_text(&diff.content, copy)
-                    })
-                })
-            })
-            .modern_type(style::typography::CODE)
-            .font_family("monospace")
-            .into_element()
-        });
+        .child(patch_view::patch_view(
+            model, copy, maximized, retry_diff, show_files,
+        ));
     if maximized.is_some() {
         let filter = nsh_base::input()
             .label(move || tr(copy, MessageId::GitFilterFiles))

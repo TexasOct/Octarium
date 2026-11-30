@@ -40,10 +40,6 @@ pub(crate) fn parse_hunks(patch: &str, expanded: bool) -> Patch {
     let mut cursors = None;
     let mut limited = false;
     for line in patch.split_terminator('\n') {
-        if rows.len() == EXPANDED_LIMIT {
-            limited = true;
-            break;
-        }
         if !expanded && line.len() > LINE_LIMIT {
             return Patch {
                 limited: true,
@@ -55,9 +51,14 @@ pub(crate) fn parse_hunks(patch: &str, expanded: bool) -> Patch {
             (Kind::Header, None, None, line)
         } else if let Some((old, new)) = cursors.as_mut() {
             match line.as_bytes().first() {
-                Some(b' ') => (Kind::Context, Some(take(old)), Some(take(new)), &line[1..]),
-                Some(b'+') => (Kind::Add, None, Some(take(new)), &line[1..]),
-                Some(b'-') => (Kind::Delete, Some(take(old)), None, &line[1..]),
+                Some(b' ') if old.left > 0 && new.left > 0 => (
+                    Kind::Context,
+                    Some(old.take()),
+                    Some(new.take()),
+                    &line[1..],
+                ),
+                Some(b'+') if new.left > 0 => (Kind::Add, None, Some(new.take()), &line[1..]),
+                Some(b'-') if old.left > 0 => (Kind::Delete, Some(old.take()), None, &line[1..]),
                 Some(b'\\') => (Kind::Note, None, None, line),
                 _ => {
                     cursors = None;
@@ -67,6 +68,10 @@ pub(crate) fn parse_hunks(patch: &str, expanded: bool) -> Patch {
         } else {
             continue;
         };
+        if rows.len() == EXPANDED_LIMIT {
+            limited = true;
+            break;
+        }
         let end = content.floor_char_boundary(LINE_LIMIT);
         let text = if content.len() > end {
             limited = true;
@@ -108,29 +113,32 @@ pub(crate) fn parse_hunks(patch: &str, expanded: bool) -> Patch {
     }
 }
 
-fn header(line: &str) -> Option<(u64, u64)> {
-    let mut fields = line.strip_prefix("@@ ")?.split_ascii_whitespace();
-    let old = fields
-        .next()?
-        .strip_prefix('-')?
-        .split(',')
-        .next()?
-        .parse()
-        .ok()?;
-    let new = fields
-        .next()?
-        .strip_prefix('+')?
-        .split(',')
-        .next()?
-        .parse()
-        .ok()?;
-    (fields.next()? == "@@").then_some((old, new))
+struct Cursor {
+    number: u64,
+    left: u64,
 }
 
-fn take(cursor: &mut u64) -> u64 {
-    let value = *cursor;
-    *cursor = cursor.saturating_add(1);
-    value
+impl Cursor {
+    fn take(&mut self) -> u64 {
+        self.left -= 1;
+        let number = self.number;
+        self.number = number.saturating_add(1);
+        number
+    }
+}
+
+fn header(line: &str) -> Option<(Cursor, Cursor)> {
+    fn cursor(range: &str) -> Option<Cursor> {
+        let (number, left) = range.split_once(',').unwrap_or((range, "1"));
+        Some(Cursor {
+            number: number.parse().ok()?,
+            left: left.parse().ok()?,
+        })
+    }
+    let mut fields = line.strip_prefix("@@ ")?.split_ascii_whitespace();
+    let old = cursor(fields.next()?.strip_prefix('-')?)?;
+    let new = cursor(fields.next()?.strip_prefix('+')?)?;
+    (fields.next()? == "@@").then_some((old, new))
 }
 
 /// Token LCS yields UTF-8 byte ranges; bound its matrix independently of the
@@ -235,6 +243,34 @@ mod tests {
             ]
         );
         assert_eq!(&patch.rows[4].text[patch.rows[4].inline[0].clone()], "红");
+    }
+
+    #[test]
+    fn hunk_counts_exclude_file_headers_and_keep_final_newline_note() {
+        let patch = parse_hunks(
+            "@@ -4 +3,0 @@\n-gone\n\\ No newline at end of file\n--- a/y\n+++ b/y\n@@ -0,0 +1 @@\n+new\n",
+            false,
+        );
+        assert_eq!(patch.rows.len(), 5);
+        assert_eq!((patch.rows[1].old, patch.rows[1].new), (Some(4), None));
+        assert_eq!(patch.rows[2].kind, Kind::Note);
+        assert_eq!((patch.rows[4].old, patch.rows[4].new), (None, Some(1)));
+    }
+
+    #[test]
+    fn row_cap_only_reports_truncation_when_a_row_is_omitted() {
+        let patch = format!(
+            "@@ -0,0 +1,{} @@\n{}diff --git a/y b/y\n",
+            EXPANDED_LIMIT - 1,
+            "+a\n".repeat(EXPANDED_LIMIT - 1)
+        );
+        assert!(parse_hunks(&patch, false).limited);
+        let exact = parse_hunks(&patch, true);
+        assert_eq!(exact.rows.len(), EXPANDED_LIMIT);
+        assert!(!exact.limited);
+        let more = parse_hunks(&(patch + "@@ -0,0 +1 @@\n+next\n"), true);
+        assert_eq!(more.rows.len(), EXPANDED_LIMIT);
+        assert!(more.limited);
     }
 
     #[test]

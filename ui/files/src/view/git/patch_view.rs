@@ -1,6 +1,6 @@
 //! Virtualized unified diff. The opt-in belongs to an immutable file comparison.
 use nsh_core::prelude::*;
-use octarium_api::git::{GitDiffContent, GitPath};
+use octarium_api::git::{GitCommitFile, GitCommitTarget, GitDiffContent};
 use octarium_i18n::message::MessageId;
 use octarium_ui_theme::style::{self, ColorRole, ModernStyled, space};
 
@@ -13,26 +13,37 @@ use crate::git::{
 pub(super) fn patch_view<M: FilesModel>(
     model: Signal<M>,
     copy: GitCopy,
-    maximized: Signal<bool>,
+    maximized: Option<Signal<bool>>,
     submit: Submit,
     show_files: Signal<bool>,
 ) -> impl IntoElement {
     let wrap = signal(false);
     let layout = signal(None::<bool>);
-    let split = computed(move || layout.get().unwrap_or_else(|| maximized.get()));
+    let split = computed(move || {
+        layout
+            .get()
+            .unwrap_or_else(|| maximized.is_some_and(|m| m.get()))
+    });
     let native = computed(move || split.get() || wrap.get());
     let ignore = computed(move || model.with(|m| m.git().diff_ignores_whitespace));
-    let allowed = signal(None::<(String, Option<String>, GitPath, bool)>);
+    let allowed = signal(
+        None::<(
+            crate::git::reader::GitScope,
+            GitCommitTarget,
+            GitCommitFile,
+            bool,
+        )>,
+    );
     let input = computed(move || model.with(|m| m.git().diff.clone()));
     let key = computed(move || {
         input.with(|diff| {
-            diff.as_ref().map(|d| {
-                (
-                    d.oid.clone(),
-                    d.base.clone(),
-                    d.file.path.clone(),
+            model.with(|m| {
+                Some((
+                    m.git().scope.clone()?,
+                    m.git().target.clone()?,
+                    diff.as_ref()?.file.clone(),
                     ignore.get(),
-                )
+                ))
             })
         })
     });
@@ -47,15 +58,23 @@ pub(super) fn patch_view<M: FilesModel>(
             Some(patch::parse_hunks(text, expanded.get()))
         })
     });
+    let show_native = computed(move || {
+        native.get()
+            && !expanded.get()
+            && parsed.with(|p| p.as_ref().is_some_and(|p| !p.limited && !p.rows.is_empty()))
+    });
     let toolbar = view()
         .flex_row()
         .items_center()
         .gap(px(space::XS))
-        .child(
-            icon_action("panel-left", copy, MessageId::GitToggleFileList)
-                .selected(move || show_files.get())
-                .on_press(move || show_files.update(|v| *v = !*v)),
-        )
+        .child(when(
+            move || maximized.is_some(),
+            move || {
+                icon_action("panel-left", copy, MessageId::GitToggleFileList)
+                    .selected(move || show_files.get())
+                    .on_press(move || show_files.update(|v| *v = !*v))
+            },
+        ))
         .child(
             text(move || {
                 input.with(|d| {
@@ -117,10 +136,11 @@ pub(super) fn patch_view<M: FilesModel>(
         .gap(px(space::XS))
         .child(toolbar)
         .child(when(
-            move || {
-                native.get()
-                    && parsed.with(|p| p.as_ref().is_some_and(|p| !p.limited && !p.rows.is_empty()))
-            },
+            move || native.get() && expanded.get(),
+            move || text(move || tr(copy, MessageId::GitDiffUnifiedFallback)).modern_secondary(),
+        ))
+        .child(when(
+            move || show_native.get(),
             move || {
                 use nsh_base::DiffLayout;
                 nsh_base::diff_view()
@@ -155,7 +175,27 @@ pub(super) fn patch_view<M: FilesModel>(
         ))
         .child(when(
             move || parsed.with(|p| p.as_ref().is_some_and(|p| !p.limited && p.rows.is_empty())),
-            move || text(move || tr(copy, MessageId::GitNoCommitChanges)).modern_secondary(),
+            move || {
+                text(move || {
+                    let empty_patch = input.with(|d| {
+                        d.as_ref().is_some_and(|d| match &d.content {
+                            GitDiffContent::Text(patch) | GitDiffContent::Sides { patch, .. } => {
+                                patch.is_empty()
+                            }
+                            _ => false,
+                        })
+                    });
+                    tr(
+                        copy,
+                        if ignore.get() && empty_patch {
+                            MessageId::GitNoCommitChanges
+                        } else {
+                            MessageId::GitDiffMetadata
+                        },
+                    )
+                })
+                .modern_secondary()
+            },
         ))
         .child(when(
             move || parsed.with(|p| p.as_ref().is_some_and(|p| p.limited)),
@@ -194,13 +234,12 @@ pub(super) fn patch_view<M: FilesModel>(
             virtual_list(
                 move || {
                     parsed.with(|p| {
-                        p.as_ref().map_or(0, |p: &Patch| {
-                            if native.get() && !p.limited {
-                                0
-                            } else {
-                                p.rows.len()
-                            }
-                        })
+                        p.as_ref().map_or(
+                            0,
+                            |p: &Patch| {
+                                if show_native.get() { 0 } else { p.rows.len() }
+                            },
+                        )
                     })
                 },
                 move |position| {
