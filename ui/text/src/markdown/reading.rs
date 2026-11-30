@@ -11,13 +11,29 @@ fn part(style: StyleRefinement) -> Option<PartStyle> {
 
 /// Native parts shared by conversation Markdown and file previews.
 pub fn reading_styles() -> TextViewStyles {
+    reading_styles_with(style::ui_type)
+}
+
+/// File previews keep document typography independent of the UI override.
+pub fn file_reading_styles() -> TextViewStyles {
+    reading_styles_with(style::file_type)
+}
+
+fn reading_styles_with<F: Fn() -> style::TypeRole + Copy + 'static>(
+    type_for: impl Fn(style::TypeRole) -> F,
+) -> TextViewStyles {
     let base = StyleRefinement::default;
+    let typed = |role| {
+        let metrics = type_for(role);
+        base()
+            .text_size(move || px(metrics().size))
+            .line_height(move || px(metrics().line_height))
+    };
     TextViewStyles {
         root: part(
-            base()
+            typed(typography::BODY)
                 .w_full()
                 .min_w(px(0.0))
-                .modern_type(typography::BODY)
                 .text_color(style::color(ColorRole::Body))
                 .gap(px(0.0)),
         ),
@@ -28,34 +44,29 @@ pub fn reading_styles() -> TextViewStyles {
         ),
         paragraph: part(base().mb(px(space::SM))),
         heading1: part(
-            base()
-                .modern_type(typography::READING_H1)
+            typed(typography::READING_H1)
                 .letter_spacing(px(typography::READING_H1_TRACKING))
                 .mb(px(space::XXS)),
         ),
         heading2: part(
-            base()
-                .modern_type(typography::READING_H2)
+            typed(typography::READING_H2)
                 .letter_spacing(px(typography::READING_H2_TRACKING))
                 .mt(px(space::LG))
                 .mb(px(space::XXS)),
         ),
         heading3: part(
-            base()
-                .modern_type(typography::READING_H3)
+            typed(typography::READING_H3)
                 .mt(px(dimension::READING_HEADING_TOP))
                 .mb(px(dimension::READING_HEADING_BOTTOM)),
         ),
         heading4: part(
-            base()
-                .modern_type(typography::READING_H3)
+            typed(typography::READING_H3)
                 .mt(px(dimension::READING_HEADING_TOP))
                 .mb(px(dimension::READING_HEADING_BOTTOM)),
         ),
-        heading5: part(base().modern_type(typography::BODY).mt(px(space::XS))),
+        heading5: part(typed(typography::BODY).mt(px(space::XS))),
         heading6: part(
-            base()
-                .modern_type(typography::BODY)
+            typed(typography::BODY)
                 .mt(px(space::XS))
                 .text_color(style::color(ColorRole::Muted)),
         ),
@@ -65,8 +76,7 @@ pub fn reading_styles() -> TextViewStyles {
                 .text_color(style::color(ColorRole::Text)),
         ),
         code: part(
-            base()
-                .modern_type(typography::INLINE_CODE)
+            typed(typography::INLINE_CODE)
                 .text_color(style::color(ColorRole::InlineCode))
                 .bg(style::neutral(style::surface::INLINE_CODE_FILL))
                 .px(px(dimension::INLINE_CODE_X))
@@ -93,14 +103,13 @@ pub fn reading_styles() -> TextViewStyles {
         code_block: part(base().w_full().min_w(px(0.0)).modern_card()),
         code_block_scroll: part(base().w_full().min_w(px(0.0))),
         code_block_code: part(
-            base()
-                .modern_type(typography::CODE)
+            typed(typography::CODE)
                 .text_color(style::color(ColorRole::Body))
                 .px(px(space::MD))
                 .py(px(space::SM)),
         ),
         // Keep the native column sizing, alignment and horizontal scroller.
-        table: part(base().w_full().min_w(px(0.0)).modern_type(typography::BODY)),
+        table: part(typed(typography::BODY).w_full().min_w(px(0.0))),
         // Constrain the viewport, not the intrinsic grid tracks. The grid
         // remains scrollable out to the final column at split-pane widths.
         table_scroll: part(base().w_full().min_w(px(0.0))),
@@ -121,8 +130,7 @@ pub fn reading_styles() -> TextViewStyles {
                 .py(px(space::XS)),
         ),
         table_header_cell: part(
-            base()
-                .modern_type(typography::BODY)
+            typed(typography::BODY)
                 .font_weight(weight::STRONG)
                 .text_color(style::color(ColorRole::Text)),
         ),

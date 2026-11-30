@@ -73,6 +73,8 @@ pub(in crate::view) fn attach(
     let paints = signal([PreviewPaint::default(), PreviewPaint::default()]);
     let names = signal([None::<String>, None]);
     let family = panel.font_family(FontTarget::File);
+    let size = panel.resolved_font_size(FontTarget::File);
+    let metrics = move || style::scale_type(typography::CODE, size.get(), typography::CODE.size);
     panel.set_syntax_preview(Rc::new(move |dark| {
         let selected = computed(move || paints.get()[usize::from(dark)].clone());
         view()
@@ -158,7 +160,8 @@ pub(in crate::view) fn attach(
                             ""
                         })
                         .font_family(move || family.get())
-                        .modern_type(typography::CODE)
+                        .text_size(move || px(metrics().size))
+                        .line_height(move || px(metrics().line_height))
                         .children(paint.runs.into_iter().map(|run| {
                             let fragment = text(run.text)
                                 .text_color(color_value(run.style.color))

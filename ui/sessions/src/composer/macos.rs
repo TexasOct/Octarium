@@ -58,7 +58,9 @@ struct State {
     confirmed: RefCell<Option<EditorSnapshot>>,
     quarantine: RefCell<Option<String>>,
     pending: RefCell<Option<Proposal>>,
-    pending_family: RefCell<Option<Option<String>>>,
+    font_family: RefCell<Option<String>>,
+    font_size: Cell<f64>,
+    font_pending: Cell<bool>,
     placeholder: RefCell<placeholder::Placeholder>,
     completion: RefCell<Option<CompletionPolicy>>,
     send_shortcut: RefCell<Option<String>>,
@@ -519,11 +521,10 @@ impl State {
             *self.confirmed.borrow_mut() = Some(self.snapshot());
             self.emit(EventKind::Changed, proposal, marked);
         }
+        if !marked && self.font_pending.replace(false) {
+            self.apply_font();
+        }
         if was_marked && !marked {
-            let family = self.pending_family.borrow_mut().take();
-            if let Some(family) = family {
-                self.set_font_family(family);
-            }
             let pending = self.pending.borrow_mut().take();
             // A deferred request predates the committed IME bytes. Return it to
             // the coordinator after the old-source edit, never overwrite those
@@ -536,26 +537,25 @@ impl State {
 
     /// Optional native-only handoff; absent/unsupported family uses system.
     /// The font owner must explicitly pass a resolved family, not infer NSH inheritance.
-    fn set_font_family(&self, family: Option<String>) {
+    fn apply_font(&self) {
         if self.quarantine.borrow().is_some() {
             return;
         }
         if self.view.hasMarkedText() {
-            *self.pending_family.borrow_mut() = Some(family);
+            self.font_pending.set(true);
             return;
         }
-        let system = NSFont::systemFontOfSize(f64::from(
-            octarium_ui_theme::design::typography::COMPOSER.size,
-        ));
-        let font = family
+        self.font_pending.set(false);
+        let size = self.font_size.get();
+        let system = NSFont::systemFontOfSize(size);
+        let font = self
+            .font_family
+            .borrow()
             .as_ref()
             .and_then(|family| {
                 // Do not carry the system descriptor's PostScript name into a
                 // different family: AppKit otherwise resolves it back to SF.
-                NSFont::fontWithName_size(
-                    &NSString::from_str(family),
-                    f64::from(octarium_ui_theme::design::typography::COMPOSER.size),
-                )
+                NSFont::fontWithName_size(&NSString::from_str(family), size)
             })
             .unwrap_or(system);
         // Same retained input, without text/selection setters. This entire
@@ -662,7 +662,7 @@ impl State {
                 Some("Native composer readback failed; input disabled for this mount".into());
             self.view.setEditable(false);
             self.pending.borrow_mut().take();
-            self.pending_family.borrow_mut().take();
+            self.font_pending.set(false);
             let event = EditorEvent {
                 kind: EventKind::Quarantined,
                 request_id: Some(proposal.request.request_id),
@@ -760,7 +760,7 @@ define_class!(
             unsafe { let _: () = msg_send![super(self), unmarkText]; }
             self.setNeedsDisplay(true);
             if let Some(state) = self.ivars().borrow().as_ref().and_then(std::rc::Weak::upgrade)
-                && state.marked.get()
+                && (state.marked.get() || state.font_pending.get())
                 && !self.hasMarkedText()
             {
                 state.changed();
@@ -772,7 +772,7 @@ define_class!(
                 unsafe { msg_send![super(self), resignFirstResponder] };
             if accepted.as_bool()
                 && let Some(state) = self.ivars().borrow().as_ref().and_then(std::rc::Weak::upgrade)
-                && state.marked.get()
+                && (state.marked.get() || state.font_pending.get())
                 && !self.hasMarkedText()
             {
                 state.changed();
@@ -876,7 +876,13 @@ fn configure_font(view: &NSTextView, font: &NSFont) {
         .defaultLineHeightForFont(font);
     let paragraph = NSMutableParagraphStyle::new();
     paragraph.setLineSpacing(
-        (f64::from(octarium_ui_theme::design::typography::COMPOSER.line_height) - natural).max(0.0),
+        (font.pointSize()
+            * f64::from(
+                octarium_ui_theme::design::typography::COMPOSER.line_height
+                    / octarium_ui_theme::design::typography::COMPOSER.size,
+            )
+            - natural)
+            .max(0.0),
     );
     view.setDefaultParagraphStyle(Some(&paragraph));
     // SAFETY: our retained plain-text storage, paragraph-style key and value.
@@ -958,7 +964,11 @@ impl Host {
             confirmed: RefCell::new(None),
             quarantine: RefCell::new(None),
             pending: RefCell::new(None),
-            pending_family: RefCell::new(None),
+            font_family: RefCell::new(None),
+            font_size: Cell::new(f64::from(
+                octarium_ui_theme::design::typography::COMPOSER.size,
+            )),
+            font_pending: Cell::new(false),
             placeholder: RefCell::default(),
             completion: RefCell::new(None),
             send_shortcut: RefCell::new(None),
@@ -1048,8 +1058,19 @@ impl NativeComponent for Host {
                 .and_then(|value| serde_json::from_value::<CompletionPolicy>(value).ok());
         }
         if name == "fontFamily" {
-            self.state
-                .set_font_family(value.and_then(|value| value.as_str()).map(str::to_owned));
+            *self.state.font_family.borrow_mut() =
+                value.and_then(|value| value.as_str()).map(str::to_owned);
+            self.state.apply_font();
+        }
+        if name == "fontSize" {
+            let default = f64::from(octarium_ui_theme::design::typography::COMPOSER.size);
+            self.state.font_size.set(
+                value
+                    .and_then(|value| value.as_f64())
+                    .filter(|size| size.is_finite() && *size > 0.0)
+                    .unwrap_or(default),
+            );
+            self.state.apply_font();
         }
         if name == "proposal"
             && let Some(proposal) = value

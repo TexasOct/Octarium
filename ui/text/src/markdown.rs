@@ -15,7 +15,7 @@ pub use file_targets::{
 };
 pub(crate) use native::activate_target;
 pub use native::{PreparedMarkdown, prepare, prepare_fragment, render, render_shared};
-pub use reading::reading_styles;
+pub use reading::{file_reading_styles, reading_styles};
 pub use streaming::{StreamingMarkdown, StreamingStats};
 pub use updates::{DocumentUpdates, Update};
 

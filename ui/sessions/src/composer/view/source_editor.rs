@@ -79,6 +79,8 @@ fn source_editor_inner(
         ui_font_family,
         focus,
     } = options;
+    let composer_type =
+        octarium_ui_theme::style::ui_type(octarium_ui_theme::design::typography::COMPOSER);
     let occlusion = use_context::<octarium_ui_theme::occlusion::Occlusion>();
     let shortcuts = use_context::<super::ComposerShortcuts>();
     let native_ref = handle.unwrap_or_else(element_ref);
@@ -134,6 +136,9 @@ fn source_editor_inner(
                         .map(serde_json::Value::String)
                         .unwrap_or(serde_json::Value::Null)
                 })
+                .prop("fontSize", move || {
+                    serde_json::Value::from(composer_type().size)
+                })
                 .prop("textColor", || native_color(ColorRole::Text))
                 .prop("placeholder", move || {
                     serde_json::Value::from(placeholder.as_ref().map(|label| label()))
@@ -178,7 +183,12 @@ fn source_editor_inner(
 ) -> impl IntoElement {
     use crate::composer::protocol::{EditorSnapshot, EventKind, Selection};
 
-    let ComposerOptions { focus, .. } = options;
+    let ComposerOptions {
+        focus,
+        ui_font_family,
+    } = options;
+    let composer_type =
+        octarium_ui_theme::style::ui_type(octarium_ui_theme::design::typography::COMPOSER);
     let SourceEditor {
         proposal, event, ..
     } = source;
@@ -262,6 +272,9 @@ fn source_editor_inner(
             nsh_core::element::input()
                 .value(move || text.get())
                 .multiline(true)
+                .font_family(move || ui_font_family.get().unwrap_or_else(|| "system-ui".into()))
+                .text_size(move || px(composer_type().size))
+                .line_height(move || px(composer_type().line_height))
                 .readonly(move || !editable.get())
                 .placeholder(move || {
                     placeholder

@@ -6,7 +6,7 @@ use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
 use octarium_i18n::message::{MessageId, UiValue};
 use octarium_ui_surface::{dock::tiling::Edge, menu};
 use octarium_ui_theme::style::{
-    self, ColorRole, ModernStyled, StatusLight, dimension, shape, space, typography,
+    self, ColorRole, ModernStyled, StatusLight, dimension, shape, space,
 };
 
 use crate::nsh::{
@@ -290,7 +290,6 @@ pub(crate) fn tabs(
                                                 ))
                                                 .child(
                                                     text(move || row.get().presentation.title)
-                                                        .modern_type(typography::TAB)
                                                         .min_w(px(0.0))
                                                         .flex_shrink(1.0)
                                                         .truncate(),

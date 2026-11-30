@@ -4,6 +4,10 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 pub const MIN_TERMINAL_FONT_SIZE: u8 = 8;
 pub const MAX_TERMINAL_FONT_SIZE: u8 = 32;
 
+fn clamp_font_size(size: u8) -> u8 {
+    size.clamp(MIN_TERMINAL_FONT_SIZE, MAX_TERMINAL_FONT_SIZE)
+}
+
 pub fn terminal_font_size(value: f64, fallback: f64) -> f64 {
     if value.is_nan() {
         fallback
@@ -45,7 +49,7 @@ impl<'de> Deserialize<'de> for TerminalLineHeight {
     }
 }
 
-fn deserialize_terminal_size<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u8>, D::Error> {
+fn deserialize_font_size<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u8>, D::Error> {
     Ok(serde_json::Value::deserialize(d)?
         .as_f64()
         .map(|value| terminal_font_size(value, 13.0).round() as u8))
@@ -79,7 +83,22 @@ pub struct FontPreferences {
     pub terminal: Option<String>,
     pub file: Option<String>,
     #[serde(
-        deserialize_with = "deserialize_terminal_size",
+        deserialize_with = "deserialize_font_size",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub unified_font_size: Option<u8>,
+    #[serde(
+        deserialize_with = "deserialize_font_size",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub ui_font_size: Option<u8>,
+    #[serde(
+        deserialize_with = "deserialize_font_size",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub file_font_size: Option<u8>,
+    #[serde(
+        deserialize_with = "deserialize_font_size",
         skip_serializing_if = "Option::is_none"
     )]
     pub terminal_font_size: Option<u8>,
@@ -88,9 +107,32 @@ pub struct FontPreferences {
 
 impl FontPreferences {
     pub fn terminal_size(&self, default: u8) -> u8 {
-        self.terminal_font_size
-            .unwrap_or(default)
-            .clamp(MIN_TERMINAL_FONT_SIZE, MAX_TERMINAL_FONT_SIZE)
+        self.resolve_size(FontTarget::Terminal)
+            .unwrap_or_else(|| clamp_font_size(default))
+    }
+
+    pub fn size_override(&self, target: FontTarget) -> Option<u8> {
+        match target {
+            FontTarget::Unified => self.unified_font_size,
+            FontTarget::Ui => self.ui_font_size,
+            FontTarget::Terminal => self.terminal_font_size,
+            FontTarget::File => self.file_font_size,
+        }
+        .map(clamp_font_size)
+    }
+
+    pub fn set_size(&mut self, target: FontTarget, size: Option<u8>) {
+        *match target {
+            FontTarget::Unified => &mut self.unified_font_size,
+            FontTarget::Ui => &mut self.ui_font_size,
+            FontTarget::Terminal => &mut self.terminal_font_size,
+            FontTarget::File => &mut self.file_font_size,
+        } = size.map(clamp_font_size);
+    }
+
+    pub fn resolve_size(&self, target: FontTarget) -> Option<u8> {
+        self.size_override(target)
+            .or_else(|| self.size_override(FontTarget::Unified))
     }
 
     pub fn get(&self, target: FontTarget) -> Option<&str> {

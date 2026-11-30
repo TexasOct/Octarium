@@ -808,6 +808,28 @@ fn font_page_uses_one_primary_selector_and_retains_custom_entry_on_request() {
 }
 
 #[test]
+fn unified_size_updates_the_other_steppers_until_overridden() {
+    let mut ui = Ui::new(Err("offline fixture".into()));
+    ui.press("Settings");
+    ui.press("Fonts");
+    let size = |ui: &mut Ui, target| ui.engine(move |panel| panel.resolved_font_size(target).get());
+    ui.press("Unified font — increase font size");
+    for target in FontTarget::ALL {
+        assert_eq!(size(&mut ui, target), Some(15));
+    }
+    ui.press("File editor — decrease font size");
+    assert_eq!(size(&mut ui, FontTarget::File), Some(14));
+    ui.press("Unified font — increase font size");
+    assert_eq!(size(&mut ui, FontTarget::File), Some(14));
+    assert_eq!(size(&mut ui, FontTarget::Ui), Some(16));
+    ui.press("File editor — Reset font size");
+    assert_eq!(size(&mut ui, FontTarget::File), Some(16));
+    ui.press("Unified font — Reset font size");
+    assert_eq!(size(&mut ui, FontTarget::File), None);
+    assert_eq!(size(&mut ui, FontTarget::Terminal), None);
+}
+
+#[test]
 fn terminal_font_stepper_validates_input_and_keeps_its_geometry() {
     let mut ui = Ui::new(Err("offline fixture".into()));
     ui.press("Settings");

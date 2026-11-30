@@ -79,6 +79,10 @@ pub(super) fn mount(
     provide_context(octarium_ui_terminal::view::TerminalBackgroundOpacity(
         workspace_opacity,
     ));
+    provide_context(style::FontSizes {
+        ui: settings.resolved_font_size(FontTarget::Ui),
+        file: settings.resolved_font_size(FontTarget::File),
+    });
     let ui_family = settings.font_family(FontTarget::Ui);
     let native_ui_family = settings.resolved_ui_font_family();
     use octarium_i18n::message::MessageId;

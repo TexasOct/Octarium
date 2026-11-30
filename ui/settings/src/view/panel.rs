@@ -466,9 +466,15 @@ impl SettingsPanel {
         })
     }
 
-    pub(super) fn choose_terminal_font_size(&self, size: u8) {
+    /// Effective override, including Unified inheritance but not the theme default.
+    pub fn resolved_font_size(&self, target: FontTarget) -> Memo<Option<u8>> {
+        let feedback = self.feedback;
+        computed(move || feedback.with(|f| f.preferences.fonts.resolve_size(target)))
+    }
+
+    pub(super) fn choose_font_size(&self, target: FontTarget, size: Option<u8>) {
         self.selection
-            .with(|selection| selection.select_terminal_font_size(size, self.worker.as_deref()));
+            .with(|selection| selection.select_font_size(target, size, self.worker.as_deref()));
         self.publish();
     }
 

@@ -23,7 +23,7 @@ pub enum SettingsIntent {
     Appearance(AppearancePreference),
     ThemePreset(ThemePreset),
     Font(FontTarget, Option<String>),
-    TerminalFontSize(u8),
+    FontSize(FontTarget, Option<u8>),
     ResetFonts,
     Shortcuts(ShortcutPatch),
     MaterialEnabled(bool),
@@ -103,7 +103,7 @@ struct PendingOverrides {
     appearance: Option<AppearancePreference>,
     preset: Option<ThemePreset>,
     fonts: [Option<Option<String>>; 4],
-    terminal_font_size: Option<Option<u8>>,
+    font_sizes: [Option<Option<u8>>; 4],
     reset_terminal_line_height: bool,
     shortcuts: ShortcutPatch,
     material_enabled: Option<bool>,
@@ -121,12 +121,12 @@ impl PendingOverrides {
                 self.fonts[target.index()] =
                     Some(preferences.fonts.get(*target).map(str::to_owned));
             }
-            SettingsIntent::TerminalFontSize(_) => {
-                self.terminal_font_size = Some(preferences.fonts.terminal_font_size);
+            SettingsIntent::FontSize(target, _) => {
+                self.font_sizes[target.index()] = Some(preferences.fonts.size_override(*target));
             }
             SettingsIntent::ResetFonts => {
                 self.fonts = std::array::from_fn(|_| Some(None));
-                self.terminal_font_size = Some(None);
+                self.font_sizes = [Some(None); 4];
                 self.reset_terminal_line_height = true;
             }
             SettingsIntent::Shortcuts(patch) => self.shortcuts.extend(patch.clone()),
@@ -144,8 +144,10 @@ impl PendingOverrides {
     }
 
     fn merge(&self, preferences: &mut SettingsPreferences) {
-        if let Some(size) = self.terminal_font_size {
-            preferences.fonts.terminal_font_size = size;
+        for target in FontTarget::ALL {
+            if let Some(size) = self.font_sizes[target.index()] {
+                preferences.fonts.set_size(target, size);
+            }
         }
         if self.reset_terminal_line_height {
             preferences.fonts.terminal_line_height_scale = Default::default();
@@ -189,13 +191,7 @@ fn apply(preferences: &mut SettingsPreferences, intent: &SettingsIntent) {
         SettingsIntent::Appearance(value) => preferences.appearance = *value,
         SettingsIntent::ThemePreset(value) => preferences.theme_preset = *value,
         SettingsIntent::Font(target, family) => preferences.fonts.set(*target, family.clone()),
-        SettingsIntent::TerminalFontSize(size) => {
-            use octarium_domain::settings::fonts::{
-                MAX_TERMINAL_FONT_SIZE, MIN_TERMINAL_FONT_SIZE,
-            };
-            preferences.fonts.terminal_font_size =
-                Some((*size).clamp(MIN_TERMINAL_FONT_SIZE, MAX_TERMINAL_FONT_SIZE));
-        }
+        SettingsIntent::FontSize(target, size) => preferences.fonts.set_size(*target, *size),
         SettingsIntent::ResetFonts => preferences.fonts = FontPreferences::default(),
         SettingsIntent::Shortcuts(patch) => preferences.shortcuts.apply(patch),
         SettingsIntent::MaterialEnabled(value) => preferences.materials.enabled = *value,

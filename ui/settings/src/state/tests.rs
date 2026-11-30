@@ -3,7 +3,9 @@ use super::*;
 #[test]
 fn early_font_size_does_not_override_loaded_line_height() {
     let mut state = SettingsState::default();
-    state.select(SettingsIntent::TerminalFontSize(99)).unwrap();
+    state
+        .select(SettingsIntent::FontSize(FontTarget::Terminal, Some(99)))
+        .unwrap();
     state.adopt(SettingsPreferences {
         fonts: FontPreferences {
             terminal_font_size: Some(18),

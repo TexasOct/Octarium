@@ -386,6 +386,7 @@ fn loaded_document_surface(
             local.with(|text| language(catalog, row.get().file.as_path(), text))
         })
     });
+    let file_type = style::file_type(typography::CODE);
     let pending = signal(None::<u64>);
     if let Surface::Independent(_, retained) = surface {
         effect(move || {
@@ -792,6 +793,8 @@ fn loaded_document_surface(
                 .read_only(move || !row.get().editable || independent && !current())
                 .default_value(move || SharedString::from(local.get_untracked()))
                 .font_family(move || Some(SharedString::from("monospace")))
+                .font_size(move || px(file_type().size))
+                .line_height(move || px(file_type().line_height))
                 .accessibility_label(move || {
                     Some(SharedString::from(copy.with(|i18n| {
                         i18n.borrow_mut().render(

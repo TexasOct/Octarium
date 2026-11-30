@@ -42,6 +42,26 @@ fn terminal_typography_defaults_round_trips_and_clamps() {
 }
 
 #[test]
+fn font_sizes_inherit_independently_of_families() {
+    let mut fonts: FontPreferences = serde_json::from_str(
+        r#"{"terminalFontSize":19,"ui":"Custom","unifiedFontSize":17,"fileFontSize":99}"#,
+    )
+    .unwrap();
+    assert_eq!(fonts.resolve_size(FontTarget::Ui), Some(17));
+    assert_eq!(fonts.resolve_size(FontTarget::File), Some(32));
+    assert_eq!(fonts.resolve_size(FontTarget::Terminal), Some(19));
+    fonts.set_size(FontTarget::File, None);
+    assert_eq!(fonts.resolve_size(FontTarget::File), Some(17));
+    fonts.set_size(FontTarget::Unified, None);
+    assert_eq!(fonts.resolve_size(FontTarget::Ui), None);
+    assert_eq!(fonts.resolve(FontTarget::Ui), Some("Custom"));
+    assert_eq!(
+        serde_json::from_str::<FontPreferences>(&serde_json::to_string(&fonts).unwrap()).unwrap(),
+        fonts
+    );
+}
+
+#[test]
 fn each_override_inherits_independently_and_can_be_cleared() {
     let mut fonts = FontPreferences::default();
     for target in FontTarget::ALL {

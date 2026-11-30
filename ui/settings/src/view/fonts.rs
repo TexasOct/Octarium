@@ -55,8 +55,9 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
     let apply = panel.clone();
     let family = panel.font_family(target);
     let title = title(target);
-    let terminal = target == FontTarget::Terminal;
-    let stepper = terminal.then(|| font_size_stepper(panel.clone()).into_element());
+    let stepper = font_size_stepper(panel.clone(), target);
+    let resolved_size = panel.resolved_font_size(target);
+    let reset = panel.clone();
     let inherit = if target == FontTarget::Unified {
         T::SettingsFontSystem
     } else {
@@ -94,19 +95,12 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                         .items_start()
                         .gap(px(space::SM))
                         .style_when(
-                            move || {
-                                terminal
-                                    && window().width.0
-                                        <= dimension::SETTINGS_FONT_STEPPER_STACK_WINDOW
-                            },
+                            || window().width.0 <= dimension::SETTINGS_FONT_STEPPER_STACK_WINDOW,
                             |s| s.flex_col().items_stretch(),
                         )
                         .w(px(dimension::SETTINGS_FONT_SELECT
-                            + if terminal {
-                                dimension::SETTINGS_FONT_STEPPER + space::SM
-                            } else {
-                                0.0
-                            }))
+                            + dimension::SETTINGS_FONT_STEPPER
+                            + space::SM))
                         .max_w(percentage(1.0))
                         .min_w(px(0.0))
                         .style_when(
@@ -300,7 +294,7 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                                         .focus(|s| s.border_color(style::color(ColorRole::Accent))),
                                 ),
                         )
-                        .children(stepper),
+                        .child(stepper),
                 ),
         )
         .child(
@@ -354,7 +348,18 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                         .max_w(percentage(1.0))
                         .min_w(px(0.0))
                         .font_family(move || family.get())
-                        .modern_type(style::typography::SETTINGS_ROW)
+                        .text_size(move || {
+                            px(resolved_size
+                                .get()
+                                .map_or(style::typography::SETTINGS_ROW.size, f32::from))
+                        })
+                        .line_height(move || {
+                            px(resolved_size
+                                .get()
+                                .map_or(style::typography::SETTINGS_ROW.line_height, |size| {
+                                    f32::from(size) * 1.5
+                                }))
+                        })
                         .text_color(style::color(ColorRole::Body)),
                 )
                 .child(
@@ -366,6 +371,32 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                         .text_color(style::color(ColorRole::Quiet)),
                 ),
         )
+        .child(when(
+            move || feedback.with(|f| f.preferences.fonts.size_override(target).is_some()),
+            move || {
+                let reset = reset.clone();
+                view().flex_row().justify_end().child(
+                    style::label_action("rotate-ccw")
+                        .accessibility_label(move || {
+                            Some(
+                                format!(
+                                    "{} — {}",
+                                    copy.text(title),
+                                    copy.text(T::SettingsFontSizeReset)
+                                )
+                                .into(),
+                            )
+                        })
+                        .disabled(move || interaction_blocked.get())
+                        .on_press(move || {
+                            if !interaction_blocked.get() {
+                                reset.choose_font_size(target, None);
+                            }
+                        })
+                        .child(text(move || copy.text(T::SettingsFontSizeReset))),
+                )
+            },
+        ))
         .when(target == FontTarget::Terminal, |s| {
             s.child(
                 text(move || copy.text(T::SettingsTerminalHint))
@@ -374,19 +405,35 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
             )
         })
 }
-fn parse_font_size(text: &str, current: u8) -> u8 {
+fn parse_font_size(text: &str) -> Option<u8> {
     text.trim()
         .parse::<f64>()
         .ok()
         .filter(|value| value.is_finite())
-        .map_or(current, |value| {
-            terminal_font_size(value, f64::from(current)).round() as u8
-        })
+        .map(|value| terminal_font_size(value, 13.0).round() as u8)
 }
 
-fn font_size_stepper(panel: SettingsPanel) -> impl IntoElement {
+fn font_size_stepper(panel: SettingsPanel, target: FontTarget) -> impl IntoElement {
     let copy = panel.copy;
-    let typography = panel.terminal_typography();
+    let resolved = panel.resolved_font_size(target);
+    let default = match target {
+        FontTarget::Unified | FontTarget::Ui => style::typography::UI.size,
+        FontTarget::File | FontTarget::Terminal => style::typography::CODE.size,
+    } as u8;
+    let size = move || resolved.get().unwrap_or(default);
+    let prefix = match target {
+        FontTarget::Unified => "unified",
+        FontTarget::Ui => "ui",
+        FontTarget::File => "file",
+        FontTarget::Terminal => "terminal",
+    };
+    let label = move |generic, terminal| {
+        if target == FontTarget::Terminal {
+            copy.text(terminal)
+        } else {
+            copy.format(generic, &[("target", copy.text(title(target)))])
+        }
+    };
     let blocked = panel.interaction_blocked();
     let draft = signal(None::<String>);
     let composing = signal(false);
@@ -394,8 +441,8 @@ fn font_size_stepper(panel: SettingsPanel) -> impl IntoElement {
         let panel = panel.clone();
         move |size| {
             draft.set(None);
-            if !blocked.get() && typography.get().0 != size {
-                panel.choose_terminal_font_size(size);
+            if !blocked.get() {
+                panel.choose_font_size(target, Some(size));
             }
         }
     };
@@ -405,11 +452,15 @@ fn font_size_stepper(panel: SettingsPanel) -> impl IntoElement {
             if !composing.get()
                 && let Some(text) = draft.get()
             {
-                update(parse_font_size(&text, typography.get().0));
+                if let Some(size) = parse_font_size(&text) {
+                    update(size);
+                } else {
+                    draft.set(None);
+                }
             }
         }
     };
-    let button = |increase: bool, id, icon, label| {
+    let button = |increase: bool, suffix, icon, generic, terminal| {
         let limit = if increase {
             MAX_TERMINAL_FONT_SIZE
         } else {
@@ -417,18 +468,18 @@ fn font_size_stepper(panel: SettingsPanel) -> impl IntoElement {
         };
         let update = update.clone();
         style::icon_action(icon)
-            .test_id(id)
-            .accessibility_label(move || Some(copy.text(label).into()))
-            .disabled(move || blocked.get() || composing.get() || typography.get().0 == limit)
+            .test_id(&format!("{prefix}-font-size-{suffix}"))
+            .accessibility_label(move || Some(label(generic, terminal).into()))
+            .disabled(move || blocked.get() || composing.get() || size() == limit)
             .on_press(move || {
-                let size = typography.get().0;
+                let size = size();
                 if !composing.get() && size != limit {
                     update(if increase { size + 1 } else { size - 1 });
                 }
             })
     };
     view()
-        .test_id("terminal-font-size-stepper")
+        .test_id(&format!("{prefix}-font-size-stepper"))
         .w(px(dimension::SETTINGS_FONT_STEPPER))
         .flex_shrink_0()
         .flex_row()
@@ -440,19 +491,16 @@ fn font_size_stepper(panel: SettingsPanel) -> impl IntoElement {
         .border_color(style::color(ColorRole::SoftBorder))
         .child(button(
             false,
-            "terminal-font-size-minus",
             "minus",
+            "minus",
+            T::SettingsFontSizeDecrease,
             T::SettingsTerminalFontSizeDecrease,
         ))
         .child(
             input()
-                .test_id("terminal-font-size-input")
-                .label(move || copy.text(T::SettingsTerminalFontSize))
-                .value(move || {
-                    draft
-                        .get()
-                        .unwrap_or_else(|| typography.get().0.to_string())
-                })
+                .test_id(&format!("{prefix}-font-size-input"))
+                .label(move || label(T::SettingsFontSize, T::SettingsTerminalFontSize))
+                .value(move || draft.get().unwrap_or_else(|| size().to_string()))
                 .disabled(move || blocked.get())
                 .submit_behavior(SubmitBehavior::Submit)
                 .on_change(move |value: &str| draft.set(Some(value.to_owned())))
@@ -471,14 +519,16 @@ fn font_size_stepper(panel: SettingsPanel) -> impl IntoElement {
                 })
                 .flex_1()
                 .min_w(px(0.0))
-                .modern_type(style::typography::SETTINGS_ROW)
+                .text_size(px(style::typography::SETTINGS_ROW.size))
+                .line_height(px(style::typography::SETTINGS_ROW.line_height))
                 .text_center()
                 .focus(|s| s.border_color(style::color(ColorRole::Accent))),
         )
         .child(button(
             true,
-            "terminal-font-size-plus",
             "plus",
+            "plus",
+            T::SettingsFontSizeIncrease,
             T::SettingsTerminalFontSizeIncrease,
         ))
 }

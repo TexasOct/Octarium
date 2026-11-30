@@ -318,12 +318,52 @@ fn tokens_for_preset(preset: Option<octarium_domain::settings::appearance::Theme
     theme.into_tokens()
 }
 
+/// Live font size overrides for this window. App text and document text have
+/// separate defaults, so an unset override never changes stock typography.
+#[derive(Clone, Copy)]
+pub struct FontSizes {
+    pub ui: Memo<Option<u8>>,
+    pub file: Memo<Option<u8>>,
+}
+
+pub fn ui_type(role: TypeRole) -> impl Fn() -> TypeRole + Copy {
+    let sizes = use_context::<FontSizes>();
+    move || {
+        scale_type(
+            role,
+            sizes.and_then(|sizes| sizes.ui.get()),
+            typography::UI.size,
+        )
+    }
+}
+
+pub fn file_type(role: TypeRole) -> impl Fn() -> TypeRole + Copy {
+    let sizes = use_context::<FontSizes>();
+    move || {
+        scale_type(
+            role,
+            sizes.and_then(|sizes| sizes.file.get()),
+            typography::CODE.size,
+        )
+    }
+}
+
+pub fn scale_type(mut role: TypeRole, size: Option<u8>, base: f32) -> TypeRole {
+    if let Some(size) = size {
+        let scale = f32::from(size) / base;
+        role.size *= scale;
+        role.line_height *= scale;
+    }
+    role
+}
+
 /// Modern text, surfaces and controls as one extension over every NSH element.
 pub trait ModernStyled: Styled + Sized {
     /// A design type role: size and line height chosen together.
     fn modern_type(self, role: TypeRole) -> Self {
-        self.text_size(px(role.size))
-            .line_height(px(role.line_height))
+        let role = ui_type(role);
+        self.text_size(move || px(role().size))
+            .line_height(move || px(role().line_height))
     }
 
     /// Shared inset search field: native input and searchable picker parts use
@@ -1117,6 +1157,15 @@ fn quiet_button() -> nsh_base::ButtonElement {
 /// A pane tab (C12). Supply the real label, stable identity, selected state and
 /// press. A close command is a sibling target, never a button nested in this.
 pub fn tab() -> nsh_base::ButtonElement {
+    let metrics = ui_type(typography::TAB);
+    let tab_type = move || {
+        let mut role = metrics();
+        // The tab strip height also defines native drop zones and retained bounds.
+        let fit = (dimension::COMPOSER_ACTION / role.line_height).min(1.0);
+        role.size *= fit;
+        role.line_height *= fit;
+        role
+    };
     // Tabs own their surface: the selected row paints `raised_surface()` behind
     // the label, so the generic quiet-button hover fill would leave a lighter
     // patch under the close affordance. Keep hover to text only.
@@ -1136,7 +1185,8 @@ pub fn tab() -> nsh_base::ButtonElement {
         .h(px(dimension::COMPOSER_ACTION))
         .gap(px(dimension::TAB_GAP))
         .rounded(px(shape::TAB))
-        .modern_type(typography::TAB)
+        .text_size(move || px(tab_type().size))
+        .line_height(move || px(tab_type().line_height))
         .text_color(color(ColorRole::Muted))
         .hover(|style| {
             style
