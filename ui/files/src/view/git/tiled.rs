@@ -202,7 +202,8 @@ pub fn pane<M: FilesModel>(
         .border_b(px(dimension::BORDER))
         .border_color(style::color(ColorRole::SoftBorder))
         .child(
-            read_button()
+            style::equal_segment("files")
+                .accessibility_label(move || Some(tr(copy, MessageId::GitTileCommit).into()))
                 .selected(move || detail.get())
                 .on_press({
                     let open = controls.open.clone();
@@ -215,10 +216,11 @@ pub fn pane<M: FilesModel>(
                     }
                 })
                 .disabled(move || model.with(|m| m.git().target.is_none()))
-                .child(text(move || tr(copy, MessageId::GitTileCommit)).modern_secondary()),
+                .child(text(move || tr(copy, MessageId::GitTileCommit)).truncate()),
         )
         .child(
-            read_button()
+            style::equal_segment("git-branch")
+                .accessibility_label(move || Some(tr(copy, MessageId::GitTileGraph).into()))
                 .selected(move || !detail.get() && !topology_open.get())
                 .on_press(move || {
                     topology_open.set(false);
@@ -226,10 +228,11 @@ pub fn pane<M: FilesModel>(
                         show_graph(tile.scope, None)
                     }
                 })
-                .child(text(move || tr(copy, MessageId::GitTileGraph)).modern_secondary()),
+                .child(text(move || tr(copy, MessageId::GitTileGraph)).truncate()),
         )
         .child(
-            read_button()
+            style::equal_segment("worktree")
+                .accessibility_label(move || Some(tr(copy, MessageId::GitTopology).into()))
                 .selected(move || topology_open.get())
                 .on_press({
                     let read = read.clone();
@@ -241,7 +244,7 @@ pub fn pane<M: FilesModel>(
                         read(topology::query());
                     }
                 })
-                .child(text(move || tr(copy, MessageId::GitTopology)).modern_secondary()),
+                .child(text(move || tr(copy, MessageId::GitTopology)).truncate()),
         );
     let detail_header = detail_metadata(model, scoped, controls.open.clone(), copy);
     let detail_body = view()

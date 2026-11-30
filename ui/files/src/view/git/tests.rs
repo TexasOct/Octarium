@@ -213,6 +213,13 @@ fn tiled_graph_row_previews_then_opens_exact_commit() {
             }))
         });
     });
+    let tabs = ["Commit details", "Commit graph", "Branch ancestry"]
+        .map(|label| ui.core.measure(ui.target(label)).expect("tab layout").frame);
+    assert!(tabs[0].size.width.0 > 0.0);
+    for pair in tabs.windows(2) {
+        assert!((pair[0].size.width.0 - pair[1].size.width.0).abs() <= 1.0);
+        assert!(pair[0].origin.x.0 < pair[1].origin.x.0);
+    }
     let query = INTENTS.with(|slot| {
         let mut intents = slot.borrow_mut();
         assert_eq!(intents.len(), 1);
