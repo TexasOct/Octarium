@@ -10,11 +10,11 @@ use std::{
 
 use anyhow::{Context as _, Result};
 
-pub(crate) fn write_atomic(destination: &Path, bytes: &[u8]) -> Result<()> {
+pub fn write_atomic(destination: &Path, bytes: &[u8]) -> Result<()> {
     write_atomic_with_names(destination, bytes, || temporary_path(destination))
 }
 
-pub(crate) fn write_atomic_private(destination: &Path, bytes: &[u8]) -> Result<()> {
+pub fn write_atomic_private(destination: &Path, bytes: &[u8]) -> Result<()> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -25,7 +25,7 @@ pub(crate) fn write_atomic_private(destination: &Path, bytes: &[u8]) -> Result<(
     write_atomic_with_options(destination, bytes, || temporary_path(destination), options)
 }
 
-pub(crate) fn write_atomic_with_names(
+pub fn write_atomic_with_names(
     destination: &Path,
     bytes: &[u8],
     next_name: impl FnMut() -> PathBuf,

@@ -12,6 +12,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, bail};
+pub use redb;
 use redb::Database;
 
 static DATABASES: OnceLock<Mutex<HashMap<PathBuf, Weak<Database>>>> = OnceLock::new();
@@ -38,7 +39,7 @@ fn normalized_key(path: &Path, create_parent: bool) -> Result<PathBuf> {
 }
 
 /// Open an existing `redb` database or create it if missing.
-pub(crate) fn open_or_create(path: &Path) -> Result<Arc<Database>> {
+pub fn open_or_create(path: &Path) -> Result<Arc<Database>> {
     let key = normalized_key(path, true)?;
     let mut guard = registry()
         .lock()
@@ -58,7 +59,7 @@ pub(crate) fn open_or_create(path: &Path) -> Result<Arc<Database>> {
 }
 
 /// Open an existing `redb` database without creating a new file on disk.
-pub(crate) fn open_existing(path: &Path) -> Result<Option<Arc<Database>>> {
+pub fn open_existing(path: &Path) -> Result<Option<Arc<Database>>> {
     match fs::symlink_metadata(path) {
         Ok(metadata) => {
             if !metadata.is_file() {

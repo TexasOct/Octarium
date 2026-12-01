@@ -329,8 +329,8 @@ fn shared_production_paths_cannot_point_back_to_features() {
             &["nsh-base", "octarium-sync", "syntect"],
         ),
         // Files owns tree/editor/Git and their views; Remote/Wire encoding stays
-        // in the client's IPC adapters. Sync supplies neutral lock-poison recovery
-        // for actor snapshots, jobs and request receipts.
+        // in the client's IPC adapters. Direct calls into `octarium-store` are
+        // permitted when a feature crate manages its own persisted state.
         (
             "octarium-ui-files",
             &[
@@ -339,6 +339,7 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "octarium-api",
                 "octarium-domain",
                 "octarium-i18n",
+                "octarium-store",
                 "octarium-sync",
                 "octarium-ui-component",
                 "octarium-ui-surface",
@@ -389,8 +390,8 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "serde_json",
             ],
         ),
-        // Settings owns its own selection and worker and delegates persistence
-        // through its storage-agnostic port without depending on `octarium-store`.
+        // Settings owns its own selection, worker, and single-JSON persistence
+        // integration, and may call `octarium-store` directly for its data.
         (
             "octarium-ui-settings",
             &[
@@ -399,6 +400,7 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "octarium-api",
                 "octarium-domain",
                 "octarium-i18n",
+                "octarium-store",
                 "octarium-ui-component",
                 "octarium-ui-surface",
                 "octarium-ui-syntax",
@@ -420,6 +422,8 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "octarium-domain",
                 // Owner-local bounded history diagnostics; logging never links UI.
                 "octarium-logging",
+                // Session drafts and feature-owned persistence primitives.
+                "octarium-store",
                 // Draft/acknowledgment queues share neutral recovery.
                 "octarium-sync",
                 "octarium-ui-component",

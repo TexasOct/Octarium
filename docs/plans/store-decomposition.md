@@ -45,12 +45,13 @@ apps/octarium-client/src/persistence/   (client-local, IO only)
   drafts/       调用 ui/sessions 的草稿类型（按 session 归属）
   preferences/  调用 ui-settings 的偏好类型
 
-ui/files, ui/sessions      只导出“数据类型 + 规则的 codec 接口”，不碰 IO
+ui/files, ui/sessions      拥有各自数据类型、校验，并可直接调用 store::base 管理落盘
 ```
 
-依赖方向：`ui/*` 只依赖自己的类型与 `octarium-domain`；client 依赖
-`ui/*` + `store::base`；daemon/service 依赖 `store`（含 `base`）。禁止
-`ui/*` 依赖 `store`（即使只用 `base`，避免 UI 再次长出存储依赖）。
+依赖方向：`ui/*` 依赖自己的类型、`octarium-domain` 以及 `octarium-store`（主要是
+`persistence::base` 等基础存储原语/按自身数据直接调用 store）；client 依赖
+`ui/*` + `store::base`；daemon/service 依赖 `store`（含 `base`）。`crates/store`
+本身不反向依赖或承载 UI 业务类型。
 
 ## 三、模块自治存储
 
@@ -95,7 +96,7 @@ ui/files, ui/sessions      只导出“数据类型 + 规则的 codec 接口”�
 
 ## 五、阶段计划
 
-- **S0 边界冻结**（0.5 天）：导出符号清单 + 消费者表；CI 禁止 `ui/* → store`。
+- **S0 边界冻结**（0.5 天）：导出符号清单 + 消费者表；禁止 `store` 反向承载 UI 业务语义，`ui/*` 允许按需直接调用 `store`（优先 `persistence::base`）。
 - **S1 分出 `store::base`**：迁移 private_dir/blob、原子写、版本 codec、CAS、
   instrumentation 到子模块，old 路径 re-export；行为不变；全量 store 测试。
   - 已建立 `persistence::base` 门面（private dir/blob、原子写、锁函数）；
@@ -221,4 +222,4 @@ ui/files, ui/sessions      只导出“数据类型 + 规则的 codec 接口”�
    - 类型、校验、序列化由 `ui/sessions` 提供；
    - 旧 workspace 草稿迁移策略：优先归入该 workspace 最近活动的 session；
      无法归属的草稿保留只读一个版本周期并记录诊断，不做静默删除。
-   - 若草稿达到阈值切 SQLite，库名为 `client-drafts.db`，仍按 session 归属。
+5. **settings 保持单 JSON**：继续以单文件 JSON 形式存放用户偏好（方便用户直接查看与手工编辑），不拆分为多文件或二进制库。

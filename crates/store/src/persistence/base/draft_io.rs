@@ -4,7 +4,7 @@ use std::{fs, path::Path};
 
 use octarium_api::{BackendError, ErrorCode};
 
-pub(crate) fn private_directory(path: &Path) -> std::io::Result<()> {
+pub fn private_directory(path: &Path) -> std::io::Result<()> {
     private_directory_with_sync(path, &mut sync_directory)?;
     verify_private_directory(path)
 }
@@ -12,7 +12,7 @@ pub(crate) fn private_directory(path: &Path) -> std::io::Result<()> {
 // Verify only the caller's dedicated draft directory, not shared ancestors
 // such as /tmp or the user's home. Refuse a public root instead of silently
 // chmod-ing an arbitrary caller-supplied existing directory.
-pub(crate) fn verify_private_directory(path: &Path) -> std::io::Result<()> {
+pub fn verify_private_directory(path: &Path) -> std::io::Result<()> {
     let metadata = fs::symlink_metadata(path)?;
     if !metadata.is_dir() || metadata.file_type().is_symlink() {
         return Err(std::io::Error::new(
@@ -35,7 +35,7 @@ pub(crate) fn verify_private_directory(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-pub(crate) fn private_directory_with_sync(
+pub fn private_directory_with_sync(
     path: &Path,
     sync: &mut impl FnMut(&Path) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
@@ -66,7 +66,7 @@ pub(crate) fn private_directory_with_sync(
     Ok(())
 }
 
-pub(crate) fn sync_directory(path: &Path) -> std::io::Result<()> {
+pub fn sync_directory(path: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     fs::File::open(path)?.sync_all()?;
     #[cfg(not(unix))]
@@ -75,7 +75,7 @@ pub(crate) fn sync_directory(path: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(unix)]
-pub(crate) fn lock_document(path: &Path) -> Result<fs::File, BackendError> {
+pub fn lock_document(path: &Path) -> Result<fs::File, BackendError> {
     use std::os::{fd::AsRawFd, unix::fs::OpenOptionsExt};
     let file = fs::OpenOptions::new()
         .create(true)
@@ -106,7 +106,7 @@ pub(crate) fn lock_document(path: &Path) -> Result<fs::File, BackendError> {
     Ok(file)
 }
 #[cfg(not(unix))]
-pub(crate) fn lock_document(_path: &Path) -> Result<fs::File, BackendError> {
+pub fn lock_document(_path: &Path) -> Result<fs::File, BackendError> {
     Err(BackendError::new(
         ErrorCode::Unsupported,
         "durable composer locking is unavailable on this platform",
