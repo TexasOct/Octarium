@@ -62,12 +62,48 @@ pub fn rows_of(
 
 /// Fold `files` into rows. Directories start expanded, so nothing is hidden
 /// until the reader folds it, and a folded directory keeps its own row.
-pub fn rows(files: &[GitCommitFile], folded: &BTreeSet<String>) -> Vec<ChangeRow> {
+#[cfg(test)]
+fn rows(files: &[GitCommitFile], folded: &BTreeSet<String>) -> Vec<ChangeRow> {
+    rows_with_mode(files, &[], folded, false)
+}
+
+pub fn rows_with_mode(
+    files: &[GitCommitFile],
+    lines: &[Option<GitLineStats>],
+    folded: &BTreeSet<String>,
+    flat: bool,
+) -> Vec<ChangeRow> {
+    if flat {
+        return files
+            .iter()
+            .enumerate()
+            .map(|(index, file)| {
+                let name = path(file);
+                ChangeRow {
+                    key: name.clone(),
+                    name,
+                    directory: false,
+                    expanded: false,
+                    depth: 0,
+                    file: Some(index),
+                    change: Some(file.change),
+                    lines: lines.get(index).copied().flatten(),
+                }
+            })
+            .collect();
+    }
     rows_inner(
         files
             .iter()
             .enumerate()
-            .map(|(index, file)| (path(file), file.change, Some(index), None))
+            .map(|(index, file)| {
+                (
+                    path(file),
+                    file.change,
+                    Some(index),
+                    lines.get(index).copied().flatten(),
+                )
+            })
             .collect(),
         folded,
     )
@@ -199,8 +235,9 @@ fn dominant(changes: &[GitChange]) -> Option<GitChange> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use octarium_api::git::GitPath;
+
+    use super::*;
 
     fn file(path: &str) -> GitCommitFile {
         GitCommitFile {

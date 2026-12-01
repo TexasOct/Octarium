@@ -59,6 +59,16 @@ impl GitService for RemoteGit {
         }))
     }
 
+    fn prepare_graph(
+        &self,
+        query: octarium_api::git::GitGraphQuery,
+    ) -> Result<Box<dyn GitReadJob<octarium_api::git::GitGraphPage>>, BackendError> {
+        Ok(Box::new(Job {
+            remote: self.clone(),
+            operation: RemoteGitOperation::Graph(query),
+            cancel: GitCancellation::default(),
+        }))
+    }
     fn prepare_commit_files(
         &self,
         target: GitCommitTarget,
@@ -74,10 +84,11 @@ impl GitService for RemoteGit {
         &self,
         target: GitCommitTarget,
         file: GitCommitFile,
+        ignore_whitespace: bool,
     ) -> Result<Box<dyn GitReadJob<GitCommitDiff>>, BackendError> {
         Ok(Box::new(Job {
             remote: self.clone(),
-            operation: RemoteGitOperation::CommitDiff(target, file),
+            operation: RemoteGitOperation::CommitDiff(target, file, ignore_whitespace),
             cancel: GitCancellation::default(),
         }))
     }
@@ -170,6 +181,20 @@ impl GitReadJob<GitCommitDiff> for Job {
     fn run(self: Box<Self>) -> Result<GitObservation<GitCommitDiff>, BackendError> {
         match self.execute()? {
             RemoteGitResult::CommitDiff(observation) => Ok(observation),
+            _ => Err(unexpected()),
+        }
+    }
+}
+
+impl GitReadJob<octarium_api::git::GitGraphPage> for Job {
+    fn cancellation(&self) -> GitCancel {
+        self.cancel()
+    }
+    fn run(
+        self: Box<Self>,
+    ) -> Result<GitObservation<octarium_api::git::GitGraphPage>, BackendError> {
+        match self.execute()? {
+            RemoteGitResult::Graph(observation) => Ok(observation),
             _ => Err(unexpected()),
         }
     }

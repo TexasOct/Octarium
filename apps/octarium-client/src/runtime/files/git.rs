@@ -136,6 +136,12 @@ impl Worker {
     ) {
         use octarium_api::{git::GitTool, observe::resources::GitOverview};
         self.git.view.overview_pending = false;
+        self.git.reconcile_repository(match overview {
+            GitOverview::Repository { repository, .. } if repository.workspace_root == root => {
+                Some(repository)
+            }
+            _ => None,
+        });
         match overview {
             GitOverview::Repository { repository, status } => {
                 if repository.workspace_root != root {
@@ -197,10 +203,17 @@ impl Worker {
     }
 
     fn fail_git_presence(&mut self, detail: &str) {
+        if self.git.view.presence != GitPresence::Failed
+            || self.git.view.loading
+            || self.git.view.diagnostic.as_deref() != Some(detail)
+        {
+            self.git.invalidate_repository();
+        }
         self.git.view.presence = GitPresence::Failed;
         self.git.view.diagnostic = Some(detail.to_owned());
-        self.git.view.overview = None;
-        self.git.view.overview_pending = false;
+        if let Some(scope) = &self.git.view.scope {
+            self.model.workspace_git.remove(&scope.workspace);
+        }
     }
 
     /// Forget the probed workspace facts so the next probe re-reads them. A

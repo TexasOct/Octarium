@@ -95,6 +95,12 @@ pub enum ColorRole {
     GitRenamed,
     /// Git change tint: an unresolved conflict.
     GitConflict,
+    GitLaneBlue,
+    GitLaneViolet,
+    GitLaneGreen,
+    GitLaneAmber,
+    GitLaneCyan,
+    GitLaneRose,
     Overlay,
     WindowEdge,
     UserMessage,
@@ -149,6 +155,12 @@ pub const fn color(role: ColorRole) -> ColorPair {
         ColorRole::GitDeleted => (0xb4372c, 0xf28b82),
         ColorRole::GitRenamed => (0x6639ba, 0xb69cf9),
         ColorRole::GitConflict => (0xb93d0a, 0xf2915f),
+        ColorRole::GitLaneBlue => (0x32649c, 0x8db6e2),
+        ColorRole::GitLaneViolet => (0x704b9e, 0xbb9ce3),
+        ColorRole::GitLaneGreen => (0x33704f, 0x86c4a2),
+        ColorRole::GitLaneAmber => (0x975a26, 0xe1ad78),
+        ColorRole::GitLaneCyan => (0x287482, 0x7cc6ce),
+        ColorRole::GitLaneRose => (0x974b70, 0xd9a0bc),
         ColorRole::Overlay => (0xffffff, 0x1d2022),
         ColorRole::WindowEdge => (0xd5d8de, 0x383e42),
         ColorRole::UserMessage | ColorRole::UserMessageBorder => (0x0f172a, 0xffffff),
@@ -710,6 +722,26 @@ pub mod dimension {
     /// BSP boundary keyboard/accessibility step in proportional units.
     pub const TILE_RATIO_STEP: f32 = 0.05;
     pub const SPLIT_PANE_MIN: f32 = 360.0;
+    pub const GIT_ANCHOR_SHARE: f32 = 0.55;
+    /// Git history needs more room for the subject, metadata and SHA together.
+    pub const GIT_INSPECTOR_IDEAL_MIN: f32 = 280.0;
+    pub const GIT_INSPECTOR_IDEAL_MAX: f32 = 380.0;
+    pub const GIT_INSPECTOR_SHARE: f32 = 0.26;
+    pub const GIT_DETAIL_STACK_AT: f32 = 460.0;
+    /// Dense Git filtering fields sit between 24pt icon actions and pane tabs.
+    pub const GIT_FIELD_HEIGHT: f32 = 28.0;
+    pub const GIT_TOOLBAR_ICON: f32 = 14.0;
+    /// Keep at least this much room for the file identity before wrapping actions.
+    pub const GIT_PATCH_IDENTITY_MIN: f32 = 132.0;
+    pub const GIT_FILES_RAIL_MIN: f32 = 144.0;
+    pub const GIT_FILES_RAIL_MAX: f32 = 210.0;
+    pub const GIT_FILES_STACK_HEIGHT: f32 = 128.0;
+    /// The view selector is a compact control, not a full-width navigation bar.
+    pub const GIT_VIEW_SELECTOR_WIDTH: f32 = 336.0;
+    pub const GIT_SIDEBAR_SELECTOR_WIDTH: f32 = 216.0;
+    pub const GIT_GRAPH_FILTER_MAX: f32 = 152.0;
+    pub const GIT_GRAPH_FILTER_POPUP: f32 = 204.0;
+    pub const GIT_GRAPH_SEARCH_MAX: f32 = 224.0;
     pub const TAB_MAX: f32 = 290.0;
     pub const TAB_INSET_X: f32 = 8.0;
     pub const TAB_INSET_Y: f32 = 5.25;

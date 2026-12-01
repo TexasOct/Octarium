@@ -17,8 +17,10 @@ use octarium_api::{
 };
 use octarium_sync::PoisonExt;
 
-use super::port::{GitCancel, GitCompletion, GitJob, GitProbeJob, GitReadJob, GitService};
-use super::setup::{GitSetup, SetupStep};
+use super::{
+    port::{GitCancel, GitCompletion, GitJob, GitProbeJob, GitReadJob, GitService},
+    setup::{GitSetup, SetupStep},
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GitScope {
@@ -47,6 +49,7 @@ pub enum GitAction {
     /// Paged observation over commit history. Unlike `Observe`, it keeps the
     /// selected commit while scrolling or refreshing.
     Log(GitLogPage),
+    Graph(GitGraphQuery),
     /// Presence facts; answers successfully for a root without a repository.
     Probe,
     /// Creates the repository and returns its first observation.
@@ -66,7 +69,7 @@ pub enum GitAction {
         message: String,
     },
     Changes(GitCommitTarget),
-    Diff(GitCommitTarget, GitCommitFile),
+    Diff(GitCommitTarget, GitCommitFile, bool),
 }
 
 /// Whether this root can be used as a repository at all. Absence is a rendered
@@ -115,12 +118,75 @@ pub struct GitView {
     pub log_offset: usize,
     /// Whether older commits may exist past `log_offset + snapshot.value.log.len()`.
     pub log_has_older: bool,
+    pub graph: Option<Arc<GitObservation<GitGraphPage>>>,
+    pub topology: Option<Arc<GitObservation<GitBranchTopology>>>,
+    pub topology_error: Option<String>,
+    pub graph_filter: Option<GitGraphFilter>,
+    pub graph_error: Option<String>,
     pub target: Option<GitCommitTarget>,
     pub changes: Option<Arc<GitCommitChanges>>,
     pub diff: Option<Arc<GitCommitDiff>>,
+    pub diff_ignores_whitespace: bool,
+}
+
+fn valid_parents(changes: &GitCommitChanges) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    changes.parent_commits.len() <= 16
+        && changes
+            .parent_commits
+            .iter()
+            .all(|parent| changes.commit.parents.contains(&parent.oid) && seen.insert(&parent.oid))
 }
 
 impl GitView {
+    pub fn knows_commit(&self, target: &GitCommitTarget) -> bool {
+        self.observed_commit(target)
+            || (target.range_base.is_none()
+                && (self.target.as_ref() == Some(target)
+                    || self.target.as_ref().zip(self.changes.as_ref()).is_some_and(
+                        |(child, changes)| {
+                            child.workspace == target.workspace
+                                && child.service == target.service
+                                && child.repository == target.repository
+                                && changes.commit == child.commit
+                                && changes.parent_commits.contains(&target.commit)
+                        },
+                    )))
+    }
+
+    // A selected commit cannot serve as its own authority when a history
+    // window is replaced. Range authority still requires the exact topology.
+    fn observed_commit(&self, target: &GitCommitTarget) -> bool {
+        fn matches<T>(source: &GitObservation<T>, target: &GitCommitTarget) -> bool {
+            source.workspace == target.workspace
+                && source.service == target.service
+                && source.repository == target.repository
+        }
+        if let Some(base) = &target.range_base {
+            return self.topology.as_ref().is_some_and(|s| {
+                matches(s, target)
+                    && s.value.nodes.iter().any(|n| {
+                        n.tip == target.commit && n.base.as_ref().is_some_and(|b| &b.oid == base)
+                    })
+            });
+        }
+        self.topology.as_ref().is_some_and(|s| {
+            matches(s, target)
+                && s.value.nodes.iter().any(|n| {
+                    n.tip == target.commit
+                        || n.base.as_ref() == Some(&target.commit)
+                        || n.commits.contains(&target.commit)
+                })
+        }) || self
+            .snapshot
+            .as_ref()
+            .is_some_and(|s| matches(s, target) && s.value.log.contains(&target.commit))
+            || self
+                .graph
+                .as_ref()
+                .is_some_and(|s| matches(s, target) && s.value.commits.contains(&target.commit))
+    }
+
     pub fn status(&self) -> Option<&GitStatus> {
         self.overview
             .as_ref()
@@ -213,6 +279,7 @@ enum Work {
     Observe(Box<dyn GitJob>),
     Init(Box<dyn GitJob>),
     Probe(Box<dyn GitProbeJob>),
+    Graph(Box<dyn GitReadJob<GitGraphPage>>),
     Changes(Box<dyn GitReadJob<GitCommitChanges>>),
     Diff(Box<dyn GitReadJob<GitCommitDiff>>),
 }
@@ -222,6 +289,7 @@ impl Work {
             Self::Observe(job) => job.cancellation(),
             Self::Init(job) => job.cancellation(),
             Self::Probe(job) => job.cancellation(),
+            Self::Graph(job) => job.cancellation(),
             Self::Changes(job) => job.cancellation(),
             Self::Diff(job) => job.cancellation(),
         }
@@ -230,6 +298,7 @@ impl Work {
         match self {
             Self::Observe(job) | Self::Init(job) => Outcome::Snapshot(job.run()),
             Self::Probe(job) => Outcome::Probe(job.run()),
+            Self::Graph(job) => Outcome::Graph(job.run()),
             Self::Changes(job) => Outcome::Changes(job.run()),
             Self::Diff(job) => Outcome::Diff(job.run()),
         }
@@ -239,6 +308,7 @@ impl Work {
 enum Outcome {
     Snapshot(GitCompletion),
     Probe(Result<GitProbe, BackendError>),
+    Graph(Result<GitObservation<GitGraphPage>, BackendError>),
     Changes(Result<GitObservation<GitCommitChanges>, BackendError>),
     Diff(Result<GitObservation<GitCommitDiff>, BackendError>),
 }
@@ -272,6 +342,8 @@ pub struct GitReader {
     executor: GitExecutor,
     results: Arc<Mutex<Option<Completed>>>,
     active: Option<Cancel>,
+    diff_cache:
+        std::collections::VecDeque<(GitCommitTarget, GitCommitFile, bool, Arc<GitCommitDiff>)>,
     service: Option<Arc<dyn GitService>>,
     workspace_root: Option<std::path::PathBuf>,
     pub view: GitView,
@@ -304,6 +376,7 @@ impl GitReader {
             executor,
             results,
             active: None,
+            diff_cache: Default::default(),
             service: None,
             workspace_root: None,
             view: GitView::default(),
@@ -330,12 +403,52 @@ impl GitReader {
         self.view = GitView {
             scope: self.view.scope.clone(),
             generation: self.view.generation.saturating_add(1),
+            graph: self.view.graph.take(),
+            graph_filter: self.view.graph_filter.take(),
+            topology: self.view.topology.take(),
             ..GitView::default()
         };
     }
 
-    pub fn withdraw(&mut self) {
+    /// Discard data and pending reads authorized by the previous repository,
+    /// without detaching the workspace's service (a new repository may appear).
+    pub fn invalidate_repository(&mut self) {
         self.hide();
+        self.view.graph = None;
+        self.view.graph_filter = None;
+        self.view.topology = None;
+        self.diff_cache.clear();
+    }
+
+    pub fn reconcile_repository(&mut self, repository: Option<&GitRepository>) {
+        let view = &self.view;
+        let observed = [
+            view.overview
+                .as_deref()
+                .and_then(|overview| match overview {
+                    GitOverview::Repository { repository, .. } => Some(repository),
+                    _ => None,
+                }),
+            view.snapshot.as_ref().map(|page| &page.repository),
+            view.graph.as_ref().map(|page| &page.repository),
+            view.topology.as_ref().map(|page| &page.repository),
+            view.target.as_ref().map(|target| &target.repository),
+        ];
+        if observed
+            .into_iter()
+            .flatten()
+            .any(|seen| Some(seen) != repository)
+            || self
+                .diff_cache
+                .iter()
+                .any(|(target, ..)| Some(&target.repository) != repository)
+        {
+            self.invalidate_repository();
+        }
+    }
+
+    pub fn withdraw(&mut self) {
+        self.invalidate_repository();
         self.service = None;
         self.workspace_root = None;
         self.view = GitView::default();
@@ -362,14 +475,7 @@ impl GitReader {
         let Some(service) = self.service.clone() else {
             return;
         };
-        let valid_target = |target: &GitCommitTarget| {
-            self.view.snapshot.as_ref().is_some_and(|snapshot| {
-                target.workspace == snapshot.workspace
-                    && target.service == snapshot.service
-                    && target.repository == snapshot.repository
-                    && snapshot.value.log.contains(&target.commit)
-            })
-        };
+        let valid_target = |target: &GitCommitTarget| self.view.knows_commit(target);
         let valid = match &intent.action {
             GitAction::Log(_)
             | GitAction::Observe
@@ -379,8 +485,12 @@ impl GitReader {
             | GitAction::DismissSetup(_)
             | GitAction::ReportSetupRefusal(_)
             | GitAction::FirstCommit { .. } => true,
+            GitAction::Graph(query) => query.cursor.as_ref().is_none_or(|cursor| {
+                self.view.graph_filter.as_ref() == Some(&query.filter)
+                    && self.view.graph.as_ref().and_then(|g| g.value.next.as_ref()) == Some(cursor)
+            }),
             GitAction::Changes(target) => valid_target(target),
-            GitAction::Diff(target, file) => {
+            GitAction::Diff(target, file, _) => {
                 valid_target(target)
                     && self.view.target.as_ref() == Some(target)
                     && self
@@ -397,6 +507,24 @@ impl GitReader {
             self.view.error = Some("Git selection sequence exhausted".into());
             return;
         };
+        if let GitAction::Diff(target, file, ignore) = &intent.action
+            && let Some(index) = self
+                .diff_cache
+                .iter()
+                .position(|(t, f, i, _)| t == target && f == file && i == ignore)
+            && let Some(entry) = self.diff_cache.remove(index)
+        {
+            if let Some(cancel) = self.active.take() {
+                cancel.cancel();
+            }
+            self.view.generation = generation;
+            self.view.loading = false;
+            self.view.error = None;
+            self.view.diff = Some(entry.3.clone());
+            self.view.diff_ignores_whitespace = *ignore;
+            self.diff_cache.push_back(entry);
+            return;
+        }
         // Prepare before retiring the active read: a refused preparation leaves
         // the current read and view untouched.
         let work = match &intent.action {
@@ -421,17 +549,24 @@ impl GitReader {
             GitAction::DismissSetup(_) | GitAction::ReportSetupRefusal(_) => Err(
                 BackendError::new(ErrorCode::Unsupported, "Git setup dismissal needs no read"),
             ),
+            GitAction::Graph(query) => service.prepare_graph(query.clone()).map(Work::Graph),
             GitAction::Changes(target) => service
                 .prepare_commit_files(target.clone())
                 .map(Work::Changes),
-            GitAction::Diff(target, file) => service
-                .prepare_commit_diff(target.clone(), file.clone())
+            GitAction::Diff(target, file, ignore) => service
+                .prepare_commit_diff(target.clone(), file.clone(), *ignore)
                 .map(Work::Diff),
         };
         let work = match work {
             Ok(work) => work,
             Err(error) => {
-                self.view.error = Some(error.to_string());
+                match &intent.action {
+                    GitAction::Graph(query) if query.topology => {
+                        self.view.topology_error = Some(error.to_string())
+                    }
+                    GitAction::Graph(_) => self.view.graph_error = Some(error.to_string()),
+                    _ => self.view.error = Some(error.to_string()),
+                }
                 return;
             }
         };
@@ -451,9 +586,10 @@ impl GitReader {
         };
         self.view.setup.busy = busy;
         match &intent.action {
-            GitAction::Log(_) => {}
-            GitAction::Observe
-            | GitAction::Probe
+            GitAction::Graph(query) if query.topology => self.view.topology_error = None,
+            GitAction::Graph(_) => self.view.graph_error = None,
+            GitAction::Log(_) | GitAction::Observe => {}
+            GitAction::Probe
             | GitAction::Init(_)
             | GitAction::Mutate(_)
             | GitAction::DismissSetup(_)
@@ -468,7 +604,16 @@ impl GitReader {
                 self.view.changes = None;
                 self.view.diff = None;
             }
-            GitAction::Diff(_, _) => self.view.diff = None,
+            GitAction::Diff(_, file, _) => {
+                if self
+                    .view
+                    .diff
+                    .as_ref()
+                    .is_some_and(|diff| &diff.file != file)
+                {
+                    self.view.diff = None;
+                }
+            }
         }
         let cancel = Cancel::new(work.cancellation());
         self.active = Some(cancel.clone());
@@ -535,8 +680,14 @@ impl GitReader {
                     | GitAction::Mutate(_)
                     | GitAction::FirstCommit { .. }
             );
+            let topology = matches!(&done.action, GitAction::Graph(query) if query.topology);
+            let graph = matches!(&done.action, GitAction::Graph(_));
             if let Err(error) = self.accept(done) {
-                if setup_scoped {
+                if topology {
+                    self.view.topology_error = Some(error);
+                } else if graph {
+                    self.view.graph_error = Some(error);
+                } else if setup_scoped {
                     self.view.setup.refusal = Some(error);
                 } else {
                     self.view.error = Some(error);
@@ -592,26 +743,53 @@ impl GitReader {
                     action: follow_up.unwrap_or(GitAction::Probe),
                 });
             }
+            (GitAction::Graph(query), Outcome::Graph(observation)) if query.topology => {
+                let page = observation.map_err(|e| e.to_string())?;
+                self.validate_observation(&scope, &page)?;
+                let topology = page
+                    .value
+                    .topology
+                    .ok_or_else(|| "Missing Git branch topology".to_owned())?;
+                self.view.topology = Some(Arc::new(GitObservation {
+                    service: page.service,
+                    workspace: page.workspace,
+                    repository: page.repository,
+                    revision: page.revision,
+                    observed_at: page.observed_at,
+                    value: topology,
+                }));
+            }
+            (GitAction::Graph(query), Outcome::Graph(observation)) => {
+                self.accept_graph(&scope, &query, observation.map_err(|e| e.to_string())?)?;
+            }
             (GitAction::Changes(target), Outcome::Changes(observation)) => {
                 let observation = observation.map_err(|e| e.to_string())?;
                 self.validate(&target, &observation)?;
                 if observation.value.commit != target.commit
-                    || observation.value.base != target.commit.parents.first().cloned()
+                    || observation.value.base != target.comparison_base()
+                    || !valid_parents(&observation.value)
                 {
                     return Err("Foreign commit comparison refused".into());
                 }
                 self.view.changes = Some(Arc::new(observation.value));
             }
-            (GitAction::Diff(target, file), Outcome::Diff(observation)) => {
+            (GitAction::Diff(target, file, ignore), Outcome::Diff(observation)) => {
                 let observation = observation.map_err(|e| e.to_string())?;
                 self.validate(&target, &observation)?;
                 if observation.value.oid != target.commit.oid
                     || observation.value.file != file
-                    || observation.value.base != target.commit.parents.first().cloned()
+                    || observation.value.base != target.comparison_base()
                 {
                     return Err("Foreign commit file comparison refused".into());
                 }
-                self.view.diff = Some(Arc::new(observation.value));
+                let diff = Arc::new(observation.value);
+                self.view.diff = Some(diff.clone());
+                self.view.diff_ignores_whitespace = ignore;
+                const DIFF_CACHE_ENTRIES: usize = 8;
+                if self.diff_cache.len() == DIFF_CACHE_ENTRIES {
+                    self.diff_cache.pop_front();
+                }
+                self.diff_cache.push_back((target, file, ignore, diff));
             }
             _ => return Err("Unexpected Git read result refused".into()),
         }
@@ -632,7 +810,9 @@ impl GitReader {
         else {
             return Err("Unexpected Git mutation receipt refused".into());
         };
-        self.apply_observation(scope, observation.map_err(|e| e.to_string())?)
+        self.apply_observation(scope, observation.map_err(|e| e.to_string())?)?;
+        self.reconcile_comparison();
+        Ok(())
     }
 
     /// A mutation is proven by its receipt; the follow-up observation is an
@@ -661,10 +841,39 @@ impl GitReader {
         Ok(())
     }
 
-    fn validate_observation(
+    fn accept_graph(
+        &mut self,
+        scope: &GitScope,
+        query: &GitGraphQuery,
+        mut page: GitObservation<GitGraphPage>,
+    ) -> Result<(), String> {
+        self.validate_observation(scope, &page)?;
+        if let Some(previous) = &self.view.graph {
+            if previous.service != page.service
+                || previous.repository != page.repository
+                || previous.revision > page.revision
+            {
+                return Err("Stale or foreign Git graph refused".into());
+            }
+            if query.cursor.is_some() {
+                let mut commits = previous.value.commits.clone();
+                commits.append(&mut page.value.commits);
+                // Preserve the viewport at the tail while bounding retained history.
+                if commits.len() > LOG_WINDOW_MAX {
+                    commits.drain(..commits.len() - LOG_WINDOW_MAX);
+                }
+                page.value.commits = commits;
+            }
+        }
+        self.view.graph_filter = Some(query.filter.clone());
+        self.view.graph = Some(Arc::new(page));
+        Ok(())
+    }
+
+    fn validate_observation<T>(
         &self,
         scope: &GitScope,
-        observation: &GitObservation<GitSnapshot>,
+        observation: &GitObservation<T>,
     ) -> Result<(), String> {
         if observation.workspace != scope.workspace
             || observation.service.backend != scope.workspace.backend
@@ -698,6 +907,19 @@ impl GitReader {
         Ok(())
     }
 
+    fn reconcile_comparison(&mut self) {
+        if self
+            .view
+            .target
+            .as_ref()
+            .is_some_and(|target| !self.view.observed_commit(target))
+        {
+            self.view.target = None;
+            self.view.changes = None;
+            self.view.diff = None;
+        }
+    }
+
     fn accept_log(
         &mut self,
         scope: &GitScope,
@@ -717,17 +939,8 @@ impl GitReader {
             GitLogPage::Latest(count) => {
                 self.view.log_offset = 0;
                 self.view.log_has_older = incoming.value.log.len() >= count;
-                if self
-                    .view
-                    .target
-                    .as_ref()
-                    .is_some_and(|target| !incoming.value.log.contains(&target.commit))
-                {
-                    self.view.target = None;
-                    self.view.changes = None;
-                    self.view.diff = None;
-                }
                 self.view.snapshot = Some(Arc::new(incoming));
+                self.reconcile_comparison();
             }
             GitLogPage::Older { skip, count } => {
                 let Some(previous) = self.view.snapshot.as_ref() else {
