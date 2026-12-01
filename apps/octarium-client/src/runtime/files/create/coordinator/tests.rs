@@ -367,6 +367,8 @@ fn admitted_creation_retains_the_acquired_workspace_and_outlives_ui_owners() {
                             revision: 1,
                             registry: WireRegistrySnapshot {
                                 version: None,
+                                archived_projects: vec![],
+                                host_name: None,
                                 projects: vec![],
                                 workspaces: vec![],
                                 workspace_naming: Default::default(),

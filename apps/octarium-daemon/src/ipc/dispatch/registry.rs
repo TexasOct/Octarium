@@ -98,6 +98,26 @@ pub(super) fn set_workspace_archived(
     }
 }
 
+pub(super) fn set_host_name(state: &DaemonState, request: &OperationRequest) -> Outcome {
+    match serde_json::from_value(request.arguments.clone()) {
+        Ok(payload) => match state.set_host_name(payload) {
+            Ok(()) => completed(&()),
+            Err(error) => failed(error),
+        },
+        Err(_) => failed(WireBackendError::invalid("invalid host name request")),
+    }
+}
+
+pub(super) fn set_project_archived(state: &DaemonState, request: &OperationRequest) -> Outcome {
+    match serde_json::from_value(request.arguments.clone()) {
+        Ok(payload) => match state.set_project_archived(payload) {
+            Ok(()) => completed(&()),
+            Err(error) => failed(error),
+        },
+        Err(_) => failed(WireBackendError::invalid("invalid project archive request")),
+    }
+}
+
 pub(super) fn remove_project(
     state: &DaemonState,
     origin: u64,

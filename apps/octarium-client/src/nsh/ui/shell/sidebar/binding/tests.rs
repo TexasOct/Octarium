@@ -8,6 +8,7 @@ fn expanded_empty_project_has_a_scoped_create_row_only_in_project_view() {
     let workspace = model.workspaces.pop().unwrap();
     let project = workspace.project_id.clone();
     model.projects.push(RegistryProject {
+        archived: false,
         id: project.clone(),
         title: workspace.project.clone(),
         version: None,
@@ -24,10 +25,18 @@ fn expanded_empty_project_has_a_scoped_create_row_only_in_project_view() {
     binding.toggle(&project);
     assert_eq!(binding.rows(&model, Mode::Projects).len(), 1);
     binding.toggle(&project);
+    model.projects.last_mut().unwrap().archived = true;
+    assert!(binding.rows(&model, Mode::Projects).is_empty());
     model.workspaces.push(workspace);
     let rows = binding.rows(&model, Mode::Projects);
     assert_eq!(rows.len(), 2);
     assert!(matches!(&rows[1].target, Target::Workspace(id, _) if id == &project));
+    assert!(
+        binding
+            .rows(&model, Mode::Activity)
+            .iter()
+            .any(|row| matches!(&row.target, Target::Workspace(id, _) if id == &project))
+    );
 }
 
 #[test]
@@ -39,6 +48,7 @@ fn activity_view_includes_collapsed_workspaces_without_changing_disclosure() {
     observed.key.workspace = octarium_domain::workspace::WorkspaceId::parse("observed").unwrap();
     model.workspaces.push(observed.clone());
     model.projects.push(RegistryProject {
+        archived: false,
         id: primary.project_id.clone(),
         title: primary.project.clone(),
         version: None,
@@ -101,16 +111,19 @@ fn ordered_rows_respects_local_project_order_only_in_project_view() {
     let p_c = ProjectId::from_persisted_path(std::path::Path::new("/project-c")).unwrap();
     snapshot.projects = vec![
         RegistryProject {
+            archived: false,
             id: p_a.clone(),
             title: "Project A".into(),
             version: None,
         },
         RegistryProject {
+            archived: false,
             id: p_b.clone(),
             title: "Project B".into(),
             version: None,
         },
         RegistryProject {
+            archived: false,
             id: p_c.clone(),
             title: "Project C".into(),
             version: None,

@@ -13,6 +13,8 @@ fn store(path: &std::path::Path) -> ClientPreferenceStore {
         || {
             Ok(RegistrySnapshot {
                 version: None,
+                archived_projects: Default::default(),
+                host_name: None,
                 projects: vec![],
                 workspaces: vec![],
                 workspace_naming: Default::default(),
@@ -303,6 +305,8 @@ fn appearance_worker_preserves_nondefault_fonts_syntax_file_overrides_navigation
     };
     let rows = RegistrySnapshot {
         version: None,
+        archived_projects: Default::default(),
+        host_name: None,
         projects: vec![project.clone()],
         workspaces: vec![workspace.clone()],
         workspace_naming: std::collections::HashMap::from([(

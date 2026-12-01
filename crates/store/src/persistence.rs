@@ -46,8 +46,8 @@ pub use split_store::{
 };
 pub use state::{
     AcceptedWorkspaceUserText, BACKEND_STATE_VERSION, BackendStateError, BackendStateV2,
-    BackendStateV3, BackendStateV4, BackendStateV5, CLIENT_STATE_VERSION, ClientBackendState,
-    ClientStateError, ClientStateV4, SessionBinding, WorkspaceAutoNameOutcome,
+    BackendStateV3, BackendStateV4, BackendStateV5, BackendStateV6, CLIENT_STATE_VERSION,
+    ClientBackendState, ClientStateError, ClientStateV4, SessionBinding, WorkspaceAutoNameOutcome,
     WorkspaceUserTextCandidate, decode_backend_state, valid_workspace_reference,
     workspace_user_text_candidate,
 };

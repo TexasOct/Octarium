@@ -286,10 +286,14 @@ impl Worker {
         }
         // Immutable publication only. Cursor validation, atomic replacement,
         // session adoption and release membership live in SessionController.
-        self.model
-            .registry(&observation.service.backend, &snapshot.registry);
-        self.daemons
-            .update_registry_for(&observation.service.backend, &snapshot.registry);
+        if self
+            .daemons
+            .update_registry_for(&observation.daemon_service, &snapshot.registry)
+            && self.model.registry_service.as_ref() == Some(&observation.daemon_service)
+        {
+            self.model
+                .registry(&observation.daemon_service.backend, &snapshot.registry);
+        }
         self.session.discover_recoveries(&snapshot.queue_recoveries);
         let reset = service_reset;
         let previous_snapshots = std::mem::take(&mut self.snapshots);

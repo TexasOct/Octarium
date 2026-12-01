@@ -66,6 +66,7 @@ pub(crate) enum ProfileChange {
 struct CachedRegistry {
     service: Option<ServiceId>,
     version: Option<octarium_api::snapshots::RegistryVersion>,
+    host_name: Option<String>,
     projects: Vec<snapshot::ProjectRow>,
     workspaces: Vec<snapshot::WorkspaceRow>,
     member_backend: Option<BackendId>,
@@ -83,10 +84,32 @@ impl CachedRegistry {
             self.mark_members_stale();
         }
         self.version = registry.version.clone();
+        self.host_name.clone_from(&registry.host_name);
         let (projects, workspaces) = snapshot::project_registry_rows(&service.backend, registry);
         self.service = Some(service);
         self.projects = projects;
         self.workspaces = workspaces;
+    }
+
+    fn refresh(&mut self, service: &ServiceId, registry: &RegistrySnapshot) -> bool {
+        if self.service.as_ref() != Some(service) {
+            return false;
+        }
+        if let Some(current) = &self.version
+            && !registry.version.as_ref().is_some_and(|incoming| {
+                current.generation == incoming.generation && current.revision < incoming.revision
+            })
+        {
+            return false;
+        }
+        self.set(service.clone(), registry);
+        true
+    }
+
+    fn project_into(&self, model: &mut Snapshot) {
+        model.registry_version = self.version.clone();
+        model.projects.clone_from(&self.projects);
+        model.workspaces.clone_from(&self.workspaces);
     }
 
     fn clear_authority(&mut self) {
@@ -209,7 +232,11 @@ impl SecondaryDaemon {
             primary: false,
             endpoint,
             service: self.cached.service.clone(),
-            hostname: self.hostname.clone(),
+            hostname: self
+                .cached
+                .host_name
+                .clone()
+                .or_else(|| self.hostname.clone()),
             verified_backend: self.record.expected_backend.clone(),
             connecting,
             connected: self.connected,
@@ -290,6 +317,8 @@ impl SecondaryDial {
 /// Manages primary daemon projection metadata and any registered secondary daemons.
 #[derive(Default)]
 pub(super) struct DaemonPool {
+    startup_profile: Option<ProfileId>,
+    startup_label: Option<String>,
     primary_cached: CachedRegistry,
     primary_hostname: Option<String>,
     primary_link_health: Option<LinkHealthSnapshot>,
@@ -303,6 +332,52 @@ pub(super) struct DaemonPool {
 }
 
 impl DaemonPool {
+    pub(super) fn with_startup_profile(startup_profile: Option<ProfileId>) -> Self {
+        Self {
+            startup_profile,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn detach_startup_profile(&mut self, primary: &mut BackendOwner) {
+        let id = self.startup_profile.take();
+        let socket = primary.local_socket().map(std::path::Path::to_path_buf);
+        let client_directory = primary.client_directory().to_path_buf();
+        primary.disconnect();
+        // An explicit launch remains attach-only, including its local fallback.
+        *primary = BackendOwner::new(
+            crate::management::LocalProfile::attach(crate::default_socket_path()),
+            client_directory.clone(),
+        );
+        let cached = std::mem::take(&mut self.primary_cached);
+        let hostname = self.primary_hostname.take();
+        self.startup_label = None;
+        self.primary_error = None;
+        self.primary_link_health = None;
+        self.primary_reconnect = Default::default();
+        // On Disconnect the profile remains saved. Retain its read-only snapshot,
+        // but never hand it to a registration whose endpoint or pin was changed.
+        if let Ok(catalog) = ProfileStore::new(client_directory).and_then(|store| store.load()) {
+            self.reconcile_catalog(catalog, primary);
+            if let Some(sec) = self
+                .secondary
+                .iter_mut()
+                .find(|sec| Some(&sec.record.id) == id.as_ref())
+            {
+                if matches!(&sec.record.configuration.endpoint, ProfileEndpoint::Unix { socket: endpoint } if socket.as_ref() == Some(endpoint))
+                    && sec.record.expected_backend.is_some()
+                    && sec.record.expected_backend == cached.member_backend
+                {
+                    sec.cached = cached;
+                    sec.hostname = hostname;
+                }
+                sec.disconnect(true);
+                sec.error = None;
+            }
+        }
+        self.dirty = true;
+    }
+
     pub(super) fn set_primary_connected(
         &mut self,
         service: ServiceId,
@@ -367,31 +442,38 @@ impl DaemonPool {
             return false;
         }
         model.registry_service = Some(service.clone());
-        model.registry_version = self.primary_cached.version.clone();
-        model.projects = self.primary_cached.projects.clone();
-        model.workspaces = self.primary_cached.workspaces.clone();
+        self.primary_cached.project_into(model);
         model.server_hostname = self.primary_hostname.clone();
         model.link_health = self.primary_link_health;
         true
     }
 
-    pub(super) fn update_registry_for(&mut self, backend: &BackendId, registry: &RegistrySnapshot) {
-        if let Some(service) = self.primary_cached.service.clone()
-            && &service.backend == backend
+    pub(super) fn update_registry_for(
+        &mut self,
+        service: &ServiceId,
+        registry: &RegistrySnapshot,
+    ) -> bool {
+        let changed = if self.primary_cached.service.as_ref() == Some(service) {
+            self.primary_cached.refresh(service, registry)
+        } else {
+            self.secondary
+                .iter_mut()
+                .find(|sec| sec.connected && sec.cached.service.as_ref() == Some(service))
+                .is_some_and(|sec| sec.cached.refresh(service, registry))
+        };
+        self.dirty |= changed;
+        changed
+    }
+
+    pub(super) fn project_registry_for(&self, service: &ServiceId, model: &mut Snapshot) {
+        if self.primary_cached.service.as_ref() == Some(service) {
+            self.primary_cached.project_into(model);
+        } else if let Some(sec) = self
+            .secondary
+            .iter()
+            .find(|sec| sec.connected && sec.cached.service.as_ref() == Some(service))
         {
-            self.primary_cached.set(service, registry);
-            self.dirty = true;
-            return;
-        }
-        if let Some(sec) = self.secondary.iter_mut().find(|sec| {
-            sec.cached
-                .service
-                .as_ref()
-                .is_some_and(|s| &s.backend == backend)
-        }) && let Some(service) = sec.cached.service.clone()
-        {
-            sec.cached.set(service, registry);
-            self.dirty = true;
+            sec.cached.project_into(model);
         }
     }
 
@@ -425,14 +507,13 @@ impl DaemonPool {
             (ProfileEndpoint::Unix { socket }, Some(local)) if socket.as_path() == local)
     }
 
-    fn editable_catalog(mut catalog: ProfileCatalog, primary: &BackendOwner) -> ProfileCatalog {
-        catalog
-            .profiles
-            .retain(|r| !Self::is_primary_endpoint(&r.configuration.endpoint, primary));
-        catalog
-    }
-
     fn reconcile_catalog(&mut self, catalog: ProfileCatalog, primary: &BackendOwner) {
+        self.startup_label = self
+            .startup_profile
+            .as_ref()
+            .and_then(|id| catalog.get(id))
+            .filter(|record| Self::is_primary_endpoint(&record.configuration.endpoint, primary))
+            .map(|record| record.configuration.label.clone());
         let mut next = Vec::with_capacity(catalog.profiles.len());
         for record in catalog.profiles {
             if Self::is_primary_endpoint(&record.configuration.endpoint, primary) {
@@ -496,15 +577,6 @@ impl DaemonPool {
                 Ok(())
             }
         };
-        let check_id = |id: &ProfileId| {
-            check_endpoint(
-                &catalog
-                    .get(id)
-                    .ok_or(ProfileError::NotFound)?
-                    .configuration
-                    .endpoint,
-            )
-        };
         let edit = match change {
             ProfileChange::Add(configuration) => {
                 check_endpoint(&configuration.endpoint)?;
@@ -519,21 +591,21 @@ impl DaemonPool {
                 ProfileEdit::Add { id, configuration }
             }
             ProfileChange::Update(id, configuration) => {
-                check_id(&id)?;
-                check_endpoint(&configuration.endpoint)?;
+                let record = catalog.get(&id).ok_or(ProfileError::NotFound)?;
+                if record.configuration.endpoint != configuration.endpoint {
+                    check_endpoint(&configuration.endpoint)?;
+                }
                 ProfileEdit::Update { id, configuration }
             }
-            ProfileChange::Remove(id) => {
-                check_id(&id)?;
-                ProfileEdit::Remove { id }
-            }
+            ProfileChange::Remove(id) => ProfileEdit::Remove { id },
         };
         let catalog = store.edit(revision, edit)?;
         self.reconcile_catalog(catalog.clone(), primary);
-        Ok(Self::editable_catalog(catalog, primary))
+        Ok(catalog)
     }
 
-    pub(super) fn handle_command(&mut self, command: Command, primary: &BackendOwner) {
+    /// Returns true when the runtime must detach its explicit startup connection.
+    pub(super) fn handle_command(&mut self, command: Command, primary: &BackendOwner) -> bool {
         match command {
             Command::Connect { id, result } => {
                 self.request_secondary(&id, primary, result);
@@ -550,6 +622,9 @@ impl DaemonPool {
                 }
             },
             Command::Disconnect { id } => {
+                if self.startup_profile.as_ref() == Some(&id) {
+                    return !self.primary_is_local(primary);
+                }
                 for dial in self.dials.iter_mut().filter(|dial| dial.attempted.id == id) {
                     dial.cancel(DAEMON_DISCONNECTED);
                 }
@@ -565,7 +640,6 @@ impl DaemonPool {
             Command::LoadProfiles { result } => {
                 let reply = ProfileStore::new(primary.client_directory().to_path_buf())
                     .and_then(|store| store.load())
-                    .map(|catalog| Self::editable_catalog(catalog, primary))
                     .map_err(|error| error.to_string());
                 let _ = result.try_send(reply);
             }
@@ -574,12 +648,23 @@ impl DaemonPool {
                 change,
                 result,
             } => {
+                let removes_startup = matches!(&change, ProfileChange::Remove(id) if self.startup_profile.as_ref() == Some(id));
                 let reply = self
                     .edit_profiles(primary, revision, change)
                     .map_err(|error| error.to_string());
+                let removed_startup = removes_startup && reply.is_ok();
                 let _ = result.try_send(reply);
+                if removed_startup {
+                    if self.primary_is_local(primary) {
+                        // The saved alias is gone; the independent built-in row stays.
+                        self.startup_profile = None;
+                    } else {
+                        return true;
+                    }
+                }
             }
         }
+        false
     }
 
     fn add_url(
@@ -895,6 +980,7 @@ impl DaemonPool {
             self.dirty = true;
         }
         if self.primary_hostname != model.server_hostname
+            && active_backend.is_some()
             && active_backend
                 == self
                     .primary_cached
@@ -1022,19 +1108,33 @@ impl DaemonPool {
         report
     }
 
+    fn primary_is_local(&self, primary: &BackendOwner) -> bool {
+        primary.local_socket() == Some(crate::default_socket_path().as_path())
+    }
+
     fn build_rows(
         &self,
         primary: &BackendOwner,
         primary_connected: bool,
     ) -> Vec<snapshot::DaemonRow> {
+        use snapshot::{ATTACHED_DAEMON_ROW, LOCAL_DAEMON_ROW};
+        let local = self.primary_is_local(primary);
+        let id = self.startup_profile.clone();
+        let key = if local {
+            LOCAL_DAEMON_ROW
+        } else {
+            id.as_ref().map_or(ATTACHED_DAEMON_ROW, ProfileId::as_str)
+        };
         let primary_row = snapshot::DaemonRow {
-            id: None,
-            // Profile IDs cannot contain a colon; this key never aliases a registration.
-            key: ":primary".to_owned(),
-            label: self
-                .primary_hostname
-                .clone()
-                .unwrap_or_else(|| "Local".to_owned()),
+            id: id.clone(),
+            key: key.to_owned(),
+            label: if local {
+                "Local".into()
+            } else {
+                self.startup_label
+                    .clone()
+                    .unwrap_or_else(|| "Attached host".into())
+            },
             primary: true,
             endpoint: snapshot::DaemonEndpointSummary::Unix {
                 socket: primary
@@ -1043,7 +1143,11 @@ impl DaemonPool {
                     .unwrap_or_default(),
             },
             service: self.primary_cached.service.clone(),
-            hostname: self.primary_hostname.clone(),
+            hostname: self
+                .primary_cached
+                .host_name
+                .clone()
+                .or_else(|| self.primary_hostname.clone()),
             verified_backend: self.primary_backend().cloned(),
             connecting: self.primary_reconnect.active,
             connected: primary_connected,
@@ -1056,7 +1160,32 @@ impl DaemonPool {
             projects: self.primary_cached.projects.clone(),
             workspaces: self.primary_cached.workspaces.clone(),
         };
-        let mut rows = Vec::with_capacity(1 + self.secondary.len());
+        let mut rows = Vec::with_capacity(2 + self.secondary.len());
+        if !local {
+            // An explicit attach does not probe or start the default local daemon.
+            rows.push(snapshot::DaemonRow {
+                id: None,
+                key: LOCAL_DAEMON_ROW.to_owned(),
+                label: "Local".to_owned(),
+                primary: false,
+                endpoint: snapshot::DaemonEndpointSummary::Unix {
+                    socket: crate::default_socket_path(),
+                },
+                service: None,
+                hostname: None,
+                verified_backend: None,
+                connecting: false,
+                connected: false,
+                connect_supported: false,
+                member_feed: Default::default(),
+                link_health: None,
+                reconnect: Default::default(),
+                error: None,
+                registry_version: None,
+                projects: vec![],
+                workspaces: vec![],
+            });
+        }
         rows.push(primary_row);
         for sec in &self.secondary {
             rows.push(
@@ -1108,13 +1237,19 @@ impl DaemonPool {
                 .ok_or("Daemon connection unavailable")?
                 .control();
         }
-        primary.control()
+        if self.primary_cached.service.as_ref() == Some(service) {
+            primary.control()
+        } else {
+            Err("Daemon connection unavailable")
+        }
     }
 
     pub(super) fn has_connected_service(&self, service: &ServiceId) -> bool {
-        self.secondary
-            .iter()
-            .any(|sec| sec.connected && sec.cached.service.as_ref() == Some(service))
+        self.primary_cached.service.as_ref() == Some(service)
+            || self
+                .secondary
+                .iter()
+                .any(|sec| sec.connected && sec.cached.service.as_ref() == Some(service))
     }
 
     pub(super) fn projects_for_backend<'a>(
@@ -1122,6 +1257,9 @@ impl DaemonPool {
         backend: &BackendId,
         fallback: &'a [snapshot::ProjectRow],
     ) -> &'a [snapshot::ProjectRow] {
+        if self.primary_backend() == Some(backend) {
+            return &self.primary_cached.projects;
+        }
         if let Some(sec) = self.secondary.iter().find(|sec| {
             sec.cached
                 .service
@@ -1138,6 +1276,9 @@ impl DaemonPool {
         backend: &BackendId,
         fallback: &'a [snapshot::WorkspaceRow],
     ) -> &'a [snapshot::WorkspaceRow] {
+        if self.primary_backend() == Some(backend) {
+            return &self.primary_cached.workspaces;
+        }
         if let Some(sec) = self.secondary.iter().find(|sec| {
             sec.cached
                 .service

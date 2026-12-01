@@ -288,6 +288,7 @@ impl BackendStateV4 {
         self.mutate(|candidate| {
             let original = &record.original;
             let project = &original.intent.target.project;
+            candidate.require_active_project(project)?;
             let name = candidate
                 .available_name(project, None, "New workspace")
                 .ok_or(BackendStateError::InvalidWorkspace)?;

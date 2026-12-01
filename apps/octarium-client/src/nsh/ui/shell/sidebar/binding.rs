@@ -188,6 +188,9 @@ impl Binding {
                             && filter_backend.is_none_or(|b| &row.key.backend == b)
                     })
                     .collect::<Vec<_>>();
+                if project.archived && children.is_empty() {
+                    continue;
+                }
                 let diagnostic = if backend.is_none() {
                     Some("Backend authority unavailable")
                 } else if model
@@ -267,6 +270,9 @@ impl Binding {
                     .iter()
                     .filter(|row| row.project_id == project.id)
                     .collect::<Vec<_>>();
+                if project.archived && children.is_empty() {
+                    continue;
+                }
                 let diagnostic = if daemon_backend.is_none() {
                     Some("Backend authority unavailable")
                 } else {
@@ -341,7 +347,12 @@ impl Binding {
                     section_start: false,
                 });
             }
-            if mode == Mode::Projects && expanded && children.is_empty() && diagnostic.is_none() {
+            if mode == Mode::Projects
+                && !project.archived
+                && expanded
+                && children.is_empty()
+                && diagnostic.is_none()
+            {
                 rows.push(Row {
                     service: service.clone(),
                     request: model.request,

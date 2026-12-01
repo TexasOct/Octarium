@@ -164,6 +164,20 @@ pub(crate) fn session_peer(
     )
 }
 
+/// Match the registry authority a real successful control bootstrap installs.
+fn install_registry_control(worker: &mut Worker, control: ClientControl) {
+    let service = control.daemon_service_id().unwrap();
+    worker.daemons.set_primary_connected(
+        service,
+        &RegistrySnapshot {
+            version: worker.model.registry_version.clone(),
+            ..Default::default()
+        },
+        None,
+    );
+    worker.backend.install_test_control(control);
+}
+
 pub(crate) struct Harness {
     worker: Worker,
     connection: Option<Connection>,
@@ -172,8 +186,8 @@ pub(crate) struct Harness {
 impl Harness {
     pub(crate) fn new(control: ClientControl) -> Self {
         let mut worker = session::closing::tests::worker();
-        worker.backend.install_test_control(control);
         worker.model = model().0;
+        install_registry_control(&mut worker, control);
         let (panes, inbox) = mpsc::sync_channel(16);
         worker.pane_intents = inbox;
         let (sessions, _) = mailbox::channel();
@@ -277,6 +291,7 @@ fn project_rename_readback_reuses_only_a_projection_covering_the_receipt() {
         harness.worker.model.projects.push(snapshot::ProjectRow {
             id: project.clone(),
             title: projected_name.into(),
+            archived: false,
             version: Some(octarium_api::snapshots::RegistryVersion {
                 revision: projected_revision,
                 ..version.clone()
@@ -371,6 +386,8 @@ fn registry_refresh_does_not_publish_after_navigation_or_over_a_newer_revision()
     for navigate in [false, true] {
         let navigation = Arc::new(AtomicU64::new(1));
         let requests = navigation.clone();
+        let reads = Arc::new(AtomicU64::new(0));
+        let observe_reads = reads.clone();
         let (_, scope) = model();
         let mut incoming = registry(&scope.workspace).to_api().unwrap();
         incoming.version = Some(octarium_api::snapshots::RegistryVersion {
@@ -381,6 +398,7 @@ fn registry_refresh_does_not_publish_after_navigation_or_over_a_newer_revision()
             if request.name.as_str() != octarium_wire::lifecycle::OPERATION_REGISTRY_SNAPSHOT {
                 return None;
             }
+            observe_reads.fetch_add(1, Ordering::Relaxed);
             if navigate {
                 requests.store(2, Ordering::Release);
             }
@@ -392,9 +410,11 @@ fn registry_refresh_does_not_publish_after_navigation_or_over_a_newer_revision()
             generation: "registry-1".into(),
             revision: 5,
         });
+        install_registry_control(&mut harness.worker, peer.control.clone());
         harness
             .worker
             .refresh_registry(scope.request, &scope.service);
+        assert_eq!(reads.load(Ordering::Relaxed), 1);
         assert_eq!(harness.worker.model.workspaces[0].title, "Old name");
         assert_eq!(
             harness

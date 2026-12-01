@@ -1,9 +1,9 @@
 //! Registry and session-list observations.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use octarium_domain::{
     SessionSummary,
-    workspace::{ProjectMetadata, WorkspaceDefinition, WorkspaceId, WorkspaceNaming},
+    workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId, WorkspaceNaming},
 };
 
 use crate::identity::SessionKey;
@@ -12,7 +12,10 @@ use crate::identity::SessionKey;
 pub struct RegistrySnapshot {
     /// Present only for a versioned snapshot from the registry authority.
     pub version: Option<RegistryVersion>,
+    pub host_name: Option<String>,
     pub projects: Vec<ProjectMetadata>,
+    /// Archived projects retain their metadata, workspaces and sessions.
+    pub archived_projects: HashSet<ProjectId>,
     pub workspaces: Vec<WorkspaceDefinition>,
     /// Naming fences captured atomically with the displayed workspace definitions.
     pub workspace_naming: HashMap<WorkspaceId, WorkspaceNaming>,

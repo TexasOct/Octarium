@@ -302,7 +302,7 @@ impl GitService {
         }
         if controller.is_none() {
             *controller = Some(
-                GitController::open(workspace, &root, options(), &cancel)
+                GitController::open(workspace.clone(), &root, options(), &cancel)
                     .map_err(|e| WireBackendError::from(&e))?,
             );
         }
@@ -324,6 +324,16 @@ impl GitService {
                 let mutation = mutation
                     .try_into()
                     .and_then(|mutation| {
+                        if matches!(
+                            &mutation,
+                            octarium_api::git::GitMutation::AddManagedWorktree { .. }
+                                | octarium_api::git::GitMutation::AddWorktree { .. }
+                        ) {
+                            daemon
+                                .member_registry()
+                                .require_active_workspace_project(&workspace.workspace, &root)
+                                .map_err(|error| WireBackendError::from(&error))?;
+                        }
                         let (mutation, path) =
                             managed_worktree::resolve(daemon, controller, mutation)?;
                         let mut receipt = controller

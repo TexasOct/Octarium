@@ -147,11 +147,11 @@ impl ClientControl {
             .map_err(|error| RemoteError::Closed(error.to_string()))
     }
 
-    /// Read the registry on the original control lane without reconnecting.
-    pub(crate) fn registry_snapshot_at(
+    /// Pin a captured registry action to its original lane. No reconnect or replay.
+    pub(crate) fn registry_client_at(
         &self,
         expected: &octarium_api::ServiceId,
-    ) -> Result<octarium_api::snapshots::RegistrySnapshot, RemoteError> {
+    ) -> Result<&RemoteClient, RemoteError> {
         if &self.daemon_service_id()? != expected
             || self.client.server().backend_id != expected.backend.as_str()
             || self.client.server().epoch.0 != expected.epoch
@@ -161,7 +161,15 @@ impl ClientControl {
                 "registry belongs to a different daemon service",
             )));
         }
-        let registry: WireRegistrySnapshot = self.client.call(
+        Ok(&self.client)
+    }
+
+    /// Read the registry on the original control lane without reconnecting.
+    pub(crate) fn registry_snapshot_at(
+        &self,
+        expected: &octarium_api::ServiceId,
+    ) -> Result<octarium_api::snapshots::RegistrySnapshot, RemoteError> {
+        let registry: WireRegistrySnapshot = self.registry_client_at(expected)?.call(
             OPERATION_REGISTRY_SNAPSHOT,
             serde_json::to_value(WireRegistrySnapshotRequest {
                 schema: WIRE_SCHEMA_VERSION,
@@ -206,6 +214,8 @@ impl ClientControl {
                 revision: authority.revision,
             }),
             projects: authority.projects.into_values().collect(),
+            archived_projects: Default::default(),
+            host_name: None,
             workspaces: authority.workspaces.into_values().collect(),
             workspace_naming: Default::default(),
         })
@@ -217,15 +227,7 @@ impl ClientControl {
         &self,
         command: &octarium_api::Command,
     ) -> Result<octarium_api::CommandResult, RemoteError> {
-        let request = octarium_wire::catalog::WireRegistryCommandRequest {
-            schema: WIRE_SCHEMA_VERSION,
-            command: octarium_wire::catalog::WireCommand::try_from(command)?,
-        };
-        let result: octarium_wire::catalog::WireCommandResult = self.control_client()?.call(
-            octarium_wire::catalog::OPERATION_REGISTRY_COMMAND,
-            serde_json::to_value(request)?,
-        )?;
-        Ok(result.to_api()?)
+        self.control_client()?.registry_command(command)
     }
 
     /// Validate a chosen directory without registering it or reading its files here.
@@ -233,15 +235,7 @@ impl ClientControl {
         &self,
         path: impl AsRef<Path>,
     ) -> Result<octarium_domain::workspace::ProjectMetadata, RemoteError> {
-        let request = octarium_wire::registry::WireProjectValidation {
-            schema: WIRE_SCHEMA_VERSION,
-            path: WirePath::from_path(path.as_ref())?,
-        };
-        let project: octarium_wire::catalog::WireProjectMetadata = self.control_client()?.call(
-            octarium_wire::registry::OPERATION_PROJECT_VALIDATE,
-            serde_json::to_value(request)?,
-        )?;
-        Ok(project.to_api()?)
+        self.control_client()?.validate_project(path.as_ref())
     }
 
     /// Register a project root. The daemon owns the store write.
@@ -251,17 +245,58 @@ impl ClientControl {
         display_name: impl Into<String>,
         description: Option<String>,
     ) -> Result<WireProjectRegistered, RemoteError> {
-        let request = WireRegisterProjectRequest::new(
-            WirePath::from_path(root.as_ref())?,
-            display_name,
-            description,
-        );
-        self.control_client()?.call(
+        self.control_client()?
+            .register_project(root.as_ref(), display_name.into(), description)
+    }
+}
+
+impl RemoteClient {
+    pub(crate) fn registry_command(
+        &self,
+        command: &octarium_api::Command,
+    ) -> Result<octarium_api::CommandResult, RemoteError> {
+        let request = octarium_wire::catalog::WireRegistryCommandRequest {
+            schema: WIRE_SCHEMA_VERSION,
+            command: octarium_wire::catalog::WireCommand::try_from(command)?,
+        };
+        let result: octarium_wire::catalog::WireCommandResult = self.call(
+            octarium_wire::catalog::OPERATION_REGISTRY_COMMAND,
+            serde_json::to_value(request)?,
+        )?;
+        Ok(result.to_api()?)
+    }
+
+    pub(crate) fn validate_project(
+        &self,
+        path: &Path,
+    ) -> Result<octarium_domain::workspace::ProjectMetadata, RemoteError> {
+        let request = octarium_wire::registry::WireProjectValidation {
+            schema: WIRE_SCHEMA_VERSION,
+            path: WirePath::from_path(path)?,
+        };
+        let project: octarium_wire::catalog::WireProjectMetadata = self.call(
+            octarium_wire::registry::OPERATION_PROJECT_VALIDATE,
+            serde_json::to_value(request)?,
+        )?;
+        Ok(project.to_api()?)
+    }
+
+    pub(crate) fn register_project(
+        &self,
+        root: &Path,
+        display_name: String,
+        description: Option<String>,
+    ) -> Result<WireProjectRegistered, RemoteError> {
+        let request =
+            WireRegisterProjectRequest::new(WirePath::from_path(root)?, display_name, description);
+        self.call(
             OPERATION_REGISTRY_REGISTER_PROJECT,
             serde_json::to_value(request)?,
         )
     }
+}
 
+impl ClientControl {
     /// Register a workspace inside a registered project.
     pub fn register_workspace(
         &self,

@@ -364,6 +364,7 @@ impl WorkspaceRegistryAdapter {
                     .ok_or(BackendStateError::MissingWorkspace)?
                     .project_id
                     .clone();
+                candidate.require_active_project(&project)?;
                 // Missing legacy owners must be frozen before changing any
                 // inherited project preference, never rebound to today's choice.
                 for session in candidate
@@ -690,7 +691,7 @@ impl WorkspaceRegistryAdapter {
                         {
                             return Err(BackendStateError::ConflictingSessionBinding);
                         }
-                        candidate.assign_session(workspace, proposed.clone())?;
+                        candidate.retain_native_session_member(workspace, proposed.clone())?;
                         candidate
                             .session_agents
                             .insert(proposed.clone(), agent.as_str().to_owned());

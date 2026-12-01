@@ -1167,7 +1167,54 @@ fn draft_worktree_real_daemon_uses_isolated_root_and_preserves_source_checkout()
         !client.exists(),
         "reading branches must not create client storage"
     );
-    assert_eq!(control.registry_snapshot().unwrap().workspaces.len(), 1);
+    let registry = control.registry_snapshot().unwrap();
+    assert_eq!(registry.workspaces.len(), 1);
+
+    // Bypass draft admission: both Git checkout operations must be fenced by
+    // the daemon, before allocating a managed directory or mutating Git.
+    {
+        use crate::{GitCancellation, RemoteGitOperation, RemoteGitResult};
+        use octarium_api::git::{GitMutation, GitWorktreeCheckout};
+
+        let lane = control.registry_client_at(&service).unwrap();
+        lane.set_project_archived(&service, &source.project, registry.version.unwrap(), true)
+            .unwrap();
+        let workspace = control.open_workspace_key(key.clone()).unwrap();
+        let explicit = directory.path().join("explicit-checkout");
+        for action in [
+            GitMutation::AddManagedWorktree {
+                base: trunk.oid.clone(),
+            },
+            GitMutation::AddWorktree {
+                path: explicit.clone(),
+                checkout: GitWorktreeCheckout::Detached {
+                    start_point: Some(trunk.oid.clone()),
+                },
+            },
+        ] {
+            let result = workspace
+                .git()
+                .execute(
+                    RemoteGitOperation::Mutate(action),
+                    &GitCancellation::default(),
+                )
+                .unwrap();
+            let RemoteGitResult::Snapshot {
+                mutation: Some(Err(error)),
+                ..
+            } = result
+            else {
+                panic!("archived project admitted Git checkout creation");
+            };
+            assert_eq!(error.code, octarium_api::ErrorCode::Rejected, "{error}");
+        }
+        assert!(!explicit.exists());
+        assert!(!directory.path().join("data/worktrees").exists());
+        let archived = control.registry_snapshot_at(&service).unwrap();
+        assert!(archived.archived_projects.contains(&source.project));
+        lane.set_project_archived(&service, &source.project, archived.version.unwrap(), false)
+            .unwrap();
+    }
 
     let result = connection
         .create_workspace(

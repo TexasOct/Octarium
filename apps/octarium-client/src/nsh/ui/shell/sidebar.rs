@@ -107,7 +107,11 @@ pub(crate) fn navigation(
         );
     });
     let empty = computed(move || rows.get().is_empty());
-    let has_projects = computed(move || model.with(|model| !model.projects.is_empty()));
+    let has_projects = computed(move || {
+        model.with(|model| {
+            model.projects.iter().any(|project| !project.archived) || !model.workspaces.is_empty()
+        })
+    });
     let connected = computed(move || model.with(|model| model.connected));
     // "No projects" is a fact only once this connection's registry arrived.
     let registry_read = computed(move || {
@@ -849,6 +853,9 @@ enum HostAction {
 
 fn profile_action(row: &crate::nsh::window::model::DaemonRow) -> Option<HostAction> {
     row.id.as_ref()?;
+    if row.key == crate::runtime::snapshot::LOCAL_DAEMON_ROW || (row.primary && !row.connected) {
+        return None;
+    }
     if row.connected || row.connecting {
         Some(HostAction::Disconnect)
     } else if !row.connect_supported {
@@ -890,11 +897,7 @@ fn host_menu_entries(
         .iter()
         .enumerate()
         .map(|(idx, d)| {
-            let local = d.primary
-                && matches!(
-                    d.endpoint,
-                    crate::nsh::window::model::DaemonEndpointSummary::Unix { .. }
-                );
+            let local = d.key == crate::runtime::snapshot::LOCAL_DAEMON_ROW;
             let workspaces = if d.primary && d.workspaces.is_empty() {
                 m.workspaces.len()
             } else {
@@ -1232,7 +1235,11 @@ fn host_menu_pill(
                             MessageId::NavigatorHostOnline
                         } else if entry.connecting {
                             MessageId::NavigatorHostConnecting
-                        } else if entry.action.is_none() && entry.key != ":primary" {
+                        } else if entry.action.is_none()
+                            && !entry.local
+                            && entry.key != crate::runtime::snapshot::ATTACHED_DAEMON_ROW
+                            && !entry.verified
+                        {
                             MessageId::NavigatorHostUnsupported
                         } else if entry.verified {
                             MessageId::NavigatorHostVerified

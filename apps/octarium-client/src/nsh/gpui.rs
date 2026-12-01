@@ -74,7 +74,10 @@ pub(super) fn run() -> ExitCode {
             return super::launch::daemons::run(command);
         }
         Ok(super::launch::Launch::Registered(id)) => match super::launch::registered_profile(&id) {
-            Ok(profile) => (None, Some(profile)),
+            Ok(profile) => {
+                assert!(super::STARTUP_PROFILE.set(id).is_ok());
+                (None, Some(profile))
+            }
             Err(error) => {
                 eprintln!("{error}");
                 return ExitCode::FAILURE;

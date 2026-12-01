@@ -104,10 +104,8 @@ fn unknown_backend_a_does_not_block_b_or_probe_through_b_and_same_backend_reconn
     assert_eq!(h.worker.renames.len(), 1);
 
     h.worker.backend.disconnect();
-    h.worker
-        .backend
-        .install_test_control(peer_b.control.clone());
     h.worker.model = model_b;
+    install_registry_control(&mut h.worker, peer_b.control.clone());
     let ticket_b = Ticket::pending();
     h.worker
         .begin_workspace_rename(capture_b.clone(), "New name".into(), ticket_b.clone());
@@ -267,8 +265,8 @@ fn unresolved_backend_capacity_refuses_without_evicting_any_original() {
         }
         None
     });
-    worker.backend.install_test_control(peer.control.clone());
     worker.model = model().0;
+    install_registry_control(&mut worker, peer.control.clone());
     let refused = Ticket::pending();
     worker.begin_workspace_rename(model().1, "New name".into(), refused.clone());
     assert!(matches!(refused.phase(), Phase::Failed(detail) if detail.contains("capacity")));

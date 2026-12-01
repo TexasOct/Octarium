@@ -45,6 +45,7 @@ impl Worker {
                 PaneIntent::RenameRegistry(queued) => queued.dispatch(self),
                 PaneIntent::WorkspaceArchive(action) => self.workspace_archive(action),
                 PaneIntent::RemoveProject(action) => self.remove_project(action),
+                PaneIntent::HostChange(action) => self.change_host(action),
                 PaneIntent::RenameSession(queued) => queued.dispatch(self),
                 PaneIntent::CloseSession(queued) => queued.dispatch(self),
                 PaneIntent::Registry(queued) => queued.dispatch(self),
@@ -71,8 +72,10 @@ impl Worker {
                         } else {
                             None
                         };
-                    self.daemons.handle_command(command, &self.backend);
-                    if active_disconnect
+                    let detach_startup = self.daemons.handle_command(command, &self.backend);
+                    if detach_startup {
+                        self.detach_startup_profile();
+                    } else if active_disconnect
                         || edited_backend
                             .is_some_and(|backend| !self.daemons.owns_backend(&backend))
                     {

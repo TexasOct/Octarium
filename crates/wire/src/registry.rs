@@ -2,6 +2,27 @@
 use octarium_api as api;
 pub const OPERATION_WORKSPACE_ARCHIVES: &str = "registry.workspace_archives";
 pub const OPERATION_SET_WORKSPACE_ARCHIVED: &str = "registry.set_workspace_archived";
+pub const OPERATION_SET_PROJECT_ARCHIVED: &str = "registry.set_project_archived";
+pub const OPERATION_SET_HOST_NAME: &str = "registry.set_host_name";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WireSetHostName {
+    pub schema: u32,
+    pub service: super::ids::WireServiceId,
+    pub version: super::catalog::WireRegistryVersion,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WireSetProjectArchived {
+    pub schema: u32,
+    pub service: super::ids::WireServiceId,
+    pub project: super::ids::WirePath,
+    pub version: super::catalog::WireRegistryVersion,
+    pub archived: bool,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

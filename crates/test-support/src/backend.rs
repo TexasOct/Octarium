@@ -181,6 +181,8 @@ impl ControlledBackend {
             },
             registry: RegistrySnapshot {
                 version: None,
+                archived_projects: Default::default(),
+                host_name: None,
                 workspace_naming: HashMap::from([(
                     workspace.workspace.clone(),
                     octarium_domain::workspace::WorkspaceNaming::user(),

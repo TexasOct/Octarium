@@ -78,6 +78,7 @@ enum PaneIntent {
     RenameRegistry(rename::Queued),
     WorkspaceArchive(archive::Action),
     RemoveProject(archive::RemoveProject),
+    HostChange(archive::HostAction),
     RenameSession(rename::SessionQueued),
     CloseSession(session::closing::Queued),
     Files(FilesIntent),
@@ -235,6 +236,7 @@ struct Observation {
     backend: BackendHandle,
     sessions: SessionController,
     service: ServiceId,
+    daemon_service: ServiceId,
     published_cursor: Option<octarium_api::identity::EventCursor>,
     details: session::details::Details,
     /// Selected sessions pre-opened from saved layout hints before the UI

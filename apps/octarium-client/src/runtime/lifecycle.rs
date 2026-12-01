@@ -7,14 +7,30 @@ use crate::runtime::*;
 impl Connection {
     pub(crate) fn start(
         profile: crate::management::LocalProfile,
+        startup_profile: Option<crate::daemon::ProfileId>,
         local_ready: Arc<AtomicBool>,
     ) -> std::io::Result<Self> {
-        Self::start_in(profile, crate::preferences::client_directory(), local_ready)
+        Self::start_with_profile(
+            profile,
+            crate::preferences::client_directory(),
+            startup_profile,
+            local_ready,
+        )
     }
 
+    #[cfg(test)]
     pub(super) fn start_in(
         profile: crate::management::LocalProfile,
         client_directory: std::path::PathBuf,
+        local_ready: Arc<AtomicBool>,
+    ) -> std::io::Result<Self> {
+        Self::start_with_profile(profile, client_directory, None, local_ready)
+    }
+
+    pub(super) fn start_with_profile(
+        profile: crate::management::LocalProfile,
+        client_directory: std::path::PathBuf,
+        startup_profile: Option<crate::daemon::ProfileId>,
         local_ready: Arc<AtomicBool>,
     ) -> std::io::Result<Self> {
         let file_creates = files::create::Owner::new();
@@ -97,7 +113,7 @@ impl Connection {
                 bookmarks: viewport_cache::Cache::open_bookmarks(client_directory.clone()),
                 viewport_handoffs: Default::default(),
                 backend: BackendOwner::new(profile, client_directory),
-                daemons: daemons::DaemonPool::default(),
+                daemons: daemons::DaemonPool::with_startup_profile(startup_profile),
                 actions: pending,
                 latest: mailbox,
                 request: current,
@@ -307,6 +323,32 @@ impl Worker {
         self.model.status = Status::ObservationUnavailable;
         self.publish();
         self.retire_sessions();
+    }
+
+    pub(super) fn detach_startup_profile(&mut self) {
+        let active = self
+            .model
+            .selected
+            .as_ref()
+            .map(|key| &key.backend)
+            .or_else(|| {
+                self.model
+                    .registry_service
+                    .as_ref()
+                    .map(|service| &service.backend)
+            });
+        let on_secondary = active.is_some_and(|backend| self.daemons.owns_backend(backend));
+        self.daemons.detach_startup_profile(&mut self.backend);
+        self.reconnect.clear();
+        if !on_secondary {
+            self.model.reconnect = self.reconnect.snapshot();
+            self.model.link_health = None;
+            self.model.server_hostname = None;
+            self.model.registry_version = None;
+            self.model.projects.clear();
+            self.model.workspaces.clear();
+            self.disconnect_selected_daemon();
+        }
     }
 
     pub(super) fn disconnect_selected_daemon(&mut self) {

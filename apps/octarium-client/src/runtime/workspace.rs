@@ -113,6 +113,7 @@ impl Connection {
 impl Observation {
     pub(super) fn subscribe(workspace: impl Into<Arc<RemoteWorkspace>>) -> Result<Self, Failure> {
         let workspace = workspace.into();
+        let daemon_service = workspace.daemon_service_id()?;
         let backend = workspace.backend();
         let service = backend.identity();
         let sessions =
@@ -124,6 +125,7 @@ impl Observation {
             backend,
             sessions,
             service,
+            daemon_service,
             published_cursor: None,
             details: Default::default(),
             pending_hints: HashSet::new(),
@@ -813,6 +815,8 @@ impl Worker {
         }
         // Re-admit navigation only after acquisition validated this control
         // bootstrap against the workspace transport, never its observation epoch.
+        self.daemons
+            .project_registry_for(&expected_daemon, &mut self.model);
         self.model.registry_service = Some(expected_daemon.clone());
         self.model.registry_request = Some(request);
         self.model.connected = true;
@@ -952,9 +956,9 @@ impl Worker {
         let registry = control
             .registry_snapshot_at(service)
             .map_err(|error| error.to_string())?;
-        self.daemons
-            .update_registry_for(&service.backend, &registry);
-        if self.model.registry_service.as_ref() == Some(service) {
+        if self.daemons.update_registry_for(service, &registry)
+            && self.model.registry_service.as_ref() == Some(service)
+        {
             self.model.registry(&service.backend, &registry);
         }
         self.model.error = None;

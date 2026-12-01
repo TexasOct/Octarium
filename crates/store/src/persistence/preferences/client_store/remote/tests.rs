@@ -32,6 +32,8 @@ fn registry(root: &std::path::Path) -> RegistrySnapshot {
     };
     RegistrySnapshot {
         version: None,
+        archived_projects: Default::default(),
+        host_name: None,
         workspace_naming: std::collections::HashMap::from([(
             workspace.id.clone(),
             octarium_domain::workspace::WorkspaceNaming::user(),

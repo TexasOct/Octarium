@@ -26,11 +26,46 @@ pub(crate) struct RemoveProject {
     pub version: RegistryVersion,
 }
 
+pub(crate) type HostReply = std::sync::mpsc::Receiver<Result<(), String>>;
+
+pub(crate) enum HostChange {
+    Name(String),
+    ProjectArchived { project: ProjectId, archived: bool },
+    ProjectName { project: ProjectId, name: String },
+    RegisterProject(std::path::PathBuf),
+}
+
+pub(super) struct HostAction {
+    service: ServiceId,
+    version: RegistryVersion,
+    change: HostChange,
+    reply: std::sync::mpsc::SyncSender<Result<(), String>>,
+}
+
 impl Connection {
     pub(crate) fn remove_project(&self, action: RemoveProject) -> Result<(), String> {
         self.panes
             .try_send(PaneIntent::RemoveProject(action))
             .map_err(|_| "Unable to queue project removal".into())
+    }
+
+    pub(crate) fn change_host(
+        &self,
+        service: ServiceId,
+        version: RegistryVersion,
+        change: HostChange,
+    ) -> Result<HostReply, String> {
+        let (reply, receiver) = std::sync::mpsc::sync_channel(1);
+        self.panes
+            .try_send(PaneIntent::HostChange(HostAction {
+                service,
+                version,
+                change,
+                reply,
+            }))
+            .map_err(|_| "Unable to queue the host change".to_owned())?;
+        self.wake_worker();
+        Ok(receiver)
     }
 
     pub(crate) fn install_presentation_store(
@@ -180,6 +215,75 @@ impl Worker {
         Ok(())
     }
 
+    pub(super) fn change_host(&mut self, action: HostAction) {
+        let HostAction {
+            service,
+            version,
+            change,
+            reply,
+        } = action;
+        let outcome = (|| {
+            let control = self.daemons.control_for_service(&self.backend, &service)?;
+            let lane = control.registry_client_at(&service).map_err(detail)?;
+            let mutation = match change {
+                HostChange::Name(name) => lane.set_host_name(&service, version, name),
+                HostChange::ProjectArchived { project, archived } => {
+                    lane.set_project_archived(&service, &project, version, archived)
+                }
+                HostChange::ProjectName { project, name } => lane
+                    .registry_command(&octarium_api::Command::RenameProject {
+                        backend: service.backend.clone(),
+                        project,
+                        expected_generation: version.generation,
+                        expected_revision: version.revision,
+                        name,
+                    })
+                    .map(|_| ())
+                    .map_err(detail),
+                HostChange::RegisterProject(root) => lane
+                    .validate_project(&root)
+                    .map_err(detail)
+                    .and_then(|project| {
+                        lane.register_project(
+                            project.id.as_path(),
+                            project.display_name,
+                            project.description,
+                        )
+                        .map(|_| ())
+                        .map_err(detail)
+                    }),
+            };
+            // Refresh the exact host even after stale or ambiguous outcomes. Never replay a write.
+            let mut registry = control.registry_snapshot_at(&service);
+            for _ in 0..4 {
+                if !matches!(&registry, Err(crate::ipc::RemoteError::Operation(error)) if error.code == octarium_api::ErrorCode::Busy)
+                    || self.stop.load(Ordering::Acquire)
+                {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(15));
+                registry = control.registry_snapshot_at(&service);
+            }
+            match registry {
+                Ok(registry) => {
+                    if self.daemons.update_registry_for(&service, &registry)
+                        && self.model.registry_service.as_ref() == Some(&service)
+                    {
+                        self.model.registry(&service.backend, &registry);
+                    }
+                    mutation
+                }
+                Err(error) => mutation.and_then(|()| {
+                    Err(format!(
+                        "Saved, but could not refresh this host: {}",
+                        detail(error)
+                    ))
+                }),
+            }
+        })();
+        let _ = reply.try_send(outcome);
+    }
+
     pub(super) fn workspace_archive(&mut self, action: Action) {
         let Action {
             request,
@@ -221,9 +325,9 @@ impl Worker {
         }
         match registry {
             Ok(registry) => {
-                self.daemons
-                    .update_registry_for(&service.backend, &registry);
-                if self.model.registry_service.as_ref() == Some(&service) {
+                if self.daemons.update_registry_for(&service, &registry)
+                    && self.model.registry_service.as_ref() == Some(&service)
+                {
                     self.model.registry(&service.backend, &registry);
                     if self.model.selected.is_none() {
                         self.model.status = if self.model.workspaces.is_empty() {
@@ -322,7 +426,23 @@ impl Worker {
             self.retire_close_workspace(key);
         }
         if archived && self.model.selected.as_ref() == Some(key) {
-            self.clear_archived_selection(key);
+            self.withdraw_files();
+            self.session.withdraw();
+            self.withdraw_sessions();
+            self.retire_sessions();
+            self.snapshots.clear();
+            if let Ok(mut terminals) = self.terminals.lock() {
+                terminals.current.remove(key);
+            }
+            self.model.archive.deselected = Some(key.clone());
+            self.model.selected = None;
+            self.model.service = None;
+            self.model.sessions.clear();
+            self.model.session_tabs.clear();
+            self.model.sessions_reset = true;
+            self.model.git = Default::default();
+            self.model.files = Default::default();
+            self.model.status = Status::SelectWorkspace;
         }
         // The daemon has already confirmed the change. Fence outstanding layout captures
         // independently of whether this workspace happened to be selected in a window.

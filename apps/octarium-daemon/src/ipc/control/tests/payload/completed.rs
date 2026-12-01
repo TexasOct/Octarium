@@ -25,6 +25,8 @@ fn snapshot_reply() -> WireSubscribeReply {
                 revision: 3,
                 registry: WireRegistrySnapshot {
                     version: None,
+                    archived_projects: vec![],
+                    host_name: None,
                     workspace_naming: Default::default(),
                     projects: Vec::new(),
                     workspaces: Vec::new(),

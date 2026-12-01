@@ -62,6 +62,28 @@ fn DraftNavigationFixture() -> impl IntoElement {
                     }
                 })
         })
+        .child({
+            let state = state.clone();
+            nsh_base::button()
+                .accessibility_label("Open stale remote project")
+                .on_press(move || {
+                    let captured = state.model.with_untracked(|model| {
+                        let remote = &model.daemons[1];
+                        (
+                            model.request,
+                            remote.service.clone().unwrap(),
+                            remote.projects[0].id.clone(),
+                        )
+                    });
+                    // The same backend and project are present, but from a new service.
+                    state
+                        .model
+                        .update(|model| model.daemons[1].service.as_mut().unwrap().epoch += 1);
+                    if state.open_draft(Some(captured)) {
+                        drawer.set(false);
+                    }
+                })
+        })
         .child(
             nsh_base::button()
                 .accessibility_label("Show workspace")
@@ -153,6 +175,7 @@ fn seed_draft_hosts(model: &mut crate::nsh::window::model::Model) {
     let project = |title: &str, root: &str| ProjectRow {
         id: ProjectId::from_persisted_path(Path::new(root)).unwrap(),
         title: title.into(),
+        archived: false,
         version: None,
     };
     let host = |name: &str, primary, epoch, projects| {
@@ -221,6 +244,17 @@ fn seed_draft_hosts(model: &mut crate::nsh::window::model::Model) {
         naming: None,
     }];
     model.daemons = vec![local, remote];
+}
+
+#[test]
+fn stale_project_action_does_not_open_the_draft_on_another_host() {
+    let mut ui = MenuHarness::new(&Root::new::<DraftNavigationFixture>(|| ()), 1000.0, 900.0);
+    ui.press("Seed two hosts");
+    assert_eq!(width(&ui, "Retained draft"), 0.0);
+    ui.press("Open stale remote project");
+    assert_eq!(width(&ui, "Retained draft"), 0.0);
+    open_draft(&mut ui);
+    assert!(width(&ui, "Retained draft") > 0.0);
 }
 
 #[test]

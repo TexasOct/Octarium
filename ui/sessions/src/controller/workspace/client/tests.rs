@@ -261,6 +261,8 @@ impl CommandBackend {
             },
             registry: RegistrySnapshot {
                 version: None,
+                archived_projects: Default::default(),
+                host_name: None,
                 workspace_naming: std::collections::HashMap::from([(
                     workspace.workspace.clone(),
                     octarium_domain::workspace::WorkspaceNaming::user(),

@@ -1,11 +1,14 @@
-//! Window-local editor for secondary daemon registrations.
+//! Host management. Saved connections and daemon-owned settings have separate receipts.
+mod detail;
 use std::sync::mpsc::TryRecvError;
 
 use super::*;
 use crate::{
     daemon::{ProfileCatalog, ProfileDraft, ProfileEndpoint, ProfileRecord},
     nsh::window::{HostProfilesReply as Reply, ProfileChange},
+    runtime::archive::HostReply,
 };
+use detail::{HostScope, HostTarget};
 use nsh_core::keymap::When;
 use octarium_ui_surface::dialog::{self, Action};
 use octarium_ui_theme::style::space;
@@ -15,6 +18,13 @@ type Locale = ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>;
 #[derive(Clone, PartialEq)]
 enum Page {
     List,
+    Details(HostTarget),
+    Project(HostTarget, octarium_domain::workspace::ProjectId),
+    Name {
+        target: HostTarget,
+        scope: HostScope,
+        project: Option<octarium_domain::workspace::ProjectId>,
+    },
     Add,
     Edit(ProfileRecord),
     Remove(ProfileRecord),
@@ -30,6 +40,8 @@ pub(crate) struct HostManager {
     busy: Signal<bool>,
     error: Signal<Option<String>>,
     reply: Stored<RefCell<Option<(Reply, bool)>>>,
+    host_reply: Stored<RefCell<Option<(HostReply, Option<Page>)>>>,
+    show_archived: Signal<bool>,
 }
 
 impl HostManager {
@@ -43,6 +55,8 @@ impl HostManager {
             busy: signal(false),
             error: signal(None),
             reply: stored(RefCell::new(None)),
+            host_reply: stored(RefCell::new(None)),
+            show_archived: signal(false),
         }
     }
 
@@ -73,6 +87,38 @@ impl HostManager {
         self.page.set(page);
     }
 
+    fn inspect(self, target: HostTarget) {
+        self.show_archived.set(false);
+        self.show(Page::Details(target));
+    }
+
+    fn edit_name(
+        self,
+        target: HostTarget,
+        scope: HostScope,
+        project: Option<octarium_domain::workspace::ProjectId>,
+        name: String,
+    ) {
+        self.show(Page::Name {
+            target,
+            scope,
+            project,
+        });
+        self.name.set(name);
+    }
+
+    fn enqueue_host(self, request: Result<HostReply, String>, next: Option<Page>) {
+        self.busy.set(request.is_ok());
+        match request {
+            Ok(reply) => {
+                self.host_reply
+                    .with(|slot| *slot.borrow_mut() = Some((reply, next)));
+                self.error.set(None);
+            }
+            Err(error) => self.error.set(Some(error)),
+        }
+    }
+
     fn enqueue(self, request: Result<Reply, String>, return_to_list: bool) {
         match request {
             Ok(reply) => {
@@ -86,7 +132,6 @@ impl HostManager {
     }
 
     fn reload(self, state: &ViewState) {
-        self.catalog.set(None);
         self.enqueue(state.load_host_profiles(), false);
     }
 
@@ -97,7 +142,7 @@ impl HostManager {
         let name = self.name.get_untracked();
         let address = self.address.get_untracked();
         let change = match page {
-            Page::List => return,
+            Page::List | Page::Details(_) | Page::Project(..) | Page::Name { .. } => return,
             Page::Add => {
                 ProfileDraft::from_url(name.trim(), address.trim()).map(ProfileChange::Add)
             }
@@ -124,19 +169,19 @@ impl HostManager {
         }
     }
 
-    fn poll(self, disconnected: impl FnOnce() -> String) {
-        let result = self.reply.with(|slot| {
-            let mut slot = slot.borrow_mut();
-            let (reply, return_to_list) = slot.as_ref()?;
-            let result = reply.try_recv();
-            if matches!(result, Err(TryRecvError::Empty)) {
-                return None;
+    fn poll(self, disconnected: impl Fn() -> String) {
+        if let Some((result, next)) = self.host_reply.with(|slot| take_reply(slot)) {
+            self.busy.set(false);
+            match result.unwrap_or_else(|_| Err(disconnected())) {
+                Ok(()) => {
+                    if let Some(page) = next {
+                        self.show(page);
+                    }
+                }
+                Err(error) => self.error.set(Some(error)),
             }
-            let return_to_list = *return_to_list;
-            slot.take();
-            Some((result, return_to_list))
-        });
-        if let Some((result, return_to_list)) = result {
+        }
+        if let Some((result, return_to_list)) = self.reply.with(|slot| take_reply(slot)) {
             self.busy.set(false);
             match result.unwrap_or_else(|_| Err(disconnected())) {
                 Ok(catalog) => {
@@ -149,6 +194,17 @@ impl HostManager {
             }
         }
     }
+}
+
+fn take_reply<T, C>(
+    slot: &RefCell<Option<(std::sync::mpsc::Receiver<T>, C)>>,
+) -> Option<(Result<T, TryRecvError>, C)> {
+    let mut slot = slot.borrow_mut();
+    let result = slot.as_ref()?.0.try_recv();
+    if matches!(result, Err(TryRecvError::Empty)) {
+        return None;
+    }
+    slot.take().map(|(_, context)| (result, context))
 }
 
 fn address_locked(record: &ProfileRecord) -> bool {
@@ -184,12 +240,11 @@ pub(crate) fn modal(state: ViewState, manager: HostManager, copy: Locale) -> imp
     when(
         move || manager.open.get(),
         move || {
-            if state.connection.is_none() {
-                return view().into_element();
-            }
             name_composing.set(false);
             address_composing.set(false);
-            manager.reload(&state);
+            if state.connection.is_some() {
+                manager.reload(&state);
+            }
             let dismiss = move || {
                 if !composing() && !manager.busy.get_untracked() {
                     manager.open.set(false);
@@ -212,6 +267,12 @@ pub(crate) fn modal(state: ViewState, manager: HostManager, copy: Locale) -> imp
             let page_title = move || {
                 tr(match manager.page.get() {
                     Page::List => MessageId::NavigatorHostManage,
+                    Page::Details(_) => MessageId::NavigatorHostDetails,
+                    Page::Project(..) => MessageId::NavigatorProjects,
+                    Page::Name {
+                        project: Some(_), ..
+                    } => MessageId::NavigatorRenameProject,
+                    Page::Name { .. } => MessageId::NavigatorHostName,
                     Page::Add => MessageId::NavigatorHostAdd,
                     Page::Edit(_) => MessageId::NavigatorHostEdit,
                     Page::Remove(_) => MessageId::NavigatorHostDelete,
@@ -248,11 +309,24 @@ pub(crate) fn modal(state: ViewState, manager: HostManager, copy: Locale) -> imp
                     .child(dynamic(move || {
                         let page = manager.page.get();
                         let body = view().flex_col().gap(px(space::MD)).w_full();
-                        let Some(catalog) = manager.catalog.get() else { return body; };
+                        let catalog = manager.catalog.get();
                         let blocked = move || manager.busy.get() || composing();
+                        let detail = detail::Detail { state: &form_state, manager, copy, blocked };
                         match page {
-                            Page::List => profile_list(body, &catalog, manager, copy, blocked, &form_state),
+                            Page::List => {
+                                let body = body.child(detail.local_row()).child(detail.attached_row());
+                                if let Some(catalog) = catalog {
+                                    profile_list(body, &catalog, manager, copy, blocked, &form_state)
+                                } else {
+                                    body
+                                }
+                            }
+                            Page::Details(target) => detail.host(body, target, catalog.as_ref()),
+                            Page::Project(target, project) => detail.project(body, target, project),
+                            Page::Name { target, scope, project } =>
+                                detail.name_form(body, target, scope, project, name_composing),
                             Page::Add | Page::Edit(_) | Page::Remove(_) => {
+                                let Some(catalog) = catalog else { return body; };
                                 let state = form_state.clone();
                                 let revision = catalog.revision;
                                 let deleting = matches!(&page, Page::Remove(_));
@@ -320,6 +394,7 @@ fn profile_list(
                     .map(|record| {
                         let edit = record.clone();
                         let remove = record.clone();
+                        let target = HostTarget::Remote(record.id.clone());
                         let profile = record.id.clone();
                         let online = computed(move || {
                             model.with(|m| {
@@ -342,11 +417,6 @@ fn profile_list(
                                     .child(
                                         text(record.configuration.label.clone())
                                             .modern_type(typography::PROJECT)
-                                            .truncate(),
-                                    )
-                                    .child(
-                                        text(endpoint_text(&record.configuration.endpoint))
-                                            .modern_secondary()
                                             .truncate(),
                                     )
                                     .child(
@@ -385,6 +455,12 @@ fn profile_list(
                             )
                             .child(
                                 dialog::actions()
+                                    .child(action(
+                                        copy,
+                                        MessageId::NavigatorHostDetails,
+                                        blocked,
+                                        move || manager.inspect(target.clone()),
+                                    ))
                                     .child(action(
                                         copy,
                                         MessageId::NavigatorHostEdit,
@@ -455,17 +531,64 @@ fn action(
     disabled: impl Fn() -> bool + 'static,
     press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    let title = move || copy.with(|i| i.borrow_mut().tr(label, &[]));
+    labeled_action(
+        label,
+        move || copy.with(|i| i.borrow_mut().tr(label, &[])),
+        disabled,
+        press,
+    )
+}
+
+fn connection_action(
+    copy: Locale,
+    label: MessageId,
+    host: String,
+    disabled: impl Fn() -> bool + 'static,
+    press: impl Fn() + 'static,
+) -> impl IntoElement {
+    labeled_action(
+        label,
+        move || {
+            copy.with(|i| {
+                i.borrow_mut()
+                    .tr(label, &[("host", UiValue::Text(host.clone()))])
+            })
+        },
+        disabled,
+        press,
+    )
+}
+
+fn labeled_action(
+    label: MessageId,
+    title: impl Fn() -> String + Clone + 'static,
+    disabled: impl Fn() -> bool + 'static,
+    press: impl Fn() + 'static,
+) -> impl IntoElement {
     let (icon, tone) = match label {
         MessageId::NavigatorHostAdd => ("plus", Action::Primary),
         MessageId::SettingsSave => ("check", Action::Primary),
         MessageId::NavigatorHostDelete => ("trash", Action::Danger),
-        MessageId::NavigatorHostEdit => ("pencil", Action::Neutral),
-        MessageId::NavigatorHostProfilesReload => ("refresh-cw", Action::Neutral),
+        MessageId::NavigatorHostEdit
+        | MessageId::NavigatorHostName
+        | MessageId::NavigatorHostRenameAdvertised => ("pencil", Action::Neutral),
+        MessageId::NavigatorHostProfilesReload | MessageId::NavigatorHostRetry => {
+            ("refresh-cw", Action::Neutral)
+        }
+        MessageId::NavigatorHostDetails => ("server", Action::Neutral),
+        MessageId::NavigatorHostConnect => ("plug", Action::Neutral),
+        MessageId::NavigatorHostDisconnect => ("unplug", Action::Neutral),
+        MessageId::NavigatorAddProjectFolder => ("plus", Action::Neutral),
+        MessageId::NavigatorRenameProject => ("pencil", Action::Neutral),
+        MessageId::NavigatorHostArchiveProject => ("archive", Action::Neutral),
+        MessageId::NavigatorHostRestoreProject => ("archive-restore", Action::Neutral),
+        MessageId::NavigatorHostBack => ("arrow-left", Action::Neutral),
+        MessageId::NavigatorHostArchivedProjects => ("archive", Action::Neutral),
         _ => ("close", Action::Neutral),
     };
+    let accessibility = title.clone();
     dialog::action(icon, tone)
-        .accessibility_label(move || Some(title().into()))
+        .accessibility_label(move || Some(accessibility().into()))
         .disabled(disabled)
         .on_press(press)
         .child(text(title))

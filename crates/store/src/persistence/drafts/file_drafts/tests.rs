@@ -21,6 +21,8 @@ fn detached_client_drafts_restore_in_the_same_scoped_namespace_and_reject_foreig
         || {
             Ok(octarium_api::snapshots::RegistrySnapshot {
                 version: None,
+                archived_projects: Default::default(),
+                host_name: None,
                 projects: vec![],
                 workspaces: vec![],
                 workspace_naming: Default::default(),

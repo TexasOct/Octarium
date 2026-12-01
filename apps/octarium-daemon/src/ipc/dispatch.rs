@@ -99,6 +99,10 @@ pub(crate) fn answer(state: &DaemonState, origin: u64, request: &OperationReques
         octarium_wire::registry::OPERATION_SET_WORKSPACE_ARCHIVED => {
             registry::set_workspace_archived(state, origin, request)
         }
+        octarium_wire::registry::OPERATION_SET_PROJECT_ARCHIVED => {
+            registry::set_project_archived(state, request)
+        }
+        octarium_wire::registry::OPERATION_SET_HOST_NAME => registry::set_host_name(state, request),
         octarium_wire::registry::OPERATION_REGISTRY_REMOVE => {
             registry::remove_registry(state, request)
         }

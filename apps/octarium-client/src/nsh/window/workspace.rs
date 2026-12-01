@@ -510,6 +510,18 @@ impl ViewState {
         if self.navigation_blocked() {
             return false;
         }
+        // A retained project action is valid only for its original registry.
+        // Refuse it before opening the generic composer or closing the drawer.
+        if let Some((request, service, id)) = &project
+            && !self.model.with_untracked(|model| {
+                model.request == *request
+                    && model
+                        .draft_projects(service)
+                        .is_some_and(|rows| rows.iter().any(|row| &row.id == id))
+            })
+        {
+            return false;
+        }
         batch(|| {
             self.abandon_first_send();
             self.explicit_workspace_navigation.set(true);

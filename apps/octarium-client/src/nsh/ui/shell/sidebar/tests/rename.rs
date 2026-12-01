@@ -31,6 +31,7 @@ fn Fixture() -> impl IntoElement {
     let state = ViewState::fixture(CONNECTION.with(|s| s.borrow_mut().take().unwrap()));
     let (mut model, _) = model();
     model.projects.push(ProjectRow {
+        archived: false,
         version: Some(octarium_api::snapshots::RegistryVersion {
             generation: "project-test".into(),
             revision: 8,

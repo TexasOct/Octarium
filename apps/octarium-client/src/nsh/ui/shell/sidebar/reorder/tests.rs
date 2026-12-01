@@ -44,16 +44,19 @@ fn setup_state_with_projects() -> (
     let p_c = project_id("/project-c");
     snapshot.projects = vec![
         RegistryProject {
+            archived: false,
             id: p_a.clone(),
             title: "Project A".into(),
             version: None,
         },
         RegistryProject {
+            archived: false,
             id: p_b.clone(),
             title: "Project B".into(),
             version: None,
         },
         RegistryProject {
+            archived: false,
             id: p_c.clone(),
             title: "Project C".into(),
             version: None,

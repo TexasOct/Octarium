@@ -245,6 +245,7 @@ fn settled_settings_keep_pickers_ready_on_unrelated_model_publications() {
         current.registry_request = Some(42);
         current.registry_service = Some(service.clone());
         current.projects.push(ProjectRow {
+            archived: false,
             version: None,
             id: project,
             title: "Saved".into(),
@@ -359,6 +360,7 @@ fn settings_receipt_rejects_a_reconnected_service() {
         Some(42),
         Some(&service),
         std::slice::from_ref(&ProjectRow {
+            archived: false,
             version: None,
             id: ProjectId::from_persisted_path(&project).unwrap(),
             title: "Saved".into(),

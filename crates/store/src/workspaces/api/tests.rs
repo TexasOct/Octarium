@@ -774,6 +774,99 @@ fn workspace_archive_survives_reopen_and_restores_the_same_membership() {
 }
 
 #[test]
+fn project_archive_survives_reopen_and_preserves_workspaces_and_sessions() {
+    use octarium_agent_protocol::{AgentKey, NativeSessionIdentity, NativeSessionRef};
+
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("project");
+    fs::create_dir_all(&root).unwrap();
+    let (adapter, paths) = open(dir.path(), "gen-one");
+    let WorkspaceDefinition {
+        project_id: project,
+        id: workspace,
+        ..
+    } = register_project_with_workspace(&adapter, root, "Project", None);
+    let session = SessionId::new("sess-project");
+    adapter.assign_session(&workspace, session.clone()).unwrap();
+    let before = adapter.snapshot();
+    let version = before.version.as_ref().unwrap();
+    let epoch = adapter.session_membership_epoch(&session).unwrap();
+    adapter
+        .set_project_archived(&project, &version.generation, version.revision, true)
+        .unwrap();
+    drop(adapter);
+
+    let adapter = WorkspaceRegistryAdapter::open_published(paths, "gen-one", backend_id()).unwrap();
+    let archived = adapter.snapshot();
+    assert!(archived.archived_projects.contains(&project));
+    assert_eq!(archived.projects, before.projects);
+    assert_eq!(archived.workspaces, before.workspaces);
+    assert_eq!(adapter.session_membership_epoch(&session).unwrap(), epoch);
+    assert_eq!(
+        adapter
+            .set_project_archived(&project, &version.generation, version.revision, false)
+            .unwrap_err()
+            .code,
+        octarium_api::ErrorCode::StaleRevision
+    );
+    assert_eq!(
+        adapter
+            .allocate_placeholder_workspace(&project)
+            .unwrap_err()
+            .code,
+        octarium_api::ErrorCode::Rejected
+    );
+    assert_eq!(
+        adapter
+            .require_active_workspace_project(&workspace, project.as_path())
+            .unwrap_err()
+            .code,
+        octarium_api::ErrorCode::Rejected
+    );
+    let discovered = SessionId::new("retained-native");
+    assert_eq!(
+        adapter
+            .bind_session_launch(&workspace, discovered.clone(), Some("pi"), "pi")
+            .unwrap_err()
+            .code,
+        octarium_api::ErrorCode::Rejected
+    );
+    let native = NativeSessionIdentity::new(
+        SessionId::new("native-id"),
+        NativeSessionRef::file(dir.path().join("native.jsonl")),
+    );
+    assert_eq!(
+        adapter
+            .admit_native_sessions(
+                &workspace,
+                vec![(discovered.clone(), AgentKey::new("pi"), native.clone())]
+            )
+            .unwrap(),
+        vec![discovered.clone()]
+    );
+    assert_eq!(adapter.session_binding(&discovered).unwrap().native, native);
+    let retained = adapter.snapshot();
+    let version = retained.version.as_ref().unwrap();
+    adapter
+        .set_project_archived(&project, &version.generation, version.revision, false)
+        .unwrap();
+    let restored = adapter.snapshot();
+    assert!(restored.archived_projects.is_empty());
+    assert_eq!(restored.projects, before.projects);
+    assert_eq!(restored.workspaces, retained.workspaces);
+    adapter
+        .require_active_workspace_project(&workspace, project.as_path())
+        .unwrap();
+    assert_eq!(
+        adapter
+            .require_active_workspace_project(&workspace, &dir.path().join("another-project"))
+            .unwrap_err()
+            .code,
+        octarium_api::ErrorCode::StaleService
+    );
+}
+
+#[test]
 fn workspace_registration_and_session_assignment_are_scoped() {
     let dir = tempdir().unwrap();
     let project_root = dir.path().join("project");

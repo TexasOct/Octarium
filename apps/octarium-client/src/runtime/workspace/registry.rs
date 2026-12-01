@@ -228,21 +228,12 @@ impl Worker {
             && let Ok(registry) = control.registry_snapshot_at(service)
             && !self.stop.load(Ordering::Acquire)
             && self.current_registry(request, service)
-            && !self.model.registry_version.as_ref().is_some_and(|current| {
-                self.model.registry_service.as_ref() == Some(service)
-                    && registry.version.as_ref().is_some_and(|incoming| {
-                        current.generation == incoming.generation
-                            && current.revision > incoming.revision
-                    })
-            })
+            && self.daemons.update_registry_for(service, &registry)
+            && self.model.registry_service.as_ref() == Some(service)
         {
-            self.daemons
-                .update_registry_for(&service.backend, &registry);
-            if self.model.registry_service.as_ref() == Some(service) {
-                self.model.registry(&service.backend, &registry);
-                if self.model.status == Status::NoWorkspaces && !self.model.workspaces.is_empty() {
-                    self.model.status = Status::SelectWorkspace;
-                }
+            self.model.registry(&service.backend, &registry);
+            if self.model.status == Status::NoWorkspaces && !self.model.workspaces.is_empty() {
+                self.model.status = Status::SelectWorkspace;
             }
         }
     }
@@ -263,7 +254,10 @@ impl Worker {
         let projects = self
             .daemons
             .projects_for_backend(&service.backend, &self.model.projects);
-        if !projects.iter().any(|row| row.id == project) {
+        if !projects
+            .iter()
+            .any(|row| !row.archived && row.id == project)
+        {
             return Err("The project registry changed before workspace creation".into());
         }
         let workspaces = self
@@ -338,7 +332,7 @@ impl Worker {
                 .daemons
                 .projects_for_backend(&backend, &self.model.projects)
                 .iter()
-                .any(|row| row.id.as_path() == project);
+                .any(|row| !row.archived && row.id.as_path() == project);
         let outcome = if current {
             (|| {
                 let control = self

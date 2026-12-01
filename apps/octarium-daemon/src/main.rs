@@ -338,9 +338,13 @@ impl Connections {
             return;
         }
         let handshake = async {
+            let mut identity = self.identity;
+            if let Some(name) = self.state.host_name() {
+                identity.hostname = Some(name);
+            }
             let (reply, session) = prepare_accept(
                 &first,
-                self.identity,
+                identity,
                 Limits::default(),
                 octarium_protocol::WireSchemaRange::new(
                     octarium_wire::MIN_WIRE_SCHEMA_VERSION,
@@ -361,7 +365,13 @@ impl Connections {
         };
         logging::client_connected(logging::Lane::Business);
         if let Err(error) = control::serve(
-            reader, writer, cancel, session, self.state, self.tasks, stop,
+            reader,
+            writer,
+            cancel,
+            (session, matches!(policy, AdmissionPolicy::LocalToken(_))),
+            self.state,
+            self.tasks,
+            stop,
         )
         .await
         {

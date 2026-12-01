@@ -54,7 +54,13 @@ impl ViewState {
         if crate::nsh::offline_preview() {
             return Self::without_worker(local_ready);
         }
-        Self::with_connection(|| Connection::start(crate::nsh::ui::profile(), local_ready))
+        #[cfg(target_os = "macos")]
+        let startup_profile = crate::nsh::STARTUP_PROFILE.get().cloned();
+        #[cfg(not(target_os = "macos"))]
+        let startup_profile = None;
+        Self::with_connection(|| {
+            Connection::start(crate::nsh::ui::profile(), startup_profile, local_ready)
+        })
     }
 
     /// The mobile client's style preview: the shell, sidebar, pages and

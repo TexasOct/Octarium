@@ -37,6 +37,7 @@ impl WorkspaceRow {
 pub(crate) struct ProjectRow {
     pub(crate) id: ProjectId,
     pub(crate) title: String,
+    pub(crate) archived: bool,
     pub(crate) version: Option<octarium_api::snapshots::RegistryVersion>,
 }
 
@@ -61,6 +62,9 @@ pub(crate) enum MemberFeedState {
     Live,
     Stale,
 }
+
+pub(crate) const LOCAL_DAEMON_ROW: &str = ":primary";
+pub(crate) const ATTACHED_DAEMON_ROW: &str = ":attached";
 
 /// Independent status and host-scoped registry for one daemon connection.
 /// Projects on different daemons never merge even when paths or titles match.
@@ -248,6 +252,7 @@ pub(super) fn project_registry_rows(
         .map(|project| ProjectRow {
             id: project.id.clone(),
             title: project.display_name.clone(),
+            archived: registry.archived_projects.contains(&project.id),
             version: registry.version.clone(),
         })
         .collect();
@@ -262,6 +267,7 @@ pub(super) fn project_registry_rows(
             projects.push(ProjectRow {
                 id: workspace.project_id.clone(),
                 title: workspace.project_id.as_path().display().to_string(),
+                archived: false,
                 version: None,
             });
         }
@@ -286,7 +292,13 @@ pub(super) fn project_registry_rows(
                 .unwrap_or_else(|| workspace.project_id.as_path().display().to_string()),
         })
         .collect();
+    // Keep the active prefix contiguous for the draft picker, preserving order within each group.
+    projects.sort_by_key(|row| row.archived);
     (projects, workspaces)
+}
+
+pub(crate) fn active_projects(projects: &[ProjectRow]) -> &[ProjectRow] {
+    &projects[..projects.partition_point(|row| !row.archived)]
 }
 
 #[cfg(test)]
@@ -344,6 +356,8 @@ mod tests {
     ) -> RegistrySnapshot {
         RegistrySnapshot {
             version: None,
+            archived_projects: Default::default(),
+            host_name: None,
             workspace_naming: workspaces
                 .iter()
                 .map(|row| {

@@ -593,6 +593,10 @@ pub struct WireRegistrySnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<WireRegistryVersion>,
     pub projects: Vec<WireProjectMetadata>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub archived_projects: Vec<WirePath>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_name: Option<String>,
     pub workspaces: Vec<WireWorkspaceDefinition>,
     pub workspace_naming: HashMap<String, WireWorkspaceNaming>,
 }
@@ -616,6 +620,18 @@ impl From<&RegistrySnapshot> for WireRegistrySnapshot {
                 .iter()
                 .map(WireProjectMetadata::from)
                 .collect(),
+            host_name: value.host_name.clone(),
+            archived_projects: {
+                let mut ids: Vec<_> = value
+                    .archived_projects
+                    .iter()
+                    .map(ProjectId::as_str)
+                    .collect();
+                ids.sort_unstable();
+                ids.into_iter()
+                    .map(|id| WirePath::new(id).expect("validated project id"))
+                    .collect()
+            },
             workspaces: value
                 .workspaces
                 .iter()
@@ -653,6 +669,22 @@ impl WireRegistrySnapshot {
         if self.workspace_naming.len() != workspace_naming.len() {
             return Err(WireBackendError::invalid("foreign workspace naming fence"));
         }
+        let projects = self
+            .projects
+            .iter()
+            .map(WireProjectMetadata::to_api)
+            .collect::<Result<Vec<_>, _>>()?;
+        let project_ids: HashSet<_> = projects.iter().map(|project| &project.id).collect();
+        let mut archived_projects = HashSet::new();
+        for path in &self.archived_projects {
+            let id = ProjectId::from_persisted_path(path.as_path())
+                .map_err(|_| WireBackendError::invalid("invalid archived project identity"))?;
+            if !project_ids.contains(&id) || !archived_projects.insert(id) {
+                return Err(WireBackendError::invalid(
+                    "foreign or duplicate archived project",
+                ));
+            }
+        }
         Ok(RegistrySnapshot {
             version: self
                 .version
@@ -661,11 +693,9 @@ impl WireRegistrySnapshot {
                     generation: version.generation.clone(),
                     revision: version.revision,
                 }),
-            projects: self
-                .projects
-                .iter()
-                .map(WireProjectMetadata::to_api)
-                .collect::<Result<_, _>>()?,
+            projects,
+            archived_projects,
+            host_name: self.host_name.clone(),
             workspaces,
             workspace_naming,
         })
@@ -3618,6 +3648,8 @@ mod tests {
         };
         let snapshot = WireRegistrySnapshot {
             version: None,
+            archived_projects: vec![],
+            host_name: None,
             projects: vec![],
             workspaces: vec![wire_definition()],
             workspace_naming: HashMap::from([("workspace".into(), naming)]),

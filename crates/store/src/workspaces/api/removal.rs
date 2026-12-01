@@ -215,6 +215,7 @@ impl WorkspaceRegistryAdapter {
                 }
                 if let Some(project) = &project {
                     candidate.projects.remove(&project.id);
+                    candidate.archived_projects.remove(&project.id);
                 }
                 Ok(())
             })

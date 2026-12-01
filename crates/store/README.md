@@ -10,7 +10,7 @@ store: generations, activation manifest, migration and recovery.
 | Module | Owns |
 | --- | --- |
 | `persistence/split_store/` | generation directory, activation, migration, finalization, write lock |
-| `persistence/state/` | `BackendStateV5` and `ClientStateV4` documents and validation |
+| `persistence/state/` | `BackendStateV6` and `ClientStateV4` documents and validation |
 | `persistence/metadata/` | legacy combined v3 document (read-only migration input) |
 | `persistence/drafts/` | per-workspace draft namespaces |
 | `persistence/preferences.rs` | client preference custody and the one writer |

@@ -172,17 +172,28 @@ impl Model {
             })
     }
 
+    pub(crate) fn workspace_project_archived(&self, workspace: &WorkspaceKey) -> bool {
+        self.workspaces
+            .iter()
+            .find(|row| &row.key == workspace)
+            .is_some_and(|row| {
+                self.projects
+                    .iter()
+                    .any(|project| project.id == row.project_id && project.archived)
+            })
+    }
+
     pub(crate) fn draft_projects(&self, service: &ServiceId) -> Option<&[ProjectRow]> {
         if self.draft_service(&service.backend) != Some(service) {
             return None;
         }
         if self.matches_registry(self.request, service) {
-            return Some(&self.projects);
+            return Some(crate::runtime::snapshot::active_projects(&self.projects));
         }
         self.daemons
             .iter()
             .find(|host| host.connected && host.service.as_ref() == Some(service))
-            .map(|host| host.projects.as_slice())
+            .map(|host| crate::runtime::snapshot::active_projects(&host.projects))
     }
 
     pub(crate) fn connecting(request: u64) -> Self {
