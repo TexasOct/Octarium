@@ -114,7 +114,7 @@ pub(crate) fn retained(
                         p.destinations
                             .get(&(workspace.clone(), id))
                             .and_then(|d| d.selected.as_ref())
-                            == Some(&PaneItem::Terminal(request))
+                            == Some(&PaneItem::terminal(request))
                     })
             });
             let bounds = computed(move || {
@@ -169,7 +169,7 @@ pub(crate) fn retained(
                         Rc::new(move |focus| {
                             register.register_content_focus(
                                 workspace.clone(),
-                                PaneItem::Terminal(request),
+                                PaneItem::terminal(request),
                                 crate::nsh::window::FocusTarget::Terminal,
                                 focus,
                             )
@@ -178,7 +178,7 @@ pub(crate) fn retained(
                     focused: Rc::new(move || {
                         observe.observe_content_focus(
                             &observed_workspace,
-                            &PaneItem::Terminal(request),
+                            &PaneItem::terminal(request),
                             crate::nsh::window::FocusTarget::Terminal,
                         )
                     }),
@@ -245,7 +245,7 @@ pub(crate) fn retained(
                     return;
                 };
                 retired.set(true);
-                Pane::new(&exit_state.for_leaf(id.0)).close_settled(&PaneItem::Terminal(request));
+                Pane::new(&exit_state.for_leaf(id.0)).close_settled(&PaneItem::terminal(request));
             });
             let focus = element_ref();
             let active = state.clone();

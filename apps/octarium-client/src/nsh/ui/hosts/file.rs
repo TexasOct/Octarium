@@ -40,7 +40,7 @@ fn selected(state: &ViewState, key: &DocumentKey) -> Option<LeafId> {
             .destinations
             .get(&(key.workspace.clone(), leaf))
             .filter(|destination| {
-                destination.selected.as_ref() == Some(&PaneItem::File(key.file.clone()))
+                destination.selected.as_ref() == Some(&PaneItem::file(key.file.clone()))
             })
             .map(|_| leaf)
     })
@@ -86,7 +86,7 @@ pub(crate) fn retained(
             let focus_key = host.key.clone();
             mounting.register_content_focus(
                 focus_key.workspace.clone(),
-                PaneItem::File(focus_key.file.clone()),
+                PaneItem::file(focus_key.file.clone()),
                 crate::nsh::window::FocusTarget::Editor,
                 host.restore_focus,
             );
@@ -97,7 +97,7 @@ pub(crate) fn retained(
                 if focused.get() && observed_activation().is_some() {
                     observing.observe_content_focus(
                         &focus_key.workspace,
-                        &PaneItem::File(focus_key.file.clone()),
+                        &PaneItem::file(focus_key.file.clone()),
                         crate::nsh::window::FocusTarget::Editor,
                     );
                 }
