@@ -47,6 +47,7 @@ pub(super) fn install(
     let focus_layout = layout.clone();
     effect(move || {
         let other = focus_state.file_name_visible()
+            || focus_state.file_mutation_visible()
             || settings_open.get()
             || focus_layout.focus_overlay_open()
             || focus_state

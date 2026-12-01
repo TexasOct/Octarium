@@ -165,6 +165,7 @@ impl ViewState {
             file_naming: signal_with(None, SignalEquals::Never),
             file_naming_fields: files::create::Fields::new(),
             file_mutation: signal_with(None, SignalEquals::Never),
+            file_mutation_fields: files::mutate::Fields::new(),
             closes: signal(CloseQueue::default()),
             close_jobs: Default::default(),
             close_decisions: signal(Vec::new()),

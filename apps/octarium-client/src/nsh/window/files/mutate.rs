@@ -49,9 +49,93 @@ impl FileMutation {
             Self::Rename { token, .. } | Self::Delete { token, .. } => token,
         }
     }
+
+    fn is_pending(&self) -> bool {
+        match self {
+            Self::Rename { pending, .. } | Self::Delete { pending, .. } => pending.get_untracked(),
+        }
+    }
+}
+
+/// Bounded window-owned state: a transient context menu must never own the form's signals.
+#[derive(Clone, Copy)]
+pub(in crate::nsh::window) struct Fields {
+    value: Signal<String>,
+    composing: Signal<bool>,
+    pending: Signal<bool>,
+    error: Signal<Option<String>>,
+}
+
+impl Fields {
+    pub(in crate::nsh::window) fn new() -> Self {
+        Self {
+            value: signal(String::new()),
+            composing: signal(false),
+            pending: signal(false),
+            error: signal(None),
+        }
+    }
+
+    fn open_rename(
+        self,
+        target: ResourceTarget,
+        parent_key: TreeProjectionKey,
+        file_id: WorkspaceFileId,
+        entry_name: String,
+        trigger: ElementRef,
+    ) -> FileMutation {
+        self.value.set(entry_name.clone());
+        self.composing.set(false);
+        self.pending.set(false);
+        self.error.set(None);
+        FileMutation::Rename {
+            token: Rc::new(()),
+            key: target.key,
+            scope: target.scope,
+            parent_key,
+            file_id,
+            is_directory: target.kind == TreeProjectionKind::Directory,
+            current_name: entry_name,
+            value: self.value,
+            composing: self.composing,
+            pending: self.pending,
+            error: self.error,
+            restore_focus: Rc::new(move || trigger.focus()),
+        }
+    }
+
+    fn open_delete(
+        self,
+        scope: FilesScope,
+        parent_key: TreeProjectionKey,
+        file_id: WorkspaceFileId,
+        entry_name: String,
+        is_directory: bool,
+        trigger: ElementRef,
+    ) -> FileMutation {
+        self.value.set(String::new());
+        self.composing.set(false);
+        self.pending.set(false);
+        self.error.set(None);
+        FileMutation::Delete {
+            token: Rc::new(()),
+            scope,
+            parent_key,
+            file_id,
+            entry_name,
+            is_directory,
+            pending: self.pending,
+            error: self.error,
+            restore_focus: Rc::new(move || trigger.focus()),
+        }
+    }
 }
 
 impl ViewState {
+    pub(crate) fn file_mutation_visible(&self) -> bool {
+        self.file_mutation.with(Option::is_some)
+    }
+
     pub(crate) fn files_mutate_callbacks(&self) -> ResourceMutators {
         let renaming = self.clone();
         let deleting = self.clone();
@@ -72,21 +156,13 @@ impl ViewState {
         trigger: ElementRef,
     ) -> Result<(), UiText> {
         let (file_id, parent_key, entry_name) = self.admit_tree_mutation(&target)?;
-        self.dismiss_file_name();
-        self.file_mutation.set(Some(FileMutation::Rename {
-            token: Rc::new(()),
-            key: target.key,
-            scope: target.scope,
-            parent_key,
-            file_id,
-            is_directory: target.kind == TreeProjectionKind::Directory,
-            current_name: entry_name.clone(),
-            value: signal(entry_name),
-            composing: signal(false),
-            pending: signal(false),
-            error: signal(None),
-            restore_focus: Rc::new(move || trigger.focus()),
-        }));
+        batch(|| {
+            self.dismiss_file_name();
+            let next = self
+                .file_mutation_fields
+                .open_rename(target, parent_key, file_id, entry_name, trigger);
+            self.file_mutation.set(Some(next));
+        });
         Ok(())
     }
 
@@ -96,18 +172,18 @@ impl ViewState {
         trigger: ElementRef,
     ) -> Result<(), UiText> {
         let (file_id, parent_key, entry_name) = self.admit_tree_mutation(&target)?;
-        self.dismiss_file_name();
-        self.file_mutation.set(Some(FileMutation::Delete {
-            token: Rc::new(()),
-            scope: target.scope,
-            parent_key,
-            file_id,
-            entry_name,
-            is_directory: target.kind == TreeProjectionKind::Directory,
-            pending: signal(false),
-            error: signal(None),
-            restore_focus: Rc::new(move || trigger.focus()),
-        }));
+        batch(|| {
+            self.dismiss_file_name();
+            let next = self.file_mutation_fields.open_delete(
+                target.scope,
+                parent_key,
+                file_id,
+                entry_name,
+                target.kind == TreeProjectionKind::Directory,
+                trigger,
+            );
+            self.file_mutation.set(Some(next));
+        });
         Ok(())
     }
 
@@ -117,6 +193,12 @@ impl ViewState {
     ) -> Result<(WorkspaceFileId, TreeProjectionKey, String), UiText> {
         if self.navigation_blocked() {
             return Err(UiText::message(MessageId::ShellFinishComposing));
+        }
+        if self
+            .file_mutation
+            .with_untracked(|m| m.as_ref().is_some_and(FileMutation::is_pending))
+        {
+            return Err(UiText::message(MessageId::FileResourceStale));
         }
         if target.path == FilesTreePath::Root {
             return Err(UiText::message(MessageId::FileResourceStale));
@@ -131,8 +213,8 @@ impl ViewState {
             return Err(UiText::message(MessageId::FileResourceStale));
         }
         let relative = target.path.as_relative_path();
-        let file_id =
-            WorkspaceFileId::new(relative).map_err(|_| UiText::message(MessageId::FileResourceStale))?;
+        let file_id = WorkspaceFileId::new(relative)
+            .map_err(|_| UiText::message(MessageId::FileResourceStale))?;
         let entry_name = relative
             .file_name()
             .and_then(|name| name.to_str())
@@ -287,7 +369,9 @@ impl ViewState {
         restore_focus: Rc<dyn Fn()>,
         result: Result<(), octarium_store::files::FileOperationError>,
     ) {
-        let _ = pending.try_set(false);
+        if self.file_mutation_is_current(&token) {
+            let _ = pending.try_set(false);
+        }
         match result {
             Ok(()) => {
                 if self.file_mutation_is_current(&token) {
@@ -303,7 +387,8 @@ impl ViewState {
                     if let Some(editor) = connection.editor(&scope.workspace) {
                         for doc in editor.view().documents {
                             let affected = doc.file == file_id
-                                || (is_directory && doc.file.as_path().starts_with(file_id.as_path()));
+                                || (is_directory
+                                    && doc.file.as_path().starts_with(file_id.as_path()));
                             if affected {
                                 let _ = editor.submit(octarium_ui_files::editor::EditorIntent {
                                     scope: scope.clone(),
@@ -317,7 +402,9 @@ impl ViewState {
                 }
             }
             Err(err) => {
-                let _ = error.try_set(Some(err.to_string()));
+                if self.file_mutation_is_current(&token) {
+                    let _ = error.try_set(Some(err.to_string()));
+                }
             }
         }
     }

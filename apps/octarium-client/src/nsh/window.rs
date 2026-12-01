@@ -184,6 +184,7 @@ pub(crate) struct ViewState {
     pub(crate) file_naming: Signal<Option<files::create::Naming>>,
     file_naming_fields: files::create::Fields,
     pub(crate) file_mutation: Signal<Option<files::mutate::FileMutation>>,
+    file_mutation_fields: files::mutate::Fields,
     pub(crate) closes: Signal<CloseQueue>,
     close_jobs: closing::Jobs,
     pub(crate) close_decisions: Signal<Vec<u64>>,

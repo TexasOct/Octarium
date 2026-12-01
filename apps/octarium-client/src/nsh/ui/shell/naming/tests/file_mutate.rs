@@ -213,7 +213,10 @@ fn file_rename_and_delete_dialogs_execute_wire_operations_and_surface_errors() {
     // 1. Open inline rename on the `notes.txt` row: no modal opens, stem is pre-selected,
     // typing `renamed.txt` and confirming executes `WireFileOperation::Rename` and closes inline input.
     ui.press("Begin file rename");
-    assert!(ui.modals.is_empty(), "file rename must render inline on row, not as a modal");
+    assert!(
+        ui.modals.is_empty(),
+        "file rename must render inline on row, not as a modal"
+    );
     let input = *ui.inputs.keys().next().unwrap();
     assert!(
         ui.selections.contains(&(input, 0, 5)),
@@ -252,4 +255,142 @@ fn file_rename_and_delete_dialogs_execute_wire_operations_and_surface_errors() {
     press_delete(&mut ui);
     pump_until(&mut ui, &mut h, |ui| !ui.has_test_id("file-delete-dialog"));
     assert_eq!(deletes.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn context_menu_rename_and_delete_survive_popup_owner_disposal() {
+    use std::time::SystemTime;
+
+    let clock = nsh_core::time::Clock::manual(SystemTime::UNIX_EPOCH);
+    let _entered = clock.enter();
+    let renames = Arc::new(AtomicUsize::new(0));
+    let deletes = Arc::new(AtomicUsize::new(0));
+    let rename_count = renames.clone();
+    let delete_count = deletes.clone();
+    let peer = files_peer(Arc::default(), move |request| {
+        if request.name.as_str() != OPERATION_FILE_ACCESS {
+            return None;
+        }
+        let access: WireFileAccess = serde_json::from_value(request.arguments.clone()).unwrap();
+        let outcome = match access.operation {
+            WireFileOperation::Rename { path, new_name } => {
+                assert_eq!(path.to_path_buf(), Path::new("notes.txt"));
+                assert_eq!(new_name, "renamed.txt");
+                rename_count.fetch_add(1, Ordering::SeqCst);
+                Ok(WireFileValue::Renamed {
+                    path: WirePath::new("renamed.txt").unwrap(),
+                })
+            }
+            WireFileOperation::Delete { path } => {
+                assert_eq!(path.to_path_buf(), Path::new("notes.txt"));
+                delete_count.fetch_add(1, Ordering::SeqCst);
+                Ok(WireFileValue::Deleted)
+            }
+            _ => return None,
+        };
+        Some(Outcome::Completed {
+            body: serde_json::to_value(WireFileReply {
+                schema: WIRE_SCHEMA_VERSION,
+                workspace: access.workspace,
+                outcome,
+            })
+            .unwrap(),
+        })
+    });
+
+    let mut h = FilesHarness::new();
+    h.install(&peer);
+    let (mut ui, mut h) = mutate_ui(h);
+
+    let open_row_context = |ui: &mut MenuHarness| {
+        let row = *ui
+            .labels
+            .iter()
+            .find(|(label, _)| label.contains("notes.txt"))
+            .expect("notes.txt row label")
+            .1;
+        let mut host = row;
+        while !ui.context_hosts.contains(&host) {
+            host = ui.parents[&host];
+        }
+        let event = nsh_core::ContextMenuEvent::new(
+            nsh_core::Point::new(px(4.0), px(5.0)),
+            nsh_core::Point::new(px(44.0), px(85.0)),
+            Default::default(),
+            Some(nsh_core::PointerType::Mouse),
+        );
+        ui.core.component_event(
+            host,
+            EventKind::ContextMenu,
+            &EventPayload::ContextMenu(event),
+        );
+        ui.settle();
+    };
+    let finish_popup_exit = |ui: &mut MenuHarness| {
+        clock.advance_to(clock.now() + Duration::from_millis(250));
+        ui.settle();
+    };
+
+    // 1. Open rename from context menu, let popup exit and dispose its menu owner,
+    // type a new name, confirm Save becomes enabled, then dismiss with X.
+    open_row_context(&mut ui);
+    ui.press("Rename");
+    finish_popup_exit(&mut ui);
+    let input = *ui.inputs.keys().next().expect("inline rename input");
+    assert!(ui.core.component_event(
+        input,
+        EventKind::ChangeText,
+        &EventPayload::Text {
+            text: "renamed.txt".into(),
+            count: 0,
+        },
+    ));
+    ui.settle();
+    assert!(!ui.accessibility[&ui.labels["Save"]].state.disabled);
+    ui.press("Dismiss");
+    assert!(ui.inputs.is_empty());
+    assert_eq!(renames.load(Ordering::SeqCst), 0);
+
+    // 2. Open rename again, let popup owner dispose, type a new name, and confirm with Save.
+    open_row_context(&mut ui);
+    ui.press("Rename");
+    finish_popup_exit(&mut ui);
+    let input = *ui.inputs.keys().next().expect("inline rename input");
+    assert!(ui.core.component_event(
+        input,
+        EventKind::ChangeText,
+        &EventPayload::Text {
+            text: "renamed.txt".into(),
+            count: 0,
+        },
+    ));
+    ui.settle();
+    assert!(!ui.accessibility[&ui.labels["Save"]].state.disabled);
+    ui.press("Save");
+    pump_until(&mut ui, &mut h, |ui| ui.inputs.is_empty());
+    assert_eq!(renames.load(Ordering::SeqCst), 1);
+
+    // 3. Open delete from context menu, let popup owner dispose, then cancel cleanly.
+    open_row_context(&mut ui);
+    ui.press("Delete");
+    finish_popup_exit(&mut ui);
+    assert!(ui.has_test_id("file-delete-dialog"));
+    ui.press("Cancel");
+    assert!(!ui.has_test_id("file-delete-dialog"));
+    assert_eq!(deletes.load(Ordering::SeqCst), 0);
+
+    // 4. Open delete again, let popup owner dispose, then confirm wire deletion.
+    open_row_context(&mut ui);
+    ui.press("Delete");
+    finish_popup_exit(&mut ui);
+    assert!(ui.has_test_id("file-delete-dialog"));
+    let button = ui.test_ids["file-delete-confirm"];
+    ui.focus(button);
+    assert!(
+        ui.core
+            .component_event(button, EventKind::Press, &EventPayload::None)
+    );
+    ui.settle();
+    pump_until(&mut ui, &mut h, |ui| !ui.has_test_id("file-delete-dialog"));
+    assert_eq!(deletes.load(Ordering::SeqCst), 1);
 }
