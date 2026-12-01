@@ -194,3 +194,155 @@ fn link_policy_allows_only_web_and_mail() {
         assert_eq!(link_policy(target), LinkPolicy::CopyTarget, "{target}");
     }
 }
+
+#[test]
+fn markdown_images_and_image_references_emit_native_image_inlines() {
+    use nsh_base::text_view::{Block, Inline};
+
+    let inline = prepare("Look:\n\n![demo chart](assets/chart.png \"Demo\")".into());
+    let Block::Paragraph { content } = &inline.document().blocks[1] else {
+        panic!("expected paragraph");
+    };
+    assert!(matches!(
+        &content[0],
+        Inline::Image(image)
+        if image.src == "assets/chart.png"
+            && image.alt == "demo chart"
+            && image.title.as_deref() == Some("Demo")
+    ));
+
+    let reference = prepare("![ref chart][c]\n\n[c]: /daemon/out/chart.png".into());
+    let Block::Paragraph { content } = &reference.document().blocks[0] else {
+        panic!("expected paragraph");
+    };
+    assert!(matches!(
+        &content[0],
+        Inline::Image(image)
+        if image.src == "/daemon/out/chart.png" && image.alt == "ref chart"
+    ));
+}
+
+#[test]
+fn data_image_uri_and_external_url_policies_stay_bounded() {
+    let valid = decode_data_image_uri("data:image/png;base64,iVBORw0KGgo=", "tiny")
+        .expect("data uri")
+        .expect("valid base64");
+    assert_eq!(valid.mime(), "image/png");
+    assert_eq!(valid.label(), "tiny");
+
+    assert!(decode_data_image_uri("assets/chart.png", "local").is_none());
+    assert!(decode_data_image_uri("data:text/plain;base64,SGk=", "text").unwrap().is_err());
+    assert!(decode_data_image_uri("data:image/svg+xml,<svg/>", "svg").unwrap().is_err());
+
+    assert!(is_external_image_url("https://example.com/a.png"));
+    assert!(is_external_image_url("http://example.com/a.png"));
+    assert!(!is_external_image_url("assets/a.png"));
+    assert!(!is_external_image_url("file:///daemon/a.png"));
+}
+
+#[test]
+fn image_source_host_deduplicates_fetches_and_isolates_scopes() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use nsh_core::{MountItem, element::Root, prelude::*};
+
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+
+    #[component]
+    fn HostProbe() -> impl IntoElement {
+        let scope = std::rc::Rc::new(std::cell::RefCell::new(SharedString::from("daemon-a:ws-1")));
+        let scope_for_fn = scope.clone();
+        let host = ImageSourceHost::with_dynamic_scope(
+            "daemon-a:ws-1",
+            std::rc::Rc::new(move || scope_for_fn.borrow().clone()),
+            std::rc::Rc::new(move |src, alt| {
+                let src = src.to_owned();
+                let alt = alt.to_owned();
+                Box::pin(async move {
+                    CALLS.fetch_add(1, Ordering::SeqCst);
+                    Ok(crate::image::ImageRequest::new(
+                        Arc::from(vec![1_u8; 8]),
+                        "image/png",
+                        format!("{alt}:{src}"),
+                    ))
+                })
+            }),
+        );
+        let s1 = signal_with(None, SignalEquals::Never);
+        let s2 = signal_with(None, SignalEquals::Never);
+        host.request_cached("assets/demo.png", "demo", s1);
+        host.request_cached("assets/demo.png", "demo", s2);
+
+        let verify_host = host.clone();
+        let verify_scope = scope.clone();
+        view()
+            .child(
+                nsh_base::button()
+                    .accessibility_label(Some("check-cache".into()))
+                    .on_press(move || {
+                        assert_eq!(
+                            verify_host
+                                .cached_request("assets/demo.png", "demo")
+                                .unwrap()
+                                .bytes()
+                                .as_ref(),
+                            &[1_u8; 8]
+                        );
+                        *verify_scope.borrow_mut() = SharedString::from("daemon-b:ws-2");
+                        assert!(verify_host.cached_request("assets/demo.png", "demo").is_none());
+                    }),
+            )
+            .into_element()
+    }
+
+    let before = CALLS.load(Ordering::SeqCst);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = runtime.enter();
+    let mut core = nsh_core::Core::new(
+        nsh_core::ApproxTextEngine,
+        nsh_core::Size::new(Points(400.0), Points(400.0)),
+    );
+    core.set_components(nsh_base::registry());
+    core.set_task_runtime(runtime.handle().clone());
+    core.mount_root(&Root::new::<HostProbe>(|| ()));
+    let mut button_id = None;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while std::time::Instant::now() < deadline {
+        core.run_component_tasks();
+        if let Some(batch) = core.commit() {
+            for item in batch.items {
+                match item {
+                    MountItem::ViewProps { id, props }
+                        if props.accessibility.label.as_deref() == Some("check-cache") =>
+                    {
+                        button_id = Some(id);
+                    }
+                    MountItem::AccessibilityLabel {
+                        id,
+                        label: Some(label),
+                    } if label.as_ref() == "check-cache" => {
+                        button_id = Some(id);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if CALLS.load(Ordering::SeqCst) - before == 1 && button_id.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(CALLS.load(Ordering::SeqCst) - before, 1);
+    assert!(core.component_event(
+        button_id.expect("check-cache button"),
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    ));
+    let _ = core.commit();
+}

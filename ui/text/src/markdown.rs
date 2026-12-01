@@ -4,6 +4,7 @@ use ::markdown::mdast::Node;
 mod anchors;
 mod file_targets;
 mod html_literals;
+mod image_targets;
 mod native;
 mod reading;
 mod references;
@@ -12,6 +13,10 @@ mod updates;
 pub use anchors::{decode_fragment, destinations};
 pub use file_targets::{
     FileOpenHost, FileOpenSink, FileTarget, file_token, parse_file_link, parse_file_target,
+};
+pub use image_targets::{
+    ImageLoadFuture, ImageLoadSink, ImageScopeFn, ImageSourceHost, decode_data_image_uri,
+    is_external_image_url,
 };
 pub(crate) use native::activate_target;
 pub use native::{PreparedMarkdown, prepare, prepare_fragment, render, render_shared};

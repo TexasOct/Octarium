@@ -227,12 +227,9 @@ impl MarkdownPlugin for SourceSemantics {
         None
     }
     fn inline(&self, node: &Node, cx: &mut ParseContext<'_>) -> Option<Inline> {
-        matches!(
-            node,
-            Node::Html(_) | Node::Image(_) | Node::ImageReference(_) | Node::InlineMath(_)
-        )
-        .then(|| cx.node_source(node).map(Inline::text))
-        .flatten()
+        matches!(node, Node::Html(_) | Node::InlineMath(_))
+            .then(|| cx.node_source(node).map(Inline::text))
+            .flatten()
     }
 }
 
