@@ -211,3 +211,56 @@ pub trait Resizable { fn limits(&self) -> ResizeLimits; fn apply(&self, size: f3
 - `nextest`：上述 crate `--lib` 全绿；`nsh::ui::dock`、`nsh::window::closing`、
   `nsh::ui::shell::naming` 全绿；需 daemon 的用例经脚本复跑全绿。
 - I1–I7 均有对应测试；`TabRow` 仍为 `Clone + PartialEq`；表单信号 owner 为 window。
+
+## 追加：daemon 持久化会话名称（方案 B）
+
+用户改名不依赖 agent：名称由 daemon 存储，native/history 观察只能 seed，不能覆盖用户命名。
+`RenameSession`（agent intent）只保留给 agent 自己的外部改名路径，UI 改名改走
+`Command::SetSessionTitle`。
+
+### 存储（crates/store）
+
+- `BackendStateV6` 更名 `BackendStateV7`，`BACKEND_STATE_VERSION = 7`，保留
+  `BackendStateV2..=V6` 别名指向新结构。
+- 新字段 `session_titles: HashMap<SessionId, String>`，`#[serde(default, skip_serializing_if = "HashMap::is_empty")]`。
+- `codec.rs` 增加 `6 =>` 升级分支（v6 文档按新结构解析、置为新版本），否则既有
+  v6 文档会被判 `UnsupportedVersion`。
+- `validate()` 增加 `validate_session_titles`：会话必须仍在 `session_epochs` 中、标题
+  trim 后非空、≤256 字节、无控制字符；`mutate` 归一化时随 membership 变化 prune。
+- API（`crates/store/src/workspaces/api/sessions.rs`）：
+  `set_session_title(&self, id, Option<String>) -> Result<CommandResult>`（`mutate_inner`，
+  相同值走 `RegistryMutation::Unchanged`）与 `session_title(&self, id) -> Result<Option<String>>`。
+  新增 `BackendStateError::InvalidSessionTitle` 并映射到 `InvalidInput`。
+
+### 服务（crates/service）
+
+- `backend/session.rs::set_session_title`：删除 “dormant + 无 pending history” 前置条件，
+  允许任意 retained 会话；先 `registry.set_session_title(...)` 持久化，再
+  `resource.set_user_title(name)`、更新 catalog summary、`publish_session`，返回 registry revision。
+- `SessionResource` 增加 `user_title: Option<String>`：
+  `set_user_title` 同时写 summary；`set_observed_name` 仅在 `user_title.is_none()` 时生效。
+  历史效果（`opening/complete.rs` 的 `HistoryEffect::SessionName`）与 live
+  `SessionInfoChanged`（`crates/sessions/src/resource/routing.rs`）改调 `set_observed_name`。
+- 打开/准入（`session/admission.rs::retain_session_initialized`）先查 durable title，
+  有则覆盖 summary 并 `set_user_title`，保证重启后用户命名优先。
+- 发现合并（`lifecycle/opening/start.rs::merge_catalog_sessions`）同样用 durable title
+  覆盖 `saved.summary.name`。
+
+### 客户端（apps/octarium-client）
+
+- `runtime/session/naming.rs::SessionCapture`：删除 `agent` 字段与
+  `matches!(agent, "pi" | "codex" | "claude")` / `settings_agent` 门禁；`rename()` 改为
+  `Command::SetSessionTitle { session, name: Some(name) }`，校验复用
+  `octarium_ui_sessions::tab::validate_session_title`。
+- `nsh/window/rename.rs::session_current`、`nsh/ui/dock/tabs/commands.rs` 的 capture 构造同步去掉 agent。
+- `runtime/rename.rs` 的 ticket 轮询复用现有 `CommandResult` 路径；`session_phase` 需覆盖
+  `Applied`/`Rejected`/`Unknown`。
+- 同步 `runtime/rename/tests.rs` 构造函数与 daemon 侧 `set_session_title` 测试
+  （dormant-only 断言改为任意 retained）。
+
+### 验收
+
+- `cargo ck -p octarium-store -p octarium-service -p octarium-client`。
+- `cargo nextest run -p octarium-store --lib`（编解码/迁移/标题校验）、
+  `-p octarium-service --lib rename`、`-p octarium-client --lib nsh::ui::shell::naming`。
+- 手工：ACP 会话改名、运行中会话改名、daemon 重启后标题保留、native 标题更新不覆盖用户命名。
