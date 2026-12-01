@@ -149,12 +149,21 @@ pub(super) fn mode_bar(
             text(move || {
                 copy.with(|i18n| {
                     let mut i18n = i18n.borrow_mut();
+                    let document = row.get();
+                    if document.image.is_some() {
+                        let kind = image_mime_for_path(document.file.as_path());
+                        return format!(
+                            "{} · {}",
+                            kind,
+                            i18n.tr(MessageId::FileSourceReadOnly, &[])
+                        );
+                    }
                     let language = detected
                         .get()
                         .unwrap_or_else(|| i18n.tr(MessageId::SyntaxPlainText, &[]));
                     let state = if showing_preview.get() {
                         MessageId::FilePreviewReadOnly
-                    } else if row.get().editable {
+                    } else if document.editable {
                         MessageId::FileSourceEditable
                     } else {
                         MessageId::FileSourceReadOnly
@@ -173,11 +182,14 @@ pub(super) fn mode_bar(
             .min_w(px(0.0))
             .truncate(),
         )
-        .child(
-            button(UiText::message(MessageId::FileSave), EditorAction::Save).disabled(move || {
-                composing.get() || !row.get().dirty || row.get().saving || !current()
-            }),
-        )
+        .child(when(
+            move || row.with(|document| document.image.is_none()),
+            move || {
+                button(UiText::message(MessageId::FileSave), EditorAction::Save).disabled(move || {
+                    composing.get() || !row.get().dirty || row.get().saving || !current()
+                })
+            },
+        ))
         .child(
             button(
                 UiText::message(MessageId::FileCheckDisk),

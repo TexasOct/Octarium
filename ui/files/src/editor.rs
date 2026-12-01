@@ -32,7 +32,7 @@ pub use navigation::{ActivationTicket, OpenReceipt, OpenTicket, OpenedFile};
 pub mod source;
 
 use document::Document;
-pub use document::DocumentView;
+pub use document::{DocumentImage, DocumentView};
 use octarium_sync::PoisonExt;
 use source::SourceFiles;
 

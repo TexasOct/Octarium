@@ -5,7 +5,7 @@
 //! session observation.
 use octarium_domain::workspace::WorkspaceFileId;
 use octarium_store::files::{
-    EditableText, FileFingerprint, FileOperationError, FileSaveRequest, FileSaveTarget,
+    EditableText, FileFingerprint, FileImage, FileOperationError, FileSaveRequest, FileSaveTarget,
 };
 use octarium_ui_files::editor::source::SourceFiles;
 use octarium_wire::{
@@ -62,6 +62,10 @@ impl SourceFiles for RemoteWorkspace {
             line_ending: line_ending.into(),
             logical_lines: usize::try_from(logical_lines).map_err(|_| unexpected())?,
         })
+    }
+
+    fn load_image(&self, file: &WorkspaceFileId) -> Result<FileImage, FileOperationError> {
+        crate::async_runtime::block_on(self.files().load_image_async(file))
     }
 
     fn save(&self, request: FileSaveRequest) -> Result<FileFingerprint, FileOperationError> {

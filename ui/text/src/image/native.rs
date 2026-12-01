@@ -256,6 +256,152 @@ pub fn compact_preview(request: ImageRequest, edge: f32, labels: Memo<ImageLabel
     compact_thumbnail(request, edge, None, labels).0
 }
 
+/// Full-pane responsive image view for an opened file tab. Clicking opens `mount_viewer`.
+pub fn mount_tab_image(
+    key: impl Into<String>,
+    request: ImageRequest,
+    labels: impl IntoReactive<ImageLabels>,
+) -> AnyElement {
+    let key = key.into();
+    let labels = computed({
+        let labels = labels.into_reactive();
+        move || labels.get()
+    });
+    let open = signal(false);
+    let trigger = element_ref();
+    let viewer_request = request.clone();
+    let viewer_key = format!("{key}-viewer");
+    let state = load(request.clone(), Resolution::Full);
+    let status = signal(NativeStatus::Loading);
+    let fallback = format!(
+        "{} · {} · {} bytes",
+        request.label(),
+        request.mime(),
+        request.bytes().len()
+    );
+    let label_name: Arc<str> = Arc::from(request.label());
+    let accessibility_label_name = Arc::clone(&label_name);
+    let body_label_name = Arc::clone(&label_name);
+    view()
+        .key(key.clone())
+        .flex_col()
+        .flex_1()
+        .w_full()
+        .h_full()
+        .min_w(px(0.0))
+        .min_h(px(0.0))
+        .p(px(space::LG))
+        .gap(px(space::SM))
+        .items_center()
+        .justify_center()
+        .child(
+            button()
+                .key(format!("{key}-canvas"))
+                .element_ref(&trigger)
+                .flex_1()
+                .w_full()
+                .min_w(px(0.0))
+                .min_h(px(0.0))
+                .p(px(space::SM))
+                .rounded(px(shape::MEDIA))
+                .border(px(dimension::BORDER))
+                .border_color(style::neutral(surface::MEDIA_EDGE))
+                .bg(style::color(ColorRole::Inset))
+                .accessibility_label(move || {
+                    Some(
+                        format!(
+                            "{} · {}",
+                            labels.get().open,
+                            if accessibility_label_name.is_empty() {
+                                labels.get().preview
+                            } else {
+                                accessibility_label_name.to_string()
+                            }
+                        )
+                        .into(),
+                    )
+                })
+                .on_press(move || open.set(true))
+                .child(dynamic(move || {
+                    let body_label_name = Arc::clone(&body_label_name);
+                    state.with(|result| match result {
+                        None => document_placeholder(&body_label_name, &labels.get().loading, false),
+                        Some(Err(error)) => document_placeholder(&body_label_name, error, true),
+                        Some(Ok(raster)) => {
+                            let lease = raster.clone();
+                            let error_label_name = Arc::clone(&body_label_name);
+                            view()
+                                .w_full()
+                                .h_full()
+                                .min_w(px(0.0))
+                                .min_h(px(0.0))
+                                .items_center()
+                                .justify_center()
+                                .overflow_hidden()
+                                .child(
+                                    image(raster.uri.clone())
+                                        .w_full()
+                                        .h_full()
+                                        .object_fit(ResizeMode::Contain)
+                                        .on_load(move |_: &nsh_core::Size<nsh_core::geometry::DevicePixels>| {
+                                            let _ = &lease;
+                                            status.set(NativeStatus::Ready);
+                                        })
+                                        .on_error(move |error: &str| {
+                                            status.set(NativeStatus::Failed(error.to_owned()))
+                                        }),
+                                )
+                                .child(when(
+                                    move || matches!(status.get(), NativeStatus::Failed(_)),
+                                    move || {
+                                        let detail = match status.get() {
+                                            NativeStatus::Failed(error) => error,
+                                            _ => labels.get().unavailable,
+                                        };
+                                        document_placeholder(&error_label_name, &detail, true)
+                                    },
+                                ))
+                                .into_element()
+                        }
+                    })
+                })),
+        )
+        .child(
+            view()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .justify_center()
+                .gap(px(space::SM))
+                .child(
+                    text(move || {
+                        state.with(|result| match result {
+                            Some(Ok(raster)) => raster.metadata.clone(),
+                            _ => fallback.clone(),
+                        })
+                    })
+                    .modern_type(typography::FILE_FOOTER)
+                    .text_color(style::color(ColorRole::Quiet)),
+                )
+                .child(
+                    text(move || labels.get().open)
+                        .modern_type(typography::FILE_FOOTER)
+                        .text_color(style::color(ColorRole::Accent)),
+                ),
+        )
+        .child(when(
+            move || open.get(),
+            move || {
+                let close = move || {
+                    open.set(false);
+                    trigger.focus();
+                };
+                mount_viewer(viewer_key.clone(), viewer_request.clone(), labels, close)
+            },
+        ))
+        .into_element()
+}
+
 const MAX_DOCUMENT_IMAGE_HEIGHT: f32 = 360.0;
 
 /// Non-interactive Markdown document image preview backed by `ImageSourceHost`.

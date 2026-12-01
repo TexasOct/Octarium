@@ -480,3 +480,33 @@ fn pending_permit_wait_cancels_on_unmount_and_errors_remain_bounded_inspectable(
     assert!(m.images.is_empty());
     assert!(m.texts.values().any(|s| s.starts_with("Unavailable tile:")));
 }
+
+#[test]
+fn mount_tab_image_decodes_full_image_and_opens_viewer_on_press() {
+    #[component]
+    fn TabImageFixture() -> impl IntoElement {
+        mount_tab_image(
+            "tab-img",
+            ImageRequest::new(
+                super::super::super::tests::png(6, 4).into(),
+                "image/png",
+                "tab.png",
+            ),
+            labels,
+        )
+    }
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (mut core, mut m) = core::<TabImageFixture>(&runtime);
+    m.pump(&mut core, |m| !m.images.is_empty());
+    let (&image_id, _) = m.images.iter().next().unwrap();
+    assert_eq!(m.png(image_id).dimensions(), (6, 4));
+    assert!(m.texts.values().any(|t| t.contains("6 × 4")));
+    let (&canvas_trigger, _) = m
+        .labels
+        .iter()
+        .find(|(_, label)| label.contains("Open image · tab.png"))
+        .unwrap();
+    m.press(&mut core, canvas_trigger);
+    m.pump(&mut core, |m| m.labels.values().any(|l| l == "Close preview"));
+}
