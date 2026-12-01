@@ -6,7 +6,7 @@ use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
 use octarium_i18n::message::{MessageId, UiValue};
 use octarium_ui_surface::{dock::tiling::Edge, menu};
 use octarium_ui_theme::style::{
-    self, ColorRole, ModernStyled, StatusLight, dimension, shape, space,
+    self, ColorRole, StatusLight, dimension, shape, space,
 };
 
 use crate::nsh::{
