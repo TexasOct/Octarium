@@ -319,7 +319,11 @@ fn panel_payloads_round_trip_and_unknown_kinds_remain_describable() {
         DecodedPanelPayload::Unknown { kind, .. } if kind == "future"
     ));
     assert!(decode_panel_payload(&json!({"kind": "file", "path": "../bad"})).is_err());
-    assert!(decode_panel_payload(&json!({"kind": "future", "unsaved": "secret"})).is_err());
+    // Unknown kinds own their fields: they are retained, not rejected.
+    assert!(matches!(
+        decode_panel_payload(&json!({"kind": "future", "unsaved": "secret"})).unwrap(),
+        DecodedPanelPayload::Unknown { kind, .. } if kind == "future"
+    ));
 }
 
 #[test]
