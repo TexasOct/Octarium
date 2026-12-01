@@ -447,7 +447,7 @@ impl ViewState {
                                     // The saved label predates the key: it only ever
                                     // carries an adapted agent, never an ACP-only one.
                                     let agent = agent.and_then(|mark| mark.adapted);
-                                    if let Some(label) = SessionTabLabel::new(title, agent) {
+                                    if let Some(label) = SessionTabLabel::new(&title, agent) {
                                         labels.insert(key.session.0.clone(), label);
                                     }
                                     WorkspacePanelPayload::Session(key.session.clone())

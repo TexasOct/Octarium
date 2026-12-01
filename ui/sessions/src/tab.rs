@@ -1,0 +1,233 @@
+//! One session as a Dock tab: merged title/agent, labels, glyph and close and
+//! rename policy.
+//!
+//! The merge rules live here so the window persists exactly what this tab
+//! shows: an observed row wins once it is not loading history, a saved label
+//! carries a cold or still-loading session.
+use std::{cell::RefCell, rc::Rc};
+
+use nsh_core::prelude::*;
+use octarium_api::terminal_agents::TerminalAgentKind;
+use octarium_domain::RuntimeState;
+use octarium_i18n::message::{MessageId, UiText, UiValue};
+use octarium_ui_surface::window::{
+    close::{CloseKind, ClosePrompt, Closeable},
+    rename::{Renamable, RenameError, RenameLabel},
+    tab::Tab,
+};
+use octarium_ui_theme::{
+    brand::{self, AgentMark},
+    style::{self, StatusLight},
+};
+
+pub type Copy = ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>;
+/// The crate's own rename commit, injected by the host.
+pub type CommitRename = Rc<dyn Fn(&str) -> Result<(), UiText>>;
+
+/// The session's observed settings entry, when the window has one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SettingsFacts<'a> {
+    pub agent: Option<&'a str>,
+    pub history_loading: bool,
+}
+
+/// A persisted tab label: the window's saved title and adapted agent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SavedLabel<'a> {
+    pub title: &'a str,
+    pub agent: Option<TerminalAgentKind>,
+}
+
+/// What the window knows about one session at publication time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SessionTabFacts<'a> {
+    pub observed_title: Option<&'a str>,
+    pub settings: Option<SettingsFacts<'a>>,
+    pub saved: Option<SavedLabel<'a>>,
+}
+
+impl SessionTabFacts<'_> {
+    /// The close title and identity mark this session shows: an observed row
+    /// wins unless it is still loading history, and a saved label fills a cold
+    /// or unnamed session.
+    pub fn merged(&self) -> (String, Option<&'static AgentMark>) {
+        let agent = match self.settings {
+            Some(settings) if settings.agent.is_some() || !settings.history_loading => {
+                settings.agent.and_then(brand::agent_mark)
+            }
+            _ => self
+                .saved
+                .and_then(|label| label.agent)
+                .map(brand::adapted_mark),
+        };
+        let observed = self.observed_title.unwrap_or_default();
+        let loading = self
+            .settings
+            .is_some_and(|settings| settings.history_loading);
+        let waiting_for_title = self.observed_title.is_none()
+            || (loading && (observed.trim().is_empty() || observed == "Untitled session"));
+        let title = if waiting_for_title {
+            self.saved.map_or(observed, |label| label.title)
+        } else {
+            observed
+        };
+        (title.to_owned(), agent)
+    }
+}
+
+/// One session tab's presentation, close policy and rename rules.
+pub struct SessionTab<'a> {
+    pub facts: SessionTabFacts<'a>,
+    pub state: Option<RuntimeState>,
+    /// The activity light, absent when the host only projects labels.
+    pub status: Option<Memo<StatusLight>>,
+    pub copy: Copy,
+    pub commit_rename: Option<CommitRename>,
+}
+
+impl SessionTab<'_> {
+    pub fn close_title(&self) -> String {
+        self.facts.merged().0
+    }
+
+    pub fn agent(&self) -> Option<&'static AgentMark> {
+        self.facts.merged().1
+    }
+
+    fn title(&self) -> String {
+        let raw = self.close_title();
+        if raw.trim().is_empty() || raw == "Untitled session" {
+            self.copy
+                .with(|i18n| i18n.borrow_mut().tr(MessageId::SessionsUntitled, &[]))
+        } else {
+            raw
+        }
+    }
+
+    fn running(&self) -> bool {
+        self.state
+            .as_ref()
+            .is_some_and(|state| state.blocks_archive())
+    }
+
+    /// A session that may still be running asks before stopping; any other
+    /// state closes directly.
+    pub fn close_kind(&self) -> CloseKind {
+        if self.running() {
+            CloseKind::Confirm(session_close_prompt(&self.close_title()))
+        } else {
+            CloseKind::Direct
+        }
+    }
+}
+
+impl Tab for SessionTab<'_> {
+    fn title(&self) -> String {
+        Self::title(self)
+    }
+
+    fn close_title(&self) -> String {
+        Self::close_title(self)
+    }
+
+    fn accessibility(&self) -> String {
+        let title = self.title();
+        let status = self
+            .state
+            .as_ref()
+            .map(|state| {
+                self.copy.with(|i18n| {
+                    i18n.borrow_mut()
+                        .tr(octarium_ui_message::locale::runtime(state), &[])
+                })
+            })
+            .unwrap_or_default();
+        self.copy.with(|i18n| {
+            i18n.borrow_mut().tr(
+                MessageId::SessionsOpen,
+                &[
+                    ("title", UiValue::Text(title)),
+                    ("state", UiValue::Text(status)),
+                ],
+            )
+        })
+    }
+
+    fn dirty(&self) -> bool {
+        false
+    }
+
+    /// The status light sits on the agent brand: nothing is drawn while the
+    /// session is normal, and the brand keeps its authored fills.
+    fn decoration(&self) -> AnyElement {
+        let agent = self.agent();
+        let brand = |agent: Option<&'static AgentMark>| match agent {
+            Some(mark) => brand::mark_icon(mark).into_element(),
+            None => style::icon("message-square").into_element(),
+        };
+        match self.status {
+            Some(status) => {
+                octarium_ui_surface::dock::marks::status_mark(status, brand(agent)).into_element()
+            }
+            None => brand(agent),
+        }
+    }
+}
+
+impl Closeable for SessionTab<'_> {
+    fn close_kind(&self) -> CloseKind {
+        Self::close_kind(self)
+    }
+
+    /// Execution stays with the host's session actor.
+    fn start(&self) -> Option<octarium_ui_surface::window::close::CloseHandle> {
+        None
+    }
+}
+
+impl Renamable for SessionTab<'_> {
+    fn label(&self) -> RenameLabel {
+        RenameLabel {
+            field: UiText::message(MessageId::NavigatorRenameNewName),
+            confirm: UiText::message(MessageId::NavigatorSave),
+        }
+    }
+
+    fn validate(&self, candidate: &str) -> Result<(), RenameError> {
+        validate_session_title(candidate)
+    }
+
+    fn commit(&self, candidate: &str) -> Result<(), UiText> {
+        match &self.commit_rename {
+            Some(commit) => commit(candidate),
+            None => Err(UiText::message(MessageId::NavigatorRenameUnavailable)),
+        }
+    }
+}
+
+/// A session name is nonempty and already trimmed; the agent rejects anything
+/// else at admission.
+pub fn validate_session_title(name: &str) -> Result<(), RenameError> {
+    if name.is_empty() {
+        return Err(RenameError::Empty);
+    }
+    if name.trim() != name {
+        return Err(RenameError::Invalid);
+    }
+    Ok(())
+}
+
+/// Confirmation copy for stopping a running session.
+pub fn session_close_prompt(title: &str) -> ClosePrompt {
+    ClosePrompt::new(
+        UiText::message(MessageId::SessionConfirmCloseTitle)
+            .with_arg("title", UiValue::Text(title.to_owned())),
+        UiText::message(MessageId::SessionConfirmCloseDetail),
+    )
+    .with_confirm_label(UiText::message(MessageId::NoticeStopAndClose))
+    .with_danger(true)
+    .with_icon("message-square")
+}
+
+#[cfg(test)]
+mod tests;

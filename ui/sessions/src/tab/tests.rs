@@ -1,0 +1,88 @@
+use octarium_domain::workspace::TerminalAgentKind;
+
+use super::*;
+
+fn settled(title: &'static str) -> SessionTabFacts<'static> {
+    SessionTabFacts {
+        observed_title: Some(title),
+        settings: Some(SettingsFacts {
+            agent: Some("pi"),
+            history_loading: false,
+        }),
+        saved: None,
+    }
+}
+
+#[test]
+fn an_observed_row_wins_over_a_saved_label() {
+    let saved = SavedLabel {
+        title: "cold",
+        agent: Some(TerminalAgentKind::Codex),
+    };
+    let facts = SessionTabFacts {
+        saved: Some(saved),
+        ..settled("live")
+    };
+    assert_eq!(facts.merged().0, "live");
+    assert_eq!(facts.merged().1, brand::agent_mark("pi"));
+}
+
+#[test]
+fn a_still_loading_session_keeps_its_saved_title_and_adapted_agent() {
+    let saved = SavedLabel {
+        title: "saved name",
+        agent: Some(TerminalAgentKind::Codex),
+    };
+    let facts = SessionTabFacts {
+        observed_title: None,
+        settings: Some(SettingsFacts {
+            agent: None,
+            history_loading: true,
+        }),
+        saved: Some(saved),
+    };
+    assert_eq!(facts.merged().0, "saved name");
+    assert_eq!(
+        facts.merged().1,
+        Some(brand::adapted_mark(TerminalAgentKind::Codex))
+    );
+}
+
+#[test]
+fn an_observed_row_without_a_known_agent_falls_back_to_the_saved_identity() {
+    let saved = SavedLabel {
+        title: "saved",
+        agent: Some(TerminalAgentKind::Pi),
+    };
+    let facts = SessionTabFacts {
+        observed_title: Some("live"),
+        settings: Some(SettingsFacts {
+            agent: None,
+            history_loading: true,
+        }),
+        saved: Some(saved),
+    };
+    assert_eq!(facts.merged().0, "live");
+    assert_eq!(
+        facts.merged().1,
+        Some(brand::adapted_mark(TerminalAgentKind::Pi))
+    );
+}
+
+#[test]
+fn session_names_are_nonempty_and_already_trimmed() {
+    assert_eq!(validate_session_title(""), Err(RenameError::Empty));
+    assert_eq!(validate_session_title(" padded"), Err(RenameError::Invalid));
+    assert_eq!(validate_session_title("fix login"), Ok(()));
+}
+
+#[test]
+fn close_copy_names_a_running_session() {
+    let prompt = session_close_prompt("Deploy the daemon");
+    let mut copy =
+        octarium_i18n::I18n::new(octarium_domain::settings::locale::SupportedLocale::EnUs);
+    let rendered = copy.render(&prompt.title);
+    assert!(rendered.contains("Deploy the daemon"), "{rendered}");
+    assert!(prompt.danger);
+    assert_eq!(prompt.icon, "message-square");
+}
