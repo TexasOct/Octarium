@@ -103,6 +103,56 @@ fn local_projection_never_admits_unregistered_backend_references() {
 }
 
 #[test]
+fn project_removal_does_not_block_saving_detached_preferences() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.json");
+    let removed = registry(dir.path());
+    let surviving_root = dir.path().join("surviving");
+    std::fs::create_dir(&surviving_root).unwrap();
+    let surviving = registry(&surviving_root);
+    let mut both = surviving.clone();
+    both.projects.extend(removed.projects.clone());
+    both.workspaces.extend(removed.workspaces.clone());
+    both.workspaces[1].session_ids.clear();
+    let current = Arc::new(Mutex::new(both));
+    let read = {
+        let current = current.clone();
+        move || Ok(current.lock().unwrap().clone())
+    };
+    let removed_key = octarium_api::WorkspaceKey {
+        backend: backend(),
+        workspace: removed.workspaces[0].id.clone(),
+    };
+    let surviving_key = octarium_api::WorkspaceKey {
+        backend: backend(),
+        workspace: surviving.workspaces[0].id.clone(),
+    };
+    let mut document = ClientStateV4::new(CLIENT_GENERATION.into(), backend());
+    document.active_workspace = Some(removed_key.clone());
+    document.backends[0].project_order = vec![
+        removed.projects[0].id.clone(),
+        surviving.projects[0].id.clone(),
+    ];
+    document.backends[0].workspace_order =
+        vec![removed_key.workspace.clone(), surviving_key.workspace.clone()];
+    let store = ClientPreferenceStore::remote(&path, backend(), Some(document), read.clone()).unwrap();
+    *current.lock().unwrap() = surviving.clone();
+
+    store
+        .apply_update(&ClientStateUpdate {
+            navigation: Some(super::super::ClientNavigation {
+                backend_id: backend(),
+                project_order: vec![surviving.projects[0].id.clone()],
+                workspace_order: vec![surviving_key.workspace.clone()],
+                active_workspace: Some(surviving_key.clone()),
+            }),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(store.load_document().unwrap().active_workspace, Some(surviving_key));
+}
+
+#[test]
 fn detached_preferences_and_layout_do_not_open_or_write_backend_storage() {
     let dir = tempfile::tempdir().unwrap();
     let daemon_path = dir.path().join("backend-state-v1.json");

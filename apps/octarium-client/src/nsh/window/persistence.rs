@@ -19,9 +19,7 @@ use octarium_store::{
     persistence::client_store::ClientStore,
     workspaces::{
         dock::encode_panel_snapshot,
-        layout::{
-            DesktopLayout, FocusTarget, LayoutFocus, LayoutNode, SessionTabLabel, SessionTabLabels,
-        },
+        layout::{DesktopLayout, FocusTarget, LayoutFocus, LayoutNode, SessionTabLabels},
     },
 };
 use octarium_ui_settings::preferences::LocalStateHandle;
@@ -440,44 +438,9 @@ impl ViewState {
                     *tabs = items
                         .iter()
                         .map(|item| {
-                            Some(encode_panel_snapshot(&match item {
-                                PaneItem::Session(key) => {
-                                    if &key.workspace != workspace {
-                                        return None;
-                                    }
-                                    let cached =
-                                        saved.and_then(|labels| labels.get(&key.session.0));
-                                    let (title, agent) = model.session_tab_label(key, cached);
-                                    // The saved label predates the key: it only ever
-                                    // carries an adapted agent, never an ACP-only one.
-                                    let agent = agent.and_then(|mark| mark.adapted);
-                                    if let Some(label) = SessionTabLabel::new(&title, agent) {
-                                        labels.insert(key.session.0.clone(), label);
-                                    }
-                                    WorkspacePanelPayload::Session(key.session.clone())
-                                }
-                                PaneItem::File(file) => WorkspacePanelPayload::File(file.clone()),
-                                PaneItem::Terminal(request) => {
-                                    let b =
-                                        state.connection.as_ref()?.retained_terminal(*request)?;
-                                    let id = b.scope.terminal().clone();
-                                    match b.agent_intent.map(|intent| {
-                                        match b
-                                            .controller
-                                            .latest()
-                                            .and_then(|v| v.resume_selection.clone())
-                                        {
-                                            Some(locator) => intent.with_locator(locator),
-                                            None => intent,
-                                        }
-                                    }) {
-                                        Some(restore) => {
-                                            WorkspacePanelPayload::ManagedTerminal { id, restore }
-                                        }
-                                        None => WorkspacePanelPayload::Terminal(id),
-                                    }
-                                }
-                            }))
+                            Some(encode_panel_snapshot(&super::kinds::persistence::encode(
+                                state, model, workspace, item, saved, labels,
+                            )?))
                         })
                         .collect::<Option<Vec<_>>>()?;
                 }
@@ -503,10 +466,8 @@ impl ViewState {
         layout.closed_session_tab_ids = self.closed_tabs.with_untracked(|closed| {
             let mut ids: Vec<_> = closed
                 .iter()
-                .filter_map(|(key, item)| match item {
-                    PaneItem::Session(session) if key == workspace => Some(session.session.clone()),
-                    _ => None,
-                })
+                .filter(|(key, _)| key == workspace)
+                .filter_map(|(_, item)| item.as_session().map(|session| session.session.clone()))
                 .collect();
             ids.sort_by(|a, b| a.0.cmp(&b.0));
             ids.dedup();
@@ -602,56 +563,24 @@ impl ViewState {
                         let PanelSnapshotInfo::Panel(value) = &tab.info else {
                             continue;
                         };
-                        let item = match decode_panel_payload(value).map_err(|e| e.to_string())? {
-                            DecodedPanelPayload::Known(WorkspacePanelPayload::Session(session)) => {
-                                PaneItem::Session(SessionKey {
-                                    workspace: workspace.clone(),
-                                    session,
-                                })
-                            }
-                            DecodedPanelPayload::Known(WorkspacePanelPayload::File(file)) => {
-                                placements
-                                    .unopened_files
-                                    .insert((workspace.clone(), file.clone()));
-                                PaneItem::File(file)
-                            }
-                            DecodedPanelPayload::Known(WorkspacePanelPayload::Terminal(
-                                terminal,
-                            )) => {
-                                let binding = state
-                                    .connection
-                                    .as_ref()
-                                    .ok_or("Terminal workspace unavailable")?
-                                    .ensure_terminal(terminal)?;
-                                PaneItem::Terminal(binding.request)
-                            }
-                            DecodedPanelPayload::Known(
-                                WorkspacePanelPayload::ManagedTerminal { id, restore },
-                            ) => {
-                                let binding = state
-                                    .connection
-                                    .as_ref()
-                                    .ok_or("Terminal workspace unavailable")?
-                                    .ensure_managed_terminal(id, restore)?;
-                                PaneItem::Terminal(binding.request)
-                            }
-                            DecodedPanelPayload::Unknown { .. } => continue,
-                            DecodedPanelPayload::Known(_) => {
-                                return Err(
-                                    "Saved desktop contains unsupported tabs; original layout retained"
-                                        .into(),
-                                );
-                            }
+                        let item = match super::kinds::persistence::decode(
+                            state,
+                            workspace,
+                            decode_panel_payload(value).map_err(|e| e.to_string())?,
+                            &mut placements.unopened_files,
+                        )? {
+                            Some(item) => item,
+                            None => continue,
                         };
                         if destination.items.contains(&item) {
                             return Err("duplicate saved desktop tab".into());
                         }
-                        if let PaneItem::Terminal(request) = &item {
+                        if let Some(request) = item.as_terminal() {
                             placements.resources.insert(
                                 ResourcePlacementId {
                                     workspace: workspace.clone(),
                                     identity: ResourceIdentity::Terminal {
-                                        binding_request: *request,
+                                        binding_request: request,
                                     },
                                 },
                                 LeafId(*id as usize),
@@ -692,13 +621,7 @@ impl ViewState {
             if &resource.workspace != workspace {
                 return true;
             }
-            let item = match &resource.identity {
-                ResourceIdentity::Session { key, .. } => PaneItem::Session(key.clone()),
-                ResourceIdentity::File { file, .. } => PaneItem::File(file.clone()),
-                ResourceIdentity::Terminal { binding_request } => {
-                    PaneItem::Terminal(*binding_request)
-                }
-            };
+            let item = super::kinds::pane::item(&resource.identity);
             if let Some(((_, owner), _)) = destinations
                 .iter()
                 .find(|((key, _), tabs)| key == workspace && tabs.items.contains(&item))
@@ -730,7 +653,7 @@ impl ViewState {
                 closed.extend(layout.closed_session_tab_ids.iter().map(|session| {
                     (
                         workspace.clone(),
-                        PaneItem::Session(SessionKey {
+                        PaneItem::session(SessionKey {
                             workspace: workspace.clone(),
                             session: session.clone(),
                         }),
@@ -746,7 +669,7 @@ impl ViewState {
         // after the complete validated layout has been published. The controller
         // retains original launch/attach custody across hydration/reconciliation.
         for tab in seen {
-            if let PaneItem::Terminal(request) = tab
+            if let Some(request) = tab.as_terminal()
                 && let Some(binding) = self
                     .connection
                     .as_ref()
@@ -806,19 +729,18 @@ impl ViewState {
                     .get(&(workspace.clone(), id))
                     .and_then(|d| d.selected.clone())
             });
-            owner.selected.set(match &item {
-                Some(PaneItem::Session(key))
-                    if self
-                        .model
-                        .with_untracked(|m| m.sessions.iter().any(|row| &row.key == key)) =>
-                {
-                    Some(key.clone())
-                }
-                _ => None,
-            });
+            owner.selected.set(
+                item.as_ref()
+                    .and_then(PaneItem::as_session)
+                    .filter(|key| {
+                        self.model
+                            .with_untracked(|m| m.sessions.iter().any(|row| &row.key == *key))
+                    })
+                    .cloned(),
+            );
             owner
                 .session_surface
-                .set(matches!(item, Some(PaneItem::Session(_))));
+                .set(item.as_ref().and_then(PaneItem::as_session).is_some());
         }
     }
 
@@ -828,7 +750,7 @@ impl ViewState {
     pub(super) fn select_unobserved_session_tab(&self, key: &SessionKey) -> bool {
         let leaf = self.leaf_id();
         let workspace = &key.workspace;
-        let item = PaneItem::Session(key.clone());
+        let item = PaneItem::session(key.clone());
         if self.navigation_blocked()
             || self.leaf_close_locked()
             || !self.topology.with_untracked(|tree| tree.contains(leaf))
@@ -937,7 +859,7 @@ impl ViewState {
         for ((owner, leaf), tabs) in &placements.destinations {
             if owner == workspace
                 && leaves.contains(leaf)
-                && let Some(PaneItem::Session(key)) = &tabs.selected
+                && let Some(key) = tabs.selected.as_ref().and_then(PaneItem::as_session)
                 && &key.workspace == workspace
                 && !model.sessions.iter().any(|row| &row.key == key)
                 && !self.dock_session_closed(workspace, key)
@@ -964,8 +886,7 @@ impl ViewState {
         // first observed row, chooses which session owns the handoff.
         let select_default = !self.first_send_waiting_for_session(model);
         for row in &model.sessions {
-            let is_tab =
-                |item: &PaneItem| matches!(item, PaneItem::Session(key) if key == &row.key);
+            let is_tab = |item: &PaneItem| item.as_session() == Some(&row.key);
             // Only the adapter's exact-source verdict can remove a stale tab.
             // NotOpen, a missing snapshot, disconnect and read failures cannot.
             if &row.key.workspace == workspace
@@ -1012,7 +933,7 @@ impl ViewState {
                 }
                 if !self.dock_session_closed(workspace, &row.key) {
                     self.closed_tabs.update(|closed| {
-                        closed.push((workspace.clone(), PaneItem::Session(row.key.clone())));
+                        closed.push((workspace.clone(), PaneItem::session(row.key.clone())));
                     });
                 }
                 self.close_session_host(&row.key, row.incarnation);
@@ -1043,11 +964,11 @@ impl ViewState {
                     .entry((workspace.clone(), leaf))
                     .or_default();
                 if !tabs.items.iter().any(is_tab) {
-                    tabs.items.push(PaneItem::Session(row.key.clone()));
+                    tabs.items.push(PaneItem::session(row.key.clone()));
                     changed = true;
                 }
                 if select_default && tabs.selected.is_none() {
-                    tabs.selected = Some(PaneItem::Session(row.key.clone()));
+                    tabs.selected = Some(PaneItem::session(row.key.clone()));
                     changed = true;
                 }
             }
@@ -1078,9 +999,9 @@ impl ViewState {
         session: &SessionKey,
     ) -> bool {
         self.closed_tabs.with_untracked(|closed| {
-            closed.iter().any(|(key, item)| {
-                key == workspace && matches!(item, PaneItem::Session(known) if known == session)
-            })
+            closed
+                .iter()
+                .any(|(key, item)| key == workspace && item.as_session() == Some(session))
         })
     }
 
@@ -1089,15 +1010,21 @@ impl ViewState {
         for id in leaves {
             let owner = self.for_leaf(id.0);
             match Pane::snapshot_selection(&owner) {
-                Some(PaneItem::Session(key))
-                    if model.sessions.iter().any(|row| row.key == key)
+                Some(item)
+                    if item.as_session().is_some()
+                        && model
+                            .sessions
+                            .iter()
+                            .any(|row| item.as_session() == Some(&row.key))
                         && owner.selected_host().is_none() =>
                 {
+                    let key = item.as_session().cloned().unwrap();
                     let active = self.topology.with_untracked(|tree| tree.active());
                     owner.admit_session(key);
                     self.topology.update(|tree| tree.focus(active));
                 }
-                Some(PaneItem::File(file)) => {
+                Some(item) if item.as_file().is_some() => {
+                    let file = item.as_file().cloned().unwrap();
                     if let Some(editor) = owner.file_editor(workspace) {
                         let view = editor.view();
                         let placed = self.placements.with_untracked(|p| p.resources.iter().any(|(r, leaf)| &r.workspace == workspace && *leaf == id && matches!(&r.identity, ResourceIdentity::File { file: known, incarnation } if known == &file && view.documents.iter().any(|d| d.file == file && d.incarnation == *incarnation))));
@@ -1106,7 +1033,8 @@ impl ViewState {
                         }
                     }
                 }
-                Some(PaneItem::Terminal(request)) => {
+                Some(item) if item.as_terminal().is_some() => {
+                    let request = item.as_terminal().unwrap();
                     let placed = self.placements.with_untracked(|p| {
                         p.resources.iter().any(|(r, leaf)| {
                             &r.workspace == workspace
@@ -1116,7 +1044,7 @@ impl ViewState {
                     });
                     if !placed {
                         let active = self.topology.with_untracked(|tree| tree.active());
-                        owner.restore_pane_item(PaneItem::Terminal(request));
+                        owner.restore_pane_item(PaneItem::terminal(request));
                         self.topology.update(|tree| tree.focus(active));
                     }
                 }

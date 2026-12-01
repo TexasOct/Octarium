@@ -12,8 +12,9 @@ use octarium_api::{
 use octarium_domain::RuntimeState;
 use octarium_ui_theme::style::StatusLight;
 
+use crate::runtime::snapshot::NativeTab;
 pub(crate) use crate::runtime::snapshot::Outcome;
-use crate::{nsh::window::pane::item::PaneItem, runtime::snapshot::NativeTab};
+use octarium_ui_surface::window::resource::ResourceKey;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Scope {
@@ -95,7 +96,7 @@ struct Entry {
     completed_receipt: Option<String>,
     unread: Option<Outcome>,
 }
-pub(crate) type TabKey = (WorkspaceKey, PaneItem);
+pub(crate) type TabKey = (WorkspaceKey, ResourceKey);
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Ledger {
     entries: HashMap<TabKey, Entry>,

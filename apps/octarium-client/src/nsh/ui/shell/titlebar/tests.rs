@@ -176,7 +176,7 @@ fn CompactDetailFixture() -> impl IntoElement {
                         octarium_domain::workspace::WorkspaceFileId::new("src/main.rs").unwrap();
                     let active = file_state.active();
                     let pane = crate::nsh::window::pane::projection::Pane::new(&active);
-                    pane.open_file(crate::nsh::window::pane::item::PaneItem::File(file));
+                    pane.open_file(crate::nsh::window::pane::item::PaneItem::file(file));
                     file_state.file_opened.update(|seq| *seq += 1);
                 }),
         )

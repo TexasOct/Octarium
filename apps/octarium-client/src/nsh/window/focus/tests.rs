@@ -17,7 +17,7 @@ fn run(test: impl FnOnce(ViewState, octarium_api::SessionKey, octarium_api::Sess
 fn explicit_terminal_focus_waits_for_registration_and_consumes_only_on_ack() {
     run(|state, _, selected| {
         let workspace = selected.workspace;
-        let item = PaneItem::Terminal(42);
+        let item = PaneItem::terminal(42);
         state.placements.update(|p| {
             let d = p
                 .destinations
@@ -88,7 +88,7 @@ fn replaced_registration_survives_old_owner_cleanup() {
         let (old_owner, ()) = create_root(move || {
             first.register_content_focus(
                 key.workspace.clone(),
-                PaneItem::Session(key),
+                PaneItem::session(key),
                 FocusTarget::Composer,
                 Rc::new(|| {}),
             )
@@ -100,7 +100,7 @@ fn replaced_registration_survives_old_owner_cleanup() {
         let (new_owner, ()) = create_root(move || {
             second.register_content_focus(
                 key.workspace.clone(),
-                PaneItem::Session(key),
+                PaneItem::session(key),
                 FocusTarget::Composer,
                 Rc::new(move || count.set(count.get() + 1)),
             )
@@ -117,7 +117,7 @@ fn replaced_registration_survives_old_owner_cleanup() {
         assert_eq!(calls.get(), 1);
         state.observe_content_focus(
             &selected.workspace,
-            &PaneItem::Session(selected.clone()),
+            &PaneItem::session(selected.clone()),
             FocusTarget::Composer,
         );
         assert!(state.restore_content_focus(&selected.workspace, &focus));
@@ -135,7 +135,7 @@ fn focus_observation_rejects_other_workspace_and_unselected_tab() {
     run(|state, unselected, selected| {
         state.observe_content_focus(
             &selected.workspace,
-            &PaneItem::Session(unselected),
+            &PaneItem::session(unselected),
             FocusTarget::Composer,
         );
         assert!(state.focused_content.get_untracked().is_none());
@@ -143,7 +143,7 @@ fn focus_observation_rejects_other_workspace_and_unselected_tab() {
             backend: selected.workspace.backend.clone(),
             workspace: octarium_domain::workspace::WorkspaceId::parse("other").unwrap(),
         };
-        state.observe_content_focus(&other, &PaneItem::Session(selected), FocusTarget::Composer);
+        state.observe_content_focus(&other, &PaneItem::session(selected), FocusTarget::Composer);
         assert!(state.focused_content.get_untracked().is_none());
     });
 }

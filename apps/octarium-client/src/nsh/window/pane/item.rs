@@ -11,7 +11,19 @@ pub(crate) enum PaneItem {
 }
 
 impl PaneItem {
-    pub(super) fn is_session(&self) -> bool {
+    pub(crate) fn session(key: octarium_api::SessionKey) -> Self {
+        Self::Session(key)
+    }
+
+    pub(crate) fn file(file: WorkspaceFileId) -> Self {
+        Self::File(file)
+    }
+
+    pub(crate) fn terminal(request: u64) -> Self {
+        Self::Terminal(request)
+    }
+
+    pub(crate) fn is_session(&self) -> bool {
         matches!(self, Self::Session(_))
     }
 
@@ -78,15 +90,15 @@ mod tests {
 
     #[test]
     fn resource_keys_are_kind_tagged_and_stable() {
-        let first = PaneItem::File(WorkspaceFileId::new("src/a.rs").unwrap());
-        let second = PaneItem::File(WorkspaceFileId::new("src/b.rs").unwrap());
+        let first = PaneItem::file(WorkspaceFileId::new("src/a.rs").unwrap());
+        let second = PaneItem::file(WorkspaceFileId::new("src/b.rs").unwrap());
         assert_eq!(first.resource_key(), first.resource_key());
         assert_ne!(first.resource_key(), second.resource_key());
         assert_eq!(first.resource_key().kind(), "file");
-        assert_eq!(PaneItem::Terminal(7).resource_key().kind(), "terminal");
+        assert_eq!(PaneItem::terminal(7).resource_key().kind(), "terminal");
         assert_ne!(
-            PaneItem::Terminal(7).resource_key().key(),
-            PaneItem::Terminal(8).resource_key().key()
+            PaneItem::terminal(7).resource_key().key(),
+            PaneItem::terminal(8).resource_key().key()
         );
     }
 }

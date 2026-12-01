@@ -246,7 +246,7 @@ pub(crate) fn conversation_reading(
         let focus_key = key.clone();
         registering.register_content_focus(
             key.workspace.clone(),
-            crate::nsh::window::pane::item::PaneItem::Session(key),
+            crate::nsh::window::pane::item::PaneItem::session(key),
             crate::nsh::window::FocusTarget::Reading,
             std::rc::Rc::new(move || {
                 if hosts.with_untracked(|hosts| {
@@ -269,7 +269,7 @@ pub(crate) fn conversation_reading(
         }) {
             observing.observe_content_focus(
                 &host.id.key.workspace,
-                &crate::nsh::window::pane::item::PaneItem::Session(host.id.key.clone()),
+                &crate::nsh::window::pane::item::PaneItem::session(host.id.key.clone()),
                 crate::nsh::window::FocusTarget::Reading,
             );
         }
@@ -359,38 +359,30 @@ pub(crate) fn conversation_reading(
                 let create = create.clone();
                 octarium_ui_component::surface::empty_state(
                     "message-square",
-                    move || {
-                        copy.with(|i18n| i18n.borrow_mut().tr(empty_reason.get().0, &[]))
-                    },
-                    move || {
-                        copy.with(|i18n| i18n.borrow_mut().tr(empty_reason.get().1, &[]))
-                    },
+                    move || copy.with(|i18n| i18n.borrow_mut().tr(empty_reason.get().0, &[])),
+                    move || copy.with(|i18n| i18n.borrow_mut().tr(empty_reason.get().1, &[])),
                 )
-                .child(
-                    octarium_ui_component::button::with_availability(
-                        octarium_ui_component::button::labeled_button(
-                            octarium_ui_component::button::ButtonTone::Secondary,
-                            octarium_ui_component::button::ButtonSize::Default,
-                            "plus",
-                        )
-                        .disabled(move || creating_blocked.get())
-                        .accessibility_label(move || {
-                            Some(
-                                copy.with(|i18n| {
-                                    i18n.borrow_mut().tr(MessageId::ShellCreateSession, &[])
-                                })
-                                .into(),
-                            )
-                        })
-                        .on_press(move || create.create_session())
-                        .child(text(move || {
+                .child(octarium_ui_component::button::with_availability(
+                    octarium_ui_component::button::labeled_button(
+                        octarium_ui_component::button::ButtonTone::Secondary,
+                        octarium_ui_component::button::ButtonSize::Default,
+                        "plus",
+                    )
+                    .disabled(move || creating_blocked.get())
+                    .accessibility_label(move || {
+                        Some(
                             copy.with(|i18n| {
                                 i18n.borrow_mut().tr(MessageId::ShellCreateSession, &[])
                             })
-                        })),
-                        creating_unavailable,
-                    ),
-                )
+                            .into(),
+                        )
+                    })
+                    .on_press(move || create.create_session())
+                    .child(text(move || {
+                        copy.with(|i18n| i18n.borrow_mut().tr(MessageId::ShellCreateSession, &[]))
+                    })),
+                    creating_unavailable,
+                ))
             },
         ))
         .child(each(
@@ -536,7 +528,7 @@ pub(crate) fn conversation_reading(
                     let host = registering_host.clone();
                     registration.register_content_focus(
                         key.workspace.clone(),
-                        crate::nsh::window::pane::item::PaneItem::Session(key.clone()),
+                        crate::nsh::window::pane::item::PaneItem::session(key.clone()),
                         crate::nsh::window::FocusTarget::Composer,
                         std::rc::Rc::new(move || {
                             if state.can_focus_host(&host) {
@@ -549,7 +541,7 @@ pub(crate) fn conversation_reading(
                     if observation.can_focus_host(&observing_host) {
                         observation.observe_content_focus(
                             &observed_key.workspace,
-                            &crate::nsh::window::pane::item::PaneItem::Session(
+                            &crate::nsh::window::pane::item::PaneItem::session(
                                 observed_key.clone(),
                             ),
                             crate::nsh::window::FocusTarget::Composer,

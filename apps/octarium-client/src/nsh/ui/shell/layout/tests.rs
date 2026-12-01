@@ -444,7 +444,7 @@ fn CompactEditorFixture() -> impl IntoElement {
     state.model.update(|m| m.selected = Some(workspace));
     state.active().selected.set(Some(session.clone()));
     crate::nsh::window::pane::projection::Pane::new(&state.active())
-        .open(crate::nsh::window::pane::item::PaneItem::Session(session));
+        .open(crate::nsh::window::pane::item::PaneItem::session(session));
 
     let detail = layout.compact_detail();
     let editor = layout.compact_editor();
@@ -484,7 +484,7 @@ fn CompactEditorFixture() -> impl IntoElement {
                 .on_press(move || {
                     let active = open_file_state.active();
                     crate::nsh::window::pane::projection::Pane::new(&active)
-                        .open_file(crate::nsh::window::pane::item::PaneItem::File(file.clone()));
+                        .open_file(crate::nsh::window::pane::item::PaneItem::file(file.clone()));
                     open_file_state.file_opened.update(|seq| *seq += 1);
                 }),
         )

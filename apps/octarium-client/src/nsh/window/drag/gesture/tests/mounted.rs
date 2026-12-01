@@ -48,7 +48,7 @@ fn GestureFixture() -> impl IntoElement {
                     state.clone(),
                     computed(|| true),
                     move || {
-                        PaneItem::Session(
+                        PaneItem::session(
                             tab_state
                                 .model
                                 .with_untracked(|m| m.sessions[0].key.clone()),
@@ -75,7 +75,7 @@ fn GestureFixture() -> impl IntoElement {
                 .child(when(
                     move || has_second.with(|m| m.sessions.len() > 1),
                     move || {
-                        let item = PaneItem::Session(
+                        let item = PaneItem::session(
                             second.model.with_untracked(|m| m.sessions[1].key.clone()),
                         );
                         let span = element_ref();
@@ -269,7 +269,9 @@ fn native_move_claim_keeps_latest_page_position_until_async_measurement_and_rele
         let destination = Pane::new(&state.for_leaf(1)).items().get();
         assert_eq!(destination.len(), 1);
         assert!(
-            matches!(&destination[0], PaneItem::Session(key) if key.session.to_string() == "a")
+            destination[0]
+                .as_session()
+                .is_some_and(|key| key.session.to_string() == "a")
         );
         assert!(!state.dock_drag.gesture.active().get());
     });
@@ -344,7 +346,7 @@ fn measured_header_marker_and_commit_use_the_same_drop_slot() {
         assert_eq!(state.topology.get().leaves(), vec![LeafId(0)]);
         let expected = state
             .model
-            .with(|m| [1, 0].map(|i| PaneItem::Session(m.sessions[i].key.clone())));
+            .with(|m| [1, 0].map(|i| PaneItem::session(m.sessions[i].key.clone())));
         assert_eq!(Pane::new(&state).items().get(), expected);
         assert!(state.dock_drag.gesture.preview().get().is_none());
     });

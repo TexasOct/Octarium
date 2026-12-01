@@ -52,7 +52,7 @@ impl ViewState {
                         w == &instance.key.workspace
                             && tabs
                                 .items
-                                .contains(&PaneItem::Session(instance.key.clone()))
+                                .contains(&PaneItem::session(instance.key.clone()))
                     })
                 })
         };

@@ -231,10 +231,7 @@ fn session_snapshot(state: &ViewState, items: &[PaneItem]) -> Option<Box<dyn Any
 }
 
 fn session_key(item: &PaneItem) -> Option<&octarium_api::SessionKey> {
-    match item {
-        PaneItem::Session(key) => Some(key),
-        _ => None,
-    }
+    item.as_session()
 }
 
 fn terminal_requirement(state: &ViewState, identity: &dyn Any) -> Option<CloseKind> {
@@ -253,13 +250,11 @@ fn terminal_snapshot(state: &ViewState, items: &[PaneItem]) -> Option<Box<dyn An
     Some(Box::new(octarium_ui_terminal::view::CloseSnapshot {
         tabs: items
             .iter()
-            .filter_map(|item| match item {
-                PaneItem::Terminal(request) => {
-                    state.terminal_projection.with_untracked(|projection| {
-                        projection.get(request).map(|p| p.state.get_untracked())
-                    })
-                }
-                _ => None,
+            .filter_map(|item| {
+                let request = item.as_terminal()?;
+                state.terminal_projection.with_untracked(|projection| {
+                    projection.get(&request).map(|p| p.state.get_untracked())
+                })
             })
             .collect(),
         controllers: Vec::new(),
@@ -281,14 +276,15 @@ fn file_snapshot(state: &ViewState, items: &[PaneItem]) -> Option<Box<dyn Any>> 
     Some(Box::new(octarium_ui_files::view::files::CloseSnapshot {
         documents: items
             .iter()
-            .map(|item| match item {
-                PaneItem::File(file) => label.as_ref().is_some_and(|label| {
-                    label.dirty
-                        && state
-                            .model
-                            .with_untracked(|model| model.active_file.as_ref() == Some(file))
-                }),
-                _ => false,
+            .map(|item| {
+                item.as_file().is_some_and(|file| {
+                    label.as_ref().is_some_and(|label| {
+                        label.dirty
+                            && state
+                                .model
+                                .with_untracked(|model| model.active_file.as_ref() == Some(file))
+                    })
+                })
             })
             .collect(),
     }))

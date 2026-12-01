@@ -109,10 +109,15 @@ impl ViewState {
         let workspace = self.selected_workspace.get()?;
         if self.model.with(|model| {
             matches!(model.status, super::Status::Observing)
-                && model.observed_scope().is_some_and(|(_, current)| current == &workspace)
+                && model
+                    .observed_scope()
+                    .is_some_and(|(_, current)| current == &workspace)
                 && self.placements.with(|p| {
-                    matches!(p.destinations.get(&(workspace.clone(), self.leaf_id())).and_then(|tabs| tabs.selected.as_ref()),
-                        Some(PaneItem::Session(key)) if !model.sessions.iter().any(|row| &row.key == key))
+                    p.destinations
+                        .get(&(workspace.clone(), self.leaf_id()))
+                        .and_then(|tabs| tabs.selected.as_ref())
+                        .and_then(PaneItem::as_session)
+                        .is_some_and(|key| !model.sessions.iter().any(|row| &row.key == key))
                 })
         }) {
             return Some(MessageId::SessionReadingLoading);
@@ -219,7 +224,7 @@ impl ViewState {
         let ResourceIdentity::Session { key, .. } = &resource.identity else {
             return false;
         };
-        let item = PaneItem::Session(key.clone());
+        let item = PaneItem::session(key.clone());
         self.resource_admitted(resource, leaf)
             && !self.placements.with(|p| {
                 p.destinations.iter().any(|((workspace, owner), tabs)| {
@@ -524,7 +529,7 @@ impl ViewState {
                             .destinations
                             .get(&(key.workspace.clone(), capture.leaf))
                             .is_some_and(|tabs| {
-                                tabs.items.contains(&PaneItem::Session(key.clone()))
+                                tabs.items.iter().any(|item| item.as_session() == Some(key))
                             })
                     })
             })

@@ -176,7 +176,7 @@ fn secondary_and_keyboard_menus_capture_inactive_tab_without_activating_or_creat
             let queue = state.closes.get_untracked();
             assert_eq!(queue.requests.len(), 1);
             assert_eq!(queue.requests[0].capture.resources.len(), 1);
-            let (PaneItem::Session(key), _) = &queue.requests[0].capture.resources[0] else {
+            let Some(key) = queue.requests[0].capture.resources[0].0.as_session() else {
                 panic!("must close the captured session");
             };
             assert_eq!(key.session, SessionId::new("a"));
@@ -223,7 +223,9 @@ fn all_four_context_splits_move_only_the_captured_existing_session_and_keep_its_
             let source_items = source.items().get_untracked();
             assert_eq!(source_items.len(), 1);
             assert!(
-                matches!(&source_items[0], PaneItem::Session(key) if key.session == SessionId::new("b"))
+                source_items[0]
+                    .as_session()
+                    .is_some_and(|key| key.session == SessionId::new("b"))
             );
             let target = state
                 .topology
@@ -233,7 +235,7 @@ fn all_four_context_splits_move_only_the_captured_existing_session_and_keep_its_
                 .find(|id| *id != LeafId(0))
                 .unwrap();
             let moved = Pane::new(&state.for_leaf(target.0)).items().get_untracked();
-            assert_eq!(moved, vec![PaneItem::Session(original.id.key.clone())]);
+            assert_eq!(moved, vec![PaneItem::session(original.id.key.clone())]);
             assert_eq!(
                 state.for_leaf(target.0).selected_host().unwrap().id,
                 original.id
@@ -253,17 +255,21 @@ fn queued_context_callbacks_refuse_replaced_incarnation_authority_or_membership(
         open(&mut ui, "a", false);
         let close = ui.labels["Close tab"];
         let split = ui.labels["Move tab into a new pane on the right"];
-        run(&mut ui, move |state| {
-            match mode {
+        run(&mut ui, move |state| match mode {
             0 => state.model.update(|m| m.sessions[0].incarnation = Some(2)),
-            1 => state.model.update(|m| m.service.as_mut().unwrap().epoch += 1),
+            1 => state
+                .model
+                .update(|m| m.service.as_mut().unwrap().epoch += 1),
             2 => state.model.update(|m| m.request += 1),
             _ => state.placements.update(|p| {
                 for destination in p.destinations.values_mut() {
-                    destination.items.retain(|item| !matches!(item, PaneItem::Session(key) if key.session == SessionId::new("a")));
+                    destination.items.retain(|item| {
+                        !item
+                            .as_session()
+                            .is_some_and(|key| key.session == SessionId::new("a"))
+                    });
                 }
             }),
-        }
         });
         for id in [close, split] {
             ui.core

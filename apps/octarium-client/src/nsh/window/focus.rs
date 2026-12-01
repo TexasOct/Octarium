@@ -115,7 +115,7 @@ impl ViewState {
             && self.placements.with_untracked(|p| {
                 p.destinations
                     .get(&(workspace.clone(), intent.leaf))
-                    .is_some_and(|d| d.selected == Some(PaneItem::Terminal(request)))
+                    .is_some_and(|d| d.selected == Some(PaneItem::terminal(request)))
             })
             && intent.resource.as_ref().is_none_or(|resource| {
                 self.terminal_projection
@@ -129,7 +129,7 @@ impl ViewState {
                             })
                     })
                     && self
-                        .observed_drag_resource(&PaneItem::Terminal(request))
+                        .observed_drag_resource(&PaneItem::terminal(request))
                         .is_some_and(|current| current.same_close_owner(resource))
                     && self.placements.with_untracked(|p| {
                         p.resources.iter().any(|(current, leaf)| {
@@ -171,7 +171,7 @@ impl ViewState {
         }
         let leaf = self.placements.with_untracked(|p| {
             p.destinations.iter().find_map(|((w, leaf), d)| {
-                (w == &workspace && d.selected == Some(PaneItem::Terminal(request)))
+                (w == &workspace && d.selected == Some(PaneItem::terminal(request)))
                     .then_some(*leaf)
             })
         });

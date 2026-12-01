@@ -53,73 +53,76 @@ pub(super) fn tab<'a>(
     cx: &Context<'_>,
     status: Option<Memo<StatusLight>>,
 ) -> Option<Box<dyn Tab + 'a>> {
-    let host: Box<dyn std::any::Any> = match item {
-        PaneItem::Session(key) => {
-            let cached = cx
-                .saved_session_labels
-                .filter(|(workspace, _)| workspace == &key.workspace)
-                .and_then(|(_, labels)| labels.get(&key.session.0));
-            Box::new(octarium_ui_sessions::tab::TabHost {
-                facts: cx.model.session_tab_facts(key, cached),
-                state: cx
-                    .model
-                    .sessions
-                    .iter()
-                    .find(|row| &row.key == key)
-                    .map(|row| row.state.clone()),
-                status,
-                copy: Some(cx.copy),
-            })
-        }
-        PaneItem::File(file) => Box::new(octarium_ui_files::view::files::TabHost {
+    let host: Box<dyn std::any::Any> = if let Some(key) = item.as_session() {
+        let cached = cx
+            .saved_session_labels
+            .filter(|(workspace, _)| workspace == &key.workspace)
+            .and_then(|(_, labels)| labels.get(&key.session.0));
+        Box::new(octarium_ui_sessions::tab::TabHost {
+            facts: cx.model.session_tab_facts(key, cached),
+            state: cx
+                .model
+                .sessions
+                .iter()
+                .find(|row| &row.key == key)
+                .map(|row| row.state.clone()),
+            status,
+            copy: Some(cx.copy),
+        })
+    } else if let Some(file) = item.as_file() {
+        Box::new(octarium_ui_files::view::files::TabHost {
             label: cx
                 .file_label
                 .filter(|_| cx.model.active_file.as_ref() == Some(file))
                 .cloned(),
             connected: cx.model.connected,
             copy: Some(cx.copy),
-        }),
-        PaneItem::Terminal(request) => Box::new(octarium_ui_terminal::view::TabHost {
-            projection: cx.terminals.with(|bindings| bindings.get(request).cloned()),
+        })
+    } else {
+        let request = item.as_terminal()?;
+        Box::new(octarium_ui_terminal::view::TabHost {
+            projection: cx
+                .terminals
+                .with(|bindings| bindings.get(&request).cloned()),
             agent_kind: None,
             status,
             copy: Some(cx.copy),
-        }),
+        })
     };
     cx.tab_kinds.tab(item.kind(), item.identity(), Some(host))
 }
 
 /// The Dock row's data plus the command target for this item.
 pub(super) fn project(item: &PaneItem, cx: &Context<'_>) -> (Presentation, Target) {
-    let target = match item {
-        PaneItem::Session(key) => {
-            let identity = cx
-                .model
-                .sessions
-                .iter()
-                .find(|row| &row.key == key)
-                .map(|row| Identity {
-                    key: key.clone(),
-                    request: cx.model.request,
-                    service: cx.model.service.clone(),
-                    incarnation: row.incarnation,
-                });
-            Target {
-                session: true,
-                identity,
-                terminal: None,
-            }
+    let target = if let Some(key) = item.as_session() {
+        let identity = cx
+            .model
+            .sessions
+            .iter()
+            .find(|row| &row.key == key)
+            .map(|row| Identity {
+                key: key.clone(),
+                request: cx.model.request,
+                service: cx.model.service.clone(),
+                incarnation: row.incarnation,
+            });
+        Target {
+            session: true,
+            identity,
+            terminal: None,
         }
-        PaneItem::File(_) => Target {
+    } else if let Some(request) = item.as_terminal() {
+        Target {
+            session: false,
+            identity: None,
+            terminal: Some(request),
+        }
+    } else {
+        Target {
             session: false,
             identity: None,
             terminal: None,
-        },
-        PaneItem::Terminal(request) => Target {
-            session: false,
-            identity: None,
-            terminal: Some(*request),
-        },
+        }
     };
     let tab = tab(item, cx, None);
     let (title, close_title, accessibility, dirty) = match tab {

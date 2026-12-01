@@ -1018,7 +1018,7 @@ fn conversation_preparing_copy_is_scoped_to_current_owner_and_logical_session() 
             );
             let leaf = p.state.for_leaf(owner.0);
             Pane::new(&leaf).close_with(
-                &PaneItem::Session(ac.id.key.clone()),
+                &PaneItem::session(ac.id.key.clone()),
                 crate::nsh::window::closing::policy::CloseRequirement::Confirm(Default::default()),
             );
             let mut next = p.state.model.get_untracked();

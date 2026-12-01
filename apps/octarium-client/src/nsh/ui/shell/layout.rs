@@ -169,7 +169,7 @@ impl Layout {
             composing.get()
                 || (!file_composing.get()
                     && !terminal_composing.get()
-                    && matches!(selected.get(), Some(PaneItem::Session(_)) | None))
+                    && selected.get().as_ref().is_none_or(PaneItem::is_session))
         });
         let page = state.page;
         let topology = state.topology;
@@ -188,10 +188,7 @@ impl Layout {
             placements.with(|p| {
                 p.destinations
                     .get(&(workspace, leaf))
-                    .and_then(|d| match &d.selected {
-                        Some(PaneItem::File(file)) => Some(file.clone()),
-                        _ => None,
-                    })
+                    .and_then(|d| d.selected.as_ref().and_then(PaneItem::as_file).cloned())
             })
         });
         let editor_from_inspector = signal(false);
@@ -351,13 +348,19 @@ impl Layout {
         let placements = state.placements;
         let id = state.leaf_id();
         let editor_here = computed(move || placements.with(|p| p.editor == Some(id)));
-        let terminal_here = computed(move || matches!(selected.get(), Some(PaneItem::Terminal(_))));
+        let terminal_here = computed(move || {
+            selected
+                .get()
+                .as_ref()
+                .and_then(PaneItem::as_terminal)
+                .is_some()
+        });
         Self {
             conversation_visible: computed(move || {
                 composing.get()
                     || (!(editor_here.get() && file.get())
                         && !(terminal_here.get() && terminal.get())
-                        && matches!(selected.get(), Some(PaneItem::Session(_)) | None))
+                        && selected.get().as_ref().is_none_or(PaneItem::is_session))
             }),
             ..self.clone()
         }
@@ -580,7 +583,7 @@ impl Layout {
         }
         let pane = Pane::new(leaf);
         if let Some(session) = leaf.selected.get_untracked() {
-            pane.select(PaneItem::Session(session));
+            pane.select(PaneItem::session(session));
             if !leaf.session_surface.get_untracked() {
                 leaf.session_surface.set(true);
             }
@@ -589,12 +592,8 @@ impl Layout {
         let items = pane.items().get_untracked();
         if let Some(item) = items
             .iter()
-            .find(|item| matches!(item, PaneItem::Session(_)))
-            .or_else(|| {
-                items
-                    .iter()
-                    .find(|item| matches!(item, PaneItem::Terminal(_)))
-            })
+            .find(|item| item.is_session())
+            .or_else(|| items.iter().find(|item| item.as_terminal().is_some()))
             .cloned()
         {
             pane.select(item);

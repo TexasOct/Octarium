@@ -96,7 +96,7 @@ fn file_and_terminal_capture_fences_require_exact_leaf_workspace_and_identity() 
     let file = WorkspaceFileId::new("src/main.rs").unwrap();
     for (item, identity, replacement) in [
         (
-            PaneItem::File(file.clone()),
+            PaneItem::file(file.clone()),
             ResourceIdentity::File {
                 file: file.clone(),
                 incarnation: 1,
@@ -107,7 +107,7 @@ fn file_and_terminal_capture_fences_require_exact_leaf_workspace_and_identity() 
             },
         ),
         (
-            PaneItem::Terminal(10),
+            PaneItem::terminal(10),
             ResourceIdentity::Terminal { binding_request: 1 },
             ResourceIdentity::Terminal { binding_request: 2 },
         ),

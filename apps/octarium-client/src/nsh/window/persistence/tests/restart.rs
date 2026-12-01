@@ -69,7 +69,7 @@ fn accepted_workspace_restores_both_selected_leaves_once_per_request() {
         let store = ClientStore::open(directory.path()).unwrap();
         let workspace = a.workspace.clone();
         let drag = state
-            .capture_tab_drag(PaneItem::Session(a.clone()))
+            .capture_tab_drag(PaneItem::session(a.clone()))
             .unwrap();
         let right = state
             .drop_tab_at(
@@ -123,7 +123,7 @@ fn cold_restore_requests_only_selected_tabs_until_a_background_tab_is_picked() {
         let c = row.key.clone();
         warm.model.update(|m| m.sessions.push(row));
         warm.active().select_session(c.clone());
-        let drag = warm.capture_tab_drag(PaneItem::Session(c.clone())).unwrap();
+        let drag = warm.capture_tab_drag(PaneItem::session(c.clone())).unwrap();
         let right = warm
             .drop_tab_at(
                 &drag,
@@ -172,14 +172,14 @@ fn cold_restore_requests_only_selected_tabs_until_a_background_tab_is_picked() {
 
         let left = cold.for_leaf(0);
         let pane = Pane::new(&left);
-        let picked = PaneItem::Session(a.clone());
+        let picked = PaneItem::session(a.clone());
         left.file_composing.set(true);
         pane.select(picked.clone());
         left.file_composing.set(false);
         assert_eq!(requests(), vec![b.clone(), c.clone()]);
         cold.model.update(|m| m.connected = false);
         pane.select(picked.clone());
-        assert_eq!(pane.selected().get(), Some(PaneItem::Session(b.clone())));
+        assert_eq!(pane.selected().get(), Some(PaneItem::session(b.clone())));
         assert!(requests().is_empty());
         cold.model.update(|m| m.connected = true);
 
@@ -249,7 +249,7 @@ fn cold_restore_projects_background_tab_metadata_without_a_session_row() {
             .unwrap();
         assert_eq!(
             Pane::new(&cold.for_leaf(0)).selected().get_untracked(),
-            Some(PaneItem::Session(foreground))
+            Some(PaneItem::session(foreground))
         );
         assert!(cold.session_hosts().is_empty());
         assert_eq!(
@@ -484,7 +484,7 @@ fn daemon_cold_dock_leaves_background_history_unopened_until_selection() {
 
     let picked = background.clone();
     run(&mut core, driver, move |state| {
-        Pane::new(&state.for_leaf(0)).select(PaneItem::Session(picked));
+        Pane::new(&state.for_leaf(0)).select(PaneItem::session(picked));
     });
     wait(&mut core, has_row, Some(background.clone()));
     let deadline = Instant::now() + timeout;
@@ -556,12 +556,12 @@ fn explicit_closed_history_survives_restore_but_new_sessions_still_append() {
         state.model.update(|m| m.status = Status::Observing);
         state
             .closed_tabs
-            .update(|closed| closed.push((a.workspace.clone(), PaneItem::Session(a.clone()))));
+            .update(|closed| closed.push((a.workspace.clone(), PaneItem::session(a.clone()))));
         state.placements.update(|p| {
             for tabs in p.destinations.values_mut() {
                 tabs.items
-                    .retain(|item| item != &PaneItem::Session(a.clone()));
-                tabs.selected = Some(PaneItem::Session(b.clone()));
+                    .retain(|item| item != &PaneItem::session(a.clone()));
+                tabs.selected = Some(PaneItem::session(b.clone()));
             }
         });
         state.selected.set(Some(b.clone()));
@@ -572,7 +572,7 @@ fn explicit_closed_history_survives_restore_but_new_sessions_still_append() {
         state.reconcile_dock_tabs();
         assert_eq!(
             Pane::new(&state).items().get(),
-            vec![PaneItem::Session(b.clone())]
+            vec![PaneItem::session(b.clone())]
         );
         let mut row = state.model.get().sessions[0].clone();
         row.key.session = octarium_domain::SessionId("new-session".into());
@@ -581,7 +581,7 @@ fn explicit_closed_history_survives_restore_but_new_sessions_still_append() {
         state.reconcile_dock_tabs();
         assert_eq!(
             Pane::new(&state).items().get(),
-            vec![PaneItem::Session(b), PaneItem::Session(new_key)]
+            vec![PaneItem::session(b), PaneItem::session(new_key)]
         );
     });
 }
@@ -631,7 +631,7 @@ fn confirmed_native_absence_removes_only_its_tab_but_read_failure_does_not() {
             Pane::new(&state)
                 .items()
                 .get()
-                .contains(&PaneItem::Session(a.clone()))
+                .contains(&PaneItem::session(a.clone()))
         );
         state.model.update(|m| {
             let row = m.sessions.iter_mut().find(|row| row.key == a).unwrap();
@@ -643,7 +643,7 @@ fn confirmed_native_absence_removes_only_its_tab_but_read_failure_does_not() {
             Pane::new(&state)
                 .items()
                 .get()
-                .contains(&PaneItem::Session(a.clone()))
+                .contains(&PaneItem::session(a.clone()))
         );
         state.model.update(|m| {
             let row = m.sessions.iter_mut().find(|row| row.key == a).unwrap();
@@ -655,7 +655,7 @@ fn confirmed_native_absence_removes_only_its_tab_but_read_failure_does_not() {
             Pane::new(&state)
                 .items()
                 .get()
-                .contains(&PaneItem::Session(a.clone()))
+                .contains(&PaneItem::session(a.clone()))
         );
         state.model.update(|m| {
             let row = m.sessions.iter_mut().find(|row| row.key == a).unwrap();
@@ -667,7 +667,7 @@ fn confirmed_native_absence_removes_only_its_tab_but_read_failure_does_not() {
             Pane::new(&state)
                 .items()
                 .get()
-                .contains(&PaneItem::Session(a.clone()))
+                .contains(&PaneItem::session(a.clone()))
         );
         state.model.update(|m| {
             m.sessions
@@ -680,13 +680,13 @@ fn confirmed_native_absence_removes_only_its_tab_but_read_failure_does_not() {
         });
         state.reconcile_dock_tabs();
         let items = Pane::new(&state).items().get();
-        assert!(!items.contains(&PaneItem::Session(a.clone())));
-        assert!(items.contains(&PaneItem::Session(b)));
+        assert!(!items.contains(&PaneItem::session(a.clone())));
+        assert!(items.contains(&PaneItem::session(b)));
         assert!(
             state
                 .closed_tabs
                 .get()
-                .contains(&(a.workspace.clone(), PaneItem::Session(a)))
+                .contains(&(a.workspace.clone(), PaneItem::session(a)))
         );
         state.reconcile_dock_tabs();
         assert_eq!(Pane::new(&state).items().get(), items);

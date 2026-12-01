@@ -17,17 +17,21 @@ use octarium_domain::{
 
 use super::*;
 
+fn session(name: &str) -> SessionKey {
+    SessionKey {
+        workspace: WorkspaceKey {
+            backend: BackendId::parse("tab-activity").unwrap(),
+            workspace: WorkspaceId::parse("workspace").unwrap(),
+        },
+        session: SessionId::new(name),
+    }
+}
+
 fn key(name: &str) -> TabKey {
-    let workspace = WorkspaceKey {
-        backend: BackendId::parse("tab-activity").unwrap(),
-        workspace: WorkspaceId::parse("workspace").unwrap(),
-    };
+    let session = session(name);
     (
-        workspace.clone(),
-        PaneItem::Session(SessionKey {
-            workspace,
-            session: SessionId::new(name),
-        }),
+        session.workspace.clone(),
+        crate::nsh::window::pane::item::PaneItem::session(session).resource_key(),
     )
 }
 fn service() -> ServiceId {
@@ -54,9 +58,7 @@ fn terminal() -> TerminalAgentSnapshot {
     )
 }
 fn snapshot() -> SessionSnapshot {
-    let PaneItem::Session(key) = key("a").1 else {
-        unreachable!()
-    };
+    let key = session("a");
     SessionSnapshot {
         reading_window: None,
         read_state: Default::default(),

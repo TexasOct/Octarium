@@ -72,7 +72,7 @@ impl Pane {
             if surface.get() {
                 return session
                     .get()
-                    .map(PaneItem::Session)
+                    .map(PaneItem::session)
                     .or_else(|| logical().filter(PaneItem::is_session));
             }
             logical()
@@ -91,7 +91,7 @@ impl Pane {
         session: Option<SessionKey>,
     ) -> Vec<PaneItem> {
         if let Some(key) = session.filter(|key| Some(&key.workspace) == workspace) {
-            let item = PaneItem::Session(key);
+            let item = PaneItem::session(key);
             if !items.contains(&item) {
                 items.insert(0, item);
             }
@@ -119,7 +119,7 @@ impl Pane {
         let items = Self::tab_items(items, workspace.as_ref(), session.clone());
         let selected = if state.session_surface.get_untracked() {
             session
-                .map(PaneItem::Session)
+                .map(PaneItem::session)
                 .or_else(|| selected.filter(PaneItem::is_session))
         } else {
             selected
@@ -131,7 +131,7 @@ impl Pane {
     pub(in crate::nsh::window) fn snapshot_selection(state: &ViewState) -> Option<PaneItem> {
         let session_surface = state.session_surface.get_untracked();
         if session_surface && let Some(key) = state.selected.get_untracked() {
-            return Some(PaneItem::Session(key));
+            return Some(PaneItem::session(key));
         }
         let workspace = state.selected_workspace.get_untracked()?;
         state.placements.with_untracked(|p| {
@@ -152,31 +152,29 @@ impl Pane {
         if self.state.navigation_blocked() || !self.items.with(|items| items.contains(&item)) {
             return;
         }
-        match &item {
-            PaneItem::Session(key) => {
-                if !self.state.select_unobserved_session_tab(key) {
-                    self.state.select_session(key.clone());
-                }
+        if let Some(key) = item.as_session() {
+            if !self.state.select_unobserved_session_tab(key) {
+                self.state.select_session(key.clone());
             }
-            PaneItem::File(file) => self.state.select_file(file.clone()),
-            PaneItem::Terminal(request) => {
-                if let Some(next) = self.plan_navigation(item.clone()) {
-                    self.publish_navigation(next);
-                    self.launch_idle_terminal(*request);
-                    self.state.request_terminal_focus(*request);
-                }
+        } else if let Some(file) = item.as_file() {
+            self.state.select_file(file.clone());
+        } else if let Some(request) = item.as_terminal() {
+            if let Some(next) = self.plan_navigation(item.clone()) {
+                self.publish_navigation(next);
+                self.launch_idle_terminal(request);
+                self.state.request_terminal_focus(request);
             }
         }
     }
     #[cfg(test)]
     pub(crate) fn open_file(&self, item: PaneItem) {
-        if matches!(item, PaneItem::File(_)) {
+        if item.kind() == "file" {
             self.open(item);
         }
     }
     #[cfg(test)]
     pub(crate) fn open_terminal_binding(&self, request: u64) {
-        self.open(PaneItem::Terminal(request));
+        self.open(PaneItem::terminal(request));
     }
     pub(crate) fn open_terminal(&self) {
         if self.state.navigation_blocked() || self.state.leaf_close_locked() {
@@ -209,7 +207,7 @@ impl Pane {
         }
     }
     fn open_new_terminal(&self, binding: crate::runtime::TerminalBinding) {
-        let item = PaneItem::Terminal(binding.request);
+        let item = PaneItem::terminal(binding.request);
         let Some(next) = self.plan_navigation(item) else {
             return;
         };
@@ -304,24 +302,26 @@ impl ViewState {
         if self.is_git_leaf(id) || !self.topology.with_untracked(|t| t.contains(id)) {
             return None;
         }
-        let host = match item {
-            PaneItem::File(_) => CanonicalHost::Editor,
-            PaneItem::Terminal(_) => CanonicalHost::Terminal,
+        let host = match item.kind() {
+            "file" => CanonicalHost::Editor,
+            "terminal" => CanonicalHost::Terminal,
             _ => return None,
         };
         // File bodies are independently retained. Move only this logical file,
         // including stale incarnations, rather than its workspace's other tabs.
-        let moves_item = |candidate: &PaneItem| match &item {
-            PaneItem::File(_) | PaneItem::Terminal(_) => candidate == &item,
-            _ => host.contains_item(candidate),
-        };
-        let moves_resource = |identity: &ResourceIdentity| match (&item, identity) {
-            (PaneItem::File(file), ResourceIdentity::File { file: known, .. }) => file == known,
-            (PaneItem::Terminal(id), ResourceIdentity::Terminal { binding_request }) => {
-                id == binding_request
+        let moves_item = |candidate: &PaneItem| {
+            if item.as_file().is_some() || item.as_terminal().is_some() {
+                candidate == &item
+            } else {
+                host.contains_item(candidate)
             }
-            (PaneItem::File(_) | PaneItem::Terminal(_), _) => false,
-            _ => host.contains_resource(identity),
+        };
+        let moves_resource = |identity: &ResourceIdentity| match identity {
+            ResourceIdentity::File { file, .. } => item.as_file() == Some(file),
+            ResourceIdentity::Terminal { binding_request } => {
+                item.as_terminal() == Some(*binding_request)
+            }
+            ResourceIdentity::Session { .. } => host.contains_resource(identity),
         };
         // Plan the complete workspace-local transfer before changing anything.
         let mut next = self.placements.get_untracked();
@@ -353,37 +353,13 @@ impl ViewState {
         {
             return None;
         }
-        let resource =
-            self.model
-                .with_untracked(|m| match &item {
-                    PaneItem::File(file) => self
-                        .file_editor(&workspace)?
-                        .view()
-                        .documents
-                        .iter()
-                        .find(|d| &d.file == file)
-                        .map(|d| ResourceIdentity::File {
-                            file: file.clone(),
-                            incarnation: d.incarnation,
-                        }),
-                    PaneItem::Terminal(request) => Some(ResourceIdentity::Terminal {
-                        binding_request: *request,
-                    }),
-                    PaneItem::Session(key) => m.sessions.iter().find(|r| &r.key == key).map(|r| {
-                        ResourceIdentity::Session {
-                            authority_request: m.request,
-                            key: key.clone(),
-                            service: m.service.clone(),
-                            incarnation: r.incarnation,
-                            generation: r.generation,
-                            revision: r.revision,
-                        }
-                    }),
-                })
-                .map(|identity| ResourcePlacementId {
-                    workspace: workspace.clone(),
-                    identity,
-                });
+        let resource = self
+            .model
+            .with_untracked(|m| super::kinds::pane::identity(self, m, &item))
+            .map(|identity| ResourcePlacementId {
+                workspace: workspace.clone(),
+                identity,
+            });
         // Move tabs/resources atomically, but never reparent the mounted native body.
         let mut moved = Vec::new();
         for ((known_workspace, leaf), known) in &mut next.destinations {
@@ -435,7 +411,7 @@ impl Pane {
     /// An unopened restored file has no native owner or dirty buffer to close.
     /// Known native custody must never be downgraded to this logical-only path.
     fn close_unopened_file(&self, item: &PaneItem) -> bool {
-        let PaneItem::File(file) = item else {
+        let Some(file) = item.as_file() else {
             return false;
         };
         if self.state.navigation_blocked() || self.state.leaf_close_locked() {
@@ -566,31 +542,7 @@ impl Pane {
         let capture = self.state.model.with_untracked(|m| {
             let mut resources = Vec::new();
             for item in items {
-                let identity = match &item {
-                    PaneItem::Session(key) => {
-                        let row = m.sessions.iter().find(|r| &r.key == key)?;
-                        ResourceIdentity::Session {
-                            authority_request: m.request,
-                            key: key.clone(),
-                            service: m.service.clone(),
-                            incarnation: row.incarnation,
-                            generation: row.generation,
-                            revision: row.revision,
-                        }
-                    }
-                    PaneItem::File(file) => {
-                        let editor = self.state.file_editor(m.selected.as_ref()?)?;
-                        let view = editor.view();
-                        let document = view.documents.iter().find(|d| &d.file == file)?;
-                        ResourceIdentity::File {
-                            file: file.clone(),
-                            incarnation: document.incarnation,
-                        }
-                    }
-                    PaneItem::Terminal(request) => ResourceIdentity::Terminal {
-                        binding_request: *request,
-                    },
-                };
+                let identity = super::kinds::pane::identity(&self.state, m, &item)?;
                 resources.push((item, identity));
             }
             // Leaf IDs are workspace-local topology addresses, not custody of
@@ -799,11 +751,7 @@ impl Pane {
         if !owned {
             return false;
         }
-        let item = match &resource.identity {
-            ResourceIdentity::Session { key, .. } => PaneItem::Session(key.clone()),
-            ResourceIdentity::File { file, .. } => PaneItem::File(file.clone()),
-            ResourceIdentity::Terminal { binding_request } => PaneItem::Terminal(*binding_request),
-        };
+        let item = super::kinds::pane::item(&resource.identity);
         batch(|| {
             self.state.placements.update(|p| {
                 // A transcript revision can advance after placement without
