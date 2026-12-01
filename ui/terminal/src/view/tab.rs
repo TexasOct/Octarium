@@ -155,6 +155,10 @@ impl Tab for TerminalTab {
 /// This kind's row in a window close summary.
 pub struct Summary;
 impl octarium_ui_surface::window::close::CloseSummary for Summary {
+    fn id(&self) -> &'static str {
+        "terminal"
+    }
+
     fn row(&self, count: usize) -> Option<octarium_ui_surface::window::close::ClosePromptItem> {
         (count > 0).then(|| octarium_ui_surface::window::close::ClosePromptItem {
             icon: "terminal",

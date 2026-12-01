@@ -26,7 +26,9 @@ impl ViewState {
     }
 
     /// The shell copy, when the host has already attached it.
-    pub(crate) fn shell_copy(&self) -> Option<ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>> {
+    pub(crate) fn shell_copy(
+        &self,
+    ) -> Option<ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>> {
         self.copy.get()
     }
 
@@ -123,8 +125,13 @@ impl ViewState {
         let (leaf_owner, ()) = create_root(|| ());
         // create_root is detached from parent disposal in NSH 0.5.0.
         cleanup(move || leaf_owner.dispose());
+        let mut close_groups = octarium_ui_surface::window::close::CloseGroups::default();
+        close_groups.register(&octarium_ui_sessions::tab::SUMMARY);
+        close_groups.register(&octarium_ui_terminal::view::SUMMARY);
+        close_groups.register(&octarium_ui_files::view::files::SUMMARY);
         let state = Self {
             model,
+            close_groups: Rc::new(close_groups),
             selected_workspace,
             page: signal(Page::Workspace),
             explicit_workspace_navigation: signal(false),

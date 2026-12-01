@@ -229,6 +229,10 @@ pub fn validate_session_title(name: &str) -> Result<(), RenameError> {
 /// This kind's row in a window close summary.
 pub struct Summary;
 impl octarium_ui_surface::window::close::CloseSummary for Summary {
+    fn id(&self) -> &'static str {
+        "session"
+    }
+
     fn row(&self, count: usize) -> Option<octarium_ui_surface::window::close::ClosePromptItem> {
         (count > 0).then(|| octarium_ui_surface::window::close::ClosePromptItem {
             icon: "message-square",

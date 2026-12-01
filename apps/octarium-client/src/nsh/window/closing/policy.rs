@@ -123,23 +123,16 @@ impl ClosePolicy for PaneItem {
 }
 
 fn build_summary_items(
+    state: &ViewState,
     running_sessions: usize,
     running_terminals: usize,
     dirty_files: usize,
 ) -> Vec<ClosePromptItem> {
-    use octarium_ui_surface::window::close::CloseSummary;
-
-    [
-        (
-            &octarium_ui_sessions::tab::SUMMARY as &dyn CloseSummary,
-            running_sessions,
-        ),
-        (&octarium_ui_terminal::view::SUMMARY, running_terminals),
-        (&octarium_ui_files::view::files::SUMMARY, dirty_files),
-    ]
-    .into_iter()
-    .filter_map(|(group, count)| group.row(count))
-    .collect()
+    state.close_groups.rows(&[
+        ("session", running_sessions),
+        ("terminal", running_terminals),
+        ("file", dirty_files),
+    ])
 }
 
 impl WindowCloseKind {
@@ -208,7 +201,7 @@ pub(crate) fn assess_leaf_close(state: &ViewState, items: &[PaneItem]) -> CloseR
             _ => {}
         }
     }
-    let summary = build_summary_items(running_sessions, running_terminals, dirty_files);
+    let summary = build_summary_items(state, running_sessions, running_terminals, dirty_files);
     if summary.is_empty() {
         return CloseRequirement::Direct;
     }
@@ -318,7 +311,7 @@ pub(crate) fn assess_window_close(state: &ViewState, copy: WindowCloseCopy) -> C
     let creating_workspace =
         state.first_send_pending() || state.workspace_creation.with_untracked(|c| c.is_some());
 
-    let mut items = build_summary_items(running_sessions, running_terminals, dirty_files);
+    let mut items = build_summary_items(state, running_sessions, running_terminals, dirty_files);
     if creating_workspace {
         items.push(ClosePromptItem {
             icon: "loader-circle",

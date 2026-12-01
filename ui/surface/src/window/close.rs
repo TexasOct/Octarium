@@ -269,7 +269,32 @@ impl CloseKind {
 /// The host counts live instances; the kind owns its icon, wording and danger
 /// flag, so adding a kind does not touch close policy.
 pub trait CloseSummary {
+    /// Stable kind id, so counts and rows match without relying on order.
+    fn id(&self) -> &'static str;
     fn row(&self, count: usize) -> Option<ClosePromptItem>;
+}
+
+/// The registered kinds that contribute rows to a window close summary.
+#[derive(Default)]
+pub struct CloseGroups {
+    groups: Vec<(&'static str, &'static dyn CloseSummary)>,
+}
+
+impl CloseGroups {
+    pub fn register(&mut self, group: &'static dyn CloseSummary) {
+        self.groups.push((group.id(), group));
+    }
+
+    /// Rows in registration order, using the count registered for each id.
+    pub fn rows(&self, counts: &[(&'static str, usize)]) -> Vec<ClosePromptItem> {
+        self.groups
+            .iter()
+            .filter_map(|(id, group)| {
+                let (_, count) = counts.iter().find(|(key, _)| key == id)?;
+                group.row(*count)
+            })
+            .collect()
+    }
 }
 
 /// Settlement order within one close sequence.
