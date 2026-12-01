@@ -176,6 +176,21 @@ pub fn validate_entry_rename(current: &str, candidate: &str) -> Result<(), Renam
     Ok(())
 }
 
+/// Where the inline rename form puts its caret: the extension stays out of
+/// the selection for files, and the whole directory name is selected.
+pub fn rename_caret_end(name: &str, is_directory: bool) -> u32 {
+    let slice = if is_directory {
+        name
+    } else if let Some((stem, _extension)) = name.rsplit_once('.')
+        && !stem.is_empty()
+    {
+        stem
+    } else {
+        name
+    };
+    u32::try_from(slice.encode_utf16().count()).unwrap_or(u32::MAX)
+}
+
 /// This kind's row in a window close summary.
 pub struct Summary;
 /// One flag per retained document: whether it has unsaved edits.
@@ -301,3 +316,16 @@ pub fn file_close_prompt(name: &str, connected: bool) -> ClosePrompt {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod naming_tests {
+    use super::rename_caret_end;
+
+    #[test]
+    fn the_caret_stops_before_a_files_extension() {
+        assert_eq!(rename_caret_end("main.rs", false), 4);
+        assert_eq!(rename_caret_end("main", false), 4);
+        assert_eq!(rename_caret_end(".env", false), 4);
+        assert_eq!(rename_caret_end("src", true), 3);
+    }
+}

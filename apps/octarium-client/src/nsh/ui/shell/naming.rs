@@ -359,7 +359,10 @@ pub(crate) fn inline_file_rename(
                         )
                         .is_ok()
                     });
-                    let select_end = Some(rename_select_end(&current_name, is_directory));
+                    let select_end = Some(octarium_ui_files::view::files::rename_caret_end(
+                        &current_name,
+                        is_directory,
+                    ));
                     inline_naming(
                         NamingForm {
                             value,
@@ -432,19 +435,6 @@ pub(crate) fn inline_file_rename(
         },
     );
     octarium_ui_files::view::files::InlineRename { active, slot }
-}
-
-fn rename_select_end(name: &str, is_directory: bool) -> u32 {
-    let slice = if is_directory {
-        name
-    } else if let Some((stem, _ext)) = name.rsplit_once('.')
-        && !stem.is_empty()
-    {
-        stem
-    } else {
-        name
-    };
-    u32::try_from(slice.encode_utf16().count()).unwrap_or(u32::MAX)
 }
 
 pub(crate) fn file_mutation_dialogs(
