@@ -90,15 +90,15 @@ mod tests {
 
     #[test]
     fn resource_keys_are_kind_tagged_and_stable() {
-        let first = PaneItem::File(WorkspaceFileId::new("src/a.rs").unwrap());
-        let second = PaneItem::File(WorkspaceFileId::new("src/b.rs").unwrap());
+        let first = PaneItem::file(WorkspaceFileId::new("src/a.rs").unwrap());
+        let second = PaneItem::file(WorkspaceFileId::new("src/b.rs").unwrap());
         assert_eq!(first.resource_key(), first.resource_key());
         assert_ne!(first.resource_key(), second.resource_key());
         assert_eq!(first.resource_key().kind(), "file");
-        assert_eq!(PaneItem::Terminal(7).resource_key().kind(), "terminal");
+        assert_eq!(PaneItem::terminal(7).resource_key().kind(), "terminal");
         assert_ne!(
-            PaneItem::Terminal(7).resource_key().key(),
-            PaneItem::Terminal(8).resource_key().key()
+            PaneItem::terminal(7).resource_key().key(),
+            PaneItem::terminal(8).resource_key().key()
         );
     }
 }

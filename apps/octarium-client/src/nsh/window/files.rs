@@ -223,7 +223,7 @@ impl ViewState {
         // Pure custody admission occurs BEFORE even a prepare command. This
         // checks all same-workspace editor source owners, not its global RECT.
         if self
-            .plan_pane_navigation(PaneItem::File(file.clone()))
+            .plan_pane_navigation(PaneItem::file(file.clone()))
             .is_none()
         {
             return Err(UiText::message(MessageId::ShellFilesUnavailable));
@@ -252,7 +252,7 @@ impl ViewState {
     }
     pub(crate) fn select_file(&self, file: WorkspaceFileId) {
         if self
-            .plan_pane_navigation(PaneItem::File(file.clone()))
+            .plan_pane_navigation(PaneItem::file(file.clone()))
             .is_none()
         {
             return;
@@ -325,7 +325,7 @@ impl ViewState {
         };
         let owner = self.for_leaf(target.0);
         if owner
-            .plan_pane_navigation(PaneItem::File(opened.file.clone()))
+            .plan_pane_navigation(PaneItem::file(opened.file.clone()))
             .is_none()
         {
             return false;
@@ -411,7 +411,7 @@ impl ViewState {
                         {
                             let owner = self.for_leaf(target.0);
                             if let Some(plan) =
-                                owner.plan_pane_navigation(PaneItem::File(opened.file.clone()))
+                                owner.plan_pane_navigation(PaneItem::file(opened.file.clone()))
                             {
                                 if nav.restoring {
                                     nsh_core::prelude::batch(|| {

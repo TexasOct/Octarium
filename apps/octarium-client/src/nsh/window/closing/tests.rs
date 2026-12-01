@@ -133,7 +133,7 @@ fn revision_drift_individual_success_removes_original_tab_and_placement() {
         revision_ten(&state);
         let pane = Pane::new(&state.for_leaf(0));
         let closed = row("b").key.clone();
-        pane.close(&PaneItem::Session(closed.clone()));
+        pane.close(&PaneItem::session(closed.clone()));
         let id = state.closes.get().requests[0].id;
         let capture = pane.confirm_close(id).unwrap();
         assert!(matches!(
@@ -152,7 +152,7 @@ fn revision_drift_individual_success_removes_original_tab_and_placement() {
             !pane
                 .items()
                 .get()
-                .contains(&PaneItem::Session(closed.clone()))
+                .contains(&PaneItem::session(closed.clone()))
         );
         assert!(
             state
@@ -236,7 +236,7 @@ fn partial_success(drift: bool) {
         assert!(
             pane.items()
                 .get()
-                .contains(&PaneItem::Session(closed.clone()))
+                .contains(&PaneItem::session(closed.clone()))
         );
         assert_eq!(
             transport.commands.lock().unwrap().len(),
@@ -250,7 +250,7 @@ fn partial_success(drift: bool) {
             !pane
                 .items()
                 .get()
-                .contains(&PaneItem::Session(closed.clone())),
+                .contains(&PaneItem::session(closed.clone())),
             "successful identity must settle before another resource can fail"
         );
         let surviving = match &transport.commands.lock().unwrap()[2] {
@@ -272,7 +272,7 @@ fn partial_success(drift: bool) {
         ));
         assert_eq!(
             pane.items().get(),
-            vec![PaneItem::Session(surviving.clone())]
+            vec![PaneItem::session(surviving.clone())]
         );
         assert!(state.topology.get().contains(LeafId(0)));
         let jobs = state.close_jobs.borrow();
@@ -299,7 +299,7 @@ fn unrelated_workspace_focus_does_not_revoke_confirmed_close_or_remove_current_t
         let transport = Transport::new(1);
         let (state, mut harness) = setup(&transport);
         let pane = Pane::new(&state.for_leaf(0));
-        pane.close(&PaneItem::Session(row("b").key.clone()));
+        pane.close(&PaneItem::session(row("b").key.clone()));
         let id = state.closes.get().requests[0].id;
         pane.confirm_close(id).unwrap();
         harness.pump();
@@ -327,7 +327,7 @@ fn unrelated_workspace_focus_does_not_revoke_confirmed_close_or_remove_current_t
             !pane
                 .items()
                 .get()
-                .contains(&PaneItem::Session(row("b").key.clone()))
+                .contains(&PaneItem::session(row("b").key.clone()))
         );
         assert_eq!(transport.commands.lock().unwrap().len(), 2);
     });
@@ -397,7 +397,7 @@ fn replacement_survives(authority: u64, incarnation: Option<u64>, generation: Op
         assert!(
             pane.items()
                 .get()
-                .contains(&PaneItem::Session(closed.clone()))
+                .contains(&PaneItem::session(closed.clone()))
         );
         assert!(
             state
@@ -415,7 +415,7 @@ fn replacement_survives(authority: u64, incarnation: Option<u64>, generation: Op
         state.poll_close_jobs();
         state.poll_close_jobs();
         assert!(state.topology.get().contains(LeafId(0)));
-        assert!(pane.items().get().contains(&PaneItem::Session(closed)));
+        assert!(pane.items().get().contains(&PaneItem::session(closed)));
     });
 }
 #[test]
@@ -432,7 +432,7 @@ fn expired_admission(commit: bool) {
         let transport = Transport::new(1);
         let (state, mut harness) = setup(&transport);
         let pane = Pane::new(&state.for_leaf(0));
-        let item = PaneItem::Session(row("b").key.clone());
+        let item = PaneItem::session(row("b").key.clone());
         pane.close(&item);
         let id = state.closes.get().requests[0].id;
         pane.confirm_close(id).unwrap();
@@ -508,7 +508,7 @@ fn actual_unknown_keeps_window_capture_original_operation_and_blocks_second_subm
         let transport = Transport::new(1);
         let (state, mut harness) = setup(&transport);
         let pane = Pane::new(&state.for_leaf(0));
-        pane.close(&PaneItem::Session(row("b").key.clone()));
+        pane.close(&PaneItem::session(row("b").key.clone()));
         let request = state.closes.get().requests[0].clone();
         let capture = pane.confirm_close(request.id).unwrap();
         harness.pump();

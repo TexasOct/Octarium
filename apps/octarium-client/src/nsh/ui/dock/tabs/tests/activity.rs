@@ -75,7 +75,7 @@ fn ActivityFixture() -> impl IntoElement {
             .map(|name| {
                 (
                     name.to_owned(),
-                    activity.tab_indicator(&key(name).workspace, &PaneItem::Session(key(name))),
+                    activity.tab_indicator(&key(name).workspace, &PaneItem::session(key(name))),
                 )
             })
             .collect();
@@ -122,7 +122,7 @@ fn ActivityFixture() -> impl IntoElement {
         .child(view().label("close b").on_press(move || {
             close
                 .closed_tabs
-                .update(|tabs| tabs.push((key("b").workspace, PaneItem::Session(key("b")))))
+                .update(|tabs| tabs.push((key("b").workspace, PaneItem::session(key("b")))))
         }))
         .child(
             view()

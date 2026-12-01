@@ -126,8 +126,8 @@ fn decision(action: EditorAction) {
         });
         harness.add_editor(editor.clone());
         let pane = Pane::new(&state.for_leaf(0));
-        pane.open_file(PaneItem::File(file.clone()));
-        pane.close(&PaneItem::File(file.clone()));
+        pane.open_file(PaneItem::file(file.clone()));
+        pane.close(&PaneItem::file(file.clone()));
         let queue = state.closes.get();
         let id = queue.requests[0].id;
         assert_eq!(queue.requests[0].phase, ClosePhase::Pending);
@@ -144,7 +144,7 @@ fn decision(action: EditorAction) {
             Some(id),
         );
         assert!(editor.view().documents.iter().any(|d| d.file == file));
-        assert!(pane.items().get().contains(&PaneItem::File(file.clone())));
+        assert!(pane.items().get().contains(&PaneItem::file(file.clone())));
         state.decide_file_close(id, action);
         if action == EditorAction::CancelClose {
             wait(|| {
@@ -152,14 +152,14 @@ fn decision(action: EditorAction) {
                 state.closes.get().requests.is_empty()
             });
             assert!(editor.view().documents.iter().any(|d| d.file == file));
-            assert!(pane.items().get().contains(&PaneItem::File(file)));
+            assert!(pane.items().get().contains(&PaneItem::file(file)));
         } else {
             wait(|| {
                 state.poll_close_jobs();
                 state.closes.get().requests.is_empty()
             });
             assert!(!editor.view().documents.iter().any(|d| d.file == file));
-            assert!(!pane.items().get().contains(&PaneItem::File(file)));
+            assert!(!pane.items().get().contains(&PaneItem::file(file)));
         }
         assert_eq!(
             source.saves.load(Ordering::Relaxed),

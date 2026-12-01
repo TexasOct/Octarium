@@ -54,7 +54,7 @@ fn same_host_publication_refreshes_exact_close_identity_without_reopening() {
                 "an observation refresh cannot remount the native host"
             );
             Pane::new(&state).close_with(
-                &PaneItem::Session(old.id.key),
+                &PaneItem::session(old.id.key),
                 crate::nsh::window::closing::policy::CloseRequirement::Confirm(Default::default()),
             );
             let queue = state.closes.get();
@@ -84,7 +84,7 @@ fn same_host_observation_refresh_preserves_every_original_close_capture() {
     ] {
         reactive(|state| {
             let old = fixture_session(&state, LeafId(0));
-            Pane::new(&state).close(&PaneItem::Session(old.id.key.clone()));
+            Pane::new(&state).close(&PaneItem::session(old.id.key.clone()));
             state.closes.update(|q| q.requests[0].phase = phase);
             let captured = state.closes.get();
             let placed = state.placements.get();
@@ -112,7 +112,7 @@ fn same_host_observation_refresh_preserves_every_original_close_capture() {
             }
             Pane::new(&state).cancel_close(request.id);
             state.poll_connection();
-            Pane::new(&state).close(&PaneItem::Session(old.id.key));
+            Pane::new(&state).close(&PaneItem::session(old.id.key));
             let next = state.closes.get();
             assert_eq!(
                 next.requests.len(),
@@ -265,7 +265,7 @@ fn accepted_publication_replaces_selected_incarnation_without_reopening() {
             assert!(state.placements.with(|p| {
                 p.destinations[&(key.workspace.clone(), LeafId(1))]
                     .items
-                    .contains(&PaneItem::Session(key.clone()))
+                    .contains(&PaneItem::session(key.clone()))
             }));
         }
     });
@@ -284,7 +284,7 @@ fn accepted_publication_defers_every_close_phase_and_recovers_on_poll() {
     ] {
         reactive(|state| {
             let old = fixture_session(&state, LeafId(0));
-            Pane::new(&state).close(&PaneItem::Session(old.id.key.clone()));
+            Pane::new(&state).close(&PaneItem::session(old.id.key.clone()));
             assert_eq!(state.closes.with(|q| q.requests.len()), 1);
             state.closes.update(|q| q.requests[0].phase = phase);
             let capture = state.closes.get();
@@ -348,7 +348,7 @@ fn accepted_publication_respects_duplicate_tab_and_selection_close_reservations(
                 state.append_leaf(LeafId(1));
                 let other = state.for_leaf(1);
                 let unrelated = fixture_session(&state, LeafId(1));
-                Pane::new(&other).close(&PaneItem::Session(unrelated.id.key));
+                Pane::new(&other).close(&PaneItem::session(unrelated.id.key));
                 assert_eq!(state.closes.with(|q| q.requests.len()), 1);
                 state.closes.update(|q| q.requests[0].phase = phase);
                 // An already retained duplicate reservation must participate in
@@ -361,7 +361,7 @@ fn accepted_publication_respects_duplicate_tab_and_selection_close_reservations(
                             .get_mut(&(old.id.key.workspace.clone(), LeafId(1)))
                             .unwrap()
                             .items
-                            .push(PaneItem::Session(old.id.key.clone()))
+                            .push(PaneItem::session(old.id.key.clone()))
                     });
                 }
                 let capture = state.closes.get();

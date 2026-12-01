@@ -16,7 +16,7 @@ fn pending_popup_focus_is_revoked_by_navigation_ime_other_overlay_or_retirement(
                 let workspace = state.model.with_untracked(|m| m.selected.clone()).unwrap();
                 state.register_content_focus(
                     workspace,
-                    PaneItem::Terminal(10),
+                    PaneItem::terminal(10),
                     octarium_store::workspaces::layout::FocusTarget::Terminal,
                     Rc::new(move || count.set(count.get() + 1)),
                 );

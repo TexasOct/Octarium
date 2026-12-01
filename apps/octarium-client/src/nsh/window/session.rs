@@ -198,7 +198,7 @@ impl ViewState {
                             (workspace == &key.workspace
                                 && self.topology.with_untracked(|t| t.contains(*id))
                                 && d.items.contains(
-                                    &crate::nsh::window::pane::item::PaneItem::Session(key.clone()),
+                                    &crate::nsh::window::pane::item::PaneItem::session(key.clone()),
                                 ))
                             .then_some(id.0)
                         })
@@ -223,7 +223,7 @@ impl ViewState {
             .map(|index| self.for_leaf(index))
             .unwrap_or_else(|| self.clone());
         let id = target.leaf_id();
-        let item = PaneItem::Session(key.clone());
+        let item = PaneItem::session(key.clone());
         if !self.resource_admitted(&resource, id)
             || self.placements.with_untracked(|placements| {
                 placements

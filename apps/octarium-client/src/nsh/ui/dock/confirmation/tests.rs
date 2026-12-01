@@ -202,7 +202,7 @@ fn SilentCloseFixture() -> impl IntoElement {
     let leaf = state.for_leaf(0);
     leaf.select_session(key.clone());
     let pane = Pane::new(&leaf);
-    let tab = PaneItem::Session(key);
+    let tab = PaneItem::session(key);
     let copy = signal_with(
         Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
         SignalEquals::Never,

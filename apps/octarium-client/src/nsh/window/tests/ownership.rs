@@ -218,7 +218,7 @@ fn production_receipt_dispatch_registers_destination_before_later_navigation() {
         state.select_session(source.clone());
         assert_eq!(
             Pane::new(&state).items().get(),
-            vec![PaneItem::Session(source), PaneItem::Session(destination)]
+            vec![PaneItem::session(source), PaneItem::session(destination)]
         );
         assert!(state.agent_selection.get().pending.is_none());
     });
@@ -278,7 +278,7 @@ fn production_receipt_dispatch_focuses_existing_owner_instead_of_duplicating() {
             state.for_leaf(right.0).selected.get(),
             Some(receipt.session.clone())
         );
-        let item = PaneItem::Session(receipt.session);
+        let item = PaneItem::session(receipt.session);
         assert_eq!(
             state.placements.with(|p| p
                 .destinations

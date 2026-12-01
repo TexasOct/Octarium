@@ -10,7 +10,7 @@ fn inactive_file_drag_waits_for_actor_ack_and_moves_only_the_captured_file() {
         open(&state, &editor, &scope, "x");
         open(&state, &editor, &scope, "y");
         let before_documents = editor.view().documents;
-        let capture = state.capture_tab_drag(PaneItem::File(file("x"))).unwrap();
+        let capture = state.capture_tab_drag(PaneItem::file(file("x"))).unwrap();
         let tree = state.topology.get();
         let placements = state.placements.get();
         assert_eq!(state.drop_tab_at(&capture, LeafId(0), Edge::Right), None);
@@ -30,20 +30,20 @@ fn inactive_file_drag_waits_for_actor_ack_and_moves_only_the_captured_file() {
         let target = *leaves.iter().find(|leaf| **leaf != LeafId(0)).unwrap();
         assert_eq!(
             Pane::new(&state).items().get(),
-            vec![PaneItem::File(file("y"))]
+            vec![PaneItem::file(file("y"))]
         );
         assert_eq!(
             Pane::new(&state).selected().get(),
-            Some(PaneItem::File(file("y")))
+            Some(PaneItem::file(file("y")))
         );
         let destination = state.for_leaf(target.0);
         assert_eq!(
             Pane::new(&destination).items().get(),
-            vec![PaneItem::File(file("x"))]
+            vec![PaneItem::file(file("x"))]
         );
         assert_eq!(
             Pane::new(&destination).selected().get(),
-            Some(PaneItem::File(file("x")))
+            Some(PaneItem::file(file("x")))
         );
         assert!(editor.view().documents == before_documents);
         let current = state.placements.get();
@@ -68,7 +68,7 @@ fn drag_rejects_same_request_but_replaced_full_file_scope() {
         let (state, editor, mut scope, source) = fixture();
         open(&state, &editor, &scope, "x");
         open(&state, &editor, &scope, "y");
-        let capture = state.capture_tab_drag(PaneItem::File(file("x"))).unwrap();
+        let capture = state.capture_tab_drag(PaneItem::file(file("x"))).unwrap();
         let tree = state.topology.get();
         let placements = state.placements.get();
         scope.incarnation += 1;
@@ -95,7 +95,7 @@ fn completed_old_activation_ack_cannot_publish_after_full_scope_replacement() {
         let (state, editor, mut scope, source) = fixture();
         open(&state, &editor, &scope, "x");
         open(&state, &editor, &scope, "y");
-        let capture = state.capture_tab_drag(PaneItem::File(file("x"))).unwrap();
+        let capture = state.capture_tab_drag(PaneItem::file(file("x"))).unwrap();
         let tree = state.topology.get();
         let placements = state.placements.get();
         assert_eq!(state.drop_tab_at(&capture, LeafId(0), Edge::Right), None);
@@ -156,29 +156,29 @@ fn terminal_drag_selects_the_remaining_file_without_moving_its_resource() {
         terminal(&state);
         let pane = Pane::new(&state);
         pane.open_terminal_binding(10);
-        assert_eq!(pane.selected().get(), Some(PaneItem::Terminal(10)));
+        assert_eq!(pane.selected().get(), Some(PaneItem::terminal(10)));
         let before = state.placements.get();
-        let capture = state.capture_tab_drag(PaneItem::Terminal(10)).unwrap();
+        let capture = state.capture_tab_drag(PaneItem::terminal(10)).unwrap();
         let target = state.drop_tab_at(&capture, LeafId(0), Edge::Right).unwrap();
-        assert_eq!(pane.items().get(), vec![PaneItem::File(file("y"))]);
-        assert_eq!(pane.selected().get(), Some(PaneItem::File(file("y"))));
+        assert_eq!(pane.items().get(), vec![PaneItem::file(file("y"))]);
+        assert_eq!(pane.selected().get(), Some(PaneItem::file(file("y"))));
         assert_eq!(
             state
                 .placements
                 .with(|p| p.destinations[&(scope.workspace.clone(), LeafId(0))]
                     .selected
                     .clone()),
-            Some(PaneItem::File(file("y")))
+            Some(PaneItem::file(file("y")))
         );
         assert!(!state.session_surface.get());
         let destination = state.for_leaf(target.0);
         assert_eq!(
             Pane::new(&destination).items().get(),
-            vec![PaneItem::Terminal(10)]
+            vec![PaneItem::terminal(10)]
         );
         assert_eq!(
             Pane::new(&destination).selected().get(),
-            Some(PaneItem::Terminal(10))
+            Some(PaneItem::terminal(10))
         );
         assert_eq!(editor.view().active, Some(file("y")));
         let after = state.placements.get();

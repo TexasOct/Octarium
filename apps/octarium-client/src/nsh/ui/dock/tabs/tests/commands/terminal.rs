@@ -119,7 +119,7 @@ fn eligible_terminal_action_activates_only_its_captured_binding_once() {
             assert!(!state.session_surface.get_untracked());
             assert_eq!(
                 Pane::new(&state).selected().get_untracked(),
-                Some(PaneItem::Terminal(10))
+                Some(PaneItem::terminal(10))
             );
             assert_eq!(
                 state.terminal_projection.with_untracked(|p| p[&10].request),
@@ -147,13 +147,13 @@ fn explicit_terminal_command_hands_focus_over_only_after_its_popup_exits() {
                 let w = workspace.clone();
                 state.register_content_focus(
                     workspace,
-                    PaneItem::Terminal(10),
+                    PaneItem::terminal(10),
                     octarium_store::workspaces::layout::FocusTarget::Terminal,
                     Rc::new(move || {
                         count.set(count.get() + 1);
                         observed.observe_content_focus(
                             &w,
-                            &PaneItem::Terminal(10),
+                            &PaneItem::terminal(10),
                             octarium_store::workspaces::layout::FocusTarget::Terminal,
                         );
                     }),
@@ -208,7 +208,7 @@ fn retired_terminal_projection_or_binding_cannot_inherit_an_old_menu() {
                     for destination in p.destinations.values_mut() {
                         destination
                             .items
-                            .retain(|item| item != &PaneItem::Terminal(10));
+                            .retain(|item| item != &PaneItem::terminal(10));
                     }
                 });
             }
@@ -253,10 +253,10 @@ fn valid_terminal_move_keeps_binding_and_never_launches_another_process() {
             .find(|id| *id != LeafId(0))
             .unwrap();
         let pane = Pane::new(&state.for_leaf(target.0));
-        assert_eq!(pane.items().get_untracked(), vec![PaneItem::Terminal(10)]);
+        assert_eq!(pane.items().get_untracked(), vec![PaneItem::terminal(10)]);
         assert_eq!(
             pane.selected().get_untracked(),
-            Some(PaneItem::Terminal(10))
+            Some(PaneItem::terminal(10))
         );
         assert_eq!(
             state.terminal_projection.with_untracked(|p| p[&10].request),

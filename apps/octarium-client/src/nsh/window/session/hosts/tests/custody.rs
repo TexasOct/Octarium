@@ -57,7 +57,7 @@ fn soft_limit_reclaims_least_recent_inactive_body_and_keeps_logical_tab() {
             state.placements.with(|p| {
                 p.destinations[&(keys[0].workspace.clone(), LeafId(0))]
                     .items
-                    .contains(&PaneItem::Session(keys[0].clone()))
+                    .contains(&PaneItem::session(keys[0].clone()))
             }),
             "eviction cannot remove the retained tab"
         );

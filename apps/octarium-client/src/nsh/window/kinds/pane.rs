@@ -42,8 +42,8 @@ pub(crate) fn identity(
 /// The tab that represents `identity`.
 pub(crate) fn item(identity: &ResourceIdentity) -> PaneItem {
     match identity {
-        ResourceIdentity::Session { key, .. } => PaneItem::Session(key.clone()),
-        ResourceIdentity::File { file, .. } => PaneItem::File(file.clone()),
-        ResourceIdentity::Terminal { binding_request } => PaneItem::Terminal(*binding_request),
+        ResourceIdentity::Session { key, .. } => PaneItem::session(key.clone()),
+        ResourceIdentity::File { file, .. } => PaneItem::file(file.clone()),
+        ResourceIdentity::Terminal { binding_request } => PaneItem::terminal(*binding_request),
     }
 }

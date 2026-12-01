@@ -75,18 +75,18 @@ fn tab_drop_moves_only_captured_session_and_preserves_host_and_sibling() {
                     .unwrap();
                 let capture = state
                     .for_leaf(0)
-                    .capture_tab_drag(PaneItem::Session(moved.clone()))
+                    .capture_tab_drag(PaneItem::session(moved.clone()))
                     .unwrap();
                 let target = state
                     .drop_tab_at(&capture, LeafId(0), edge)
                     .expect("captured tab must move to a new leaf");
                 assert_eq!(
                     Pane::new(&state.for_leaf(0)).items().get(),
-                    vec![PaneItem::Session(sibling.clone())]
+                    vec![PaneItem::session(sibling.clone())]
                 );
                 assert_eq!(
                     Pane::new(&state.for_leaf(target.0)).items().get(),
-                    vec![PaneItem::Session(moved.clone())]
+                    vec![PaneItem::session(moved.clone())]
                 );
                 assert_eq!(state.for_leaf(target.0).selected.get(), Some(moved));
                 assert_eq!(
@@ -106,7 +106,7 @@ fn tab_drop_moves_only_captured_session_and_preserves_host_and_sibling() {
 fn singleton_tab_moves_its_pane_without_leaving_an_empty_source() {
     run(|state, a, _| {
         let leaf = state.for_leaf(0);
-        let capture = leaf.capture_tab_drag(PaneItem::Session(a)).unwrap();
+        let capture = leaf.capture_tab_drag(PaneItem::session(a)).unwrap();
         let target = state.drop_tab_at(&capture, LeafId(0), Edge::Right).unwrap();
         let last = Pane::new(&leaf).items().get()[0].clone();
         let capture = leaf.capture_tab_drag(last).unwrap();
@@ -124,7 +124,7 @@ fn stale_or_locked_tab_drop_does_not_split_or_move_anything() {
     for mode in 0..8 {
         run(|state, a, _| {
             let leaf = state.for_leaf(0);
-            let capture = leaf.capture_tab_drag(PaneItem::Session(a.clone())).unwrap();
+            let capture = leaf.capture_tab_drag(PaneItem::session(a.clone())).unwrap();
             match mode {
                 0 => {
                     state.split_leaf(Axis::Vertical);
@@ -139,7 +139,7 @@ fn stale_or_locked_tab_drop_does_not_split_or_move_anything() {
                     state.file_composing.set(true);
                 }
                 _ => {
-                    Pane::new(&leaf).close(&PaneItem::Session(a));
+                    Pane::new(&leaf).close(&PaneItem::session(a));
                     state.closes.update(|q| {
                         q.requests[0].phase = match mode {
                             4 => ClosePhase::Confirming,
@@ -187,7 +187,7 @@ fn moving_a_whole_pane_preserves_all_tabs_and_leaf_ids() {
         assert!(state.placements.get() == before);
         assert_eq!(
             Pane::new(&source).items().get(),
-            vec![PaneItem::Session(a), PaneItem::Session(b)]
+            vec![PaneItem::session(a), PaneItem::session(b)]
         );
         assert_eq!(state.topology.get().leaves(), vec![other, LeafId(0)]);
     });
