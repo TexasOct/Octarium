@@ -13,8 +13,8 @@ use octarium_i18n::message::MessageId;
 use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space};
 
 use super::{
-    FilesModel, GitCopy, Submit, commit_detail, git_field_frame, git_field_icon, git_search_field,
-    head, read_button, tr,
+    FilesModel, GitCopy, Submit, commit_detail, compact_git_segment, git_field_frame,
+    git_field_icon, git_search_field, head, read_button, tr,
 };
 use crate::git::{
     graph::{LaneRow, compute_graph_layout},
@@ -258,14 +258,6 @@ pub fn pane<M: FilesModel>(
         .child(icon_action("close", copy, MessageId::GitTileClose).on_press(move || close()));
     let controls_for_topology = controls.open.clone();
     let tab_type = style::ui_type(style::typography::TAB);
-    let segment = |icon| {
-        style::equal_segment(icon)
-            .modern_type(style::typography::TAB)
-            .min_h(px(dimension::GIT_FIELD_HEIGHT))
-            .px(px(space::XS))
-            .py(px(space::XXS))
-            .gap(px(space::XS))
-    };
     let tabs =
         view()
             .test_id("git-view-selector")
@@ -284,7 +276,7 @@ pub fn pane<M: FilesModel>(
             .border(px(dimension::BORDER))
             .border_color(style::color(ColorRole::SoftBorder))
             .child(
-                segment("files")
+                compact_git_segment("files")
                     .accessibility_label(move || Some(tr(copy, MessageId::GitTileCommit).into()))
                     .selected(move || detail.get())
                     .on_press({
@@ -301,7 +293,7 @@ pub fn pane<M: FilesModel>(
                     .child(text(move || tr(copy, MessageId::GitTileCommit)).truncate()),
             )
             .child(
-                segment("git-branch")
+                compact_git_segment("git-branch")
                     .accessibility_label(move || Some(tr(copy, MessageId::GitTileGraph).into()))
                     .selected(move || !detail.get() && !topology_open.get())
                     .on_press(move || {
@@ -313,7 +305,7 @@ pub fn pane<M: FilesModel>(
                     .child(text(move || tr(copy, MessageId::GitTileGraph)).truncate()),
             )
             .child(
-                segment("worktree")
+                compact_git_segment("worktree")
                     .accessibility_label(move || Some(tr(copy, MessageId::GitTopology).into()))
                     .selected(move || topology_open.get())
                     .on_press(move || {

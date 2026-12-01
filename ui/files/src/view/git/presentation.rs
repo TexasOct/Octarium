@@ -133,8 +133,8 @@ pub(super) fn status<M: FilesModel>(model: Signal<M>, copy: GitCopy) -> impl Int
         }))
 }
 
-/// A changed path is drawn like a file-tree row: guides for depth, a folder that
-/// folds, and the status symbol on the file itself.
+/// A changed path uses file-tree guides and icons. Status stays on the name
+/// and accessible label, not on the decorative file icon.
 fn status_row(
     row: ReadSignal<changes::ChangeRow>,
     folded: Signal<std::collections::BTreeSet<String>>,
@@ -214,6 +214,7 @@ fn status_row(
                             row.key
                         )
                     })
+                    .child(changed_file_icon())
                     .child(
                         text(move || row.get().name.clone())
                             .text_color(move || {

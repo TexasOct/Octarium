@@ -776,7 +776,7 @@ fn tiled_detail_stacks_at_narrow_width_without_losing_its_file_controls() {
         });
         TILE.with(|slot| slot.borrow().unwrap().set(Some(tile)));
     });
-    let measure_action = |ui: &Mounted, label| ui.core.measure(ui.target(label)).unwrap();
+    let measure_action = |ui: &Mounted, label: &str| ui.core.measure(ui.target(label)).unwrap();
     let wide_file = measure_action(&ui, "Toggle flat file list");
     let wide_patch = measure_action(&ui, "Toggle file list");
     assert!(wide_patch.page.x.0 > wide_file.page.x.0);
@@ -788,6 +788,26 @@ fn tiled_detail_stacks_at_narrow_width_without_losing_its_file_controls() {
     let stacked_file = measure_action(&ui, "Toggle flat file list");
     let stacked_patch = measure_action(&ui, "Toggle file list");
     assert!(stacked_patch.page.y.0 > stacked_file.page.y.0 + stacked_file.frame.size.height.0);
+    let file = measure_action(&ui, &format!("Modified · {file_path}"));
+    let text_on_file_row = |value: &str| {
+        ui.texts
+            .iter()
+            .filter(|(_, text)| text.as_str() == value)
+            .filter_map(|(id, _)| ui.core.measure(*id))
+            .find(|text| {
+                text.frame.size.width.0 > 0.0
+                    && text.page.y.0 >= file.page.y.0
+                    && text.page.y.0 < file.page.y.0 + file.frame.size.height.0
+            })
+            .unwrap_or_else(|| panic!("missing {value} on file row {file:?}"))
+    };
+    let leaf = text_on_file_row("an-unusually-long-file-for-diff-layout.rs");
+    let add = text_on_file_row("+12");
+    let remove = text_on_file_row("−4");
+    assert!(leaf.page.x.0 >= file.page.x.0 + dimension::FILE_TREE_ICON);
+    assert!(leaf.page.x.0 + leaf.frame.size.width.0 <= add.page.x.0 + 1.0);
+    assert!(add.page.x.0 + add.frame.size.width.0 <= remove.page.x.0 + 1.0);
+    assert!(remove.page.x.0 + remove.frame.size.width.0 <= file.page.x.0 + file.frame.size.width.0);
     let path = ui.text_bounds(file_path);
     let copy = measure_action(&ui, "Copy file path");
     assert!(path.page.x.0 + path.frame.size.width.0 <= copy.page.x.0 + 1.0);
@@ -1027,6 +1047,25 @@ fn mounted_tabs_switch_auto_refresh_and_resize_commit_detail_split() {
     INTENTS.with(|slot| slot.borrow_mut().clear());
 
     let log_tab = ui.target("Log");
+    let changes_tab = ui.target("Changes");
+    let wide_changes = ui.core.measure(changes_tab).unwrap();
+    let wide_log = ui.core.measure(log_tab).unwrap();
+    let wide_span = wide_log.page.x.0 + wide_log.frame.size.width.0 - wide_changes.page.x.0;
+    assert!(wide_span <= dimension::GIT_SIDEBAR_SELECTOR_WIDTH);
+    ui.core
+        .set_viewport(Size::new(Points(218.0), Points(700.0)));
+    ui.commit();
+    let changes = ui.core.measure(changes_tab).unwrap();
+    let log = ui.core.measure(log_tab).unwrap();
+    assert!(log.frame.size.width.0 < wide_log.frame.size.width.0);
+    assert!((changes.frame.size.width.0 - log.frame.size.width.0).abs() <= 1.0);
+    assert!(changes.frame.size.height.0 >= dimension::GIT_FIELD_HEIGHT);
+    assert_eq!(changes.frame.size.height, log.frame.size.height);
+    assert!(changes.page.x.0 + changes.frame.size.width.0 <= log.page.x.0);
+    assert!(log.page.x.0 + log.frame.size.width.0 <= 218.0);
+    ui.core
+        .set_viewport(Size::new(Points(800.0), Points(700.0)));
+    ui.commit();
     ui.press(log_tab);
     assert!(!ui.has("Latest 100"));
     INTENTS.with(|slot| {

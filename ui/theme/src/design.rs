@@ -738,6 +738,7 @@ pub mod dimension {
     pub const GIT_FILES_STACK_HEIGHT: f32 = 128.0;
     /// The view selector is a compact control, not a full-width navigation bar.
     pub const GIT_VIEW_SELECTOR_WIDTH: f32 = 336.0;
+    pub const GIT_SIDEBAR_SELECTOR_WIDTH: f32 = 216.0;
     pub const GIT_GRAPH_FILTER_MAX: f32 = 152.0;
     pub const GIT_GRAPH_FILTER_POPUP: f32 = 204.0;
     pub const GIT_GRAPH_SEARCH_MAX: f32 = 224.0;

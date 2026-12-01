@@ -41,6 +41,23 @@ use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space, 
 
 use super::FilesModel;
 
+fn compact_git_segment(icon: &str) -> nsh_base::ButtonElement {
+    style::equal_segment(icon)
+        .modern_type(typography::TAB)
+        .min_h(px(dimension::GIT_FIELD_HEIGHT))
+        .px(px(space::XS))
+        .py(px(space::XXS))
+        .gap(px(space::XS))
+}
+
+fn changed_file_icon() -> Svg {
+    style::icon("file")
+        .size(px(dimension::FILE_TREE_ICON))
+        .flex_none()
+        .text_color(style::color(ColorRole::Quiet))
+        .pointer_events(nsh_core::PointerEvents::None)
+}
+
 fn git_field_height() -> impl Fn() -> f32 + Copy {
     let type_role = style::ui_type(typography::TAB);
     move || {
@@ -398,6 +415,7 @@ pub fn git_panel_localized<M: FilesModel>(
     let setup_submit = submit.clone();
     let history = submit.clone();
     let tab_submit = submit.clone();
+    let tab_type = style::ui_type(typography::TAB);
     let back_submit = submit.clone();
     let older_submit = submit.clone();
     let newer_submit = submit.clone();
@@ -1179,13 +1197,17 @@ pub fn git_panel_localized<M: FilesModel>(
                                     .gap(px(dimension::SEGMENTED_GROUP_GAP))
                                     .flex_1()
                                     .min_w(px(0.0))
+                                    .max_w(move || {
+                                        px(dimension::GIT_SIDEBAR_SELECTOR_WIDTH * tab_type().size
+                                            / typography::TAB.size)
+                                    })
                                     .p(px(style::space::XXS))
                                     .rounded(px(style::shape::CONTROL))
                                     .bg(style::color(style::ColorRole::Inset))
                                     .border(px(dimension::BORDER))
                                     .border_color(style::color(style::ColorRole::SoftBorder))
                                     .child(
-                                        style::equal_segment("files")
+                                        compact_git_segment("files")
                                             .selected(move || active_tab.get() == GitTab::Changes)
                                             .disabled(move || blocked.get())
                                             .accessibility_label(move || {
@@ -1203,7 +1225,7 @@ pub fn git_panel_localized<M: FilesModel>(
                                             ),
                                     )
                                     .child(
-                                        style::equal_segment("clock")
+                                        compact_git_segment("clock")
                                             .selected(move || active_tab.get() == GitTab::Log)
                                             .disabled(move || blocked.get())
                                             .accessibility_label(move || {
@@ -1608,6 +1630,7 @@ fn commit_detail<M: FilesModel>(
                                         .flex_none()
                                     }
                                 }))
+                                .child(when(move || !directory, changed_file_icon))
                                 .child(
                                     text(move || name.clone())
                                         .text_color(move || {
