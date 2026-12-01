@@ -168,3 +168,60 @@ fn file_resources_expire_and_can_be_closed_after_the_root_disappears() {
     files.shutdown();
     assert!(files.state.lock().unwrap().origins.is_empty());
 }
+
+#[test]
+fn rename_and_delete_require_relative_workspace_paths() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("note.txt"), "hi").unwrap();
+    let files = FileService::default();
+    let workspace = key();
+    files.register_origin(1);
+    files.acquire_scope(1, &workspace);
+    let make_service = || {
+        WorkspaceService::for_workspace(root.path(), workspace.workspace.clone())
+            .map_err(|e| read_failure(e.to_string()))
+    };
+    let WireFileValue::Renamed { path } = files
+        .run(
+            1,
+            &workspace,
+            make_service,
+            WireFileOperation::Rename {
+                path: WirePath::new("note.txt").unwrap(),
+                new_name: "renamed.txt".into(),
+            },
+        )
+        .unwrap()
+    else {
+        panic!("expected Renamed")
+    };
+    assert_eq!(path.to_path_buf(), std::path::Path::new("renamed.txt"));
+    assert!(root.path().join("renamed.txt").exists());
+    assert!(matches!(
+        files
+            .run(
+                1,
+                &workspace,
+                make_service,
+                WireFileOperation::Delete {
+                    path: WirePath::new("renamed.txt").unwrap(),
+                },
+            )
+            .unwrap(),
+        WireFileValue::Deleted
+    ));
+    assert!(!root.path().join("renamed.txt").exists());
+    assert_eq!(
+        files
+            .run(
+                1,
+                &workspace,
+                make_service,
+                WireFileOperation::Delete {
+                    path: WirePath::from_path(&root.path().join("outside")).unwrap(),
+                },
+            )
+            .unwrap_err(),
+        WireFileFailure::Denied
+    );
+}

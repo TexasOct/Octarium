@@ -24,6 +24,7 @@ pub use create::{
 };
 
 mod image;
+mod mutate;
 mod source;
 mod tree;
 

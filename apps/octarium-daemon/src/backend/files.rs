@@ -376,6 +376,20 @@ impl FileService {
                     .collect::<Result<Vec<_>, WireFileFailure>>()?;
                 Ok(Value::Directory { entries })
             }
+            Op::Rename { path, new_name } => {
+                let file = relative_file_id(path)?;
+                let renamed = service()?
+                    .rename_entry(&file, &new_name)
+                    .map_err(file_failure)?;
+                Ok(Value::Renamed {
+                    path: wire_path(renamed.as_path())?,
+                })
+            }
+            Op::Delete { path } => {
+                let file = relative_file_id(path)?;
+                service()?.delete_entry(&file).map_err(file_failure)?;
+                Ok(Value::Deleted)
+            }
             Op::ImageOpen { path } => {
                 let reservation = self.reserve_image(origin, workspace, generation)?;
                 let image = service()?
@@ -606,6 +620,13 @@ fn directory(path: Option<WirePath>) -> Result<PathBuf, WireFileFailure> {
         return Err(WireFileFailure::Denied);
     }
     Ok(path)
+}
+fn relative_file_id(path: WirePath) -> Result<WorkspaceFileId, WireFileFailure> {
+    let path = path.to_path_buf();
+    if path.as_os_str().is_empty() || path.is_absolute() {
+        return Err(WireFileFailure::Denied);
+    }
+    WorkspaceFileId::new(path).map_err(|_| WireFileFailure::Denied)
 }
 fn file_id(path: WirePath) -> Result<WorkspaceFileId, WireFileFailure> {
     let path = path.to_path_buf();

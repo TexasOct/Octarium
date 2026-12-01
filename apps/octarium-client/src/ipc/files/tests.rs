@@ -279,3 +279,57 @@ fn load_image_async_rejects_digest_mismatch_and_closes_handle() {
     assert!(matches!(err, FileOperationError::ChangedDuringOperation));
     assert_eq!(*closed.lock().unwrap(), vec![7]);
 }
+
+#[test]
+fn rename_and_delete_entry_async_round_trip_over_wire() {
+    use std::path::Path;
+
+    use octarium_api::BackendId;
+    use octarium_domain::workspace::{WorkspaceFileId, WorkspaceId};
+
+    let workspace = WorkspaceKey {
+        backend: BackendId::parse("local").unwrap(),
+        workspace: WorkspaceId::new(),
+    };
+    let workspace_for_peer = workspace.clone();
+    let artifact = WireClientImport {
+        schema: WIRE_SCHEMA_VERSION,
+        backend: octarium_wire::ids::WireBackendId::from_api(&workspace.backend),
+        format: octarium_wire::registry::CLIENT_IMPORT_FORMAT.into(),
+        bytes: vec![],
+    };
+    let peer = ScriptedControl::with_files(
+        artifact,
+        serde_json::json!({"projects": [], "workspaces": [], "workspace_naming": {}}),
+        move |request| {
+            let outcome = match request.operation {
+                WireFileOperation::Rename { path, new_name } => {
+                    assert_eq!(path.to_path_buf(), Path::new("old.txt"));
+                    assert_eq!(new_name, "new.txt");
+                    Ok(WireFileValue::Renamed {
+                        path: WirePath::new("new.txt").unwrap(),
+                    })
+                }
+                WireFileOperation::Delete { path } => {
+                    assert_eq!(path.to_path_buf(), Path::new("new.txt"));
+                    Ok(WireFileValue::Deleted)
+                }
+                other => panic!("unexpected operation {other:?}"),
+            };
+            WireFileReply {
+                schema: WIRE_SCHEMA_VERSION,
+                workspace: (&workspace_for_peer).into(),
+                outcome,
+            }
+        },
+    );
+    let files = RemoteFiles::new(
+        peer.control.client().clone(),
+        workspace,
+        peer.control.bootstrap(),
+    );
+    let old = WorkspaceFileId::new("old.txt").unwrap();
+    let renamed = crate::async_runtime::block_on(files.rename_entry_async(&old, "new.txt")).unwrap();
+    assert_eq!(renamed.as_path(), Path::new("new.txt"));
+    crate::async_runtime::block_on(files.delete_entry_async(&renamed)).unwrap();
+}

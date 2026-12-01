@@ -37,6 +37,43 @@ impl Connection {
             })?
     }
 
+    pub(crate) async fn rename_workspace_entry(
+        &self,
+        workspace: &WorkspaceKey,
+        file: &octarium_domain::workspace::WorkspaceFileId,
+        new_name: &str,
+    ) -> Result<
+        octarium_domain::workspace::WorkspaceFileId,
+        octarium_store::files::FileOperationError,
+    > {
+        let Some(files) = self.workspace_files(workspace) else {
+            return Err(octarium_store::files::FileOperationError::Denied);
+        };
+        let file = file.clone();
+        let new_name = new_name.to_owned();
+        crate::async_runtime::spawn(async move { files.rename_entry_async(&file, &new_name).await })
+            .await
+            .map_err(|error| {
+                octarium_store::files::FileOperationError::WriteFailed(error.to_string())
+            })?
+    }
+
+    pub(crate) async fn delete_workspace_entry(
+        &self,
+        workspace: &WorkspaceKey,
+        file: &octarium_domain::workspace::WorkspaceFileId,
+    ) -> Result<(), octarium_store::files::FileOperationError> {
+        let Some(files) = self.workspace_files(workspace) else {
+            return Err(octarium_store::files::FileOperationError::Denied);
+        };
+        let file = file.clone();
+        crate::async_runtime::spawn(async move { files.delete_entry_async(&file).await })
+            .await
+            .map_err(|error| {
+                octarium_store::files::FileOperationError::WriteFailed(error.to_string())
+            })?
+    }
+
     /// A busy registry is unavailable, not an empty authoritative observation.
     pub(crate) fn retained_editors(&self) -> Option<Vec<Editor>> {
         Some(self.editors.try_lock().ok()?.values().cloned().collect())
