@@ -178,6 +178,17 @@ ui/files, ui/sessions      只导出“数据类型 + 规则的 codec 接口”�
   `client-layout.db`），而不是一个大库；这保持“模块自己管理存储”，也避免
   跨模块 schema 耦合。不要做单库多表 + 全局迁移。
 
+### 其他候选（SQLite 之外）
+
+| 方案 | 适配度 | 风险 |
+| --- | --- | --- |
+| **redb**（纯 Rust，copy-on-write B+tree，ACID，KV） | 高：草稿是精确 key 的 get/put/delete，无需 SQL | 文件格式在 3.0 已换代（2→3 需 `upgrade()`）；官方只承诺“合理努力”提供升级路径；版本升级需锁版本并写迁移 |
+| **heed / LMDB**（mmap B+tree） | 读性能最好 | C 依赖、mmap 增长与文件预分配、Windows 语义差异；对几 MB 草稿属过度设计 |
+| **fjall**（LSM） | 写吞吐高 | 生态较新，LSM  compaction 对小型数据无收益 |
+| **sled** | 不推荐 | 长期 beta，文件格式曾明确不稳定 |
+| **自定义 append-only log + 周期快照** | 写放大最低 | 需要自己实现 recovery/compaction，正确性成本高 |
+| **每草稿一个原子 JSON 文件（现状）** | 实际已按 key 粒度写，不存在“整库重写” | 文件数多时启动遍历与 inode 压力 |
+
 ### 建议路线
 
 1. S2/S3 仍用 JSON + 原子写（模块自治、可诊断、迁移简单）；
@@ -185,7 +196,13 @@ ui/files, ui/sessions      只导出“数据类型 + 规则的 codec 接口”�
 3. 达到阈值（例如 >200 个草稿文件或启动遍历 >50ms）时，把草稿模块单独切到
    SQLite（`client-drafts.db`，表 `draft(file_key TEXT PRIMARY KEY, body BLOB,
    generation, updated_at)`），其余模块不动；
-4. 切换只发生在 `persistence/drafts` 一个模块内，接口不变，便于回退。
+4. 达到阈值时在 **SQLite 与 redb** 之间做一次小型 spike（各写 1k 草稿的
+   open/put/get/close 与崩溃恢复），按结果选型：
+   - 草稿是用户数据、需要成熟恢复工具与长期格式稳定 → **SQLite**（rusqlite
+     bundled）；
+   - 更看重纯 Rust、无 C 工具链、依赖体积 → **redb**（锁 major 版本，写迁移）。
+   当前倾向：**SQLite 作为默认备选**，redb 作为通过 spike 后的轻量备选。
+5. 切换只发生在 `persistence/drafts` 一个模块内，接口不变，便于回退。
 
 这样既满足“模块自治存储”，又避免为了低价值数据引入全局数据库。
 
