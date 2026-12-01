@@ -25,14 +25,14 @@
 ## 二、目标分层
 
 ```
-crates/store-base           仅基础能力，无业务类型
-  Storage      命名空间 + 原子写 + 读
-  Versioned    per-namespace 版本 + 迁移链
-  Cas          compare-and-swap / 单写者锁
-  Codec        JSON/二进制、未知字段保留
-  PrivateDir   私有目录/权限
-
-crates/store (backend)      只服务 daemon/service
+crates/store                单 crate，内部分层
+  base/       仅基础能力，无业务类型
+    Storage      命名空间 + 原子写 + 读
+    Versioned    per-namespace 版本 + 迁移链
+    Cas          compare-and-swap / 单写者锁
+    Codec        JSON/二进制、未知字段保留
+    PrivateDir   私有目录/权限
+  其余模块     backend 域，只服务 daemon/service
   workspaces/registry.rs
   workspaces/session_bindings.rs
   workspaces/naming.rs
@@ -48,9 +48,9 @@ apps/octarium-client/src/persistence/   (client-local)
 ui/files, ui/sessions      只导出“数据类型 + 规则的 codec 接口”，不碰 IO
 ```
 
-依赖方向：`ui/*` → `store-base`（仅类型/纯规则）；client → `ui/*` +
-`store-base`；daemon/service → `store` → `store-base`。禁止 `ui/*` 依赖
-`store`（backend 域）或 client。
+依赖方向：`ui/*` 只依赖自己的类型与 `octarium-domain`；client 依赖
+`ui/*` + `store::base`；daemon/service 依赖 `store`（含 `base`）。禁止
+`ui/*` 依赖 `store`（即使只用 `base`，避免 UI 再次长出存储依赖）。
 
 ## 三、模块自治存储
 
@@ -96,8 +96,8 @@ ui/files, ui/sessions      只导出“数据类型 + 规则的 codec 接口”�
 ## 五、阶段计划
 
 - **S0 边界冻结**（0.5 天）：导出符号清单 + 消费者表；CI 禁止 `ui/* → store`。
-- **S1 抽 `store-base`**：迁移 private_dir/blob、原子写、版本 codec、CAS、
-  instrumentation；store 仅 re-export，行为不变；全量 store 测试。
+- **S1 分出 `store::base`**：迁移 private_dir/blob、原子写、版本 codec、CAS、
+  instrumentation 到子模块，old 路径 re-export；行为不变；全量 store 测试。
 - **S2 后端 state 分片**：`BackendStateV6` → registry/bindings/naming 三个命名
   空间，带 V6→V7 迁移与备份；写路径先双写（旧文件只读），验证后切换。
 - **S3 client 域迁出**：layout/dock/client_store/client_state 移到 client；
@@ -135,13 +135,60 @@ ui/files, ui/sessions      只导出“数据类型 + 规则的 codec 接口”�
 - 验收：现有 draft 页面测试改为对 `ui/sessions::draft` 的规则测试 + client 渲染
   测试。
 
-## 八、待你确认
+## 八、存储后端选型：JSON 文件 vs SQLite
 
-1. `store-base` 是新 crate，还是 `store::base` 子模块？（我建议独立 crate，便于
-   `ui/*` 只依赖基础类型）
+### 现状负载
+
+| 数据 | 体量 | 写入频率 | 访问方式 |
+| --- | --- | --- | --- |
+| registry / bindings / naming | < 100 KB | 低（工作区操作） | 启动读全部 |
+| 桌面布局（每 workspace） | < 100 KB | 中（拖拽、开关 tab，可 debounce） | 启动按需读 |
+| 草稿（每文件） | 单文件几 KB–几 MB | 高（编辑中节流写） | 打开文件时读一份 |
+| 偏好 | < 10 KB | 低 | 启动读 |
+
+特点：无 join/范围查询，无多进程共享（client 单实例；daemon 数据目录独立），
+需要可回退、可诊断、跨平台。
+
+### 对比
+
+| 维度 | JSON + 原子 rename（现状） | SQLite（rusqlite bundled） | 纯 Rust KV（redb/sled） |
+| --- | --- | --- | --- |
+| 崩溃一致性 | 单文件原子，跨文件无事务 | 单库 ACID/WAL | ACID（redb） |
+| 写放大 | 每个模块整文件重写 | 只写脏页 | 只写脏页 |
+| 大量小对象（草稿） | 文件数多、启动遍历慢 | 表 + 索引，按需读 | KV 前缀扫描 |
+| 可诊断/可手工修复 | 高（文本） | 低（二进制，需工具） | 低 |
+| 依赖与构建 | 零 | 原生库（bundled 可接受） | 无 |
+| 迁移 | 手写版本 + 字段保留 | `user_version` + 事务 | 手写 |
+| 并发写 | 需自行加锁 | WAL + busy_timeout | 单写者 |
+| 生态稳定性 | — | 高 | 中（格式/版本风险） |
+
+### 判断
+
+- **registry / bindings / naming / 布局 / 偏好**：继续 JSON 文件更合适。
+  体量小、写入低频、需要人工诊断与备份；SQLite 带来的 ACID 收益不足以抵消
+  二进制格式与迁移成本。
+- **草稿**：是唯一规模与写入频率都明显更高的数据。如果实际用户有数百个草稿
+  文件或单文件频繁写，SQLite（或 redb）能显著降低写放大与启动遍历成本。
+- **按模块自治**：若采用 SQLite，应**每模块一个库**（`client-drafts.db`、
+  `client-layout.db`），而不是一个大库；这保持“模块自己管理存储”，也避免
+  跨模块 schema 耦合。不要做单库多表 + 全局迁移。
+
+### 建议路线
+
+1. S2/S3 仍用 JSON + 原子写（模块自治、可诊断、迁移简单）；
+2. 给草稿加**测量**：草稿文件数、单次 flush 字节、打开工作区耗时；
+3. 达到阈值（例如 >200 个草稿文件或启动遍历 >50ms）时，把草稿模块单独切到
+   SQLite（`client-drafts.db`，表 `draft(file_key TEXT PRIMARY KEY, body BLOB,
+   generation, updated_at)`），其余模块不动；
+4. 切换只发生在 `persistence/drafts` 一个模块内，接口不变，便于回退。
+
+这样既满足“模块自治存储”，又避免为了低价值数据引入全局数据库。
+
+## 九、待你确认
+
+1. 单 crate 已确认；`store::base` 子模块是否可以依赖 `rusqlite`（若后续草稿切
+   SQLite，依赖只出现在 client 的 persistence，不进 store）？
 2. client 持久化放 `apps/octarium-client/src/persistence/`，还是新建
-   `crates/client-store`？（我建议先放 client 内，等第二个消费者出现再抽）
-3. `octarium-domain` 的 `PanelSnapshot` 是否保留为 wire 类型、其 UI 语义移入
-   client？（我建议保留 wire，UI 语义移出）
-4. drafts 的权威在 client 还是 backend？（我建议 client：编辑器内容随窗口写，
-   backend 只保存显式导出的文件）
+   `crates/client-store`？（我建议先放 client 内）
+3. `octarium-domain::PanelSnapshot` 保留为 wire 类型、UI 语义移入 client？
+4. drafts 权威在 client？（我建议是：backend 只保存显式导出的文件）
