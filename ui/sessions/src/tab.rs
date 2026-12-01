@@ -47,6 +47,19 @@ pub struct SessionTabFacts {
 }
 
 impl SessionTabFacts {
+    /// Build the merge inputs from host-owned facts.
+    pub fn from_host(
+        observed_title: Option<String>,
+        settings: Option<SettingsFacts>,
+        saved: Option<SavedLabel>,
+    ) -> Self {
+        Self {
+            observed_title,
+            settings,
+            saved,
+        }
+    }
+
     /// The close title and identity mark this session shows: an observed row
     /// wins unless it is still loading history, and a saved label fills a cold
     /// or unnamed session.

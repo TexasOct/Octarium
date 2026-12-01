@@ -352,12 +352,11 @@ pub(crate) fn inline_file_rename(
                     let cancel = form_state.clone();
                     let unchanged_name = current_name.clone();
                     let valid = computed(move || {
-                        let candidate = value.get();
-                        octarium_ui_files::view::files::validate_entry_rename(
-                            &unchanged_name,
-                            &candidate,
-                        )
-                        .is_ok()
+                        octarium_ui_files::view::files::RenameDraft {
+                            current: &unchanged_name,
+                            candidate: &value.get(),
+                        }
+                        .confirmable()
                     });
                     let select_end = Some(octarium_ui_files::view::files::rename_caret_end(
                         &current_name,
@@ -411,14 +410,11 @@ pub(crate) fn inline_file_rename(
                                         ColorRole::Danger,
                                     );
                                 }
-                                let candidate = value.get();
-                                if candidate != current_name
-                                    && !candidate.is_empty()
-                                    && octarium_ui_files::view::files::validate_entry_name(
-                                        &candidate,
-                                    )
-                                    .is_err()
-                                {
+                                let draft = octarium_ui_files::view::files::RenameDraft {
+                                    current: &current_name,
+                                    candidate: &value.get(),
+                                };
+                                if draft.shows_invalid() {
                                     return (tr(MessageId::FileCreateInvalid), ColorRole::Danger);
                                 }
                                 (String::new(), ColorRole::Muted)

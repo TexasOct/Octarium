@@ -176,6 +176,26 @@ pub fn validate_entry_rename(current: &str, candidate: &str) -> Result<(), Renam
     Ok(())
 }
 
+/// The pure conditions of an inline rename form.
+pub struct RenameDraft<'a> {
+    pub current: &'a str,
+    pub candidate: &'a str,
+}
+
+impl RenameDraft<'_> {
+    /// Confirming needs a valid name that differs from the current one.
+    pub fn confirmable(&self) -> bool {
+        validate_entry_rename(self.current, self.candidate).is_ok()
+    }
+
+    /// Show the invalid-name hint only for a non-empty, changed name.
+    pub fn shows_invalid(&self) -> bool {
+        self.candidate != self.current
+            && !self.candidate.is_empty()
+            && validate_entry_name(self.candidate).is_err()
+    }
+}
+
 /// Where the inline rename form puts its caret: the extension stays out of
 /// the selection for files, and the whole directory name is selected.
 pub fn rename_caret_end(name: &str, is_directory: bool) -> u32 {
@@ -327,5 +347,49 @@ mod naming_tests {
         assert_eq!(rename_caret_end("main", false), 4);
         assert_eq!(rename_caret_end(".env", false), 4);
         assert_eq!(rename_caret_end("src", true), 3);
+    }
+}
+
+#[cfg(test)]
+mod draft_tests {
+    use super::RenameDraft;
+
+    #[test]
+    fn a_rename_draft_needs_a_changed_valid_name() {
+        assert!(
+            RenameDraft {
+                current: "a.rs",
+                candidate: "b.rs"
+            }
+            .confirmable()
+        );
+        assert!(
+            !RenameDraft {
+                current: "a.rs",
+                candidate: "a.rs"
+            }
+            .confirmable()
+        );
+        assert!(
+            !RenameDraft {
+                current: "a.rs",
+                candidate: ""
+            }
+            .confirmable()
+        );
+        assert!(
+            RenameDraft {
+                current: "a.rs",
+                candidate: "dir/b.rs"
+            }
+            .shows_invalid()
+        );
+        assert!(
+            !RenameDraft {
+                current: "a.rs",
+                candidate: "a.rs"
+            }
+            .shows_invalid()
+        );
     }
 }
