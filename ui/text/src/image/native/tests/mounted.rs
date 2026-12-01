@@ -115,6 +115,37 @@ fn Broken() -> impl IntoElement {
         labels,
     )
 }
+
+#[component]
+fn DocumentImageFailure() -> impl IntoElement {
+    let mut image = nsh_base::text_view::Image::new("/tmp/agent-shot.png");
+    image.alt = "diagram".into();
+    view()
+        .w_full()
+        .child(mount_document_image("document-image", &image, None, labels))
+}
+#[test]
+fn document_image_failure_states_the_failure_beside_its_alt() {
+    let _lock = super::super::super::tests::TEST_LOCK.lock().unwrap();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    let (mut core, mut m) = core::<DocumentImageFailure>(&runtime);
+    m.pump(&mut core, |m| {
+        m.texts
+            .values()
+            .any(|text| text.contains("Unavailable tile"))
+    });
+    assert!(
+        m.texts
+            .values()
+            .any(|text| text == "diagram · Unavailable tile"),
+        "{:?}",
+        m.texts
+    );
+}
 #[derive(Default)]
 struct Mounted {
     images: HashMap<NodeId, nsh_core::ImageSource>,

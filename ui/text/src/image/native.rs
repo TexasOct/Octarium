@@ -493,16 +493,20 @@ pub fn mount_document_image(
                     false,
                 ),
                 Some(Err(error)) => {
+                    // A failed load must not look like an unfinished one: the
+                    // placeholder keeps the alt text but states the failure, and
+                    // leaves the raw reason in the accessibility hint.
+                    let unavailable = labels.get().unavailable;
                     let label = if !alt_for_view.trim().is_empty() {
-                        alt_for_view.clone()
+                        format!("{} · {unavailable}", alt_for_view.trim())
                     } else if let Some(name) = std::path::Path::new(&src_for_view)
                         .file_name()
                         .and_then(|name| name.to_str())
                         .filter(|name| !name.is_empty())
                     {
-                        format!("[{name}]")
+                        format!("[{name}] · {unavailable}")
                     } else {
-                        labels.get().unavailable
+                        unavailable
                     };
                     document_placeholder(&label, error, true)
                 }
