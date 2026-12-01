@@ -557,31 +557,7 @@ impl Pane {
         let capture = self.state.model.with_untracked(|m| {
             let mut resources = Vec::new();
             for item in items {
-                let identity = match &item {
-                    PaneItem::Session(key) => {
-                        let row = m.sessions.iter().find(|r| &r.key == key)?;
-                        ResourceIdentity::Session {
-                            authority_request: m.request,
-                            key: key.clone(),
-                            service: m.service.clone(),
-                            incarnation: row.incarnation,
-                            generation: row.generation,
-                            revision: row.revision,
-                        }
-                    }
-                    PaneItem::File(file) => {
-                        let editor = self.state.file_editor(m.selected.as_ref()?)?;
-                        let view = editor.view();
-                        let document = view.documents.iter().find(|d| &d.file == file)?;
-                        ResourceIdentity::File {
-                            file: file.clone(),
-                            incarnation: document.incarnation,
-                        }
-                    }
-                    PaneItem::Terminal(request) => ResourceIdentity::Terminal {
-                        binding_request: *request,
-                    },
-                };
+                let identity = super::kinds::pane::identity(&self.state, m, &item)?;
                 resources.push((item, identity));
             }
             // Leaf IDs are workspace-local topology addresses, not custody of
@@ -790,11 +766,7 @@ impl Pane {
         if !owned {
             return false;
         }
-        let item = match &resource.identity {
-            ResourceIdentity::Session { key, .. } => PaneItem::Session(key.clone()),
-            ResourceIdentity::File { file, .. } => PaneItem::File(file.clone()),
-            ResourceIdentity::Terminal { binding_request } => PaneItem::Terminal(*binding_request),
-        };
+        let item = super::kinds::pane::item(&resource.identity);
         batch(|| {
             self.state.placements.update(|p| {
                 // A transcript revision can advance after placement without

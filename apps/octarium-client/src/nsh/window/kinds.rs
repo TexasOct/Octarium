@@ -4,3 +4,4 @@
 //! closing and persistence can ask by kind id without matching the identity
 //! enum themselves.
 pub(crate) mod drag;
+pub(crate) mod pane;
