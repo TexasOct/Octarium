@@ -5,6 +5,7 @@ use octarium_ui_theme::style;
 
 pub mod close;
 pub mod rename;
+pub mod resource;
 pub mod tab;
 
 /// In-window backdrop for a retained overlay; its owner handles focus and dismissal.
