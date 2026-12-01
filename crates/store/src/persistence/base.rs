@@ -15,4 +15,4 @@ pub(crate) use draft_io::{
     verify_private_directory,
 };
 pub use private_blob::PrivateBlobStore;
-pub(crate) use private_directory::Directory;
+pub use private_directory::Directory;

@@ -15,13 +15,12 @@ use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
 use octarium_domain::workspace::{
     DecodedPanelPayload, PanelSnapshotInfo, WorkspacePanelPayload, decode_panel_payload,
 };
-use octarium_store::{
-    persistence::client_store::ClientStore,
-    workspaces::{
-        dock::encode_panel_snapshot,
-        layout::{DesktopLayout, FocusTarget, LayoutFocus, LayoutNode, SessionTabLabels},
-    },
+use octarium_store::workspaces::{
+    dock::encode_panel_snapshot,
+    layout::{DesktopLayout, FocusTarget, LayoutFocus, LayoutNode, SessionTabLabels},
 };
+
+use crate::persistence::client_store::ClientStore;
 use octarium_ui_settings::preferences::LocalStateHandle;
 
 use super::{

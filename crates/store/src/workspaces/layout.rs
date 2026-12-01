@@ -50,7 +50,7 @@ impl SessionTabLabel {
     }
 }
 
-pub(crate) fn valid_session_tab_labels(labels: &SessionTabLabels) -> bool {
+pub fn valid_session_tab_labels(labels: &SessionTabLabels) -> bool {
     labels.len() <= MAX_OPEN_TABS
         && labels
             .values()

@@ -13,10 +13,10 @@
 )]
 pub(crate) mod closing;
 pub(crate) mod drag;
-pub(crate) mod kinds;
 pub(crate) mod files;
 pub(in crate::nsh) mod first_send;
 pub(crate) mod focus;
+pub(crate) mod kinds;
 mod lifecycle;
 pub(in crate::nsh) mod model;
 pub(crate) mod pane;
@@ -42,9 +42,9 @@ use octarium_api::SessionKey;
 /// Focus target persisted with the window layout. UI emits this value; only
 /// window/persistence writes it into the layout document.
 pub(crate) use octarium_store::workspaces::layout::FocusTarget;
-pub(in crate::nsh) use octarium_store::{
-    persistence::client_store as presentation_contract, workspaces::layout::SessionTabLabels,
-};
+pub(in crate::nsh) use octarium_store::workspaces::layout::SessionTabLabels;
+
+pub(in crate::nsh) use crate::persistence::client_store as presentation_contract;
 use octarium_ui_sessions::composer::{port::SessionPort, state::ComposerSequencer};
 #[cfg(test)]
 use octarium_ui_sessions::controller::AgentIntent;
@@ -104,8 +104,7 @@ pub(crate) struct ViewState {
     pub(crate) model: Signal<Model>,
     /// Registered resource kinds for window close summaries.
     pub(crate) close_groups: Rc<octarium_ui_surface::window::close::CloseGroups>,
-    pub(crate) close_kind_sources:
-        Rc<octarium_ui_surface::window::close::CloseKindSources>,
+    pub(crate) close_kind_sources: Rc<octarium_ui_surface::window::close::CloseKindSources>,
     pub(crate) close_targets: crate::nsh::window::closing::CloseTargets,
     pub(crate) tab_kinds: Rc<octarium_ui_surface::window::tab::TabKinds>,
     /// Dock navigation observes workspace changes, not transcript publications.
@@ -214,7 +213,7 @@ pub(crate) struct ViewState {
         )>,
     >,
     pub(in crate::nsh) presentation:
-        Rc<std::cell::OnceCell<octarium_store::persistence::client_store::ClientStore>>,
+        Rc<std::cell::OnceCell<crate::persistence::client_store::ClientStore>>,
     layout_checkpoint: LayoutCheckpoint,
     restore_observed_layout: RestoreObservedLayout,
     pub(in crate::nsh) layout_preferences_error: Signal<Option<String>>,

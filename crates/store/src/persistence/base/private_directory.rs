@@ -6,11 +6,11 @@ use octarium_api::{BackendError, ErrorCode};
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
-pub(crate) use unix::Directory;
+pub use unix::Directory;
 #[cfg(not(unix))]
 mod unsupported;
 #[cfg(not(unix))]
-pub(crate) use unsupported::Directory;
+pub use unsupported::Directory;
 
 fn storage(code: ErrorCode, detail: impl std::fmt::Display) -> BackendError {
     BackendError::new(code, detail.to_string())

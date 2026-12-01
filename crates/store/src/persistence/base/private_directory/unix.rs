@@ -14,9 +14,9 @@ use std::{
 use super::{BackendError, ErrorCode, storage};
 
 #[derive(Debug)]
-pub(crate) struct Directory(File);
+pub struct Directory(File);
 impl Directory {
-    pub(in crate::persistence) fn open(path: &Path) -> Result<Self, BackendError> {
+    pub fn open(path: &Path) -> Result<Self, BackendError> {
         super::super::draft_io::private_directory(path)
             .map_err(|error| storage(ErrorCode::WriteFailed, error))?;
         let file = fs::OpenOptions::new()
@@ -36,7 +36,7 @@ impl Directory {
         Ok(Self(file))
     }
 
-    pub(in crate::persistence) fn verify_path(&self, path: &Path) -> Result<(), BackendError> {
+    pub fn verify_path(&self, path: &Path) -> Result<(), BackendError> {
         let current = fs::symlink_metadata(path)
             .map_err(|error| storage(ErrorCode::ChangedDuringOperation, error))?;
         let pinned = self
@@ -57,7 +57,7 @@ impl Directory {
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    pub(in crate::persistence) fn handle(&self) -> &File {
+    pub fn handle(&self) -> &File {
         &self.0
     }
 
@@ -79,7 +79,7 @@ impl Directory {
         Ok(unsafe { File::from_raw_fd(fd) })
     }
 
-    pub(in crate::persistence) fn lock(
+    pub fn lock(
         &self,
         stem: &str,
         create: bool,
@@ -112,7 +112,7 @@ impl Directory {
         Ok(Some(file))
     }
 
-    pub(in crate::persistence) fn read(&self, stem: &str) -> Result<Option<File>, BackendError> {
+    pub fn read(&self, stem: &str) -> Result<Option<File>, BackendError> {
         let name = CString::new(format!("{stem}.json")).expect("hashed document name");
         let file = match self.open_entry(&name, libc::O_RDONLY) {
             Ok(file) => file,
@@ -123,7 +123,7 @@ impl Directory {
         Ok(Some(file))
     }
 
-    pub(in crate::persistence) fn sync(&self, file: &File) -> Result<(), BackendError> {
+    pub fn sync(&self, file: &File) -> Result<(), BackendError> {
         file.sync_all()
             .and_then(|()| self.0.sync_all())
             .map_err(|error| storage(ErrorCode::WriteFailed, error))
@@ -132,7 +132,7 @@ impl Directory {
     /// Caller retains this stem's stable exclusive lock across the entire write.
     /// One fixed temporary bounds crash residue; it is never a receipt and can
     /// only be reclaimed after no previous writer can still own the lock.
-    pub(in crate::persistence) fn write(
+    pub fn write(
         &self,
         stem: &str,
         bytes: &[u8],

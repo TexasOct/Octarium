@@ -11,7 +11,7 @@ use octarium_sync::PoisonExt;
 use tokio::{runtime::Handle, sync::Notify};
 
 use super::{Patch, Revision, Selector, Versioned, document::Document};
-use crate::persistence::base::Directory;
+use octarium_store::persistence::base::Directory;
 
 const NAMESPACE: &str = "client-presentation";
 const STEM: &str = "presentation";
@@ -150,7 +150,7 @@ impl ClientStore {
     /// Blocking startup, with no legacy reads. `data_dir` is the absolute client
     /// data root; the writer owns only its dedicated private child namespace.
     pub fn open(data_dir: &Path) -> Result<Self, BackendError> {
-        Self::open_on(data_dir, crate::persistence::standalone_runtime()?)
+        Self::open_on(data_dir, crate::async_runtime::runtime())
     }
 
     /// Blocking startup using the caller-supplied Tokio runtime for write turns.
@@ -163,7 +163,7 @@ impl ClientStore {
         document: Document,
         save: impl FnMut(&Document) -> Result<(), BackendError> + Send + 'static,
     ) -> Result<Self, BackendError> {
-        Self::start_on(document, crate::persistence::standalone_runtime()?, save)
+        Self::start_on(document, crate::async_runtime::runtime(), save)
     }
 
     pub(super) fn start_on(

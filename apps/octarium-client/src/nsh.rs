@@ -72,8 +72,8 @@ pub(crate) fn retain_preference_shutdown(
         .push(shutdown);
 }
 
-type PresentationStore = octarium_store::persistence::client_store::ClientStore;
-type PreparedPresentationStore = octarium_store::persistence::client_store::PreparedClientStore;
+type PresentationStore = crate::persistence::client_store::ClientStore;
+type PreparedPresentationStore = crate::persistence::client_store::PreparedClientStore;
 static PREPARED_PRESENTATION: std::sync::Mutex<Option<Result<PreparedPresentationStore, String>>> =
     std::sync::Mutex::new(None);
 static PRESENTATION: std::sync::OnceLock<Result<PresentationStore, String>> =
@@ -118,7 +118,7 @@ fn finish_preferences() {
         .lock()
         .unwrap_or_else(|p| p.into_inner()) = None;
     if let Some(Ok(store)) = PRESENTATION.get() {
-        use octarium_store::persistence::client_store::FlushOutcome;
+        use crate::persistence::client_store::FlushOutcome;
         let result = store.flush(std::time::Duration::from_secs(2));
         if !matches!(result, FlushOutcome::Durable { .. }) {
             eprintln!("Workspace layout flush: {result:?}");

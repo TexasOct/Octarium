@@ -1,7 +1,7 @@
 use std::{cell::RefCell, path::Path};
 
+use crate::persistence::client_store::ClientStore;
 use nsh_core::{ApproxTextEngine, Core, element::Root};
-use octarium_store::persistence::client_store::ClientStore;
 
 use super::*;
 use crate::nsh::window::model::{Model, ProjectRow as RegistryProject};

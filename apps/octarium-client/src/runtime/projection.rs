@@ -394,7 +394,7 @@ impl Worker {
         {
             let files = observation.workspace.files();
             let wake = self.tasks.waker().clone();
-            use octarium_store::persistence::client_store::{Patch, Selector};
+            use crate::persistence::client_store::{Patch, Selector};
             let store = self.presentation.get().cloned();
             let workspace = scope.workspace.clone();
             let record = store
