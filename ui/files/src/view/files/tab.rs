@@ -132,20 +132,7 @@ impl Renamable for FileTab<'_> {
     }
 
     fn validate(&self, candidate: &str) -> Result<(), RenameError> {
-        if candidate.is_empty() {
-            return Err(RenameError::Empty);
-        }
-        if !valid_entry_name(candidate) {
-            return Err(if candidate.len() > 255 {
-                RenameError::TooLong
-            } else {
-                RenameError::Invalid
-            });
-        }
-        if candidate == self.entry_name() {
-            return Err(RenameError::Duplicate);
-        }
-        Ok(())
+        validate_entry_rename(&self.entry_name(), candidate)
     }
 
     fn commit(&self, candidate: &str) -> Result<(), UiText> {
@@ -154,6 +141,25 @@ impl Renamable for FileTab<'_> {
             None => Err(UiText::message(MessageId::FileResourceRenameUnavailable)),
         }
     }
+}
+
+/// The tree's rename rules, shared by the tab contract and the window's form:
+/// the name must be a valid entry name and must differ from the current one.
+pub fn validate_entry_rename(current: &str, candidate: &str) -> Result<(), RenameError> {
+    if candidate.is_empty() {
+        return Err(RenameError::Empty);
+    }
+    if !valid_entry_name(candidate) {
+        return Err(if candidate.len() > 255 {
+            RenameError::TooLong
+        } else {
+            RenameError::Invalid
+        });
+    }
+    if candidate == current {
+        return Err(RenameError::Duplicate);
+    }
+    Ok(())
 }
 
 /// The confirmation copy for closing one file. A connected editor asks for a

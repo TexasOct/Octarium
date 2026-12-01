@@ -4,7 +4,6 @@ use std::rc::Rc;
 use nsh_core::prelude::*;
 use octarium_domain::workspace::WorkspaceFileId;
 use octarium_i18n::message::{MessageId, UiText};
-use octarium_store::files::valid_entry_name;
 use octarium_ui_files::{
     FilesTreePath, TreeProjectionKey, TreeProjectionKind,
     browser::{FilesAction, FilesIntent, FilesScope},
@@ -285,7 +284,9 @@ impl ViewState {
             return;
         }
         let new_name = value.get_untracked();
-        if !valid_entry_name(&new_name) || new_name == current_name {
+        // The tree's own rename rules; the tab contract exposes the same check.
+        if octarium_ui_files::view::files::validate_entry_rename(&current_name, &new_name).is_err()
+        {
             return;
         }
         let Some(connection) = self.connection.clone() else {
