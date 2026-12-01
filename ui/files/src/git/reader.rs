@@ -140,6 +140,23 @@ fn valid_parents(changes: &GitCommitChanges) -> bool {
 
 impl GitView {
     pub fn knows_commit(&self, target: &GitCommitTarget) -> bool {
+        self.observed_commit(target)
+            || (target.range_base.is_none()
+                && (self.target.as_ref() == Some(target)
+                    || self.target.as_ref().zip(self.changes.as_ref()).is_some_and(
+                        |(child, changes)| {
+                            child.workspace == target.workspace
+                                && child.service == target.service
+                                && child.repository == target.repository
+                                && changes.commit == child.commit
+                                && changes.parent_commits.contains(&target.commit)
+                        },
+                    )))
+    }
+
+    // A selected commit cannot serve as its own authority when a history
+    // window is replaced. Range authority still requires the exact topology.
+    fn observed_commit(&self, target: &GitCommitTarget) -> bool {
         fn matches<T>(source: &GitObservation<T>, target: &GitCommitTarget) -> bool {
             source.workspace == target.workspace
                 && source.service == target.service
@@ -168,18 +185,6 @@ impl GitView {
                 .graph
                 .as_ref()
                 .is_some_and(|s| matches(s, target) && s.value.commits.contains(&target.commit))
-            || self.target.as_ref() == Some(target)
-            || self
-                .target
-                .as_ref()
-                .zip(self.changes.as_ref())
-                .is_some_and(|(child, changes)| {
-                    child.workspace == target.workspace
-                        && child.service == target.service
-                        && child.repository == target.repository
-                        && changes.commit == child.commit
-                        && changes.parent_commits.contains(&target.commit)
-                })
     }
 
     pub fn status(&self) -> Option<&GitStatus> {
@@ -583,9 +588,8 @@ impl GitReader {
         match &intent.action {
             GitAction::Graph(query) if query.topology => self.view.topology_error = None,
             GitAction::Graph(_) => self.view.graph_error = None,
-            GitAction::Log(_) => {}
-            GitAction::Observe
-            | GitAction::Probe
+            GitAction::Log(_) | GitAction::Observe => {}
+            GitAction::Probe
             | GitAction::Init(_)
             | GitAction::Mutate(_)
             | GitAction::DismissSetup(_)
@@ -806,7 +810,9 @@ impl GitReader {
         else {
             return Err("Unexpected Git mutation receipt refused".into());
         };
-        self.apply_observation(scope, observation.map_err(|e| e.to_string())?)
+        self.apply_observation(scope, observation.map_err(|e| e.to_string())?)?;
+        self.reconcile_comparison();
+        Ok(())
     }
 
     /// A mutation is proven by its receipt; the follow-up observation is an
@@ -901,6 +907,19 @@ impl GitReader {
         Ok(())
     }
 
+    fn reconcile_comparison(&mut self) {
+        if self
+            .view
+            .target
+            .as_ref()
+            .is_some_and(|target| !self.view.observed_commit(target))
+        {
+            self.view.target = None;
+            self.view.changes = None;
+            self.view.diff = None;
+        }
+    }
+
     fn accept_log(
         &mut self,
         scope: &GitScope,
@@ -920,17 +939,8 @@ impl GitReader {
             GitLogPage::Latest(count) => {
                 self.view.log_offset = 0;
                 self.view.log_has_older = incoming.value.log.len() >= count;
-                if self
-                    .view
-                    .target
-                    .as_ref()
-                    .is_some_and(|target| !incoming.value.log.contains(&target.commit))
-                {
-                    self.view.target = None;
-                    self.view.changes = None;
-                    self.view.diff = None;
-                }
                 self.view.snapshot = Some(Arc::new(incoming));
+                self.reconcile_comparison();
             }
             GitLogPage::Older { skip, count } => {
                 let Some(previous) = self.view.snapshot.as_ref() else {

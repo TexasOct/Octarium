@@ -671,7 +671,6 @@ fn graph<M: FilesModel>(
             && model.with(|m| {
                 let git = m.git();
                 !git.loading
-                    && git.graph_error.is_none()
                     && git
                         .graph
                         .as_ref()
@@ -681,7 +680,11 @@ fn graph<M: FilesModel>(
     let load_older = {
         let read = read.clone();
         move |automatic: bool| {
-            if !can_page.get_untracked() {
+            // Keep the accepted page and cursor available for an explicit
+            // retry, but do not spin on backend errors at the scroll edge.
+            if !can_page.get_untracked()
+                || (automatic && model.with_untracked(|m| m.git().graph_error.is_some()))
+            {
                 return;
             }
             if let Some((revision, cursor)) = model.with_untracked(|m| {

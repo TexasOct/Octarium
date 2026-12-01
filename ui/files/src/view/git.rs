@@ -884,6 +884,10 @@ pub fn git_panel_localized<M: FilesModel>(
             )),
     );
     let commit_content = commit_detail(model, files, disabled, copy, None);
+    let admission_error = computed(move || {
+        let (scope, error) = refused.get()?;
+        model.with(|m| (m.git().scope.as_ref() == Some(&scope)).then_some(error))
+    });
     view()
         .flex_col()
         .flex_1()
@@ -1036,6 +1040,16 @@ pub fn git_panel_localized<M: FilesModel>(
                             .pl(px(dimension::INSPECTOR_HEADER_INSET_X
                                 + dimension::ICON
                                 + space::XS))
+                    },
+                ))
+                .child(when(
+                    move || admission_error.with(Option::is_some),
+                    move || {
+                        text(move || admission_error.get().unwrap_or_default())
+                            .modern_secondary()
+                            .text_color(style::color(style::ColorRole::Danger))
+                            .px(px(dimension::INSPECTOR_HEADER_INSET_X))
+                            .pb(px(space::SM))
                     },
                 ))
                 .child(when(move || repository(&model), {

@@ -1059,6 +1059,32 @@ fn git_overview_drives_visible_clients_without_fetching_history() {
     }
     assert_eq!(view.snapshot.as_ref().unwrap(), &snapshot);
 
+    // The drawer follows HEAD, but the tile still owns an independently
+    // observed immutable comparison on next after HEAD moves back to main.
+    git(&["switch", "main"]);
+    wait_model(&other, |m| {
+        m.git.status().and_then(|s| s.head.branch.as_deref()) == Some("main")
+    });
+    for action in [
+        GitAction::Log(octarium_ui_files::git::reader::GitLogPage::Latest(1)),
+        GitAction::Observe,
+    ] {
+        let reloaded = submit(&view, action);
+        assert!(
+            !reloaded
+                .snapshot
+                .as_ref()
+                .unwrap()
+                .value
+                .log
+                .contains(&range.commit)
+        );
+        assert_eq!(reloaded.target, view.target);
+        assert_eq!(reloaded.changes, view.changes);
+        assert_eq!(reloaded.diff, view.diff);
+        view = reloaded;
+    }
+
     let accepted = view.graph.as_ref().unwrap();
     let rejected = other.git_intent(GitIntent {
         scope: view.scope.clone().unwrap(),

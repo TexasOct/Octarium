@@ -116,6 +116,7 @@ thread_local! {
     static STEP: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
     static FEEDBACK: RefCell<Vec<octarium_i18n::message::UiText>> = const { RefCell::new(Vec::new()) };
     static INTENTS: RefCell<Vec<GitIntent>> = const { RefCell::new(Vec::new()) };
+    static REFUSE_NEXT: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 #[component]
 fn Fixture() -> impl IntoElement {
@@ -140,7 +141,9 @@ fn build_fixture(tiled: bool) -> impl IntoElement {
     COPY.with(|slot| *slot.borrow_mut() = Some(copy));
     let submit: Submit = Rc::new(|intent| {
         INTENTS.with(|slot| slot.borrow_mut().push(intent));
-        Ok(())
+        REFUSE_NEXT
+            .with(|slot| slot.borrow_mut().take())
+            .map_or(Ok(()), Err)
     });
     let surface = if tiled {
         let tile = signal(None::<tiled::GitTile>);
@@ -197,6 +200,128 @@ fn drawer_fixture(model: Signal<Model>, submit: Submit, copy: GitCopy) -> AnyEle
     assert_eq!(pages.descriptor(drawer, GIT_DRAWER.id), Some(GIT_DRAWER));
     pages.mount(drawer, GIT_DRAWER.id).unwrap().into_element()
 }
+#[test]
+fn mounted_sidebar_shows_admission_failure_until_retry_or_scope_change() {
+    const BUSY: &str = "Fixture Git mailbox unavailable";
+    let mut ui = Mounted::new();
+    let refresh = ui.target("Refresh");
+    REFUSE_NEXT.with(|slot| *slot.borrow_mut() = Some(BUSY.into()));
+    ui.press(refresh);
+    assert!(ui.has(BUSY));
+    ui.press(refresh);
+    assert!(!ui.has(BUSY));
+    INTENTS.with(|slot| {
+        assert!(
+            slot.borrow()
+                .iter()
+                .rev()
+                .take(2)
+                .all(|i| matches!(i.action, GitAction::Observe))
+        );
+    });
+
+    REFUSE_NEXT.with(|slot| *slot.borrow_mut() = Some(BUSY.into()));
+    ui.press(refresh);
+    assert!(ui.has(BUSY));
+    ui.update(|| {
+        MODEL.with(|slot| {
+            slot.borrow()
+                .unwrap()
+                .update(|m| m.git.scope.as_mut().unwrap().incarnation += 1);
+        })
+    });
+    assert!(!ui.has(BUSY));
+}
+
+#[test]
+fn tiled_graph_continuation_failure_requires_explicit_retry() {
+    let mut ui = Mounted::mount(true);
+    ui.update(|| {
+        MODEL.with(|slot| {
+            let scope = slot
+                .borrow()
+                .unwrap()
+                .with_untracked(|m| m.git.scope.clone().unwrap());
+            TILE.with(|tile| {
+                tile.borrow().unwrap().set(Some(tiled::GitTile {
+                    scope,
+                    target: None,
+                }))
+            });
+        })
+    });
+    let cursor = INTENTS.with(|slot| {
+        let mut intents = slot.borrow_mut();
+        assert_eq!(intents.len(), 1);
+        let GitAction::Graph(query) = intents.pop().unwrap().action else {
+            panic!("expected graph query")
+        };
+        GitGraphCursor {
+            filter: query.filter,
+            tips: vec!["a".repeat(40)],
+            offset: 1,
+        }
+    });
+    let fixture_cursor = cursor.clone();
+    ui.update(move || {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                let snapshot = m.git.snapshot.as_ref().unwrap();
+                let commit = GitCommit {
+                    oid: fixture_cursor.tips[0].clone(),
+                    subject: "retained graph page".into(),
+                    ..snapshot.value.log[0].clone()
+                };
+                m.git.graph_filter = Some(fixture_cursor.filter.clone());
+                m.git.graph = Some(Arc::new(GitObservation {
+                    workspace: snapshot.workspace.clone(),
+                    service: snapshot.service.clone(),
+                    repository: snapshot.repository.clone(),
+                    revision: 2,
+                    observed_at: snapshot.observed_at,
+                    value: GitGraphPage {
+                        branches: vec![],
+                        commits: vec![commit],
+                        next: Some(fixture_cursor),
+                        topology: None,
+                    },
+                }));
+            })
+        })
+    });
+    let list = *ui.load_more_lists.last().expect("graph list");
+    let more = ui.target("Load more commits");
+    let expect_continuation = || {
+        INTENTS.with(|slot| {
+        let mut intents = slot.borrow_mut();
+        assert_eq!(intents.len(), 1);
+        assert!(matches!(intents.pop().unwrap().action, GitAction::Graph(q) if q.cursor.as_ref() == Some(&cursor) && q.filter == cursor.filter));
+    })
+    };
+    let _ = ui
+        .core
+        .component_event(list, EventKind::LoadMore, &EventPayload::None);
+    ui.commit();
+    expect_continuation();
+    ui.update(|| {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                m.git.generation += 1;
+                m.git.graph_error = Some("Fixture page failure".into());
+            })
+        })
+    });
+    let _ = ui
+        .core
+        .component_event(list, EventKind::LoadMore, &EventPayload::None);
+    ui.commit();
+    assert!(ui.has("retained graph page"));
+    assert!(ui.has("Fixture page failure"));
+    assert!(INTENTS.with(|slot| slot.borrow().is_empty()));
+    ui.press(more);
+    expect_continuation();
+}
+
 #[test]
 fn tiled_graph_row_previews_then_opens_exact_commit() {
     let mut ui = Mounted::mount(true);
@@ -371,6 +496,7 @@ impl Mounted {
     }
     fn mount(tiled: bool) -> Self {
         INTENTS.with(|slot| slot.borrow_mut().clear());
+        REFUSE_NEXT.with(|slot| slot.borrow_mut().take());
         FEEDBACK.with(|slot| slot.borrow_mut().clear());
         let mut core = Core::new(
             ApproxTextEngine,
