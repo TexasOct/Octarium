@@ -118,7 +118,7 @@ impl Model {
     pub(in crate::nsh) fn session_tab_label(
         &self,
         key: &octarium_api::SessionKey,
-        cached: Option<&octarium_store::workspaces::layout::SessionTabLabel>,
+        cached: Option<&octarium_domain::workspace::SessionTabLabel>,
     ) -> (String, Option<&'static octarium_ui_theme::brand::AgentMark>) {
         self.session_tab_facts(key, cached).merged()
     }
@@ -128,7 +128,7 @@ impl Model {
     pub(in crate::nsh) fn session_tab_facts(
         &self,
         key: &octarium_api::SessionKey,
-        cached: Option<&octarium_store::workspaces::layout::SessionTabLabel>,
+        cached: Option<&octarium_domain::workspace::SessionTabLabel>,
     ) -> octarium_ui_sessions::tab::SessionTabFacts {
         let settings =
             self.session_tabs

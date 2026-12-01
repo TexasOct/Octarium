@@ -17,7 +17,7 @@ fn pending_popup_focus_is_revoked_by_navigation_ime_other_overlay_or_retirement(
                 state.register_content_focus(
                     workspace,
                     PaneItem::terminal(10),
-                    octarium_store::workspaces::layout::FocusTarget::Terminal,
+                    octarium_domain::workspace::FocusTarget::Terminal,
                     Rc::new(move || count.set(count.get() + 1)),
                 );
                 if header {

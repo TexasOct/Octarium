@@ -14,7 +14,7 @@ use octarium_domain::{
         DecodedPanelPayload, IdentityError, MAX_EXPANDED_PATHS, MAX_LAYOUT_DEPTH, MAX_LAYOUT_NODES,
         MAX_OPEN_TABS, PanelPayloadError, ProjectId, RestorePathError, RestoredPathStatus,
         UnavailableResourceReason, WorkspaceFileId, WorkspaceId, WorkspacePanelPayload,
-        WorkspaceRestoreResolver, WorkspaceTabKey, decode_panel_payload, encode_panel_payload,
+        WorkspaceRestoreResolver, WorkspaceTabKey, decode_panel_payload,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -30,36 +30,8 @@ pub const MAX_SESSION_MODEL_FIELD_BYTES: usize = 256;
 
 pub use octarium_domain::workspace::{
     DockSidePlacement, DockSnapshot, PanelSnapshot, PanelSnapshotInfo, SideDockSnapshot,
+    encode_open_panel, encode_panel_snapshot,
 };
-
-/// Encode a tab kind this crate does not model.
-///
-/// The fields are carried verbatim under a `kind` header, so a newer host can
-/// persist its own panels and older hosts decode them as
-/// `DecodedPanelPayload::Unknown` instead of rejecting the layout.
-pub fn encode_open_panel(
-    kind: &str,
-    fields: serde_json::Map<String, Value>,
-) -> Result<PanelSnapshot, PanelPayloadError> {
-    if kind.is_empty() || kind.len() > 64 || kind.chars().any(char::is_control) {
-        return Err(PanelPayloadError::MissingKind);
-    }
-    let mut object = fields;
-    object.insert("kind".to_owned(), Value::String(kind.to_owned()));
-    Ok(PanelSnapshot {
-        panel_name: kind.to_owned(),
-        children: Vec::new(),
-        info: PanelSnapshotInfo::Panel(Value::Object(object)),
-    })
-}
-
-pub fn encode_panel_snapshot(payload: &WorkspacePanelPayload) -> PanelSnapshot {
-    PanelSnapshot {
-        panel_name: payload.panel_name().to_owned(),
-        children: Vec::new(),
-        info: PanelSnapshotInfo::Panel(encode_panel_payload(payload)),
-    }
-}
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

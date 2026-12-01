@@ -1,10 +1,16 @@
 //! Workspace identities, registration values, and restoration contracts.
+mod desktop_layout;
 mod dock;
 mod identity;
 mod layout;
 mod registry;
 mod restore;
 mod terminal;
+
+pub use desktop_layout::{
+    DesktopLayout, FocusTarget, LayoutAxis, LayoutFocus, LayoutNode, SessionTabLabel,
+    SessionTabLabels, valid_session_tab_labels,
+};
 
 pub use dock::{
     AGENT_PANEL_NAME, DecodedPanelPayload, FILE_PANEL_NAME, KnownPanelPayloadWire,
@@ -19,7 +25,7 @@ pub use identity::{
 };
 pub use layout::{
     DOCK_STATE_VERSION, DockSidePlacement, DockSnapshot, PanelSnapshot, PanelSnapshotInfo,
-    SideDockSnapshot,
+    SideDockSnapshot, encode_open_panel, encode_panel_snapshot,
 };
 pub use registry::{
     ProjectMetadata, WorkspaceDefinition, WorkspaceNameProvenance, WorkspaceNaming,

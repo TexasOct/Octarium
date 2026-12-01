@@ -2,12 +2,9 @@
 use std::{collections::HashMap, num::NonZeroU64};
 
 use octarium_domain::workspace::{
-    DecodedPanelPayload, PanelSnapshotInfo, WorkspacePanelPayload as Payload,
-    WorkspaceTabKey as Key, decode_panel_payload,
-};
-use octarium_store::workspaces::{
-    dock::encode_panel_snapshot,
-    layout::{DesktopLayout, LayoutAxis, LayoutFocus, LayoutNode},
+    DecodedPanelPayload, DesktopLayout, LayoutAxis, LayoutFocus, LayoutNode, PanelSnapshotInfo,
+    WorkspacePanelPayload as Payload, WorkspaceTabKey as Key, decode_panel_payload,
+    encode_panel_snapshot,
 };
 
 use crate::persistence::client_store::*;

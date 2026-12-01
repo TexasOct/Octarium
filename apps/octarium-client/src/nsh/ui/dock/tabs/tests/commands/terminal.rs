@@ -148,13 +148,13 @@ fn explicit_terminal_command_hands_focus_over_only_after_its_popup_exits() {
                 state.register_content_focus(
                     workspace,
                     PaneItem::terminal(10),
-                    octarium_store::workspaces::layout::FocusTarget::Terminal,
+                    octarium_domain::workspace::FocusTarget::Terminal,
                     Rc::new(move || {
                         count.set(count.get() + 1);
                         observed.observe_content_focus(
                             &w,
                             &PaneItem::terminal(10),
-                            octarium_store::workspaces::layout::FocusTarget::Terminal,
+                            octarium_domain::workspace::FocusTarget::Terminal,
                         );
                     }),
                 );

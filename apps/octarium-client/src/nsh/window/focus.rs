@@ -3,7 +3,7 @@ use std::{cell::RefCell, rc::Rc, time::Instant};
 
 use nsh_core::prelude::*;
 use octarium_api::WorkspaceKey;
-use octarium_store::workspaces::layout::{FocusTarget, LayoutFocus};
+use octarium_domain::workspace::{FocusTarget, LayoutFocus};
 use octarium_ui_terminal::focus::{Handoff, PopupStatus};
 use octarium_ui_theme::occlusion::{ExitState, Occlusion, PopupExit};
 

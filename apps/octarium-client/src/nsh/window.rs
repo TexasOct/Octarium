@@ -41,8 +41,8 @@ use nsh_core::{
 use octarium_api::SessionKey;
 /// Focus target persisted with the window layout. UI emits this value; only
 /// window/persistence writes it into the layout document.
-pub(crate) use octarium_store::workspaces::layout::FocusTarget;
-pub(in crate::nsh) use octarium_store::workspaces::layout::SessionTabLabels;
+pub(crate) use octarium_domain::workspace::FocusTarget;
+pub(in crate::nsh) use octarium_domain::workspace::SessionTabLabels;
 
 pub(in crate::nsh) use crate::persistence::client_store as presentation_contract;
 use octarium_ui_sessions::composer::{port::SessionPort, state::ComposerSequencer};
@@ -146,7 +146,7 @@ pub(crate) struct ViewState {
     pub(in crate::nsh) saved_session_tab_labels: Signal<
         Option<(
             octarium_api::WorkspaceKey,
-            Rc<octarium_store::workspaces::layout::SessionTabLabels>,
+            Rc<octarium_domain::workspace::SessionTabLabels>,
         )>,
     >,
     pub(crate) terminal_projection:
@@ -209,7 +209,7 @@ pub(crate) struct ViewState {
     pub(crate) focused_content: Signal<
         Option<(
             octarium_api::WorkspaceKey,
-            octarium_store::workspaces::layout::LayoutFocus,
+            octarium_domain::workspace::LayoutFocus,
         )>,
     >,
     pub(in crate::nsh) presentation:

@@ -13,11 +13,8 @@ use std::{
 use nsh_core::prelude::*;
 use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
 use octarium_domain::workspace::{
-    DecodedPanelPayload, PanelSnapshotInfo, WorkspacePanelPayload, decode_panel_payload,
-};
-use octarium_store::workspaces::{
-    dock::encode_panel_snapshot,
-    layout::{DesktopLayout, FocusTarget, LayoutFocus, LayoutNode, SessionTabLabels},
+    DecodedPanelPayload, DesktopLayout, FocusTarget, LayoutFocus, LayoutNode, PanelSnapshotInfo,
+    SessionTabLabels, WorkspacePanelPayload, decode_panel_payload, encode_panel_snapshot,
 };
 
 use crate::persistence::client_store::ClientStore;

@@ -1,11 +1,12 @@
 use std::{collections::HashSet, num::NonZeroU64};
 
 use octarium_api::BackendError;
-use octarium_domain::workspace::{WorkspaceFileId, WorkspaceTabKey};
+use octarium_domain::workspace::{
+    FocusTarget, SessionTabLabels, WorkspaceFileId, WorkspaceTabKey, valid_session_tab_labels,
+};
 use serde::{Deserialize, Serialize};
 
 use super::document::invalid;
-use octarium_store::workspaces::layout::{SessionTabLabels, valid_session_tab_labels};
 
 macro_rules! layout_id {
     ($name:ident) => {
@@ -39,7 +40,7 @@ pub struct WorkspaceLayout {
     pub panes: PaneTree,
     /// Restoration intent, never a native responder handle.
     pub active_pane: PaneId,
-    pub content_focus: Option<octarium_store::workspaces::layout::FocusTarget>,
+    pub content_focus: Option<FocusTarget>,
     pub closed_sessions: Vec<octarium_domain::SessionId>,
     #[serde(default, skip_serializing_if = "SessionTabLabels::is_empty")]
     pub session_tab_labels: SessionTabLabels,

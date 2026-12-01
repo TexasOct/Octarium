@@ -60,3 +60,32 @@ pub enum DockSidePlacement {
     Bottom,
     Right,
 }
+
+/// Encode a tab kind this crate does not model.
+///
+/// The fields are carried verbatim under a `kind` header, so a newer host can
+/// persist its own panels and older hosts decode them as
+/// `DecodedPanelPayload::Unknown` instead of rejecting the layout.
+pub fn encode_open_panel(
+    kind: &str,
+    fields: serde_json::Map<String, Value>,
+) -> Result<PanelSnapshot, super::PanelPayloadError> {
+    if kind.is_empty() || kind.len() > 64 || kind.chars().any(char::is_control) {
+        return Err(super::PanelPayloadError::MissingKind);
+    }
+    let mut object = fields;
+    object.insert("kind".to_owned(), Value::String(kind.to_owned()));
+    Ok(PanelSnapshot {
+        panel_name: kind.to_owned(),
+        children: Vec::new(),
+        info: PanelSnapshotInfo::Panel(Value::Object(object)),
+    })
+}
+
+pub fn encode_panel_snapshot(payload: &super::WorkspacePanelPayload) -> PanelSnapshot {
+    PanelSnapshot {
+        panel_name: payload.panel_name().to_owned(),
+        children: Vec::new(),
+        info: PanelSnapshotInfo::Panel(super::encode_panel_payload(payload)),
+    }
+}

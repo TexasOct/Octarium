@@ -699,7 +699,7 @@ fn cross_leaf_duplicate_does_not_publish_partial_restore() {
         let before = state.dock_snapshot(&a.workspace);
         let mut invalid = before.clone();
         invalid.root = LayoutNode::Split {
-            axis: octarium_store::workspaces::layout::LayoutAxis::Horizontal,
+            axis: octarium_domain::workspace::LayoutAxis::Horizontal,
             ratio: 0.5,
             first: Box::new(before.root.clone()),
             second: Box::new(LayoutNode::Leaf {

@@ -6,7 +6,7 @@ use nsh_core::{
     EventKind, EventPayload, Point, PointerType, ROOT_ID, TouchEvent, TouchPhase, TouchPoint,
     element::{Root, reactive::Owner},
 };
-use octarium_store::workspaces::layout::{FocusTarget, LayoutFocus};
+use octarium_domain::workspace::{FocusTarget, LayoutFocus};
 use octarium_ui_terminal::view::{TerminalActions, TerminalTabState};
 use octarium_ui_theme::design::dimension;
 

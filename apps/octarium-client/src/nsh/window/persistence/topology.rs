@@ -1,6 +1,5 @@
 //! Adapter between the stored desktop layout and the resource-neutral Dock tree.
-use octarium_domain::workspace::MAX_LAYOUT_NODES;
-use octarium_store::workspaces::layout::{DesktopLayout, LayoutAxis, LayoutNode};
+use octarium_domain::workspace::{DesktopLayout, LayoutAxis, LayoutNode, MAX_LAYOUT_NODES};
 use octarium_ui_surface::dock::tiling::{Axis, LeafId, Tiling, Topology};
 
 #[cfg(test)]

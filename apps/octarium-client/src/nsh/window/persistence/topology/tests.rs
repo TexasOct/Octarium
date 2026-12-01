@@ -23,7 +23,7 @@ fn desktop_snapshot_restores_geometry_and_advances_leaf_ids() {
 
 #[test]
 fn desktop_restore_rejects_unbounded_leaf_registry() {
-    use octarium_store::workspaces::layout::{DesktopLayout, LayoutNode};
+    use octarium_domain::workspace::{DesktopLayout, LayoutNode};
     let source = DesktopLayout {
         version: 1,
         root: LayoutNode::Leaf {

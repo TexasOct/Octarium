@@ -1,8 +1,7 @@
 //! Persisted payload for each built-in kind: the only place that turns a live
 //! tab into its stored form.
 use octarium_api::WorkspaceKey;
-use octarium_domain::workspace::WorkspacePanelPayload;
-use octarium_store::workspaces::layout::{SessionTabLabel, SessionTabLabels};
+use octarium_domain::workspace::{SessionTabLabel, SessionTabLabels, WorkspacePanelPayload};
 
 use crate::nsh::window::{ViewState, model::Model, pane::item::PaneItem};
 

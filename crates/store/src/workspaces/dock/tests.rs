@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use octarium_domain::workspace::encode_panel_payload;
 use serde_json::json;
 use tempfile::{TempDir, tempdir};
 

@@ -1,7 +1,7 @@
 //! Commit the settled content tree against the version the window actually restored.
 //! This module never sends an editor, terminal, or session command.
 use octarium_api::WorkspaceKey;
-use octarium_store::workspaces::layout::DesktopLayout;
+use octarium_domain::workspace::DesktopLayout;
 
 use crate::persistence::client_store::{
     ClientStore, LayoutRecord, Patch, Selector, Versioned, WorkspaceLayout,

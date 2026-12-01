@@ -45,6 +45,7 @@ impl RedbDraftStore {
     }
 
     /// Insert `draft` only when no record for that file exists yet.
+    #[cfg(test)]
     pub(super) fn import_if_absent(&self, draft: &FileDraft) -> Result<()> {
         self.import_batch_if_absent(std::slice::from_ref(draft))
     }

@@ -27,9 +27,9 @@ fn layout() -> DesktopLayout {
 }
 #[test]
 fn terminal_tabs_do_not_consume_the_non_terminal_tab_budget() {
-    use octarium_domain::workspace::{
-        TerminalAgentKind, TerminalAgentRestore, WorkspacePanelPayload as P, WorkspaceTerminalId,
-        encode_panel_payload,
+    use crate::workspace::{
+        PanelSnapshot, PanelSnapshotInfo, TerminalAgentKind, TerminalAgentRestore, WorkspaceFileId,
+        WorkspacePanelPayload as P, WorkspaceTerminalId, encode_panel_payload,
     };
     let mut source = layout();
     let tabs = (0..MAX_OPEN_TABS + 1)
@@ -42,10 +42,10 @@ fn terminal_tabs_do_not_consume_the_non_terminal_tab_budget() {
                     restore: TerminalAgentRestore::new(TerminalAgentKind::Pi),
                 }
             };
-            super::super::dock::PanelSnapshot {
+            PanelSnapshot {
                 panel_name: payload.panel_name().into(),
                 children: vec![],
-                info: super::super::dock::PanelSnapshotInfo::Panel(encode_panel_payload(&payload)),
+                info: PanelSnapshotInfo::Panel(encode_panel_payload(&payload)),
             }
         })
         .collect();
@@ -58,15 +58,11 @@ fn terminal_tabs_do_not_consume_the_non_terminal_tab_budget() {
     if let LayoutNode::Leaf { tabs, .. } = &mut source.root {
         *tabs = (0..MAX_OPEN_TABS + 1)
             .map(|i| {
-                let payload = P::File(
-                    octarium_domain::workspace::WorkspaceFileId::new(format!("{i}.rs")).unwrap(),
-                );
-                super::super::dock::PanelSnapshot {
+                let payload = P::File(WorkspaceFileId::new(format!("{i}.rs")).unwrap());
+                PanelSnapshot {
                     panel_name: payload.panel_name().into(),
                     children: vec![],
-                    info: super::super::dock::PanelSnapshotInfo::Panel(encode_panel_payload(
-                        &payload,
-                    )),
+                    info: PanelSnapshotInfo::Panel(encode_panel_payload(&payload)),
                 }
             })
             .collect();
@@ -117,14 +113,14 @@ fn closed_history_is_optional_roundtrips_and_rejects_duplicates() {
     );
     source
         .closed_session_tab_ids
-        .push(octarium_domain::SessionId("closed".into()));
+        .push(crate::SessionId("closed".into()));
     source.validate().unwrap();
     let restored: DesktopLayout =
         serde_json::from_slice(&serde_json::to_vec(&source).unwrap()).unwrap();
     assert_eq!(restored, source);
     source
         .closed_session_tab_ids
-        .push(octarium_domain::SessionId("closed".into()));
+        .push(crate::SessionId("closed".into()));
     assert!(source.validate().is_err());
 }
 
