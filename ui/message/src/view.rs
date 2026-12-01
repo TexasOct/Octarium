@@ -1382,8 +1382,12 @@ fn payload_toggle(
     copy: ViewCopy,
 ) -> impl IntoElement {
     let label = move || copy.with(|i| i.borrow_mut().tr(label, &[]));
-    style::compact_label_action(icon)
-        .accessibility_label(move || Some(label().into()))
+    octarium_ui_component::button::labeled_button(
+        octarium_ui_component::button::ButtonTone::Ghost,
+        octarium_ui_component::button::ButtonSize::Compact,
+        icon,
+    )
+    .accessibility_label(move || Some(label().into()))
         .selected(move || value.get())
         .on_press(move || value.update(|on| *on = !*on))
         .child(text(label))

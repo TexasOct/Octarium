@@ -151,8 +151,12 @@ pub fn host<K: Copy + Eq + Hash + 'static>(
                             Some(action) => {
                                 let enabled = action.enabled;
                                 let invoke = action.invoke;
-                                style::label_action("refresh-cw")
-                                    .accessibility_label({
+                                octarium_ui_component::button::labeled_button(
+                                    octarium_ui_component::button::ButtonTone::Secondary,
+                                    octarium_ui_component::button::ButtonSize::Default,
+                                    "refresh-cw",
+                                )
+                                .accessibility_label({
                                         let label = action.label.clone();
                                         move || Some(render(&label).into())
                                     })

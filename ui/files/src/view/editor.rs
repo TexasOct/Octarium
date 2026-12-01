@@ -569,8 +569,12 @@ fn loaded_document_surface(
                 .child(when(
                     move || preview_available.get(),
                     move || {
-                        style::icon_action("code")
-                            .accessibility_label(move || {
+                        octarium_ui_component::button::icon_button(
+                            octarium_ui_component::button::ButtonTone::Ghost,
+                            octarium_ui_component::button::ButtonSize::Default,
+                            "code",
+                        )
+                        .accessibility_label(move || {
                                 Some(
                                     copy.with(|i18n| {
                                         i18n.borrow_mut().tr(
@@ -596,8 +600,12 @@ fn loaded_document_surface(
                 .child(when(
                     move || preview_available.get(),
                     move || {
-                        style::icon_action("eye")
-                            .accessibility_label(move || {
+                        octarium_ui_component::button::icon_button(
+                            octarium_ui_component::button::ButtonTone::Ghost,
+                            octarium_ui_component::button::ButtonSize::Default,
+                            "eye",
+                        )
+                        .accessibility_label(move || {
                                 Some(
                                     copy.with(|i18n| {
                                         i18n.borrow_mut().tr(MessageId::FileShowPreview, &[])

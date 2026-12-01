@@ -823,8 +823,12 @@ pub fn git_panel_localized<M: FilesModel>(
                 |s| s.hidden(),
             )
             .child(
-                style::compact_label_action("arrow-down")
-                    .w_full()
+                octarium_ui_component::button::labeled_button(
+                    octarium_ui_component::button::ButtonTone::Ghost,
+                    octarium_ui_component::button::ButtonSize::Compact,
+                    "arrow-down",
+                )
+                .w_full()
                     .justify_center()
                     .disabled(move || disabled.get())
                     .accessibility_label(move || {
@@ -1335,8 +1339,12 @@ pub fn git_panel_localized<M: FilesModel>(
                                     move || {
                                         let back_submit = back_submit.clone();
                                         let back_list_ref = back_list_ref.clone();
-                                        style::compact_label_action("arrow-up")
-                                            .text_color(style::color(style::ColorRole::Accent))
+                                        octarium_ui_component::button::labeled_button(
+                                            octarium_ui_component::button::ButtonTone::Ghost,
+                                            octarium_ui_component::button::ButtonSize::Compact,
+                                            "arrow-up",
+                                        )
+                                        .text_color(style::color(style::ColorRole::Accent))
                                             .disabled(move || blocked.get())
                                             .accessibility_label(move || {
                                                 Some(tr(copy, MessageId::GitBackToLatest).into())

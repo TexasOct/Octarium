@@ -539,8 +539,12 @@ impl SettingsPanel {
         let unavailable = blocked.clone();
         let interaction_blocked = self.interaction_blocked();
         let copy = self.copy;
-        style::label_action("settings")
-            .disabled(move || unavailable() || interaction_blocked.get())
+        octarium_ui_component::button::labeled_button(
+            octarium_ui_component::button::ButtonTone::Secondary,
+            octarium_ui_component::button::ButtonSize::Default,
+            "settings",
+        )
+        .disabled(move || unavailable() || interaction_blocked.get())
             .accessibility_label(move || Some(copy.text(T::SettingsTitle).into()))
             .selected(move || open.get())
             .on_press(move || {

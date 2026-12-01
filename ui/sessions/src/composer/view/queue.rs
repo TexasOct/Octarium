@@ -299,12 +299,16 @@ fn action<M: ComposerModel>(
             tr(copy, label, &[])
         }))
         .child(
-            style::compact_icon_action(match action {
-                QueueItemAction::Edit => "pencil",
-                QueueItemAction::Delete => "trash",
-                QueueItemAction::Priority => "arrow-up",
-                QueueItemAction::Resume => "arrow-right",
-            })
+            octarium_ui_component::button::icon_button(
+                octarium_ui_component::button::ButtonTone::Ghost,
+                octarium_ui_component::button::ButtonSize::Compact,
+                match action {
+                    QueueItemAction::Edit => "pencil",
+                    QueueItemAction::Delete => "trash",
+                    QueueItemAction::Priority => "arrow-up",
+                    QueueItemAction::Resume => "arrow-right",
+                },
+            )
             .w(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
             .h(px(dimension::CONTROL_HEIGHT))
             .accessibility_label(move || Some(tr(copy, label, &[]).into()))

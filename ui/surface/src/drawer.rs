@@ -141,8 +141,12 @@ impl Drawer {
                         let on_close = on_close.clone();
                         move || {
                             let close = on_close.clone();
-                            style::icon_action("chevron-left")
-                                .disabled(move || blocked.get())
+                            octarium_ui_component::button::icon_button(
+                                octarium_ui_component::button::ButtonTone::Ghost,
+                                octarium_ui_component::button::ButtonSize::Default,
+                                "chevron-left",
+                            )
+                            .disabled(move || blocked.get())
                                 .accessibility_label(move || {
                                     Some(
                                         copy.with(|i18n| {

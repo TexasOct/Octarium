@@ -741,26 +741,6 @@ pub fn icon_action(name: &str) -> nsh_base::ButtonElement {
     icon_action_size(name, dimension::ICON)
 }
 
-/// Reflect actual availability, not a transient input gate. The caller still
-/// supplies disabled/AX semantics and rechecks authority on activation.
-pub fn icon_action_with_availability(
-    name: &str,
-    unavailable: Memo<bool>,
-) -> nsh_base::ButtonElement {
-    let opacity = computed(move || availability_opacity(unavailable.get(), 1.0));
-    // Base and disabled resolve from the same effective appearance. Updating a
-    // reactive disabled variant alone races the native disabled-state restyle.
-    icon_action(name)
-        .opacity(move || opacity.get())
-        .disabled_style(|style| style.opacity(move || opacity.get()))
-}
-
-/// Secondary reading/queue commands: smaller ink, unchanged keyboard/press
-/// recipe. Features may bound the target, never shrink it to the glyph alone.
-pub fn compact_icon_action(name: &str) -> nsh_base::ButtonElement {
-    icon_action_size(name, dimension::COMPOSER_PICKER_ICON)
-}
-
 fn icon_action_base() -> nsh_base::ButtonElement {
     nsh_base::button()
         .flex_row()
@@ -992,20 +972,6 @@ pub fn selectable_card() -> nsh_base::ButtonElement {
 /// A quiet labelled command with a leading icon and state-complete feedback.
 pub fn label_action(name: &str) -> nsh_base::ButtonElement {
     label_action_style(typography::UI, dimension::CONTROL_HEIGHT, space::SM).child(icon(name))
-}
-
-/// A labelled command sized to sit beside a secondary section title.
-pub fn compact_label_action(name: &str) -> nsh_base::ButtonElement {
-    label_action_style(
-        typography::SECONDARY,
-        dimension::COMPACT_CONTROL_HEIGHT,
-        space::XS,
-    )
-    .child(
-        icon(name)
-            .w(px(dimension::COMPACT_ICON))
-            .h(px(dimension::COMPACT_ICON)),
-    )
 }
 
 fn label_action_style(role: TypeRole, height: f32, gap: f32) -> nsh_base::ButtonElement {

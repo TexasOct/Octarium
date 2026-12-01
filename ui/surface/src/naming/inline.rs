@@ -2,9 +2,7 @@ use nsh_core::{
     element::{SubmitBehavior, input},
     prelude::*,
 };
-use octarium_ui_theme::style::{
-    self, ColorRole, ModernStyled, dimension, shape, space, typography,
-};
+use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space, typography};
 
 use super::NamingForm;
 
@@ -190,10 +188,7 @@ pub fn inline_naming(
                                 .gap(px(2.0))
                                 .flex_none()
                                 .child(
-                                    style::compact_icon_action("check")
-                                        .w(px(20.0))
-                                        .h(px(20.0))
-                                        .rounded(px(shape::CONTROL))
+                                    octarium_ui_component::button::toolbar_icon_button("check", 20.0)
                                         .text_color(move || {
                                             style::color(if confirmable.get() {
                                                 ColorRole::Accent
@@ -210,10 +205,7 @@ pub fn inline_naming(
                                         }),
                                 )
                                 .child(
-                                    style::compact_icon_action("close")
-                                        .w(px(20.0))
-                                        .h(px(20.0))
-                                        .rounded(px(shape::CONTROL))
+                                    octarium_ui_component::button::toolbar_icon_button("close", 20.0)
                                         .accessibility_label(move || Some(dismiss_text().into()))
                                         .disabled(move || !cancellable.get())
                                         .on_press(move || {
@@ -260,8 +252,12 @@ pub fn inline_naming(
                                 .text_color(move || style::color(status().1)),
                         )
                         .child(
-                            style::label_action("refresh-cw")
-                                .accessibility_label(move || Some(check_label().into()))
+                            octarium_ui_component::button::labeled_button(
+                                octarium_ui_component::button::ButtonTone::Secondary,
+                                octarium_ui_component::button::ButtonSize::Default,
+                                "refresh-cw",
+                            )
+                            .accessibility_label(move || Some(check_label().into()))
                                 .style_when(move || !check_visible.get(), |s| s.hidden())
                                 .disabled(move || !check_enabled.get())
                                 .on_press(move || {
