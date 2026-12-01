@@ -27,6 +27,13 @@ pub(crate) struct RemoveProject {
 }
 
 pub(crate) type HostReply = std::sync::mpsc::Receiver<Result<(), String>>;
+pub(crate) type LocalTlsReply = std::sync::mpsc::Receiver<Result<bool, String>>;
+
+pub(super) struct LocalTlsAction {
+    service: ServiceId,
+    enabled: Option<bool>,
+    reply: std::sync::mpsc::SyncSender<Result<bool, String>>,
+}
 
 pub(crate) enum HostChange {
     Name(String),
@@ -64,6 +71,23 @@ impl Connection {
                 reply,
             }))
             .map_err(|_| "Unable to queue the host change".to_owned())?;
+        self.wake_worker();
+        Ok(receiver)
+    }
+
+    pub(crate) fn local_tls(
+        &self,
+        service: ServiceId,
+        enabled: Option<bool>,
+    ) -> Result<LocalTlsReply, String> {
+        let (reply, receiver) = std::sync::mpsc::sync_channel(1);
+        self.panes
+            .try_send(PaneIntent::LocalTls(LocalTlsAction {
+                service,
+                enabled,
+                reply,
+            }))
+            .map_err(|_| "Unable to queue secure listener settings".to_owned())?;
         self.wake_worker();
         Ok(receiver)
     }
@@ -282,6 +306,19 @@ impl Worker {
             }
         })();
         let _ = reply.try_send(outcome);
+    }
+
+    pub(super) fn local_tls(&self, action: LocalTlsAction) {
+        let result = self
+            .daemons
+            .local_control_at(&self.backend, &action.service)
+            .map_err(detail)
+            .and_then(|control| {
+                control
+                    .local_tls_settings(&action.service, action.enabled)
+                    .map_err(detail)
+            });
+        let _ = action.reply.try_send(result);
     }
 
     pub(super) fn workspace_archive(&mut self, action: Action) {

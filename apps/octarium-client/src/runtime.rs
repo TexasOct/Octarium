@@ -79,6 +79,7 @@ enum PaneIntent {
     WorkspaceArchive(archive::Action),
     RemoveProject(archive::RemoveProject),
     HostChange(archive::HostAction),
+    LocalTls(archive::LocalTlsAction),
     RenameSession(rename::SessionQueued),
     CloseSession(session::closing::Queued),
     Files(FilesIntent),

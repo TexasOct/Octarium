@@ -304,6 +304,9 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
                 }
             }
         }
+        if matches!(target, HostTarget::Local) {
+            body = body.child(manager.secure_listener.row(state, copy, blocked));
+        }
         if let Some(error) = row.and_then(|r| r.error.as_ref()).filter(|_| !connected) {
             body = body.child(text(error.clone()).modern_secondary());
         }

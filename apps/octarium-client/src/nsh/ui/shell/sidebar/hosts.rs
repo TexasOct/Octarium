@@ -1,5 +1,6 @@
 //! Host management. Saved connections and daemon-owned settings have separate receipts.
 mod detail;
+mod secure_listener;
 use std::sync::mpsc::TryRecvError;
 
 use super::*;
@@ -41,6 +42,7 @@ pub(crate) struct HostManager {
     error: Signal<Option<String>>,
     reply: Stored<RefCell<Option<(Reply, bool)>>>,
     host_reply: Stored<RefCell<Option<(HostReply, Option<Page>)>>>,
+    secure_listener: secure_listener::Setting,
     show_archived: Signal<bool>,
 }
 
@@ -56,6 +58,7 @@ impl HostManager {
             error: signal(None),
             reply: stored(RefCell::new(None)),
             host_reply: stored(RefCell::new(None)),
+            secure_listener: secure_listener::Setting::new(),
             show_archived: signal(false),
         }
     }
@@ -231,8 +234,14 @@ pub(crate) fn modal(state: ViewState, manager: HostManager, copy: Locale) -> imp
     let composing = move || editor_blocked.get() || name_composing.get() || address_composing.get();
     let tr = move |id| copy.with(|i| i.borrow_mut().tr(id, &[]));
     if state.connection.is_some() {
+        let state = state.clone();
         set_interval(std::time::Duration::from_millis(100), move || {
             manager.poll(|| tr(MessageId::NavigatorHostProfilesUnavailable));
+            let local_visible = manager.open.get_untracked()
+                && manager
+                    .page
+                    .with_untracked(|page| matches!(page, Page::Details(HostTarget::Local)));
+            manager.secure_listener.poll(&state, local_visible);
         });
     }
     let scrim = octarium_ui_theme::occlusion::region(move || manager.open.get());

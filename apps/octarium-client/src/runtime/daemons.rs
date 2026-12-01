@@ -1221,6 +1221,18 @@ impl DaemonPool {
         primary.control()
     }
 
+    pub(super) fn local_control_at<'a>(
+        &self,
+        primary: &'a BackendOwner,
+        service: &ServiceId,
+    ) -> Result<&'a ClientControl, &'static str> {
+        if self.primary_is_local(primary) && self.primary_cached.service.as_ref() == Some(service) {
+            primary.control()
+        } else {
+            Err("The local daemon connection changed")
+        }
+    }
+
     pub(super) fn control_for_service<'a>(
         &'a self,
         primary: &'a BackendOwner,

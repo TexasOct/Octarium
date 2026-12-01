@@ -124,6 +124,47 @@ fn pull_until(remote: &super::super::RemotePty, marker: &[u8]) {
 }
 
 #[test]
+fn secure_listener_carries_binary_pty_io_without_owning_the_process() {
+    let fixture = Fixture::new();
+    let unix = fixture._daemon.0.as_ref().unwrap().control();
+    let service = unix.daemon_service_id().unwrap();
+    assert!(unix.local_tls_settings(&service, Some(true)).unwrap());
+    let tls = crate::ClientControl::connect_local_tls(
+        fixture._directory.path().join("d.sock"),
+        "encrypted-pty-test",
+        "test",
+    )
+    .unwrap();
+    let workspace = tls
+        .open_workspace_key(fixture.workspace.key().clone())
+        .unwrap();
+    let pty = workspace
+        .pty_opener()
+        .open_terminal(
+            PtySize {
+                rows: 24,
+                columns: 80,
+                pixel_width: 640,
+                pixel_height: 480,
+            },
+            &WorkspaceTerminalId::new(),
+        )
+        .unwrap();
+    pty.write(b"OCTARIUM_TLS_TEST=ALIVE; printf '__TLS_%s__' READY\n")
+        .unwrap();
+    pull_until(&pty, b"__TLS_READY__");
+
+    assert!(!unix.local_tls_settings(&service, Some(false)).unwrap());
+    wait(|| pty.try_pull().is_err());
+    let continued = fixture.workspace.pty_opener().attach(pty.id()).unwrap();
+    continued
+        .write(b"printf '__STILL_%s__' \"$OCTARIUM_TLS_TEST\"\n")
+        .unwrap();
+    pull_until(&continued, b"__STILL_ALIVE__");
+    continued.close().unwrap();
+}
+
+#[test]
 fn unix_new_client_restores_logical_shell_without_replacing_process() {
     let fixture = Fixture::new();
     let logical = WorkspaceTerminalId::new();

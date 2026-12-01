@@ -46,6 +46,7 @@ impl Worker {
                 PaneIntent::WorkspaceArchive(action) => self.workspace_archive(action),
                 PaneIntent::RemoveProject(action) => self.remove_project(action),
                 PaneIntent::HostChange(action) => self.change_host(action),
+                PaneIntent::LocalTls(action) => self.local_tls(action),
                 PaneIntent::RenameSession(queued) => queued.dispatch(self),
                 PaneIntent::CloseSession(queued) => queued.dispatch(self),
                 PaneIntent::Registry(queued) => queued.dispatch(self),

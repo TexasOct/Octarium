@@ -9,7 +9,7 @@
 //! sides then use the field-wise minimum and the highest common schema. The server
 //! decides admission through a caller-supplied closure, so credential and workspace
 //! policy stay outside this crate.
-use std::{error::Error, fmt};
+use std::{error::Error, fmt, time::Duration};
 
 use octarium_protocol::{
     ChannelId, CodecError, FrameKind, Hello, Limits, PROTOCOL_VERSION, Ready, Refusal,
@@ -94,14 +94,26 @@ pub fn connect(transport: impl Transport, hello: &Hello) -> Result<Session, Hand
 
 /// Client side of the handshake that keeps the lane open for operation frames.
 pub fn connect_with<T: Transport>(
+    transport: T,
+    hello: &Hello,
+) -> Result<(Session, T), HandshakeError> {
+    connect_with_reply_timeout(transport, hello, None)
+}
+
+/// As in `connect_with`, with an optional limit on waiting for Ready.
+pub fn connect_with_reply_timeout<T: Transport>(
     mut transport: T,
     hello: &Hello,
+    timeout: Option<Duration>,
 ) -> Result<(Session, T), HandshakeError> {
     hello.check().map_err(HandshakeError::Refused)?;
     let frame = encode(FrameKind::Hello, ChannelId::CONTROL, hello, &hello.limits)?;
     transport.send(&frame)?;
 
-    let reply = transport.receive()?;
+    let reply = match timeout {
+        Some(timeout) => transport.receive_timeout(timeout)?,
+        None => transport.receive()?,
+    };
     let (header, payload) = decode_payload(&reply, &hello.limits)?;
     match header.kind {
         FrameKind::Ready => {

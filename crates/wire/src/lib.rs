@@ -32,6 +32,7 @@ pub mod files;
 pub mod git;
 pub mod ids;
 pub mod lifecycle;
+pub mod local_tls;
 pub mod observe;
 pub mod pty;
 pub mod registry;

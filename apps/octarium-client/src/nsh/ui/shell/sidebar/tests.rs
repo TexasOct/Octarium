@@ -117,6 +117,11 @@ fn host_menu_manage_keeps_local_and_allows_saved_host_removal() {
     wait_for(&clock, &mut ui, |ui| ui.labels.contains_key("Add host"));
     assert!(!ui.labels.contains_key("Remove host"));
     ui.press("View host");
+    assert!(ui.labels.contains_key("Secure listener"));
+    assert!(
+        ui.inputs.is_empty(),
+        "opening local details asks for no TLS configuration"
+    );
     ui.press("Back");
     ui.press("Add host");
     change(&mut ui, "Display name", "New node");

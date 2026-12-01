@@ -57,6 +57,7 @@ const PENDING_CANCEL_TTL: Duration = Duration::from_secs(30);
 
 /// The single owner of backend execution for this process.
 pub struct DaemonState {
+    pub(crate) local_tls: Option<crate::local_tls::Control>,
     info: BackendInfo,
     service: ServiceId,
     capabilities: WireCapabilities,
@@ -177,6 +178,7 @@ impl DaemonState {
             owner.backend_id().clone(),
         );
         Self {
+            local_tls: None,
             info,
             service,
             capabilities,
@@ -457,7 +459,7 @@ impl DaemonState {
     /// Registry mutation belongs to the process that owns the store, so the
     /// daemon writes it here instead of asking a workspace backend that does
     /// not exist yet.
-    pub(super) fn data_root(&self) -> std::path::PathBuf {
+    pub(crate) fn data_root(&self) -> std::path::PathBuf {
         self.owner.lock_or_recover().paths().root().to_path_buf()
     }
 

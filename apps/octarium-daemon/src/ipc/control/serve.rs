@@ -261,6 +261,8 @@ impl Routing {
                     request.name.as_str(),
                     octarium_wire::registry::OPERATION_SET_PROJECT_ARCHIVED
                         | octarium_wire::registry::OPERATION_SET_HOST_NAME
+                        | octarium_wire::local_tls::OPERATION_LOCAL_TLS_SETTINGS
+                        | octarium_wire::local_tls::OPERATION_LOCAL_TLS_ENROLL
                 )
             {
                 immediate.send_failed(

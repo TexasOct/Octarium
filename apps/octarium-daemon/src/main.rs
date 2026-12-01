@@ -16,6 +16,7 @@ use std::{
 mod agents;
 mod backend;
 mod ipc;
+mod local_tls;
 mod logging;
 mod metadata;
 
@@ -116,8 +117,18 @@ fn serve(listen: ListenConfig, runtime: &Runtime) -> Result<()> {
         })?,
         epoch: info.epoch.0,
     };
-    let state =
-        Arc::new(DaemonState::new(owner, info, capabilities, service).with_store_lock(store_lock));
+    let mut state =
+        DaemonState::new(owner, info, capabilities, service).with_store_lock(store_lock);
+    // Never advertise opt-in TLS when this process also exposes development TCP.
+    let mut local_tls = if listen.unix.is_some() && listen.remote.is_none() {
+        let (control, listener) =
+            local_tls::Service::new(state.data_root().join("secure-listener.enabled"));
+        state.local_tls = Some(control);
+        Some(listener)
+    } else {
+        None
+    };
+    let state = Arc::new(state);
     state.files.start_cleanup();
     // Install signal receivers before publishing the endpoint. The main
     // thread stays outside the runtime for synchronous backend shutdown.
@@ -190,6 +201,7 @@ fn serve(listen: ListenConfig, runtime: &Runtime) -> Result<()> {
         unix_acceptor,
         local_policy,
         remote_acceptor,
+        local_tls.take(),
         term,
         interrupt,
         &stop,
@@ -225,6 +237,8 @@ fn serve(listen: ListenConfig, runtime: &Runtime) -> Result<()> {
 // Output leases have their own 128-stream bound. Leave another 128 lane
 // slots for business/control connections and bounded in-flight handshakes.
 const MAX_CONNECTIONS: usize = 256;
+// Handshakes on the optional listener cannot consume Unix management slots.
+const MAX_TLS_CONNECTIONS: usize = 32;
 
 #[derive(Clone)]
 struct Connections {
@@ -240,6 +254,7 @@ impl Connections {
         unix_acceptor: Option<UnixAcceptor>,
         local_policy: Option<AdmissionPolicy>,
         remote_acceptor: Option<TcpAcceptor>,
+        mut local_tls: Option<local_tls::Service>,
         mut term: tokio::signal::unix::Signal,
         mut interrupt: tokio::signal::unix::Signal,
         stop: &watch::Sender<bool>,
@@ -259,11 +274,16 @@ impl Connections {
                     .inspect_err(|_| logging::start_failed("socket_registration"))
             })
             .transpose()?;
+        if let Some(listener) = &mut local_tls {
+            listener.restore();
+        }
         logging::listening(PROTOCOL_VERSION);
         let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+        let tls_slots = Arc::new(Semaphore::new(MAX_TLS_CONNECTIONS));
         loop {
+            // Poll Unix and TLS fairly: a busy listener must not starve
+            // either local management or the queue that owns the off switch.
             tokio::select! {
-                biased;
                 _ = term.recv() => return Ok(()),
                 _ = interrupt.recv() => return Ok(()),
                 Some(result) = peers.join_next(), if !peers.is_empty() => log_connection_task(result),
@@ -279,7 +299,7 @@ impl Connections {
                         continue;
                     };
                     let policy = local_policy.clone().expect("unix listener carries local policy");
-                    peers.spawn(self.clone().serve(socket, policy, stop.subscribe(), slot));
+                    peers.spawn(self.clone().serve_native(socket, policy, stop.subscribe(), slot));
                 }
                 socket = async {
                     let listener = remote_listener.as_ref().expect("guarded by branch condition");
@@ -292,10 +312,79 @@ impl Connections {
                         logging::connection_refused(MAX_CONNECTIONS, MAX_CONNECTIONS);
                         continue;
                     };
-                    peers.spawn(self.clone().serve(socket, AdmissionPolicy::RemoteNoAuth, stop.subscribe(), slot));
+                    peers.spawn(self.clone().serve_native(socket, AdmissionPolicy::RemoteNoAuth, stop.subscribe(), slot));
+                }
+                peer = async {
+                    local_tls.as_mut().expect("guarded by branch condition").next().await
+                }, if local_tls.is_some() => {
+                    let Some(peer) = peer else { continue };
+                    let Ok(slot) = tls_slots.clone().try_acquire_owned() else {
+                        logging::connection_refused(MAX_TLS_CONNECTIONS, MAX_TLS_CONNECTIONS);
+                        continue;
+                    };
+                    peers.spawn(self.clone().serve_tls(peer, slot));
                 }
             }
         }
+    }
+
+    async fn serve_tls(self, peer: local_tls::Peer, slot: OwnedSemaphorePermit) {
+        let local_tls::Peer {
+            socket,
+            acceptor,
+            mut stop,
+        } = peer;
+        let stream = tokio::select! {
+            biased;
+            _ = stop.wait_for(|stop| *stop) => return,
+            result = acceptor.accept(socket) => match result {
+                Ok(stream) => stream,
+                // Authentication failures must not reach application framing.
+                Err(_) => return,
+            }
+        };
+        let (socket, relay) = match octarium_transport::loopback_tls::bridge(stream) {
+            Ok(lane) => lane,
+            Err(error) => {
+                logging::transport_failed(&error.into());
+                return;
+            }
+        };
+        let _slot = slot;
+        let serving = self.serve(socket, AdmissionPolicy::LoopbackTls, stop.clone());
+        tokio::pin!(serving);
+        {
+            tokio::pin!(relay);
+            let driver_finished = tokio::select! {
+                biased;
+                _ = stop.wait_for(|stop| *stop) => false,
+                _ = &mut relay => false,
+                _ = &mut serving => true,
+            };
+            if driver_finished {
+                // A terminal frame may still be buffered in the socket pair.
+                // Give it a bounded drain, but never delay deactivation for it.
+                tokio::select! {
+                    biased;
+                    _ = stop.wait_for(|stop| *stop) => (),
+                    _ = tokio::time::timeout(Duration::from_millis(250), &mut relay) => (),
+                }
+                return;
+            }
+        }
+        // The relay (including its socket) was dropped before waiting for
+        // leased origin cleanup in the existing frame driver.
+        serving.await;
+    }
+
+    async fn serve_native<T: DuplexTransport>(
+        self,
+        socket: T,
+        policy: AdmissionPolicy,
+        stop: watch::Receiver<bool>,
+        _slot: OwnedSemaphorePermit,
+    ) {
+        self.serve(socket, policy, stop).await;
     }
 
     async fn serve<T: DuplexTransport>(
@@ -303,7 +392,6 @@ impl Connections {
         socket: T,
         policy: AdmissionPolicy,
         mut stop: watch::Receiver<bool>,
-        slot: OwnedSemaphorePermit,
     ) {
         let (mut reader, mut writer, cancel) = match split(socket) {
             Ok(halves) => halves,
@@ -321,7 +409,6 @@ impl Connections {
                 Err(_) => { logging::first_frame_timed_out(); return; }
             }
         };
-        let _slot = slot;
         if FrameHeader::decode(&first).is_ok_and(|header| header.kind == FrameKind::OutputBind) {
             // Keep the async halves and native decoder, including read-ahead.
             if let Err(error) =

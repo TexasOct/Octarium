@@ -103,6 +103,12 @@ pub(crate) fn answer(state: &DaemonState, origin: u64, request: &OperationReques
             registry::set_project_archived(state, request)
         }
         octarium_wire::registry::OPERATION_SET_HOST_NAME => registry::set_host_name(state, request),
+        octarium_wire::local_tls::OPERATION_LOCAL_TLS_SETTINGS => {
+            crate::local_tls::settings(state, request)
+        }
+        octarium_wire::local_tls::OPERATION_LOCAL_TLS_ENROLL => {
+            crate::local_tls::enroll(state, request)
+        }
         octarium_wire::registry::OPERATION_REGISTRY_REMOVE => {
             registry::remove_registry(state, request)
         }

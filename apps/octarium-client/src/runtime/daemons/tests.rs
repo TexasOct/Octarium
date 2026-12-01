@@ -1,5 +1,7 @@
 use std::thread;
 
+mod local_tls;
+
 use octarium_wire::{catalog::WireWorkspaceDefinition, ids::WirePath};
 
 use super::*;
@@ -855,6 +857,14 @@ fn remote_url_daemon_connects_over_tcp_and_serves_workspace_without_auth() {
     )
     .unwrap();
     let lane = tcp.registry_client_at(service).unwrap();
+    assert!(matches!(
+        tcp.local_tls_settings(service, Some(true)),
+        Err(crate::RemoteError::Operation(error)) if error.code == octarium_api::ErrorCode::Rejected
+    ));
+    assert!(matches!(
+        control_b.local_tls_settings(service, None),
+        Err(crate::RemoteError::Operation(error)) if error.code == octarium_api::ErrorCode::Unsupported
+    ));
     assert!(
         lane.set_host_name(service, version.clone(), "Forbidden".into())
             .unwrap_err()

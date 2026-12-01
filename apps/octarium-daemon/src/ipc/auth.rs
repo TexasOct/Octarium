@@ -17,10 +17,11 @@ use std::{
 use octarium_protocol::{Refusal, RefusalReason};
 
 /// Listener admission policy: local Unix sockets require the owner-only `0600`
-/// token, while remote URL listeners temporarily keep an empty auth stub.
+/// token. Loopback TLS verifies the client certificate before parsing any frames.
 #[derive(Clone)]
 pub(crate) enum AdmissionPolicy {
     LocalToken(Arc<str>),
+    LoopbackTls,
     RemoteNoAuth,
 }
 
@@ -28,7 +29,7 @@ impl AdmissionPolicy {
     pub(crate) fn authorize_handshake(&self, presented: Option<&str>) -> Result<(), Refusal> {
         match self {
             Self::LocalToken(expected) => authorize(expected, presented),
-            Self::RemoteNoAuth => Ok(()),
+            Self::LoopbackTls | Self::RemoteNoAuth => Ok(()),
         }
     }
 
@@ -36,6 +37,7 @@ impl AdmissionPolicy {
         match self {
             Self::LocalToken(expected) => std::str::from_utf8(presented)
                 .is_ok_and(|token| authorize(expected, Some(token)).is_ok()),
+            Self::LoopbackTls => presented.is_empty(),
             Self::RemoteNoAuth => true,
         }
     }
