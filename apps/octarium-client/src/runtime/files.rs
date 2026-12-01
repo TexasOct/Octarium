@@ -26,10 +26,15 @@ impl Connection {
         workspace: &WorkspaceKey,
         file: &octarium_domain::workspace::WorkspaceFileId,
     ) -> Result<octarium_store::files::FileImage, octarium_store::files::FileOperationError> {
-        let files = self
-            .workspace_files(workspace)
-            .ok_or(octarium_store::files::FileOperationError::Denied)?;
-        files.load_image_async(file).await
+        let Some(files) = self.workspace_files(workspace) else {
+            return Err(octarium_store::files::FileOperationError::Denied);
+        };
+        let file = file.clone();
+        crate::async_runtime::spawn(async move { files.load_image_async(&file).await })
+            .await
+            .map_err(|error| {
+                octarium_store::files::FileOperationError::ReadFailed(error.to_string())
+            })?
     }
 
     /// A busy registry is unavailable, not an empty authoritative observation.
