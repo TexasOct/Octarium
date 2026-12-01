@@ -8,12 +8,7 @@
 //! still owns status, title and OSC 52; none of that is duplicated here.
 mod touch_keys;
 
-use std::{
-    cell::Cell,
-    rc::Rc,
-    sync::{Arc, Mutex},
-    time::{Duration, Instant},
-};
+use std::{cell::Cell, rc::Rc, sync::{Arc, Mutex}};
 
 use alacritty_terminal::term::TermMode;
 use nsh_base::{Terminal, TerminalApi, TerminalEmulatorFactory, TerminalEvent, TerminalProps};
@@ -23,8 +18,6 @@ use nsh_core::{
     element::{ComponentRef, Prop, component_ref},
     prelude::*,
 };
-
-use octarium_ui_theme::viewport;
 
 use super::{
     TerminalFocus, TerminalFont, mailbox,
@@ -169,11 +162,11 @@ pub(super) struct Grid {
     focus_attempts: Cell<u8>,
     setup: Cell<bool>,
     metrics: Cell<Metrics>,
-    settled_cells: Signal<Option<(u32, u32)>>,
+    settled_cells: Cell<Option<(u32, u32)>>,
     sent: Cell<Option<Size>>,
-    /// A drag's latest size that has not reached the program yet, and when it
-    /// was first held: see [`resize_step`].
-    deferred: Cell<Option<(Size, Instant)>>,
+    /// A resize measured before the first frame arrived from the worker;
+    /// flushed as soon as a frame is available.
+    deferred: Cell<Option<Size>>,
     sequence: Cell<u64>,
     /// A press reported to a mouse-tracking program; its motion follows.
     captured: Cell<bool>,
@@ -220,7 +213,7 @@ impl Grid {
             focus_attempts: Cell::new(0),
             setup: Cell::new(false),
             metrics: Cell::new(initial),
-            settled_cells: signal(None),
+            settled_cells: Cell::new(None),
             sent: Cell::new(None),
             deferred: Cell::new(None),
             sequence: Cell::new(0),
@@ -296,18 +289,23 @@ impl Grid {
         // epoch from its start, or the pane comes back showing only the bytes
         // that arrived after the switch.
         let node = self.terminal.node();
-        if node.is_some() && self.node.replace(node) != node {
-            self.epoch.set(0);
-            self.offset.set(0);
-            self.consumed_clear.set(false);
-            self.sent.set(None);
-            self.deferred.set(None);
-            self.focus_attempts.set(0);
-            self.focused_once.set(false);
-            debug_line("nsh-terminal remount replay");
-            // The fresh component starts blank; a same-size resize makes a
-            // full-screen program redraw instead of waiting for the next byte.
-            self.resend_resize();
+        if node.is_some() {
+            let previous = self.node.replace(node);
+            if previous != node {
+                self.epoch.set(0);
+                self.offset.set(0);
+                self.consumed_clear.set(false);
+                self.focus_attempts.set(0);
+                self.focused_once.set(false);
+                if previous.is_some() {
+                    self.sent.set(None);
+                    self.deferred.set(None);
+                    debug_line("nsh-terminal remount replay");
+                    // The fresh component starts blank; a same-size resize makes a
+                    // full-screen program redraw instead of waiting for the next byte.
+                    self.resend_resize();
+                }
+            }
         }
         let read = stream.read(
             self.epoch.get(),
@@ -346,8 +344,11 @@ impl Grid {
     /// Tells the program its size again, so a remounted view's emulator is
     /// repainted by the program rather than staying blank.
     fn resend_resize(&self) {
-        let Some(frame) = self.frame() else { return };
-        self.resize_from(u32::from(frame.columns), u32::from(frame.rows));
+        if let Some((columns, rows)) = self.settled_cells.get() {
+            self.resize_from(columns, rows);
+        } else if let Some(frame) = self.frame() {
+            self.resize_from(u32::from(frame.columns), u32::from(frame.rows));
+        }
     }
 
     fn resize_from(&self, columns: u32, rows: u32) {
@@ -370,25 +371,23 @@ impl Grid {
         if !protocol::valid_size(size.0, size.1, size.2, size.3) {
             return;
         }
-        match resize_step(
-            self.sent.get(),
-            self.deferred.get(),
-            size,
-            viewport::live_resize(),
-            Instant::now(),
-        ) {
-            ResizeStep::Applied => {
-                self.deferred.set(None);
-                self.apply_resize(size);
-            }
-            ResizeStep::Held(first) => self.deferred.set(Some((size, first))),
-            ResizeStep::Ignored => self.deferred.set(None),
+        if self.sent.get() == Some(size) {
+            self.deferred.set(None);
+            return;
         }
+        self.apply_resize(size);
     }
 
-    /// Hands the program one PTY resize. The component settles its own emulator
-    /// size from the box alone, so this is only what the child process is told.
+    /// Hands the program one PTY resize. NSH already settles layout changes
+    /// before resizing its emulator and emitting `TerminalEvent::Resize`, so
+    /// the child process must receive the same geometry immediately rather than
+    /// lagging behind an already-reflowed display grid.
     fn apply_resize(&self, size: Size) {
+        if self.frame().is_none() {
+            self.deferred.set(Some(size));
+            return;
+        }
+        self.deferred.set(None);
         if debug_line_enabled() {
             debug_line(format_args!("nsh-terminal resize -> {}x{}", size.1, size.0));
         }
@@ -401,19 +400,18 @@ impl Grid {
         });
     }
 
-    /// Sends the size a drag ended on, at most one tick after it ended.
+    /// Flushes a resize that arrived before the first frame from the worker.
     fn flush_resize(&self) {
-        let Some((size, _)) = self.deferred.get() else {
+        let Some(size) = self.deferred.get() else {
             return;
         };
-        if viewport::live_resize() || self.sent.get() == Some(size) {
+        if self.sent.get() == Some(size) {
+            self.deferred.set(None);
             return;
         }
-        // No frame to address yet: keep it for the tick that has one.
         if self.frame().is_none() {
             return;
         }
-        self.deferred.set(None);
         self.apply_resize(size);
     }
 
@@ -735,13 +733,16 @@ impl Grid {
         let measured = computed(move || metrics(&font.get()));
         let pane = signal(None::<nsh_core::Size<Points>>);
         let inset = relayout_inset(measured);
+        let previous_metrics = Cell::new(measured.get_untracked());
         let grid = self.clone();
         effect(move || {
             let next = measured.get();
             grid.metrics.set(next);
             // NSH only emits Resize when the settled counts change. A new
             // pitch can still require a PTY update for the same cell counts.
-            if let (Some(pane), Some((columns, rows))) = (pane.get(), grid.settled_cells.get())
+            if previous_metrics.replace(next) != next
+                && let (Some(pane), Some((columns, rows))) =
+                    (pane.get_untracked(), grid.settled_cells.get())
                 && next.cells(pane) == (columns, rows)
             {
                 grid.resize_from(columns, rows);
@@ -766,6 +767,7 @@ impl Grid {
                 }
                 TerminalEvent::Resize(columns, rows) => {
                     grid.settled_cells.set(Some((*columns, *rows)));
+                    grid.resize_from(*columns, *rows);
                 }
                 TerminalEvent::TitleChange(_) | TerminalEvent::Bell => {}
             }
@@ -901,9 +903,10 @@ impl Grid {
         // the same rectangle as the text.
         let remainder = move || {
             let metrics = measured.get();
+            let ratio = pixel_ratio();
             px(pane.get().map_or(0.0, |size| {
                 let (_, rows) = metrics.cells(size);
-                (size.height.0 - rows as f32 * metrics.line_height).max(0.0)
+                remainder_height(size.height.0, rows, metrics.line_height, ratio)
             }))
         };
         let grid = self.clone();
@@ -959,47 +962,16 @@ fn cell_at_position(
 /// A pane's PTY geometry: rows, columns, cell width, cell height.
 type Size = (u16, u16, u16, u16);
 
-/// How long a drag may hold a size back before the program is told anyway.
-const RESIZE_HOLD: Duration = Duration::from_millis(200);
-
-/// What one layout step does with the size it measured.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ResizeStep {
-    /// Tell the program now.
-    Applied,
-    /// Hold it, remembering when it was first held (given to the caller).
-    Held(Instant),
-    /// The program already has this size.
-    Ignored,
-}
-
-/// Whether a measured size reaches the program now, waits for the drag to end,
-/// or is already the program's.
-///
-/// Every layout step of a window drag would otherwise relayout and repaint the
-/// program's whole screen (`SIGWINCH`) and capture the whole grid again in the
-/// controller, for a size the pane is about to leave. The component's own
-/// emulator already follows the box, so the program is told the size the drag
-/// ends on, and once per [`RESIZE_HOLD`] so a slow drag never leaves it drawing
-/// for a size the pane has left.
-fn resize_step(
-    sent: Option<Size>,
-    deferred: Option<(Size, Instant)>,
-    size: Size,
-    live_resize: bool,
-    now: Instant,
-) -> ResizeStep {
-    if sent == Some(size) {
-        return ResizeStep::Ignored;
-    }
-    if !live_resize {
-        return ResizeStep::Applied;
-    }
-    let first = deferred.map_or(now, |(_, first)| first);
-    if now.duration_since(first) < RESIZE_HOLD {
-        return ResizeStep::Held(first);
-    }
-    ResizeStep::Applied
+/// Fractional space left below the grid's whole rows, floored to the device
+/// pixel grid so rounding never steals a pixel from the terminal rows above.
+fn remainder_height(height: f32, rows: u32, line_height: f32, ratio: f32) -> f32 {
+    let ratio = if ratio.is_finite() && ratio > 0.0 {
+        ratio
+    } else {
+        1.0
+    };
+    let raw = (height - rows as f32 * line_height).max(0.0);
+    (raw * ratio).floor() / ratio
 }
 
 /// Whole wheel steps and the fraction carried to the next event.
@@ -1015,6 +987,8 @@ fn debug_line_enabled() -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     #[test]
@@ -1140,42 +1114,23 @@ mod tests {
     }
 
     #[test]
-    fn a_drag_holds_the_pty_resize_until_it_settles() {
-        let size: Size = (24, 80, 9, 18);
-        let next: Size = (24, 90, 9, 18);
-        let start = Instant::now();
-        let later = start + Duration::from_millis(40);
-
-        // A settled step goes straight through.
-        assert_eq!(
-            resize_step(None, None, size, false, start),
-            ResizeStep::Applied
-        );
-        // The first step of a drag is held at its own time ...
-        assert_eq!(
-            resize_step(None, None, next, true, start),
-            ResizeStep::Held(start)
-        );
-        // ... a later step keeps the time it was first held ...
-        assert_eq!(
-            resize_step(None, Some((next, start)), (24, 100, 9, 18), true, later),
-            ResizeStep::Held(start)
-        );
-        // ... and past RESIZE_HOLD the program is told anyway.
-        let expired = start + RESIZE_HOLD;
-        assert_eq!(
-            resize_step(None, Some((next, start)), size, true, expired),
-            ResizeStep::Applied
-        );
-        // A size the program already has is never sent twice.
-        assert_eq!(
-            resize_step(Some(size), None, size, false, start),
-            ResizeStep::Ignored
-        );
-        assert_eq!(
-            resize_step(Some(size), None, size, true, start),
-            ResizeStep::Ignored
-        );
+    fn remainder_never_steals_a_whole_row() {
+        for (height, line_height, ratio) in [
+            (310.3_f32, 17.5_f32, 2.0_f32),
+            (310.3, 17.5, 1.0),
+            (174.1, 17.333_334, 3.0),
+        ] {
+            let metrics = Metrics {
+                cell_width: 8.0,
+                line_height,
+            };
+            let (_, rows) = metrics.cells(nsh_core::Size::new(px(640.0), px(height)));
+            let rem = remainder_height(height, rows, line_height, ratio);
+            assert!(
+                height - rem + 1e-4 >= rows as f32 * line_height,
+                "height={height} line_height={line_height} ratio={ratio} rem={rem} rows={rows}"
+            );
+        }
     }
 
     #[test]

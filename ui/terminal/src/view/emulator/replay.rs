@@ -108,3 +108,39 @@ fn wide_and_combining_text_wraps_at_the_cell_boundary() {
         );
     });
 }
+
+#[test]
+fn reset_clears_an_active_synchronized_update() {
+    replay(size(12, 3), |emulator, chunk_size| {
+        feed(emulator, b"\x1b[?2026hstale", chunk_size);
+        emulator.feed(b"\x1bc");
+        feed(emulator, b"fresh", chunk_size);
+        assert_screen(
+            emulator,
+            &["fresh", "", ""],
+            (0, 5),
+            "after ESC c reset during sync update",
+            chunk_size,
+        );
+    });
+}
+
+#[test]
+fn resize_flushes_pending_synchronized_update_before_reflow() {
+    replay(size(12, 4), |emulator, chunk_size| {
+        feed(emulator, b"1234567890\r\nnext", chunk_size);
+        // Start a synchronized update targeting column 8 of the 12-column
+        // screen, then shrink to 6 columns before ESU arrives.
+        feed(emulator, b"\x1b[?2026h\x1b[1;8HXYZ", chunk_size);
+        emulator.resize(size(6, 4));
+        feed(emulator, b"\x1b[?2026l", chunk_size);
+        assert_eq!(emulator.line(0).text(), "123456");
+        assert_screen(
+            emulator,
+            &["7XYZ", "next", "", ""],
+            (0, 4),
+            "after resize mid-sync",
+            chunk_size,
+        );
+    });
+}

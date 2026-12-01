@@ -484,3 +484,78 @@ fn in_tree_grid_renders_the_pty_text() {
     controller.dispose();
     panic!("in-tree grid did not render the PTY text: {texts:?}");
 }
+
+#[component]
+fn LiveDragGridFixture() -> impl IntoElement {
+    octarium_ui_theme::viewport::Viewport::new(|value| value, || true).install();
+    GridFixture::element(())
+}
+
+#[test]
+fn settled_nsh_resize_reaches_pty_even_with_fractional_height_and_live_drag() {
+    let lane = Arc::new(Lane::default());
+    let controller = TerminalController::start().unwrap();
+    let scope = TerminalScope::new(
+        WorkspaceKey {
+            backend: BackendId::parse("local").unwrap(),
+            workspace: WorkspaceId::new(),
+        },
+        std::env::temp_dir(),
+        WorkspaceTerminalId::new(),
+    );
+    let opener = Arc::new(Opener(lane.clone()));
+    controller.launch(1, scope.clone(), opener.clone()).unwrap();
+    FIXTURE.with(|fixture| {
+        *fixture.borrow_mut() = Some(Fixture {
+            controller: controller.clone(),
+            scope,
+            opener,
+            touch_keys: false,
+        });
+    });
+    let mut app = MenuHarness::new(&Root::new::<LiveDragGridFixture>(|| ()), 640.0, 326.0);
+    for _ in 0..100 {
+        if lane
+            .resizes
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|size| size.columns > 80)
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+        app.settle();
+    }
+    let initial = *lane
+        .resizes
+        .lock()
+        .unwrap()
+        .last()
+        .expect("initial settled resize");
+    assert!(initial.columns > 80);
+
+    // Resize to a fractional height while live_resize() remains true: once
+    // NSH settles (80ms) and resizes its emulator, the PTY must follow at once.
+    app.core
+        .set_viewport(nsh_core::geometry::Size::new(px(640.0), px(200.3)));
+    for _ in 0..40 {
+        std::thread::sleep(Duration::from_millis(10));
+        app.settle();
+        if lane
+            .resizes
+            .lock()
+            .unwrap()
+            .last()
+            .is_some_and(|size| size.rows < initial.rows)
+        {
+            break;
+        }
+    }
+    let resizes = lane.resizes.lock().unwrap().clone();
+    controller.dispose();
+    assert!(
+        resizes.last().is_some_and(|size| size.rows < initial.rows),
+        "expected settled resize to reach PTY while live_resize=true: {resizes:?}"
+    );
+}

@@ -372,6 +372,21 @@ impl TerminalEmulator for AlacrittyEmulator {
             crate::clear::primary(&mut self.term);
             return;
         }
+        // Flush an expired synchronized update before advancing, or an active
+        // one when `TerminalApi::reset` (`ESC c`) resets the emulator.
+        if bytes == b"\x1bc" {
+            if self.parser.sync_timeout().sync_timeout().is_some() {
+                self.parser.stop_sync(&mut self.term);
+            }
+            self.osc = OscScan::default();
+        } else if self
+            .parser
+            .sync_timeout()
+            .sync_timeout()
+            .is_some_and(|deadline| deadline <= Instant::now())
+        {
+            self.parser.stop_sync(&mut self.term);
+        }
         // Sniff the same bytes for desktop notifications, then parse normally.
         let mut shown = Vec::new();
         self.osc.feed(bytes, |payload| {
@@ -405,6 +420,11 @@ impl TerminalEmulator for AlacrittyEmulator {
         // last usable size instead of discarding cells from the active screen.
         if size.rows < 2 || size.cols < 2 {
             return;
+        }
+        // Commit any pre-resize synchronized frame against the grid geometry
+        // it was formatted for before reflowing to the new dimensions.
+        if self.parser.sync_timeout().sync_timeout().is_some() {
+            self.parser.stop_sync(&mut self.term);
         }
         let dimensions = TerminalSize {
             rows: size.rows,
