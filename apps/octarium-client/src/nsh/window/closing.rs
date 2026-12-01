@@ -7,6 +7,7 @@ use std::{cell::RefCell, rc::Rc};
 use octarium_api::WorkspaceKey;
 use octarium_sync::PoisonExt;
 use octarium_ui_files::editor::{CloseStatus, Editor, EditorAction, FileClose};
+use octarium_ui_surface::window::close::CloseOrder;
 use octarium_ui_terminal::controller::TerminalState;
 use queue::CloseCapture;
 
@@ -18,6 +19,15 @@ use super::{
     },
 };
 use crate::runtime::{SessionCloseResult, TerminalBinding};
+
+/// Unsaved-file decisions settle before any session or process stops; the
+/// order is a surface contract, not a client-local ranking.
+fn close_order(identity: &ResourceIdentity) -> CloseOrder {
+    match identity {
+        ResourceIdentity::File { .. } => CloseOrder::Decision,
+        _ => CloseOrder::Process,
+    }
+}
 
 pub(super) type Jobs = Rc<RefCell<Vec<Job>>>;
 pub(super) struct Job {
@@ -98,14 +108,7 @@ impl ViewState {
                 remaining.push(resource);
             }
         }
-        // Ask about unsaved files before terminating any sessions or processes.
-        remaining.sort_by_key(|(_, r)| {
-            if matches!(r, ResourceIdentity::File { .. }) {
-                1
-            } else {
-                0
-            }
-        });
+        remaining.sort_by_key(|(_, r)| close_order(r));
         self.close_jobs.borrow_mut().push(Job {
             id,
             capture,
@@ -352,5 +355,30 @@ impl ViewState {
             self.window_close.set(None);
             (request.on_confirm)();
         }
+    }
+}
+
+#[cfg(test)]
+mod order_tests {
+    use octarium_domain::workspace::WorkspaceFileId;
+
+    use super::*;
+
+    /// A window close must offer unsaved-file decisions before it stops any
+    /// session or terminal process.
+    #[test]
+    fn unsaved_files_settle_before_processes() {
+        let file = ResourceIdentity::File {
+            file: WorkspaceFileId::new("notes.md").unwrap(),
+            incarnation: 0,
+        };
+        assert_eq!(close_order(&file), CloseOrder::Decision);
+        assert_eq!(
+            close_order(&ResourceIdentity::Terminal { binding_request: 1 }),
+            CloseOrder::Process
+        );
+        assert!(close_order(&file) < close_order(&ResourceIdentity::Terminal {
+            binding_request: 1
+        }));
     }
 }
