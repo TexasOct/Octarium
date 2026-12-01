@@ -112,21 +112,26 @@ fn build_remote_preference_store(
     let file_control = control.clone();
     let file_backend = backend_id.clone();
     let validation_backend = backend_id.clone();
-    let store = ClientPreferenceStore::remote(document_path, backend_id, seed, move || {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-        loop {
-            match registry_control.preference_registry(&validation_backend) {
-                Ok(snapshot) => return Ok(snapshot),
-                Err(crate::RemoteError::Operation(error))
-                    if error.code == octarium_api::ErrorCode::Busy
-                        && std::time::Instant::now() < deadline =>
-                {
-                    std::thread::sleep(std::time::Duration::from_millis(10));
+    let store = ClientPreferenceStore::remote_with_full_registry(
+        document_path,
+        backend_id,
+        seed,
+        move || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            loop {
+                match registry_control.preference_registry(&validation_backend) {
+                    Ok(snapshot) => return Ok(snapshot),
+                    Err(crate::RemoteError::Operation(error))
+                        if error.code == octarium_api::ErrorCode::Busy
+                            && std::time::Instant::now() < deadline =>
+                    {
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    Err(error) => return Err(error.to_string()),
                 }
-                Err(error) => return Err(error.to_string()),
             }
-        }
-    })
+        },
+    )
     .map_err(|e| e.to_string())?
     .with_removal_authority(move || {
         authority_control

@@ -133,23 +133,59 @@ fn project_removal_does_not_block_saving_detached_preferences() {
         removed.projects[0].id.clone(),
         surviving.projects[0].id.clone(),
     ];
-    document.backends[0].workspace_order =
-        vec![removed_key.workspace.clone(), surviving_key.workspace.clone()];
-    let store = ClientPreferenceStore::remote(&path, backend(), Some(document), read.clone()).unwrap();
+    document.backends[0].workspace_order = vec![
+        removed_key.workspace.clone(),
+        surviving_key.workspace.clone(),
+    ];
+    let store = ClientPreferenceStore::remote_with_full_registry(
+        &path,
+        backend(),
+        Some(document),
+        read.clone(),
+    )
+    .unwrap();
     *current.lock().unwrap() = surviving.clone();
 
-    store
-        .apply_update(&ClientStateUpdate {
-            navigation: Some(super::super::ClientNavigation {
-                backend_id: backend(),
-                project_order: vec![surviving.projects[0].id.clone()],
-                workspace_order: vec![surviving_key.workspace.clone()],
-                active_workspace: Some(surviving_key.clone()),
-            }),
-            ..Default::default()
-        })
+    let stale = std::fs::read(&path).unwrap();
+    let rejected = store.apply_update(&ClientStateUpdate {
+        active_workspace: Some(removed_key),
+        ..Default::default()
+    });
+    assert!(matches!(
+        rejected,
+        Err(ClientPreferenceError::Client(
+            super::super::ClientStateError::UnknownActiveWorkspace
+        ))
+    ));
+    assert_eq!(std::fs::read(&path).unwrap(), stale);
+
+    let mut writer = crate::persistence::ClientPreferenceCoordinator::new(store);
+    writer
+        .schedule_active_workspace(surviving_key.clone())
         .unwrap();
-    assert_eq!(store.load_document().unwrap().active_workspace, Some(surviving_key));
+    writer.flush(std::time::Duration::from_secs(2)).unwrap();
+    let saved = ClientPreferenceStore::read_local_document(&path)
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.active_workspace, Some(surviving_key.clone()));
+    assert_eq!(
+        saved.backends[0].project_order,
+        [surviving.projects[0].id.clone()]
+    );
+    assert_eq!(saved.backends[0].workspace_order, [surviving_key.workspace]);
+
+    // The same stale file can also be left by a previous process.
+    drop(writer);
+    std::fs::write(&path, stale).unwrap();
+    let reopened =
+        ClientPreferenceStore::remote_with_full_registry(&path, backend(), None, read).unwrap();
+    let repaired = reopened.load_document().unwrap();
+    assert!(repaired.active_workspace.is_none());
+    assert_eq!(repaired.backends, saved.backends);
+    assert_eq!(
+        ClientPreferenceStore::read_local_document(&path).unwrap(),
+        Some(repaired)
+    );
 }
 
 #[test]

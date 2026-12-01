@@ -177,11 +177,60 @@ impl ClientStateV4 {
     ) -> Result<(), ClientStateError> {
         self.validate_local()?;
         if let Some(active) = &self.active_workspace
+            && active.backend == backend.backend_id
             && !backend.workspaces.contains_key(&active.workspace)
         {
             return Err(ClientStateError::UnknownActiveWorkspace);
         }
         Ok(())
+    }
+
+    /// Discard references only in the namespace covered by a full registry.
+    /// Callers must still validate the result before using or writing it.
+    pub(in crate::persistence) fn prune_missing_registry_references(
+        &mut self,
+        backend: &super::backend_state::BackendStateV2,
+    ) -> Result<bool, ClientStateError> {
+        self.validate_local()?;
+        let mut changed = false;
+        if self.active_workspace.as_ref().is_some_and(|key| {
+            key.backend == backend.backend_id && !backend.workspaces.contains_key(&key.workspace)
+        }) {
+            self.active_workspace = None;
+            changed = true;
+        }
+        if let Some(entry) = self
+            .backends
+            .iter_mut()
+            .find(|entry| entry.backend_id == backend.backend_id)
+        {
+            let before = (
+                entry.project_order.len(),
+                entry.workspace_order.len(),
+                entry.snapshots.len(),
+                entry.file_languages.len(),
+            );
+            entry
+                .project_order
+                .retain(|id| backend.projects.contains_key(id));
+            entry
+                .workspace_order
+                .retain(|id| backend.workspaces.contains_key(id));
+            entry
+                .snapshots
+                .retain(|id, _| backend.workspaces.contains_key(id));
+            entry
+                .file_languages
+                .retain(|id, _| backend.workspaces.contains_key(id));
+            changed |= before
+                != (
+                    entry.project_order.len(),
+                    entry.workspace_order.len(),
+                    entry.snapshots.len(),
+                    entry.file_languages.len(),
+                );
+        }
+        Ok(changed)
     }
 
     /// Cross-validate the client entry for the active backend against the

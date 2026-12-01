@@ -113,7 +113,7 @@ pub enum Update {
 }
 enum Command {
     SaveFileTree(octarium_domain::settings::file_tree::FileTreePreferences),
-    SaveNavigation(octarium_store::persistence::ClientNavigation),
+    SaveActiveWorkspace(octarium_api::WorkspaceKey),
     /// Appearance, preset and locale share the store's preference tuple, so every
     /// send carries the current full snapshot and its own category receipt.
     Save {
@@ -208,20 +208,15 @@ impl LocalStateHandle {
     /// Save workspace selection without replacing the user's ordering.
     pub fn save_active_workspace(&self, key: octarium_api::WorkspaceKey) -> Result<(), String> {
         let document = self.document().ok_or("local state is not hydrated")?;
-        let backend = document
+        if !document
             .backends
             .iter()
-            .find(|backend| backend.backend_id == key.backend)
-            .ok_or("workspace backend is unavailable")?;
+            .any(|backend| backend.backend_id == key.backend)
+        {
+            return Err("workspace backend is unavailable".into());
+        }
         self.commands
-            .try_send(Command::SaveNavigation(
-                octarium_store::persistence::ClientNavigation {
-                    backend_id: key.backend.clone(),
-                    project_order: backend.project_order.clone(),
-                    workspace_order: backend.workspace_order.clone(),
-                    active_workspace: Some(key),
-                },
-            ))
+            .try_send(Command::SaveActiveWorkspace(key))
             .map_err(|error| error.to_string())
     }
 
@@ -635,9 +630,9 @@ impl Preferences {
                                 Err(error) => local.error = Some(error),
                             }
                         }
-                        Some(Command::SaveNavigation(navigation)) => {
-                            let result = if navigation.backend_id == backend {
-                                writer.schedule_navigation(navigation)
+                        Some(Command::SaveActiveWorkspace(key)) => {
+                            let result = if key.backend == backend {
+                                writer.schedule_active_workspace(key)
                             } else {
                                 Err("navigation backend identity mismatch".into())
                             };

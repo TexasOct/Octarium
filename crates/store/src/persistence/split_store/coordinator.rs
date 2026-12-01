@@ -503,6 +503,10 @@ enum ClientPreferenceCommand {
         revision: u64,
         navigation: Box<crate::persistence::ClientNavigation>,
     },
+    ScheduleActiveWorkspace {
+        revision: u64,
+        key: octarium_api::WorkspaceKey,
+    },
     Flush(Sender<Result<u64, String>>),
     Shutdown(Sender<Result<u64, String>>),
 }
@@ -982,6 +986,21 @@ impl ClientPreferenceCoordinator {
         Ok(revision)
     }
 
+    /// Save a selection without replacing the current project or workspace order.
+    pub fn schedule_active_workspace(
+        &mut self,
+        key: octarium_api::WorkspaceKey,
+    ) -> Result<u64, String> {
+        let revision = self.next_revision;
+        self.commands
+            .as_ref()
+            .ok_or_else(|| "client preference worker has already shut down".to_owned())?
+            .send(ClientPreferenceCommand::ScheduleActiveWorkspace { revision, key })
+            .map_err(|_| "client preference worker is unavailable".to_owned())?;
+        self.next_revision = self.next_revision.saturating_add(1);
+        Ok(revision)
+    }
+
     /// Save a workspace's neutral dock/navigator snapshot in the activated
     /// client document, retaining pending preferences and other workspaces.
     #[cfg(any(test, feature = "test-support"))]
@@ -1333,6 +1352,14 @@ async fn client_preference_worker_async(
                     pending.get_or_insert_with(|| (revision, ClientStateUpdate::default()));
                 *pending_revision = revision;
                 update.navigation = Some(*navigation);
+                update.active_workspace = None;
+                deadline = Some(tokio::time::Instant::now() + debounce);
+            }
+            Some(ClientPreferenceCommand::ScheduleActiveWorkspace { revision, key }) => {
+                let (pending_revision, update) =
+                    pending.get_or_insert_with(|| (revision, ClientStateUpdate::default()));
+                *pending_revision = revision;
+                update.active_workspace = Some(key);
                 deadline = Some(tokio::time::Instant::now() + debounce);
             }
             Some(ClientPreferenceCommand::Flush(reply)) => {
@@ -1441,7 +1468,10 @@ fn persist_client_preferences(
             |f| {
                 f.unsigned("revision", revision);
                 f.boolean("preferences_present", preferences.preferences.is_some());
-                f.boolean("navigation_present", preferences.navigation.is_some());
+                f.boolean(
+                    "navigation_present",
+                    preferences.navigation.is_some() || preferences.active_workspace.is_some(),
+                );
                 f.boolean("fonts_present", preferences.fonts.is_some());
                 f.boolean(
                     "syntax_present",
