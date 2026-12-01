@@ -178,11 +178,6 @@ impl Closeable for SessionTab<'_> {
     fn close_kind(&self) -> CloseKind {
         Self::close_kind(self)
     }
-
-    /// Execution stays with the host's session actor.
-    fn start(&self) -> Option<octarium_ui_surface::window::close::CloseHandle> {
-        None
-    }
 }
 
 impl Renamable for SessionTab<'_> {

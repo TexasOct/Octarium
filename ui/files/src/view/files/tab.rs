@@ -116,11 +116,6 @@ impl Closeable for FileTab<'_> {
     fn close_kind(&self) -> CloseKind {
         Self::close_kind(self)
     }
-
-    /// Execution stays with the host's editor actor; the tab owns only policy.
-    fn start(&self) -> Option<octarium_ui_surface::window::close::CloseHandle> {
-        None
-    }
 }
 
 impl Renamable for FileTab<'_> {

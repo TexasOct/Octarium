@@ -335,12 +335,9 @@ impl std::fmt::Debug for CloseHandle {
 /// the host owns admission, ordering and settlement.
 pub trait Closeable {
     fn close_kind(&self) -> CloseKind;
-    /// `None` when there is nothing to execute (never started, already closed);
-    /// the host then settles the capture without an operation.
-    fn start(&self) -> Option<CloseHandle>;
 }
 
-/// The single erasure point for a closeable value. `into_kind_and_job`
+/// The single erasure point for a closeable value. `into_kind`
 /// consumes it, so a borrowed target never outlives one admission.
 pub struct CloseTarget<'a>(Option<Box<dyn Closeable + 'a>>);
 
@@ -349,11 +346,10 @@ impl<'a> CloseTarget<'a> {
         Self(Some(Box::new(target)))
     }
 
-    /// The kind and the operation, once per target.
-    pub fn into_kind_and_job(mut self) -> Option<(CloseKind, Option<CloseHandle>)> {
-        let target = self.0.take()?;
-        let kind = target.close_kind();
-        Some((kind, target.start()))
+    /// The consent kind, once per target. Execution is the host's, so no job
+    /// is derived here.
+    pub fn into_kind(mut self) -> Option<CloseKind> {
+        Some(self.0.take()?.close_kind())
     }
 }
 
