@@ -32,7 +32,7 @@ impl ViewState {
         item: &PaneItem,
     ) -> Indicator {
         self.tab_activity
-            .with(|ledger| ledger.indicator(&(workspace.clone(), item.clone())))
+            .with(|ledger| ledger.indicator(&(workspace.clone(), item.resource_key())))
     }
 
     pub(super) fn observe_tab_activity(&self) {
@@ -60,8 +60,14 @@ impl ViewState {
             });
             let reading = workspace
                 .zip(item)
+                .map(|(workspace, item)| (workspace, item.resource_key()))
                 .filter(|_| available && state.tab_foreground.get());
-            let closed = state.closed_tabs.get();
+            let closed: std::collections::HashSet<_> = state
+                .closed_tabs
+                .get()
+                .into_iter()
+                .map(|(workspace, item)| (workspace, item.resource_key()))
+                .collect();
             let mut observations = Vec::new();
             let mut retired = Vec::new();
             state.model.with(|model| {
@@ -87,7 +93,7 @@ impl ViewState {
                         present.insert(&row.key);
                         let key = (
                             row.key.workspace.clone(),
-                            PaneItem::Session(row.key.clone()),
+                            PaneItem::session(row.key.clone()).resource_key(),
                         );
                         let is_reading = reading.as_ref() == Some(&key) || closed.contains(&key);
                         // The observer can mount after the mailbox's dirty
@@ -123,13 +129,19 @@ impl ViewState {
                     // removed keys.
                     for key in &model.sessions_dirty {
                         if !present.contains(key) {
-                            retired.push((key.workspace.clone(), PaneItem::Session(key.clone())));
+                            retired.push((
+                                key.workspace.clone(),
+                                PaneItem::session(key.clone()).resource_key(),
+                            ));
                         }
                     }
                     publications.retain(|key, _| {
                         let retained = present.contains(key);
                         if !retained {
-                            retired.push((key.workspace.clone(), PaneItem::Session(key.clone())));
+                            retired.push((
+                                key.workspace.clone(),
+                                PaneItem::session(key.clone()).resource_key(),
+                            ));
                         }
                         retained
                     });
@@ -139,7 +151,10 @@ impl ViewState {
                 for (&binding, projection) in projections {
                     if let Some(agent) = projection.agent.get() {
                         observations.push((
-                            (agent.workspace.clone(), PaneItem::Terminal(binding)),
+                            (
+                                agent.workspace.clone(),
+                                PaneItem::terminal(binding).resource_key(),
+                            ),
                             Observation::terminal(&agent),
                         ));
                     }
@@ -156,7 +171,7 @@ impl ViewState {
                 next.close(&key);
             }
             for key in closed {
-                if matches!(key.1, PaneItem::Terminal(_)) {
+                if key.1.kind() == "terminal" {
                     next.close(&key);
                 } else {
                     next.read(&key);
