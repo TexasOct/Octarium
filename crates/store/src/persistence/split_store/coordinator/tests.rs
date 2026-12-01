@@ -1,3 +1,5 @@
+use crate::persistence::{ClientPreferenceStore, ClientPreferences};
+
 mod client_finalization;
 mod retirement;
 
