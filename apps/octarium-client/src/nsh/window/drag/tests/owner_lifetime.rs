@@ -58,13 +58,13 @@ fn TerminalDragFixture() -> impl IntoElement {
     let focused_workspace = workspace.clone();
     state.register_content_focus(
         workspace,
-        PaneItem::Terminal(10),
+        PaneItem::terminal(10),
         FocusTarget::Terminal,
         Rc::new(move || {
             FOCUSES.set(FOCUSES.get() + 1);
             focused_state.observe_content_focus(
                 &focused_workspace,
-                &PaneItem::Terminal(10),
+                &PaneItem::terminal(10),
                 FocusTarget::Terminal,
             );
         }),
@@ -94,7 +94,7 @@ fn TerminalDragFixture() -> impl IntoElement {
                     move || items.get(),
                     Clone::clone,
                     move |item, _| {
-                        if item.get_untracked() == PaneItem::Terminal(10) {
+                        if item.get_untracked() == PaneItem::terminal(10) {
                             ROW_OWNER.set(Some(Owner::current()));
                         }
                         gesture::tab(
@@ -124,14 +124,16 @@ fn TerminalDragFixture() -> impl IntoElement {
             assert!(tree.contains(LeafId(0)) && tree.contains(LeafId(1)));
             assert_eq!(tree.active(), LeafId(1));
             let destination = Pane::new(&state.for_leaf(1));
-            assert_eq!(destination.items().get(), vec![PaneItem::Terminal(10)]);
-            assert_eq!(destination.selected().get(), Some(PaneItem::Terminal(10)));
+            assert_eq!(destination.items().get(), vec![PaneItem::terminal(10)]);
+            assert_eq!(destination.selected().get(), Some(PaneItem::terminal(10)));
             let source = Pane::new(state);
             assert_eq!(source.items().get().len(), 2);
-            assert!(matches!(
-                source.selected().get(),
-                Some(PaneItem::Session(_))
-            ));
+            assert!(
+                source
+                    .selected()
+                    .get()
+                    .is_some_and(|item| item.is_session())
+            );
             assert!(state.closes.get().requests.is_empty());
             assert_eq!(LAUNCHES.get(), 1, "drop must finish terminal activation");
             assert!(state.terminal_focus_request.get().is_some());

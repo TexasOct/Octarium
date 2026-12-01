@@ -273,7 +273,7 @@ fn daemon_new_workspace_composer_creates_and_sends_in_the_first_session() {
                 let pane = Pane::new(&s.active());
                 assert_eq!(
                     pane.items().get(),
-                    vec![PaneItem::Session(session.key.clone())]
+                    vec![PaneItem::session(session.key.clone())]
                 );
                 assert_eq!(session.title, first_title);
                 assert_eq!(
@@ -379,7 +379,7 @@ fn daemon_new_workspace_composer_creates_and_sends_in_the_first_session() {
             "a retained composition or activation still blocks close admission"
         );
         assert!(
-            pane.items().get().contains(&PaneItem::Session(key.clone())),
+            pane.items().get().contains(&PaneItem::session(key.clone())),
             "the close action must use the actual owning pane"
         );
         let expected = s.model.with(|model| {
@@ -402,7 +402,7 @@ fn daemon_new_workspace_composer_creates_and_sends_in_the_first_session() {
             "the admitted tab must track the current observed close identity: expected={expected:?}, stored={:?}",
             s.placements.with(|p| p.resources.clone())
         );
-        pane.close(&PaneItem::Session(key));
+        pane.close(&PaneItem::session(key));
         let queue = s.closes.get();
         assert!(
             !queue.requests.is_empty(),
@@ -445,7 +445,7 @@ fn daemon_new_workspace_composer_creates_and_sends_in_the_first_session() {
     wait_close!(move |_| ready.view().documents.iter().any(|d| d.editable));
     run(&mut core, driver, move |s| {
         let pane = Pane::new(&s.active());
-        let item = PaneItem::File(file);
+        let item = PaneItem::file(file);
         pane.open_file(item.clone());
         pane.close(&item);
         assert_eq!(
@@ -460,7 +460,12 @@ fn daemon_new_workspace_composer_creates_and_sends_in_the_first_session() {
     let binding = run(&mut core, driver, |s| {
         let pane = Pane::new(&s.active());
         pane.open_terminal();
-        let Some(PaneItem::Terminal(request)) = pane.selected().get() else {
+        let Some(request) = pane
+            .selected()
+            .get()
+            .as_ref()
+            .and_then(PaneItem::as_terminal)
+        else {
             panic!("new terminal selected");
         };
         s.connection
@@ -555,12 +560,12 @@ fn daemon_new_workspace_composer_creates_and_sends_in_the_first_session() {
     );
     let request = binding.request;
     run(&mut core, driver, move |s| {
-        Pane::new(&s.active()).select(PaneItem::Terminal(request));
+        Pane::new(&s.active()).select(PaneItem::terminal(request));
     });
     let closing_request = binding.request;
     run(&mut core, driver, move |s| {
         let pane = Pane::new(&s.active());
-        pane.close(&PaneItem::Terminal(closing_request));
+        pane.close(&PaneItem::terminal(closing_request));
         let id = s.closes.get().requests.last().unwrap().id;
         assert!(pane.confirm_close(id).is_some());
     });
@@ -572,7 +577,12 @@ fn daemon_new_workspace_composer_creates_and_sends_in_the_first_session() {
     run(&mut core, driver, move |s| {
         let pane = Pane::new(&s.active());
         pane.open_terminal();
-        let Some(PaneItem::Terminal(request)) = pane.selected().get() else {
+        let Some(request) = pane
+            .selected()
+            .get()
+            .as_ref()
+            .and_then(PaneItem::as_terminal)
+        else {
             panic!("new terminal selected");
         };
         let reopened = s

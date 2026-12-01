@@ -564,8 +564,10 @@ impl ViewState {
                 let mut hints = Vec::new();
                 for ((workspace, _), tabs) in &placements.destinations {
                     if workspace == &key
-                        && let Some(crate::nsh::window::pane::item::PaneItem::Session(session)) =
-                            &tabs.selected
+                        && let Some(session) = tabs
+                            .selected
+                            .as_ref()
+                            .and_then(crate::nsh::window::pane::item::PaneItem::as_session)
                         && !hints.contains(session)
                         && !self.dock_session_closed(&key, session)
                     {
@@ -646,21 +648,21 @@ mod tests {
                     .destinations
                     .entry((incoming.clone(), LeafId(0)))
                     .or_default();
-                target.items = vec![PaneItem::Terminal(7)];
+                target.items = vec![PaneItem::terminal(7)];
             });
             let items = Pane::new(&state).items();
             let seen = Rc::clone(&seen);
             effect(move || seen.borrow_mut().push(items.get()));
             state
         });
-        assert_eq!(*seen.borrow(), vec![vec![PaneItem::Session(session)]]);
+        assert_eq!(*seen.borrow(), vec![vec![PaneItem::session(session)]]);
         seen.borrow_mut().clear();
 
         let mut selection = state.workspace_selection.get_untracked();
         selection.record_admitted(7, incoming.clone());
         state.present_workspace_selection(selection);
 
-        assert_eq!(*seen.borrow(), vec![vec![PaneItem::Terminal(7)]]);
+        assert_eq!(*seen.borrow(), vec![vec![PaneItem::terminal(7)]]);
         assert!(state.selected.get_untracked().is_none());
         state.model.with_untracked(|model| {
             assert_eq!(model.selected.as_ref(), Some(&incoming));

@@ -18,7 +18,7 @@ pub(super) fn run(test: impl FnOnce(ViewState, SessionKey, SessionKey)) {
 fn desktop_round_trip_keeps_split_order_selected_and_active_leaf() {
     run(|state, a, b| {
         let capture = state
-            .capture_tab_drag(PaneItem::Session(a.clone()))
+            .capture_tab_drag(PaneItem::session(a.clone()))
             .unwrap();
         let target = state.drop_tab_at(&capture, LeafId(0), Edge::Left).unwrap();
         let workspace = a.workspace.clone();
@@ -31,11 +31,11 @@ fn desktop_round_trip_keeps_split_order_selected_and_active_leaf() {
         assert_eq!(state.dock_snapshot(&workspace), saved);
         assert_eq!(
             Pane::new(&state.for_leaf(0)).items().get(),
-            vec![PaneItem::Session(b)]
+            vec![PaneItem::session(b)]
         );
         assert_eq!(
             Pane::new(&state.for_leaf(target.0)).items().get(),
-            vec![PaneItem::Session(a)]
+            vec![PaneItem::session(a)]
         );
     });
 }
@@ -44,7 +44,7 @@ fn desktop_round_trip_keeps_split_order_selected_and_active_leaf() {
 fn dock_snapshot_can_run_after_drag_listener_owner_is_disposed() {
     run(|state, a, _| {
         let capture = state
-            .capture_tab_drag(PaneItem::Session(a.clone()))
+            .capture_tab_drag(PaneItem::session(a.clone()))
             .unwrap();
         state.drop_tab_at(&capture, LeafId(0), Edge::Right).unwrap();
         let expected = state.dock_snapshot(&a.workspace);
@@ -139,7 +139,7 @@ fn daemon_multiple_terminal_layout_round_trip_preserves_exact_owners() {
     pane.open_terminal_binding(a.request);
     pane.open_terminal_binding(b.request);
     let capture = state
-        .capture_tab_drag(PaneItem::Terminal(b.request))
+        .capture_tab_drag(PaneItem::terminal(b.request))
         .unwrap();
     let right = state.drop_tab_at(&capture, LeafId(0), Edge::Right).unwrap();
     let saved = state.dock_snapshot(&workspace);
@@ -150,11 +150,11 @@ fn daemon_multiple_terminal_layout_round_trip_preserves_exact_owners() {
     assert_eq!(state.dock_snapshot(&workspace), saved);
     assert_eq!(
         Pane::new(&state.for_leaf(0)).items().get(),
-        vec![PaneItem::Terminal(a.request)]
+        vec![PaneItem::terminal(a.request)]
     );
     assert_eq!(
         Pane::new(&state.for_leaf(right.0)).items().get(),
-        vec![PaneItem::Terminal(b.request)]
+        vec![PaneItem::terminal(b.request)]
     );
     assert_eq!(
         connection.retained_terminal(a.request).unwrap().scope,
@@ -190,7 +190,12 @@ fn daemon_multiple_terminal_layout_round_trip_preserves_exact_owners() {
         restored_generations
     );
     pane.open_terminal();
-    let Some(PaneItem::Terminal(created)) = pane.selected().get() else {
+    let Some(created) = pane
+        .selected()
+        .get()
+        .as_ref()
+        .and_then(PaneItem::as_terminal)
+    else {
         panic!("new terminal selected");
     };
     assert_ne!(created, a.request);
@@ -275,14 +280,14 @@ fn daemon_multiple_terminal_layout_round_trip_preserves_exact_owners() {
     assert_eq!(launched.controller.generation(), generation);
     assert_eq!(a.controller.generation(), restored_generations[0]);
     // Selecting a restored tab retains its original launch.
-    pane.select(PaneItem::Terminal(a.request));
+    pane.select(PaneItem::terminal(a.request));
     wait(&|| {
         a.controller.latest().is_some_and(|view| {
             view.state == octarium_ui_terminal::controller::TerminalState::Running
         })
     });
     let a_generation = a.controller.generation();
-    pane.select(PaneItem::Terminal(a.request));
+    pane.select(PaneItem::terminal(a.request));
     assert_eq!(
         a.controller.generation(),
         a_generation,
@@ -320,14 +325,14 @@ fn defaults_are_logical_ordered_and_do_not_reopen_closed_tabs() {
         }
         state
             .closed_tabs
-            .update(|tabs| tabs.push((a.workspace.clone(), PaneItem::Session(a.clone()))));
+            .update(|tabs| tabs.push((a.workspace.clone(), PaneItem::session(a.clone()))));
         state.reconcile_dock_tabs();
         assert_eq!(
             Pane::new(&state).items().get(),
-            vec![PaneItem::Session(b.clone())]
+            vec![PaneItem::session(b.clone())]
         );
         state.reconcile_dock_tabs();
-        assert_eq!(Pane::new(&state).items().get(), vec![PaneItem::Session(b)]);
+        assert_eq!(Pane::new(&state).items().get(), vec![PaneItem::session(b)]);
     });
 }
 
@@ -335,13 +340,13 @@ fn defaults_are_logical_ordered_and_do_not_reopen_closed_tabs() {
 fn repeated_dock_reconciliation_does_not_construct_pane_projections() {
     run(|state, a, _| {
         let capture = state
-            .capture_tab_drag(PaneItem::Session(a.clone()))
+            .capture_tab_drag(PaneItem::session(a.clone()))
             .unwrap();
         let terminal_leaf = state.drop_tab_at(&capture, LeafId(0), Edge::Left).unwrap();
         state.model.update(|m| m.status = Status::Observing);
         state.topology.update(|tree| tree.focus(LeafId(0)));
         state.for_leaf(terminal_leaf.0).session_surface.set(false);
-        let item = PaneItem::Terminal(7);
+        let item = PaneItem::terminal(7);
         let workspace = a.workspace;
         state.placements.update(|p| {
             let destination = p
