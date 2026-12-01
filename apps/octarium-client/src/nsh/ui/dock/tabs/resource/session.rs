@@ -1,7 +1,7 @@
 //! Dock presentation and menu target for a native session.
 use octarium_ui_surface::window::tab::Tab;
 
-use super::{Context, DockTab, Identity, Mark, Menu, Presentation, SessionKey};
+use super::{Context, DockTab, Identity, Menu, Presentation, SessionKey};
 
 pub(super) struct SessionTab<'a>(pub(super) &'a SessionKey);
 
@@ -32,7 +32,6 @@ impl DockTab for SessionTab<'_> {
                 title: tab.title(),
                 close_title: tab.close_title(),
                 accessibility: tab.accessibility(),
-                mark: Mark::Session(tab.agent()),
                 dirty: false,
             },
             Menu::Session(identity),

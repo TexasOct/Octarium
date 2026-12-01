@@ -2,7 +2,7 @@
 use octarium_domain::workspace::WorkspaceFileId;
 use octarium_ui_surface::window::tab::Tab;
 
-use super::{Context, DockTab, Mark, Menu, Presentation};
+use super::{Context, DockTab, Menu, Presentation};
 
 pub(super) struct FileTab<'a>(pub(super) &'a WorkspaceFileId);
 
@@ -25,7 +25,6 @@ impl DockTab for FileTab<'_> {
                 title: tab.title(),
                 close_title: tab.close_title(),
                 accessibility: tab.accessibility(),
-                mark: Mark::File(name),
                 dirty: tab.dirty(),
             },
             Menu::File,

@@ -91,20 +91,20 @@ pub(in crate::nsh) fn session_tab_presentation(
     );
     state.model.with_untracked(|model| {
         let saved = state.saved_session_tab_labels.get_untracked();
-        let (presentation, menu) = resource::project(
-            &PaneItem::Session(key.clone()),
-            &resource::Context {
-                copy: copy.read_only(),
-                model,
-                file_label: None,
-                saved_session_labels: saved.as_ref(),
-                terminals: state.terminal_projection,
-            },
-        );
-        let resource::Mark::Session(agent) = presentation.mark else {
-            unreachable!()
+        use octarium_ui_surface::window::tab::Tab;
+        let cached = saved
+            .as_ref()
+            .filter(|(workspace, _)| workspace == &key.workspace)
+            .and_then(|(_, labels)| labels.get(&key.session.0));
+        let row = model.sessions.iter().find(|row| &row.key == key);
+        let tab = octarium_ui_sessions::tab::SessionTab {
+            facts: model.session_tab_facts(key, cached),
+            state: row.map(|row| row.state.clone()),
+            status: None,
+            copy: copy.read_only(),
+            commit_rename: None,
         };
-        (presentation.title, agent, menu.identity().is_some())
+        (tab.title(), tab.agent(), row.is_some())
     })
 }
 

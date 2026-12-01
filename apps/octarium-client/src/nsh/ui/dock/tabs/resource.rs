@@ -2,7 +2,6 @@
 use std::collections::HashMap;
 
 use octarium_ui_files::view::editor::FileTabLabel;
-use octarium_ui_theme::brand::AgentMark;
 
 use super::*;
 use crate::nsh::window::pane::terminal::Projection;
@@ -21,18 +20,10 @@ pub(super) struct Context<'a> {
 }
 
 #[derive(Clone, PartialEq)]
-pub(super) enum Mark {
-    Session(Option<&'static AgentMark>),
-    File(String),
-    Terminal(Option<&'static AgentMark>),
-}
-
-#[derive(Clone, PartialEq)]
 pub(super) struct Presentation {
     pub(super) title: String,
     pub(super) close_title: String,
     pub(super) accessibility: String,
-    pub(super) mark: Mark,
     pub(super) dirty: bool,
 }
 
