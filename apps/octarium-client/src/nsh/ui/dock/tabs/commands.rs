@@ -12,7 +12,7 @@ struct Target {
 }
 impl Target {
     fn capture(state: &ViewState, row: TabRow) -> Self {
-        let rename = row.menu.identity().and_then(|id| {
+        let rename = row.target.identity.as_ref().and_then(|id| {
             state.model.with_untracked(|model| {
                 Some(crate::nsh::window::rename::SessionCapture {
                     request: id.request,
@@ -26,7 +26,7 @@ impl Target {
         Self {
             rename,
             resource: state.observed_drag_resource(&row.item),
-            terminal_projected: row.menu.terminal().is_some_and(|id| {
+            terminal_projected: row.target.terminal.is_some_and(|id| {
                 state
                     .terminal_projection
                     .with_untracked(|p| p.contains_key(&id))
@@ -44,8 +44,8 @@ impl Target {
         {
             return false;
         }
-        if matches!(self.row.menu, resource::Menu::Session(_))
-            && !self.row.menu.identity().is_some_and(|id| {
+        if self.row.target.session
+            && !self.row.target.identity.as_ref().is_some_and(|id| {
                 state.model.with(|m| {
                     id.present(m) && m.sessions.iter().filter(|r| r.key == id.key).count() == 1
                 })
@@ -81,7 +81,7 @@ impl Target {
             }
         }
         !self.terminal_projected
-            || self.row.menu.terminal().is_some_and(|id| {
+            || self.row.target.terminal.is_some_and(|id| {
                 state.terminal_projection.with(|p| {
                     p.get(&id)
                         .is_some_and(|projection| projection.request == id)
@@ -201,7 +201,7 @@ pub(super) fn inventory(
         })
         .into_element(),
     ];
-    if target.row.menu.offers_rename() {
+    if target.row.target.offers_rename() {
         let available = state.clone();
         let available_pane = pane.clone();
         let captured = target.clone();
@@ -268,7 +268,7 @@ pub(super) fn inventory(
                 .into_element(),
         );
     }
-    if let Some(id) = target.row.menu.terminal()
+    if let Some(id) = target.row.target.terminal
         && let Some(projection) = state
             .terminal_projection
             .with_untracked(|p| p.get(&id).cloned())

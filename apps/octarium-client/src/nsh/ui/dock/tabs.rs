@@ -5,9 +5,7 @@ use nsh_core::prelude::*;
 use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
 use octarium_i18n::message::{MessageId, UiValue};
 use octarium_ui_surface::{dock::tiling::Edge, menu};
-use octarium_ui_theme::style::{
-    self, ColorRole, StatusLight, dimension, shape, space,
-};
+use octarium_ui_theme::style::{self, ColorRole, StatusLight, dimension, shape, space};
 
 use crate::nsh::{
     ui::shell::layout::Layout,
@@ -70,7 +68,7 @@ struct TabRow {
     item: PaneItem,
     scope: MenuScope,
     presentation: resource::Presentation,
-    menu: resource::Menu,
+    target: resource::Target,
     indicator: Indicator,
 }
 
@@ -141,7 +139,7 @@ pub(crate) fn tabs(
                 items
                     .iter()
                     .map(|item| {
-                        let (presentation, menu) = resource::project(item, &cx);
+                        let (presentation, target) = resource::project(item, &cx);
                         let indicator = model
                             .selected
                             .as_ref()
@@ -152,7 +150,7 @@ pub(crate) fn tabs(
                             item: item.clone(),
                             scope: MenuScope::capture(model),
                             presentation,
-                            menu,
+                            target,
                             indicator,
                         }
                     })
@@ -194,7 +192,7 @@ pub(crate) fn tabs(
                                 let unavailable = computed(move || {
                                     row.with(|row| {
                                         !model.with(|model| row.scope.present(model))
-                                            || row.menu.identity().is_some_and(|identity| {
+                                            || row.target.identity.as_ref().is_some_and(|identity| {
                                                 !model.with(|model| identity.present(model))
                                             })
                                     })
@@ -203,7 +201,7 @@ pub(crate) fn tabs(
                                 let select = pane.clone();
                                 let close = pane.clone();
                                 let close_disabled = computed(move || {
-                                    disabled.get() || row.with(|row| matches!(&row.menu, resource::Menu::Session(None)))
+                                    disabled.get() || row.with(|row| row.target.session && row.target.identity.is_none())
                                 });
                                 let tab_ref = element_ref();
                                 state.dock_drag.register_tab(

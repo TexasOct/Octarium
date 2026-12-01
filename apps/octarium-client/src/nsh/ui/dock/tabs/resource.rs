@@ -29,31 +29,19 @@ pub(super) struct Presentation {
     pub(super) dirty: bool,
 }
 
+/// The command target a row exposes: a session fence, a terminal request, or
+/// just the item. Presentation is owned by the feature tab, not mirrored here.
 #[derive(Clone, PartialEq)]
-pub(super) enum Menu {
-    Session(Option<Identity>),
-    File,
-    Terminal(u64),
+pub(super) struct Target {
+    pub(super) session: bool,
+    pub(super) identity: Option<Identity>,
+    pub(super) terminal: Option<u64>,
 }
 
-impl Menu {
-    pub(super) fn identity(&self) -> Option<&Identity> {
-        match self {
-            Self::Session(identity) => identity.as_ref(),
-            Self::File | Self::Terminal(_) => None,
-        }
-    }
-
+impl Target {
+    /// Sessions and terminals keep a Rename entry; terminals show it disabled.
     pub(super) fn offers_rename(&self) -> bool {
-        // Terminals retain a disabled Rename entry.
-        matches!(self, Self::Session(_) | Self::Terminal(_))
-    }
-
-    pub(super) fn terminal(&self) -> Option<u64> {
-        match self {
-            Self::Terminal(request) => Some(*request),
-            Self::Session(_) | Self::File => None,
-        }
+        self.session || self.terminal.is_some()
     }
 }
 
@@ -153,10 +141,11 @@ pub(super) fn tab<'a>(
 }
 
 /// The Dock row's data plus the command target for this item.
-pub(super) fn project(item: &PaneItem, cx: &Context<'_>) -> (Presentation, Menu) {
-    let menu = match item {
-        PaneItem::Session(key) => Menu::Session(
-            cx.model
+pub(super) fn project(item: &PaneItem, cx: &Context<'_>) -> (Presentation, Target) {
+    let target = match item {
+        PaneItem::Session(key) => {
+            let identity = cx
+                .model
                 .sessions
                 .iter()
                 .find(|row| &row.key == key)
@@ -165,10 +154,23 @@ pub(super) fn project(item: &PaneItem, cx: &Context<'_>) -> (Presentation, Menu)
                     request: cx.model.request,
                     service: cx.model.service.clone(),
                     incarnation: row.incarnation,
-                }),
-        ),
-        PaneItem::File(_) => Menu::File,
-        PaneItem::Terminal(request) => Menu::Terminal(*request),
+                });
+            Target {
+                session: true,
+                identity,
+                terminal: None,
+            }
+        }
+        PaneItem::File(_) => Target {
+            session: false,
+            identity: None,
+            terminal: None,
+        },
+        PaneItem::Terminal(request) => Target {
+            session: false,
+            identity: None,
+            terminal: Some(*request),
+        },
     };
     let tab = tab(item, cx, None);
     (
@@ -178,6 +180,6 @@ pub(super) fn project(item: &PaneItem, cx: &Context<'_>) -> (Presentation, Menu)
             accessibility: tab.accessibility(),
             dirty: tab.dirty(),
         },
-        menu,
+        target,
     )
 }
