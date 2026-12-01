@@ -23,7 +23,7 @@ impl PaneItem {
         Self::Terminal(request)
     }
 
-    pub(super) fn is_session(&self) -> bool {
+    pub(crate) fn is_session(&self) -> bool {
         matches!(self, Self::Session(_))
     }
 
