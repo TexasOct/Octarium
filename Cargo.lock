@@ -5454,6 +5454,7 @@ dependencies = [
  "octarium-wire",
  "serde",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]

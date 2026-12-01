@@ -452,7 +452,7 @@ fn file_preview(
         .into_element()
 }
 
-fn image_labels(copy: ViewCopy) -> image::ImageLabels {
+pub(super) fn image_labels(copy: ViewCopy) -> image::ImageLabels {
     copy.with(|i18n| {
         let mut i18n = i18n.borrow_mut();
         image::ImageLabels {

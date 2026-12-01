@@ -321,6 +321,7 @@ fn count_inlines_chars(inlines: &[Inline]) -> usize {
                     node.text.chars().count()
                 }
             }
+            Inline::Image(_) => 1,
             _ => 0,
         })
         .sum()
@@ -673,6 +674,13 @@ fn apply_inlines(
                     }
                 }
             }
+            Inline::Image(_) => {
+                let start = *cursor;
+                *cursor += 1;
+                if start < reveal_limit {
+                    out.push(inline);
+                }
+            }
             _ => out.push(inline),
         }
     }
@@ -933,6 +941,43 @@ mod tests {
                 &doc.blocks[0],
                 Block::Paragraph { content } if matches!(&content[0], Inline::Text { text } if text == "Hi!")
             ));
+        });
+    }
+
+    #[test]
+    fn inline_image_is_gated_behind_preceding_text_reveal() {
+        run_in_runtime(|| {
+            let t0 = Instant::now();
+            let mut schedule = FadeSchedule::default();
+            let full = Document::new(vec![Block::paragraph(vec![
+                Inline::text("A".repeat(120)),
+                Inline::Image(nsh_base::text_view::Image::new("assets/chart.png")),
+            ])]);
+            let (doc1, active1) = schedule.step(full.clone(), true, ColorRole::Body, t0, false);
+            assert!(active1);
+            let Block::Paragraph { content } = &doc1.blocks[0] else {
+                panic!("expected paragraph");
+            };
+            assert!(
+                !content.iter().any(|inline| matches!(inline, Inline::Image(_))),
+                "image must wait until preceding text finishes revealing"
+            );
+
+            let (doc2, active2) = schedule.step(
+                full,
+                true,
+                ColorRole::Body,
+                t0 + Duration::from_millis(2000),
+                false,
+            );
+            assert!(!active2);
+            let Block::Paragraph { content } = &doc2.blocks[0] else {
+                panic!("expected paragraph");
+            };
+            assert!(
+                content.iter().any(|inline| matches!(inline, Inline::Image(_))),
+                "image reveals once preceding text finishes"
+            );
         });
     }
 }
