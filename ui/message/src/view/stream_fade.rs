@@ -211,7 +211,7 @@ impl StreamFade {
             allow_initial_fade,
             base_role,
             time::now(),
-            !streaming || reduce_motion(),
+            !streaming || !octarium_ui_theme::style::animations_active(),
         );
         if active {
             // Subscribe only while buffered or fading characters are active.

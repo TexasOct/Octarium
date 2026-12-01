@@ -121,6 +121,7 @@ struct Shared {
     archive: Mutex<ArchiveAdmission>,
     edits: Arc<Mutex<HashMap<WorkspaceFileId, Edit>>>,
     view: Mutex<EditorView>,
+    view_version: AtomicU64,
     sequence: AtomicU64,
     open_sequence: AtomicU64,
 }
@@ -167,6 +168,7 @@ impl Editor {
             archive: Mutex::new(ArchiveAdmission::Open),
             edits: Arc::new(Mutex::new(HashMap::new())),
             view: Mutex::new(EditorView::default()),
+            view_version: AtomicU64::new(0),
             sequence: AtomicU64::new(0),
             open_sequence: AtomicU64::new(0),
         });
@@ -282,7 +284,13 @@ impl Editor {
                 }
                 actor.remove_closed();
                 if let Some(shared) = shared {
-                    *shared.view.lock_or_recover() = actor.view();
+                    let next_view = actor.view();
+                    let mut view = shared.view.lock_or_recover();
+                    if *view != next_view {
+                        *view = next_view;
+                        shared.view_version.fetch_add(1, Ordering::Release);
+                    }
+                    drop(view);
                     for (pending, value) in actor.preparation_results.drain(..) {
                         pending.complete(value);
                     }
@@ -649,6 +657,11 @@ impl Editor {
         self.0.view.lock_or_recover().clone()
     }
 
+    /// Monotonically increases whenever the published `EditorView` changes.
+    pub fn view_version(&self) -> u64 {
+        self.0.view_version.load(Ordering::Acquire)
+    }
+
     /// Reads the published active file for this observation without copying documents.
     pub fn active_file(&self, scope: &FilesScope) -> Option<WorkspaceFileId> {
         let view = self.0.view.lock_or_recover();
@@ -831,6 +844,7 @@ impl Actor {
             }
             Command::Detach => {
                 self.scope = None;
+                self.execute = Arc::new(|_| Err("Editor detached".into()));
                 self.pending_opens.clear();
                 self.fail_prepared("Editor detached");
             }

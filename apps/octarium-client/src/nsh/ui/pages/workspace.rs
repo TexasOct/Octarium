@@ -309,6 +309,7 @@ pub(in crate::nsh) fn workspace_tiles(
                 focus,
                 || 0.0,
                 move || {
+                    provide_context(octarium_ui_theme::style::AnimationActive(reading_visible));
                     crate::nsh::ui::conversation::conversation_reading(
                         clip_state.clone(),
                         layout.clone(),

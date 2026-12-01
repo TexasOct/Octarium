@@ -31,7 +31,7 @@ pub fn status_glyph(status: Memo<StatusLight>, icon: &'static str) -> impl IntoE
     style::icon(icon)
         .text_color(move || style::color(status_tone(status.get())))
         .style_when(
-            move || status.get() == StatusLight::Running && !reduce_motion(),
+            move || status.get() == StatusLight::Running && style::animations_active(),
             |style| style.animate_pulse(),
         )
 }

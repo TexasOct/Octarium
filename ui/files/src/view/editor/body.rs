@@ -13,8 +13,15 @@ pub struct FileTabLabel {
 /// `current` is sampled untracked once per frame.
 pub fn editor_tab_label(current: Current) -> Memo<Option<FileTabLabel>> {
     let label = signal(None);
+    let last = std::rc::Rc::new(std::cell::RefCell::new(None::<Option<(Editor, u64)>>));
     let refresh = move || {
-        let next = current().and_then(|editor| tab_label(&editor.view()));
+        let editor = current();
+        let key = editor.as_ref().map(|e| (e.clone(), e.view_version()));
+        if last.borrow().as_ref() == Some(&key) {
+            return;
+        }
+        *last.borrow_mut() = Some(key);
+        let next = editor.and_then(|editor| tab_label(&editor.view()));
         if label.get_untracked() != next {
             label.set(next);
         }
@@ -58,8 +65,14 @@ pub fn editor_body(
     let custody = CompositionPin::new(composing);
     let snapshot = signal(EditorView::default());
     let owner = signal(None::<Editor>);
+    let last = std::rc::Rc::new(std::cell::RefCell::new(None::<Option<(Editor, u64)>>));
     let refresh = move || {
         let editor = current();
+        let key = editor.as_ref().map(|e| (e.clone(), e.view_version()));
+        if last.borrow().as_ref() == Some(&key) {
+            return;
+        }
+        *last.borrow_mut() = Some(key);
         let next = editor.as_ref().map(Editor::view).unwrap_or_default();
         if snapshot.get_untracked() != next {
             snapshot.set(next);

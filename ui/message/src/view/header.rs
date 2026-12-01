@@ -218,7 +218,7 @@ pub(super) fn header(
                         .w(px(dimension::ACTIVITY_ICON))
                         .h(px(dimension::ACTIVITY_ICON))
                         .style_when(
-                            move || running.get() && !reduce_motion(),
+                            move || running.get() && style::animations_active(),
                             |s| s.animate_pulse(),
                         )
                         .text_color(move || {

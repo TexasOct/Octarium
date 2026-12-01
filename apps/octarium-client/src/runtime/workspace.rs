@@ -435,7 +435,7 @@ impl Worker {
             lanes.get(&key).and_then(std::sync::Weak::upgrade)
         };
         self.retain_content = retain;
-        self.retire_close_workspace(&key);
+        self.close_workspaces.clear();
         if self.daemons.owns_backend(&key.backend) {
             self.daemons
                 .apply_secondary_to_model(&key.backend, &mut self.model);

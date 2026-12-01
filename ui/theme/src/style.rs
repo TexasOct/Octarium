@@ -63,6 +63,17 @@ pub fn animate_disclosure() {
     }
 }
 
+/// Visibility gate for continuous animations inside retained hidden subtrees
+/// (such as parked session instances or inactive workspace pages).
+/// When absent, animations follow the system Reduce Motion preference.
+#[derive(Clone, Copy)]
+pub struct AnimationActive(pub Memo<bool>);
+
+/// Whether continuous animations should run in the current subtree.
+pub fn animations_active() -> bool {
+    !reduce_motion() && use_context::<AnimationActive>().is_none_or(|gate| gate.0.get())
+}
+
 /// Three sky-blue accent dots pulsing in a rhythmic wave with a calm rest
 /// pause between sweeps, respecting Reduce Motion.
 pub fn wave_dots(
@@ -71,7 +82,7 @@ pub fn wave_dots(
     active: impl Fn() -> bool + Copy + 'static,
 ) -> View {
     let phase = signal(255u8);
-    let animate = computed(move || active() && !reduce_motion());
+    let animate = computed(move || active() && animations_active());
     let task: std::rc::Rc<std::cell::RefCell<Option<nsh_core::element::Spawned<()>>>> =
         std::rc::Rc::new(std::cell::RefCell::new(None));
     let cleanup_task = std::rc::Rc::clone(&task);
@@ -1211,7 +1222,7 @@ pub fn status_light(status: Memo<StatusLight>) -> impl IntoElement {
                 .rounded_full()
                 .bg(move || color(status_role(status.get())))
                 .style_when(
-                    move || status.get() == StatusLight::Running && !reduce_motion(),
+                    move || status.get() == StatusLight::Running && animations_active(),
                     |style| style.animate_pulse(),
                 )
         },
@@ -1319,7 +1330,7 @@ pub fn composer_send_action(
                 icon("loader-circle")
                     .w(px(dimension::COMPOSER_ACTION_ICON))
                     .h(px(dimension::COMPOSER_ACTION_ICON))
-                    .style_when(|| !reduce_motion(), |s| s.animate_spin())
+                    .style_when(animations_active, |s| s.animate_spin())
                     .into_element()
             } else {
                 icon("arrow-up")

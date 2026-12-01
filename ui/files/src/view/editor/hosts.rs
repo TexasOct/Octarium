@@ -144,8 +144,18 @@ pub fn document_hosts(
     // Parent-owned values, never handles to signals disposed with a child.
     let pins = signal(Vec::<(HostKey, bool, bool)>::new());
     let registry = editors.clone();
+    let last_versions = std::rc::Rc::new(std::cell::RefCell::new(None::<Vec<(Editor, u64)>>));
     let refresh = move || {
         let Some(editors) = registry() else { return };
+        let current_versions: Vec<(Editor, u64)> = editors
+            .iter()
+            .map(|editor| (editor.clone(), editor.view_version()))
+            .collect();
+        let has_detached = rows.with_untracked(|rows| rows.iter().any(|row| !row.current));
+        if !has_detached && last_versions.borrow().as_ref() == Some(&current_versions) {
+            return;
+        }
+        *last_versions.borrow_mut() = Some(current_versions);
         let mut next: Vec<_> = editors
             .into_iter()
             .flat_map(|editor| {

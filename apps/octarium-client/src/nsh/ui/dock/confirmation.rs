@@ -478,7 +478,7 @@ pub(crate) fn close(state: ViewState, copy: ReadSignal<Rc<RefCell<I18n>>>) -> im
                                                 .h(px(17.0))
                                                 .text_color(style::color(ColorRole::Accent))
                                                 .style_when(
-                                                    || !reduce_motion(),
+                                                    style::animations_active,
                                                     |s| s.animate_spin(),
                                                 )
                                                 .into_element(),
