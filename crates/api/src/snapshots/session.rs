@@ -224,6 +224,25 @@ impl SessionSnapshot {
                 _ => None,
             })
             .collect();
+        let mut meta_ids = ids.clone();
+        if start == 0 {
+            // Preserve non-timeline ancestry links (e.g. session info, custom
+            // state, hidden entries) when the timeline itself is unclipped so
+            // root reachability checks do not mistake them for omitted pages.
+            let parents: std::collections::HashMap<&str, &str> = source
+                .history_entries
+                .iter()
+                .filter_map(|entry| Some((entry.id.as_deref()?, entry.parent_id.as_deref()?)))
+                .collect();
+            let mut stack: Vec<&str> = ids.iter().copied().collect();
+            while let Some(id) = stack.pop() {
+                if let Some(&parent) = parents.get(id)
+                    && meta_ids.insert(parent)
+                {
+                    stack.push(parent);
+                }
+            }
+        }
         // Pending records are deliberately absent from the reading window.
         // Do not promote their remaining metadata to confirmed evidence.
         let pending: std::collections::HashSet<_> = source
@@ -236,14 +255,18 @@ impl SessionSnapshot {
         body.history_entries = source
             .history_entries
             .iter()
-            .filter(|entry| entry.id.as_deref().is_some_and(|id| ids.contains(id)))
+            .filter(|entry| entry.id.as_deref().is_some_and(|id| meta_ids.contains(id)))
             .map(|entry| {
                 let mut meta = octarium_domain::session::history::EntryMeta::without_raw(
                     entry.id.clone(),
                     entry.parent_id.clone(),
                     entry.timestamp.clone(),
                 );
-                if entry.id.as_deref().is_some_and(|id| !pending.contains(id)) {
+                if entry
+                    .id
+                    .as_deref()
+                    .is_some_and(|id| ids.contains(id) && !pending.contains(id))
+                {
                     meta.canonical_kind = entry.canonical_kind;
                 }
                 meta

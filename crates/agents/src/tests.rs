@@ -395,3 +395,51 @@ fn history_pages_route_captured_native_owner_and_refuse_stale_identity() {
     ));
     assert_eq!(trace.history_reads.lock().unwrap().len(), 1);
 }
+
+#[test]
+fn history_pages_honor_workspace_checkout_root_and_reject_project_root() {
+    use octarium_agent_protocol::{HistoryOpenLimits, HistoryPageError};
+    let f = fixture();
+    let checkout = f._dir.path().join("checkout");
+    std::fs::create_dir(&checkout).unwrap();
+    let worktree_id = octarium_domain::workspace::WorkspaceId::new();
+    let definition = octarium_domain::workspace::WorkspaceDefinition {
+        id: worktree_id.clone(),
+        project_id: f.project.clone(),
+        checkout: Some(checkout.clone()),
+        name: "Worktree".into(),
+        session_ids: vec![],
+    };
+    f.registry.register_workspace(definition.clone()).unwrap();
+    let worktree_key = octarium_api::WorkspaceKey {
+        backend: f.workspace.backend.clone(),
+        workspace: worktree_id,
+    };
+
+    let trace = Arc::new(Trace::default());
+    let native = NativeSessionIdentity::new(
+        SessionId::new("native-worktree"),
+        NativeSessionRef::opaque("first", "native-worktree"),
+    );
+    *trace.native.lock().unwrap() = Some(native.clone());
+    let directory = AgentDirectory::new(registry(&trace, [&[], &[]]), AgentKey::new("first"))
+        .unwrap()
+        .scoped(f.registry.clone(), worktree_key);
+    let local = SessionId::new("local-worktree");
+    directory.bind(&local).unwrap();
+    let mut host = directory.host();
+    host.start(AgentLaunchRequest::new(local.clone(), checkout.clone()))
+        .unwrap();
+
+    let (catalog, captured) = directory.history_catalog(&local).unwrap();
+    assert_eq!(captured, native);
+    catalog
+        .open_history_pages(&checkout, &native, HistoryOpenLimits::default())
+        .unwrap();
+    assert!(matches!(
+        catalog.open_history_pages(&f.root, &native, HistoryOpenLimits::default()),
+        Err(HistoryPageError::Catalog(
+            AgentCatalogError::Conflict { .. }
+        ))
+    ));
+}

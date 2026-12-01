@@ -57,6 +57,7 @@ enum ReadState {
         revision: u64,
         retry_spent: bool,
         direction: HistoryRequest,
+        tail_anchored_at_first: bool,
     },
     Waiting {
         due: Instant,
@@ -421,13 +422,14 @@ impl PagedSession {
 
     #[cfg(test)]
     fn install_page(&mut self, page: SessionHistoryPage, tail: bool) -> Result<(), BackendError> {
-        self.install_older_page(page, tail, &[], |_| None)
+        self.install_older_page(page, tail, false, &[], |_| None)
     }
 
     fn install_older_page(
         &mut self,
         page: SessionHistoryPage,
         tail: bool,
+        tail_anchored_at_first: bool,
         protected: &[String],
         _verified_leaf: impl Fn(&[SessionEntry]) -> Option<(String, Option<String>)>,
     ) -> Result<(), BackendError> {
@@ -446,6 +448,11 @@ impl PagedSession {
         }
 
         let incoming = checked_entries(page.entries.iter()).map_err(admission_error)?;
+        // An exclusive strict tail request anchored at `entries[0]` returns an
+        // empty page with no continuation when `entries[0]` is already the first
+        // native record; that confirms EOF rather than a rewrite.
+        let confirmed_at_native_start =
+            tail_anchored_at_first && incoming.is_empty() && page.next_older.is_none();
         let recovering = anchored_reopen && !self.entries.is_empty();
         // A fresh view may reuse native IDs after a rewrite. Proof requires
         // an identical retained record, not merely an incoming parent ID.
@@ -470,7 +477,7 @@ impl PagedSession {
                     .entries
                     .first()
                     .and_then(|entry| entry.meta.parent_id.as_deref());
-        if recovering {
+        if recovering && !confirmed_at_native_start {
             // Same native id with the same parent link is the same record: the
             // snapshot projection and a saved-history page materialise the same
             // message differently, so payload equality is not an identity test.
@@ -882,6 +889,7 @@ impl HistoryPager {
             generation,
             retry_spent,
             direction,
+            tail_anchored_at_first,
             ..
         } = &session.read
         else {
@@ -898,6 +906,7 @@ impl HistoryPager {
         let generation = *generation;
         let retry_spent = *retry_spent;
         let direction = *direction;
+        let tail_anchored_at_first = *tail_anchored_at_first;
         session.read = ReadState::Idle;
         match polled {
             Ok(QueryResult::SessionHistoryPage(page)) => {
@@ -913,6 +922,7 @@ impl HistoryPager {
                         .install_older_page(
                             (*page).clone(),
                             direction == HistoryRequest::Tail,
+                            tail_anchored_at_first,
                             &protected,
                             |chunk| transcripts.newest_verified_in(key, chunk),
                         )
@@ -1668,19 +1678,28 @@ fn published_entries(snapshot: &SessionSnapshot) -> Vec<SessionEntry> {
 fn tail_available(snapshot: &SessionSnapshot) -> bool {
     snapshot.reading_window.is_some_and(|window| {
         if window.timeline_start == 0 {
-            if let Some(boundary) = oldest_native_boundary(snapshot) {
-                if reaches_root_in_snapshot(snapshot, boundary) {
-                    return false;
-                }
-            } else if !snapshot.conversation.timeline.iter().any(|item| {
-                matches!(
-                    item,
-                    octarium_domain::TimelineItem::HistoryMessage(_)
-                        | octarium_domain::TimelineItem::Compaction(_)
-                )
-            }) {
-                // A brand-new live session (or empty timeline) with no clipped
-                // items has no saved history before the visible window.
+            if let Some(boundary) = oldest_native_boundary(snapshot)
+                && reaches_root_in_snapshot(snapshot, boundary)
+            {
+                return false;
+            }
+            // In an unclipped timeline, a live-only message before any
+            // committed history item (or a timeline with no committed history
+            // items at all) has no saved history before the visible window.
+            let starts_with_live_only =
+                snapshot
+                    .conversation
+                    .timeline
+                    .iter()
+                    .find_map(|item| match item {
+                        octarium_domain::TimelineItem::Message(message) => {
+                            Some(message.source_entry_id.is_none())
+                        }
+                        octarium_domain::TimelineItem::HistoryMessage(_)
+                        | octarium_domain::TimelineItem::Compaction(_) => Some(false),
+                        _ => None,
+                    });
+            if matches!(starts_with_live_only, None | Some(true)) {
                 return false;
             }
         }
@@ -1727,6 +1746,11 @@ fn oldest_native_boundary(
                 message.source_entry_id.as_deref()
             }
             TimelineItem::Compaction(compaction) => compaction.producer_id(),
+            TimelineItem::Marker(marker) => marker
+                .id
+                .strip_suffix(":model")
+                .or_else(|| marker.id.strip_suffix(":thinking")),
+            TimelineItem::Unknown(item) => item.source_entry_id.as_deref(),
             _ => None,
         })?;
     snapshot
@@ -1798,6 +1822,14 @@ fn admit_page(
     let revision = session.revision;
     let strict_anchor =
         before.is_none() && anchor.is_some() && backend.supports_strict_history_anchor();
+    let tail_anchored_at_first = direction == HistoryRequest::Tail
+        && strict_anchor
+        && anchor.is_some()
+        && anchor.as_deref()
+            == session
+                .entries
+                .first()
+                .and_then(|entry| entry.meta.id.as_deref());
     match backend.query(Query::SessionHistoryPage {
         session: session.key.clone(),
         anchor,
@@ -1814,6 +1846,7 @@ fn admit_page(
                 revision,
                 retry_spent: retry,
                 direction,
+                tail_anchored_at_first,
             };
             session.error = None;
             logging::page_requested(
