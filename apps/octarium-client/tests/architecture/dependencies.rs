@@ -435,6 +435,8 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "serde",
                 // Worker-owned UTF-8 attachment framing, also native protocol values.
                 "serde_json",
+                // Session draft store queue workers.
+                "tokio",
                 // macOS-only, for the composer host and views.
                 "nsh-base",
                 "nsh-platform-macos",

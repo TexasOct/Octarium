@@ -293,7 +293,7 @@ fn another_process_lock_refuses_without_modifying_the_document() {
     let child = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "persistence::drafts::session_drafts::tests::child_lock_attempt",
+            "controller::drafts::store::tests::child_lock_attempt",
             "--nocapture",
         ])
         .env("OCTARIUM_DRAFT_LOCK_TEST", directory.path())
@@ -337,7 +337,7 @@ fn a_process_killed_after_commit_leaves_payload_and_proof_together() {
     let mut child = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "persistence::drafts::session_drafts::tests::child_commit_then_wait",
+            "controller::drafts::store::tests::child_commit_then_wait",
             "--nocapture",
         ])
         .env("OCTARIUM_DRAFT_CRASH_TEST", directory.path())

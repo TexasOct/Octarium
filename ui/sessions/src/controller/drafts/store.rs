@@ -12,12 +12,15 @@ use octarium_domain::{
 };
 use serde::{Deserialize, Serialize};
 #[cfg(test)]
-use {super::super::base::draft_io::private_directory_with_sync, std::path::Path};
+use {octarium_store::persistence::base::private_directory_with_sync, std::path::Path};
 
 mod worker;
 
-use super::super::base::draft_io::{lock_document, private_directory, sync_directory};
-use crate::persistence::{DraftScope, hex_digest};
+use octarium_store::persistence::{
+    DraftScope,
+    base::{lock_document, private_directory, sync_directory},
+    hex_digest,
+};
 
 const PAYLOAD_VERSION: u32 = 1;
 const HANDOFF_VERSION: u32 = 2;
@@ -347,7 +350,7 @@ impl Document {
                 "session draft document is too large",
             ));
         }
-        crate::persistence::base::atomic::write_atomic_private(path, &bytes)
+        octarium_store::persistence::base::atomic::write_atomic_private(path, &bytes)
             .map_err(|error| storage(ErrorCode::WriteFailed, error))
     }
 }

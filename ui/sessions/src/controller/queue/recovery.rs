@@ -561,7 +561,9 @@ mod receipt_origin_tests {
         ConversationDrafts,
         session::{PromptFile, PromptImage},
     };
-    use octarium_store::persistence::{DraftScope, SessionDraftStore};
+    use octarium_store::persistence::DraftScope;
+
+    use crate::controller::SessionDraftStore;
 
     use super::{
         tests::{DraftPort, custody},

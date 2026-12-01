@@ -20,7 +20,19 @@ const PENDING_LIMIT: usize = 256;
 const CONCURRENT_DOCUMENTS: usize = 4;
 
 pub(super) fn standalone_runtime() -> Result<&'static Handle, BackendError> {
-    crate::persistence::standalone_runtime()
+    static RUNTIME: OnceLock<Result<tokio::runtime::Runtime, String>> = OnceLock::new();
+    RUNTIME
+        .get_or_init(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(1)
+                .enable_time()
+                .thread_name("octarium-session-draft-tasks")
+                .build()
+                .map_err(|error| error.to_string())
+        })
+        .as_ref()
+        .map(tokio::runtime::Runtime::handle)
+        .map_err(|error| BackendError::new(ErrorCode::WorkerFailed, error.as_str()))
 }
 
 type Request = AdmittedRequest<Operation, SessionDraft>;

@@ -1,13 +1,11 @@
 //! Workspace-scoped editor drafts, stored separately from GUI metadata and project files.
 //!
 //! This module is the draft namespace root: it owns the persisted draft records
-//! and exposes the scope keys, the split-generation file-draft adapter and the
-//! composer (session) draft store.
+//! and exposes the scope keys and the split-generation file-draft adapter.
 
 pub(super) mod draft_scope;
 pub(super) mod file_drafts;
 mod redb_drafts;
-pub(super) mod session_drafts;
 
 use std::{
     fs::{self, File},
@@ -27,7 +25,6 @@ pub use self::{
         FilesClientPersistence, GenerationDraftStore, copy_workspace_drafts,
         prepare_client_draft_dir,
     },
-    session_drafts::SessionDraftStore,
 };
 use super::base::atomic::write_atomic_with_names;
 use crate::{files::service::MAX_EDITABLE_BYTES, persistence::UiMetadataStore};

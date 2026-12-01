@@ -11,7 +11,7 @@ mod state;
 pub use base::PrivateBlobStore;
 pub use drafts::{
     DraftAdapterError, DraftScope, DraftSourceState, DraftStore, FileDraft, FilesClientPersistence,
-    GenerationDraftStore, SessionDraftStore, copy_workspace_drafts, prepare_client_draft_dir,
+    GenerationDraftStore, copy_workspace_drafts, prepare_client_draft_dir,
 };
 pub use file_operations::{FileOperationJournal, FileOperationLease};
 pub use metadata::{

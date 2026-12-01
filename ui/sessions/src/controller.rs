@@ -42,7 +42,7 @@ mod history;
 mod window;
 pub use drafts::{
     AttachmentContent, AttachmentSource, AttachmentView, ComposerView, ConfirmedSend, DraftFactory,
-    ImportAttachments, MAX_COMPOSER_ATTACHMENTS, RemoveAttachment, SendIntent,
+    ImportAttachments, MAX_COMPOSER_ATTACHMENTS, RemoveAttachment, SendIntent, SessionDraftStore,
     load_workspace_attachment,
 };
 mod inspections;

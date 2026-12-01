@@ -78,7 +78,7 @@ impl Connection {
         let draft_root = client_directory.join("session-drafts-v1");
         let draft_runtime = crate::async_runtime::runtime().clone();
         let draft_factory = DraftFactory::new(move |key| {
-            octarium_store::persistence::SessionDraftStore::new(
+            octarium_ui_sessions::controller::SessionDraftStore::new(
                 draft_root.clone(),
                 octarium_store::persistence::DraftScope::new(
                     key.workspace.backend.clone(),

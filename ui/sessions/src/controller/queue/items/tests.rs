@@ -269,9 +269,12 @@ fn edit_and_stop_receipt_orders_import_only_canonical_item_recovery_once_and_pre
         ConversationDrafts,
         session::{PromptFile, PromptImage},
     };
-    use octarium_store::persistence::{DraftScope, SessionDraftStore};
+    use octarium_store::persistence::DraftScope;
 
-    use crate::controller::queue::control::{StopIntent, Stops};
+    use crate::controller::{
+        SessionDraftStore,
+        queue::control::{StopIntent, Stops},
+    };
     for stop_first in [false, true] {
         let (backend, mut snapshot, item) = fixture();
         snapshot.runtime = RuntimeState::Running;
@@ -421,7 +424,9 @@ fn edit_and_stop_receipt_orders_import_only_canonical_item_recovery_once_and_pre
 fn legacy_receipt_proof_retains_original_payload_and_reports_block_without_import_or_replay() {
     use octarium_api::{QueueRecoveryKey, SessionDraft, commands::QueuePayload};
     use octarium_domain::ConversationDrafts;
-    use octarium_store::persistence::{DraftScope, SessionDraftStore};
+    use octarium_store::persistence::DraftScope;
+
+    use crate::controller::SessionDraftStore;
 
     let (backend, mut snapshot, item) = fixture();
     let mut items = Items::default();

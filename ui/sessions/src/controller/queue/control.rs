@@ -534,7 +534,9 @@ mod tests {
     fn stop_restoration_preserves_draft_without_publishing_success_feedback() {
         use std::time::{Duration, Instant};
 
-        use octarium_store::persistence::{DraftScope, SessionDraftStore};
+        use octarium_store::persistence::DraftScope;
+
+        use crate::controller::SessionDraftStore;
 
         for (has_payload, abort_fails) in [(false, false), (true, false), (true, true)] {
             let (mut stops, lease) = original(
