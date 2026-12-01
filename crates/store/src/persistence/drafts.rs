@@ -28,7 +28,7 @@ pub use self::{
     },
     session_drafts::SessionDraftStore,
 };
-use super::metadata::store::write_atomic_with_names;
+use super::base::atomic::write_atomic_with_names;
 use crate::{
     files::service::{FileFingerprint, LineEnding, MAX_EDITABLE_BYTES, validate_text_for_save},
     persistence::UiMetadataStore,

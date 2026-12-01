@@ -347,7 +347,7 @@ impl Document {
                 "session draft document is too large",
             ));
         }
-        crate::persistence::metadata::store::write_atomic_private(path, &bytes)
+        crate::persistence::base::atomic::write_atomic_private(path, &bytes)
             .map_err(|error| storage(ErrorCode::WriteFailed, error))
     }
 }

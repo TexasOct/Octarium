@@ -3,6 +3,7 @@
 //! Nothing under `persistence::base` may mention workspaces, sessions, files,
 //! drafts, or UI layout.
 
+pub(crate) mod atomic;
 pub(crate) mod draft_io;
 pub(crate) mod kv;
 mod private_blob;
