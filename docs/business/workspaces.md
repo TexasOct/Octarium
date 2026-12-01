@@ -43,6 +43,12 @@ RegisterWorkspace(definition)
 新建草稿选择隔离 worktree 时，首次发送由 daemon 基于原 Project 创建 checkout，并将绑定与
 Workspace 一起持久化，不注册额外的 Project。已有记录不迁移。
 
+托管 checkout 只能由 daemon 分配：注册请求只带起点 commit（完整的 40/64 位 id），不带
+checkout 路径。worktree 建在 daemon 数据目录下的私有目录里，名字由 daemon 生成，数据
+目录落在源仓库内时拒绝分配。新 checkout 不能接管已有会话，起点项目必须已注册。注册在
+开写前就被拒（无效输入、冲突、找不到）时回滚刚建的 worktree；开写之后才出现的失败不
+假装回滚。
+
 - **归档**：`registry.set_workspace_archived` 用 generation + revision 栅栏；归档后的工作区
   从快照与解析中消失（访问返回不可用），恢复只是撤销标记。归档前的预检是
   `CheckWorkspaceArchive`：仍有未完成的会话工作、保留队列或未 settled 的会话时返回 `Busy`。
@@ -123,6 +129,12 @@ ListDirectory / ResolveFile(path) → FileKey
 - 草稿按 workspace 隔离（`client-drafts/<backend>/<workspace>/`），崩溃后可恢复。
 - 新建文件走 `files.create.v1`，带 originals/receipt 语义，重复提交不会覆盖。
 - 目录树读取走 `files.tree_stream`，是流式而非一次性全量。
+- 文件树的改名与删除走 `files.access`。新名字须非空、不是 `.` / `..`、≤ 255 字节、不含
+  控制字符与路径分隔符；改名不覆盖已存在的条目，删除目录是递归的；两者都相对已校验
+  的父目录句柄执行，symlink 不能把操作带出工作区。
+- 图片只经 daemon 读取：`image_open` / `image_read` / `image_close` 分块传输，超过
+  32 MiB 直接拒绝；客户端按收到的字节重算大小与 SHA-256，与 daemon 的指纹不符即视为
+  操作期间被改动。
 
 ## 偏好、外观与本地化
 

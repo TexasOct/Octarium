@@ -17,6 +17,7 @@ $HOME/.octarium/
       client-drafts/
         <backend-sha256>/<workspace-sha256>/   按工作区隔离的草稿
   sessions/                 agent 原生会话记录（按 agent 产品布局）
+  worktrees/                daemon 分配的隔离 checkout（owner-only）
   client/                   客户端全局数据：偏好、daemon 注册（`daemon-profiles-v1.json`）
   run/                      owner-only 运行时目录：socket 与 token
   logs/                     成对的文本/JSONL 日志段
@@ -24,6 +25,11 @@ $HOME/.octarium/
 
 路径只由 `octarium-paths` 计算：`OCTARIUM_UI_DATA_DIR`、`OCTARIUM_SESSION_DIR`、
 `OCTARIUM_CLIENT_DATA_DIR` 保留原语义，未设置时全部落在 `~/.octarium` 之下。
+
+管理目录与文件的判定只写在 `octarium-paths`，各进程不各写一套：目录必须是绝对路径且
+不含 `..`，每一级祖先只能是本人或 root 拥有、且不能被组/他人写（root 的 sticky 临时
+根除外，用户 symlink 不能重定向）；管理文件必须是本人拥有的单链接普通文件，且组/他人
+不可写。部署锁是 `flock` 的长期 inode，永不 unlink，锁身份不会变。
 
 ## split store：一次发布一个 generation
 
@@ -80,6 +86,7 @@ $HOME/.octarium/
 | generation 目录不完整 | 不采用；manifest 仍指向旧 generation |
 | `backend_id` 不匹配 | 拒绝 hydrate，报告身份冲突而不是复用旧文档 |
 | v3 文档存在且未迁移 | 在打开路径做一次可逆迁移，保留 v3 供回滚 |
+| 后端注册表是旧版本（v1–v5） | 在同一代内只读解码并升级到内存里的当前版本（v6）；只写当前版本，未知或更高版本拒绝打开 |
 | 进程崩溃 | 单实例锁随进程消失；未提交的 generation 不会被采用 |
 | 草稿写入中断 | 草稿按工作区隔离，读取时忽略不完整条目 |
 
