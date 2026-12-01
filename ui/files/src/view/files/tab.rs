@@ -145,7 +145,7 @@ impl Renamable for FileTab<'_> {
 
 /// The tree's rename rules, shared by the tab contract and the window's form:
 /// the name must be a valid entry name and must differ from the current one.
-pub fn validate_entry_rename(current: &str, candidate: &str) -> Result<(), RenameError> {
+pub fn validate_entry_name(candidate: &str) -> Result<(), RenameError> {
     if candidate.is_empty() {
         return Err(RenameError::Empty);
     }
@@ -156,6 +156,11 @@ pub fn validate_entry_rename(current: &str, candidate: &str) -> Result<(), Renam
             RenameError::Invalid
         });
     }
+    Ok(())
+}
+
+pub fn validate_entry_rename(current: &str, candidate: &str) -> Result<(), RenameError> {
+    validate_entry_name(candidate)?;
     if candidate == current {
         return Err(RenameError::Duplicate);
     }

@@ -353,8 +353,11 @@ pub(crate) fn inline_file_rename(
                     let unchanged_name = current_name.clone();
                     let valid = computed(move || {
                         let candidate = value.get();
-                        octarium_store::files::valid_entry_name(&candidate)
-                            && candidate != unchanged_name
+                        octarium_ui_files::view::files::validate_entry_rename(
+                            &unchanged_name,
+                            &candidate,
+                        )
+                        .is_ok()
                     });
                     let select_end = Some(rename_select_end(&current_name, is_directory));
                     inline_naming(
@@ -408,7 +411,10 @@ pub(crate) fn inline_file_rename(
                                 let candidate = value.get();
                                 if candidate != current_name
                                     && !candidate.is_empty()
-                                    && !octarium_store::files::valid_entry_name(&candidate)
+                                    && octarium_ui_files::view::files::validate_entry_name(
+                                        &candidate,
+                                    )
+                                    .is_err()
                                 {
                                     return (tr(MessageId::FileCreateInvalid), ColorRole::Danger);
                                 }
