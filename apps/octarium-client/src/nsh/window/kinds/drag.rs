@@ -7,6 +7,29 @@ use crate::nsh::window::{
     },
 };
 
+/// The editor that authorizes a file drop in `workspace`.
+pub(crate) fn file_authority(
+    state: &ViewState,
+    workspace: &octarium_api::WorkspaceKey,
+) -> Option<(
+    octarium_ui_files::editor::Editor,
+    octarium_ui_files::browser::FilesScope,
+)> {
+    let editor = state.file_editor(workspace)?;
+    let scope = editor.view().scope?;
+    Some((editor, scope))
+}
+
+/// The session payload, when `item` is a session.
+pub(crate) fn session_key(item: &PaneItem) -> Option<&octarium_api::SessionKey> {
+    item.as_session()
+}
+
+/// The last session tab in `items`, used when the selected one was removed.
+pub(crate) fn last_session(items: &[PaneItem]) -> Option<octarium_api::SessionKey> {
+    items.iter().rev().find_map(PaneItem::as_session).cloned()
+}
+
 /// The canonical resource for `item` in the window's current registry.
 pub(crate) fn capture(state: &ViewState, item: &PaneItem) -> Option<ResourcePlacementId> {
     state.model.with(|m| {

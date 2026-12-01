@@ -130,9 +130,7 @@ impl ViewState {
             })
             .collect::<Vec<_>>();
         let file_authority = if observed.iter().any(|(item, _)| item.kind() == "file") {
-            let editor = self.file_editor(&workspace)?;
-            let scope = editor.view().scope?;
-            Some((editor, scope))
+            Some(super::kinds::drag::file_authority(self, &workspace)?)
         } else {
             None
         };
@@ -240,7 +238,7 @@ impl ViewState {
             return None;
         }
 
-        if let Some(PaneItem::File(file)) = &capture.item {
+        if let Some(file) = capture.item.as_ref().and_then(PaneItem::as_file) {
             let editor = self.file_editor(&capture.workspace)?;
             let view = editor.view();
             if view.active.as_ref() != Some(file) {
@@ -370,18 +368,18 @@ impl ViewState {
         destination.selected = Some(item.clone());
         let resource = capture.resource.clone()?;
         placements.resources.insert(resource.clone(), next);
-        match item {
-            PaneItem::File(_) => {
+        match item.kind() {
+            "file" => {
                 placements.editor = Some(next);
                 placements.canonical.insert(CanonicalHost::Editor, resource);
             }
-            PaneItem::Terminal(_) => {
+            "terminal" => {
                 placements.terminal = Some(next);
                 placements
                     .canonical
                     .insert(CanonicalHost::Terminal, resource);
             }
-            PaneItem::Session(_) => (),
+            _ => {}
         }
         if next != capture.source && source_items.is_empty() {
             topology.retire(capture.source)?;
@@ -397,33 +395,35 @@ impl ViewState {
         let origin = self.for_leaf(capture.source.0);
         let destination = self.for_leaf(next.0);
         batch(|| {
-            let removed_session = origin.selected.get_untracked().as_ref().is_some_and(|key| {
-                item.resource_key() == PaneItem::Session(key.clone()).resource_key()
-            });
+            let removed_session = origin
+                .selected
+                .get_untracked()
+                .as_ref()
+                .is_some_and(|key| item.as_session() == Some(key));
             if moved_selection {
-                if let Some(PaneItem::Session(key)) = &source_fallback {
+                if let Some(key) = source_fallback
+                    .as_ref()
+                    .and_then(super::kinds::drag::session_key)
+                {
                     origin.selected.set(Some(key.clone()));
                 } else if removed_session {
                     origin
                         .selected
-                        .set(source_items.iter().rev().find_map(|item| match item {
-                            PaneItem::Session(key) => Some(key.clone()),
-                            _ => None,
-                        }));
+                        .set(super::kinds::drag::last_session(&source_items));
                 }
-                origin
-                    .session_surface
-                    .set(matches!(source_fallback, Some(PaneItem::Session(_))));
+                origin.session_surface.set(
+                    source_fallback
+                        .as_ref()
+                        .and_then(super::kinds::drag::session_key)
+                        .is_some(),
+                );
             } else if removed_session {
                 origin
                     .selected
-                    .set(source_items.iter().rev().find_map(|item| match item {
-                        PaneItem::Session(key) => Some(key.clone()),
-                        _ => None,
-                    }));
+                    .set(super::kinds::drag::last_session(&source_items));
             }
             origin.selection_revision.update(|revision| *revision += 1);
-            if let PaneItem::Session(key) = item {
+            if let Some(key) = super::kinds::drag::session_key(&item) {
                 destination.selected.set(Some(key.clone()));
                 destination.session_surface.set(true);
             } else {
