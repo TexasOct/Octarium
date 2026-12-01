@@ -1,8 +1,7 @@
 //! Dock presentation and menu target for a native session.
-use super::{
-    Context, DockTab, Identity, Mark, Menu, MessageId, Presentation, SessionKey, UiValue,
-    session_title, tr,
-};
+use octarium_ui_surface::window::tab::Tab;
+
+use super::{Context, DockTab, Identity, Mark, Menu, Presentation, SessionKey};
 
 pub(super) struct SessionTab<'a>(pub(super) &'a SessionKey);
 
@@ -21,26 +20,19 @@ impl DockTab for SessionTab<'_> {
             .saved_session_labels
             .filter(|(workspace, _)| workspace == &key.workspace)
             .and_then(|(_, labels)| labels.get(&key.session.0));
-        let (close_title, agent) = model.session_tab_label(key, cached);
-        let title = session_title(cx.copy, close_title);
-        let status = row
-            .map(|row| tr(cx.copy, octarium_ui_message::locale::runtime(&row.state)))
-            .unwrap_or_default();
-        let accessibility = cx.copy.with(|i18n| {
-            i18n.borrow_mut().tr(
-                MessageId::SessionsOpen,
-                &[
-                    ("title", UiValue::Text(title.clone())),
-                    ("state", UiValue::Text(status)),
-                ],
-            )
-        });
+        let tab = octarium_ui_sessions::tab::SessionTab {
+            facts: model.session_tab_facts(key, cached),
+            state: row.map(|row| row.state.clone()),
+            status: None,
+            copy: cx.copy,
+            commit_rename: None,
+        };
         (
             Presentation {
-                title,
-                close_title: close_title.to_owned(),
-                accessibility,
-                mark: Mark::Session(agent),
+                title: tab.title(),
+                close_title: tab.close_title(),
+                accessibility: tab.accessibility(),
+                mark: Mark::Session(tab.agent()),
                 dirty: false,
             },
             Menu::Session(identity),

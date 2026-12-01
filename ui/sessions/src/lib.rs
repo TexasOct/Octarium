@@ -12,6 +12,7 @@ pub mod context_usage;
 pub mod controller;
 pub mod history_feedback;
 pub mod row;
+pub mod tab;
 pub mod transcript;
 
 pub(crate) const COMPACT_COMMAND: &str = "compact";

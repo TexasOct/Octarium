@@ -112,37 +112,43 @@ impl Model {
 
     /// Live title and mark win once known. A cold-open row can precede its saved
     /// title, so a placeholder on that row must not erase the display fallback.
-    pub(in crate::nsh) fn session_tab_label<'a>(
+    /// The tab's merged close title and identity mark: an observed row wins
+    /// unless it is still loading history, and a saved label fills a cold or
+    /// unnamed session. The merge rules live in `octarium-ui-sessions`.
+    pub(in crate::nsh) fn session_tab_label(
+        &self,
+        key: &octarium_api::SessionKey,
+        cached: Option<&octarium_store::workspaces::layout::SessionTabLabel>,
+    ) -> (String, Option<&'static octarium_ui_theme::brand::AgentMark>) {
+        self.session_tab_facts(key, cached).merged()
+    }
+
+    /// The exact facts one session tab merges, for callers that need the
+    /// feature's presentation rather than just the merged title.
+    pub(in crate::nsh) fn session_tab_facts<'a>(
         &'a self,
         key: &octarium_api::SessionKey,
         cached: Option<&'a octarium_store::workspaces::layout::SessionTabLabel>,
-    ) -> (
-        &'a str,
-        Option<&'static octarium_ui_theme::brand::AgentMark>,
-    ) {
-        let facts = self.session_tabs.get(key);
-        let agent = match facts {
-            Some(facts) if facts.settings_agent.is_some() || !facts.history_loading => facts
-                .settings_agent
-                .as_deref()
-                .and_then(octarium_ui_theme::brand::agent_mark),
-            // The saved label predates the live key and only ever held an adapted
-            // agent, so an unadapted agent has no cold-open mark to recover.
-            _ => cached
-                .and_then(|label| label.agent)
-                .map(octarium_ui_theme::brand::adapted_mark),
-        };
-        let row = self.sessions.iter().find(|row| &row.key == key);
-        let title = row.map(|row| row.title.as_str()).unwrap_or_default();
-        let waiting_for_title = row.is_none()
-            || (facts.is_some_and(|facts| facts.history_loading)
-                && (title.trim().is_empty() || title == "Untitled session"));
-        let title = if waiting_for_title {
-            cached.map_or(title, |label| label.title.as_str())
-        } else {
-            title
-        };
-        (title, agent)
+    ) -> octarium_ui_sessions::tab::SessionTabFacts<'a> {
+        let settings =
+            self.session_tabs
+                .get(key)
+                .map(|facts| octarium_ui_sessions::tab::SettingsFacts {
+                    agent: facts.settings_agent.as_deref(),
+                    history_loading: facts.history_loading,
+                });
+        octarium_ui_sessions::tab::SessionTabFacts {
+            observed_title: self
+                .sessions
+                .iter()
+                .find(|row| &row.key == key)
+                .map(|row| row.title.as_str()),
+            settings,
+            saved: cached.map(|label| octarium_ui_sessions::tab::SavedLabel {
+                title: label.title.as_str(),
+                agent: label.agent,
+            }),
+        }
     }
 
     /// Whether this projection still belongs to the captured workspace registry.

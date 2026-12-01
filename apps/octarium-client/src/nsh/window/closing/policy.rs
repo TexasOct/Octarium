@@ -113,7 +113,7 @@ fn session_title(state: &ViewState, key: &SessionKey) -> String {
                 .and_then(|(_, labels)| labels.get(&key.session.0))
                 .cloned()
         });
-        model.session_tab_label(key, cached.as_ref()).0.to_owned()
+        model.session_tab_label(key, cached.as_ref()).0
     });
     if raw.trim().is_empty() || raw == "Untitled session" {
         if let Some(render) = state.render_reading_text() {
@@ -170,16 +170,7 @@ impl ClosePolicy for SessionKey {
             return CloseRequirement::Direct;
         }
         let title = session_title(state, key);
-        CloseRequirement::Confirm(
-            ClosePrompt::new(
-                UiText::message(MessageId::SessionConfirmCloseTitle)
-                    .with_arg("title", UiValue::Text(title)),
-                UiText::message(MessageId::SessionConfirmCloseDetail),
-            )
-            .with_confirm_label(UiText::message(MessageId::NoticeStopAndClose))
-            .with_danger(true)
-            .with_icon("message-square"),
-        )
+        CloseRequirement::Confirm(octarium_ui_sessions::tab::session_close_prompt(&title))
     }
 }
 

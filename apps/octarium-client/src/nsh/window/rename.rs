@@ -20,10 +20,8 @@ impl Target {
         match self {
             Self::Project(_) => validate_registry_name(value),
             Self::Workspace(capture) => validate_name(&model.workspaces, &capture.workspace, value),
-            Self::Session(_) if !SessionCapture::validate_title(value) => {
-                Err(crate::runtime::rename::NameError::Invalid)
-            }
-            Self::Session(_) => Ok(()),
+            Self::Session(_) => octarium_ui_sessions::tab::validate_session_title(value)
+                .map_err(|_| crate::runtime::rename::NameError::Invalid),
         }
     }
     pub(crate) fn current(&self, model: &Model) -> bool {

@@ -5482,6 +5482,7 @@ dependencies = [
  "octarium-test-support",
  "octarium-ui-message",
  "octarium-ui-subagents",
+ "octarium-ui-surface",
  "octarium-ui-text",
  "octarium-ui-theme",
  "serde",

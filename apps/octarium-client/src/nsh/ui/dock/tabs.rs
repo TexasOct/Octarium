@@ -567,16 +567,6 @@ fn tab_label(copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>, row: &TabRow) -
     }
     label
 }
-pub(super) fn session_title(
-    copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
-    title: &str,
-) -> String {
-    if title.trim().is_empty() || title == "Untitled session" {
-        tr(copy, MessageId::SessionsUntitled)
-    } else {
-        title.to_owned()
-    }
-}
 mod commands;
 mod marks;
 mod resource;
