@@ -4,7 +4,6 @@
 //! this is the only `match PaneItem` that builds a tab.
 use nsh_core::prelude::IntoElement;
 use nsh_core::prelude::{AnyElement, Memo};
-use octarium_ui_surface::window::tab::Tab;
 use octarium_ui_theme::style::StatusLight;
 
 use super::resource::Context;

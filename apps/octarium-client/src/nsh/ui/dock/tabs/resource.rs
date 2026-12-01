@@ -53,8 +53,6 @@ pub(super) fn tab<'a>(
     cx: &Context<'_>,
     status: Option<Memo<StatusLight>>,
 ) -> Option<Box<dyn Tab + 'a>> {
-    use octarium_ui_surface::window::tab::TabKind;
-
     let host: Box<dyn std::any::Any> = match item {
         PaneItem::Session(key) => {
             let cached = cx

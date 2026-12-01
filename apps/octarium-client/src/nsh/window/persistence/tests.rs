@@ -447,3 +447,30 @@ fn unsupported_saved_payload_does_not_mutate_live_dock() {
         assert_eq!(state.dock_snapshot(&a.workspace), before);
     });
 }
+
+#[test]
+fn unknown_saved_kind_is_dropped_and_the_known_tabs_restore() {
+    use octarium_domain::workspace::{PanelSnapshot, PanelSnapshotInfo};
+    run(|state, a, _| {
+        let workspace = a.workspace.clone();
+        let mut saved = state.dock_snapshot(&workspace);
+        let LayoutNode::Leaf { tabs, selected, .. } = &mut saved.root else {
+            unreachable!()
+        };
+        let originals = tabs.len();
+        tabs.push(PanelSnapshot {
+            panel_name: "future".into(),
+            children: Vec::new(),
+            info: PanelSnapshotInfo::Panel(serde_json::json!({"kind": "future-widget"})),
+        });
+        *selected = Some(originals);
+        state.restore_dock(&workspace, &saved).unwrap();
+        let restored = state.dock_snapshot(&workspace);
+        let LayoutNode::Leaf { tabs, selected, .. } = &restored.root else {
+            unreachable!()
+        };
+        assert_eq!(tabs.len(), originals);
+        // The drop removes the selection; the leaf falls back to its first tab.
+        assert_eq!(*selected, Some(0));
+    });
+}

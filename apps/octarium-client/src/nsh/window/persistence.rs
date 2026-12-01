@@ -553,14 +553,13 @@ impl ViewState {
                         let PanelSnapshotInfo::Panel(value) = &tab.info else {
                             return Err("unsupported desktop tab".into());
                         };
-                        let DecodedPanelPayload::Known(payload) =
-                            decode_panel_payload(value).map_err(|e| e.to_string())?
-                        else {
-                            return Err(
-                                "Saved desktop contains unsupported tabs; original layout retained"
-                                    .into(),
-                            );
-                        };
+                        let payload =
+                            match decode_panel_payload(value).map_err(|e| e.to_string())? {
+                                DecodedPanelPayload::Known(payload) => payload,
+                                // A tab written by a newer host is valid state, not
+                                // a corrupt layout: keep the rest of the desktop.
+                                DecodedPanelPayload::Unknown { .. } => continue,
+                            };
                         if let WorkspacePanelPayload::ManagedTerminal { restore, .. } = &payload
                             && restore.kind().is_none()
                         {
@@ -593,9 +592,11 @@ impl ViewState {
                         .destinations
                         .entry((workspace.clone(), LeafId(*id as usize)))
                         .or_default();
-                    for tab in tabs {
+                    let mut kept = Vec::new();
+                    let mut origins = Vec::new();
+                    for (index, tab) in tabs.iter().enumerate() {
                         let PanelSnapshotInfo::Panel(value) = &tab.info else {
-                            return Err("unsupported desktop tab".into());
+                            continue;
                         };
                         let item = match decode_panel_payload(value).map_err(|e| e.to_string())? {
                             DecodedPanelPayload::Known(WorkspacePanelPayload::Session(session)) => {
@@ -630,10 +631,13 @@ impl ViewState {
                                     .ensure_managed_terminal(id, restore)?;
                                 PaneItem::Terminal(binding.request)
                             }
-                            _ => return Err(
-                                "Saved desktop contains unsupported tabs; original layout retained"
-                                    .into(),
-                            ),
+                            DecodedPanelPayload::Unknown { .. } => continue,
+                            DecodedPanelPayload::Known(_) => {
+                                return Err(
+                                    "Saved desktop contains unsupported tabs; original layout retained"
+                                        .into(),
+                                );
+                            }
                         };
                         if destination.items.contains(&item) {
                             return Err("duplicate saved desktop tab".into());
@@ -649,10 +653,13 @@ impl ViewState {
                                 LeafId(*id as usize),
                             );
                         }
-                        destination.items.push(item);
+                        kept.push(item);
+                        origins.push(index);
                     }
-                    destination.selected =
-                        selected.and_then(|index| destination.items.get(index).cloned());
+                    destination.items.extend(kept);
+                    destination.selected = selected
+                        .and_then(|index| origins.iter().position(|origin| *origin == index))
+                        .and_then(|index| destination.items.get(index).cloned());
                 }
             }
             Ok(())
