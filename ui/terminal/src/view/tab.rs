@@ -73,6 +73,18 @@ impl TerminalTab {
             .map(octarium_ui_theme::brand::adapted_mark)
     }
 
+    /// The same rule for a controller view, which has no tab projection yet.
+    pub fn is_active_controller(state: crate::controller::TerminalState) -> bool {
+        use crate::controller::TerminalState;
+        matches!(
+            state,
+            TerminalState::Launching
+                | TerminalState::Running
+                | TerminalState::Closing
+                | TerminalState::CloseFailed
+        )
+    }
+
     /// The one running-state rule, shared with window-level prompts.
     pub fn is_active(state: TerminalTabState) -> bool {
         matches!(

@@ -2,7 +2,6 @@
 use std::rc::Rc;
 
 use octarium_i18n::message::{MessageId, UiText, UiValue};
-use octarium_ui_terminal::controller::TerminalState;
 
 use super::queue::ClosePhase;
 use crate::nsh::window::{ViewState, pane::item::PaneItem};
@@ -43,16 +42,6 @@ impl PartialEq for WindowCloseRequest {
     fn eq(&self, other: &Self) -> bool {
         self.id == other.id && self.prompt == other.prompt
     }
-}
-
-pub(crate) fn terminal_state_is_running(state: TerminalState) -> bool {
-    matches!(
-        state,
-        TerminalState::Launching
-            | TerminalState::Running
-            | TerminalState::Closing
-            | TerminalState::CloseFailed
-    )
 }
 
 /// A close target owns consent, not admission or settlement.
@@ -250,7 +239,9 @@ pub(crate) fn assess_window_close(state: &ViewState, kind: WindowCloseKind) -> C
             bindings
                 .iter()
                 .filter(|binding| match binding.controller.latest() {
-                    Some(view) => terminal_state_is_running(view.state),
+                    Some(view) => {
+                        octarium_ui_terminal::view::TerminalTab::is_active_controller(view.state)
+                    }
                     None => binding.controller.generation() != 0,
                 })
                 .count()
