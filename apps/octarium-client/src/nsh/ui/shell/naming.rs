@@ -237,17 +237,12 @@ fn file_form(
     let status = file.clone();
     let directory = file.kind() == octarium_ui_files::view::files::FileCreateKind::Directory;
     let tr = move |id| copy.with(|i| i.borrow_mut().tr(id, &[]));
+    let create_copy = octarium_ui_files::view::files::create_copy(file.kind());
     inline_naming(
         NamingForm {
             value,
             composing,
-            title: Rc::new(move || {
-                tr(if directory {
-                    MessageId::FileNewFolder
-                } else {
-                    MessageId::FileNewFile
-                })
-            }),
+            title: Rc::new(move || tr(create_copy.title)),
             confirm_label: Rc::new(move || tr(MessageId::FileCreateConfirm)),
             dismiss_label: Rc::new(move || tr(MessageId::NoticeDismiss)),
             check_label: Rc::new(move || tr(MessageId::NavigatorRenameCheck)),
@@ -269,13 +264,7 @@ fn file_form(
             check: Rc::new(move || check.check_file_receipt()),
             status: Rc::new(move || status.status(copy)),
         },
-        move || {
-            tr(if directory {
-                MessageId::FileCreateFolderPlaceholder
-            } else {
-                MessageId::FileCreateNamePlaceholder
-            })
-        },
+        move || tr(create_copy.placeholder),
         if directory {
             "folder-plus"
         } else {
@@ -464,16 +453,9 @@ pub(crate) fn file_mutation_dialogs(
             use octarium_ui_theme::style;
 
             let tr = move |id| copy.with(|i| i.borrow_mut().tr(id, &[]));
-            let title_id = if is_directory {
-                MessageId::FileResourceDeleteFolderTitle
-            } else {
-                MessageId::FileResourceDeleteTitle
-            };
-            let confirm_id = if is_directory {
-                MessageId::FileResourceDeleteFolderConfirm
-            } else {
-                MessageId::FileResourceDeleteConfirm
-            };
+            let delete_copy = octarium_ui_files::view::files::delete_copy(is_directory);
+            let title_id = delete_copy.title;
+            let confirm_id = delete_copy.confirm;
             let guarded = state.clone();
             let dismiss_state = state.clone();
             let confirm_state = state.clone();
@@ -506,17 +488,24 @@ pub(crate) fn file_mutation_dialogs(
                 move || pending.get() || error.get().is_some(),
                 move || {
                     text(move || {
-                        if pending.get() {
-                            tr(MessageId::FileResourceDeletePending)
-                        } else if let Some(reason) = error.get() {
-                            copy.with(|i| {
-                                i.borrow_mut().tr(
-                                    MessageId::FileResourceDeleteFailed,
-                                    &[("reason", octarium_i18n::message::UiValue::Text(reason))],
-                                )
-                            })
-                        } else {
-                            String::new()
+                        match octarium_ui_files::view::files::delete_status(
+                            pending.get(),
+                            error.get().as_deref(),
+                        ) {
+                            octarium_ui_files::view::files::DeleteStatus::Pending => {
+                                tr(MessageId::FileResourceDeletePending)
+                            }
+                            octarium_ui_files::view::files::DeleteStatus::Failed(reason) => copy
+                                .with(|i| {
+                                    i.borrow_mut().tr(
+                                        MessageId::FileResourceDeleteFailed,
+                                        &[(
+                                            "reason",
+                                            octarium_i18n::message::UiValue::Text(reason),
+                                        )],
+                                    )
+                                }),
+                            octarium_ui_files::view::files::DeleteStatus::Idle => String::new(),
                         }
                     })
                     .text_color(style::color(if pending.get() {
