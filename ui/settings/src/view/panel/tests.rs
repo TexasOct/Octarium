@@ -605,7 +605,7 @@ fn every_local_projection_is_available_while_daemon_opener_is_still_blocked() {
         move || Ok(local),
         move || {
             opening.store(true, Ordering::Release);
-            Err("daemon offline".into())
+            Err::<ClientPreferenceStore, _>("daemon offline".into())
         },
     )
     .unwrap();

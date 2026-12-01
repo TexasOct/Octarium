@@ -5,7 +5,7 @@ use octarium_domain::workspace::{WorkspaceFileId, WorkspaceTabKey};
 use serde::{Deserialize, Serialize};
 
 use super::document::invalid;
-use crate::workspaces::layout::{SessionTabLabels, valid_session_tab_labels};
+use octarium_store::workspaces::layout::{SessionTabLabels, valid_session_tab_labels};
 
 macro_rules! layout_id {
     ($name:ident) => {
@@ -39,7 +39,7 @@ pub struct WorkspaceLayout {
     pub panes: PaneTree,
     /// Restoration intent, never a native responder handle.
     pub active_pane: PaneId,
-    pub content_focus: Option<crate::workspaces::layout::FocusTarget>,
+    pub content_focus: Option<octarium_store::workspaces::layout::FocusTarget>,
     pub closed_sessions: Vec<octarium_domain::SessionId>,
     #[serde(default, skip_serializing_if = "SessionTabLabels::is_empty")]
     pub session_tab_labels: SessionTabLabels,

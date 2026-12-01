@@ -2,7 +2,9 @@
 use std::sync::Arc;
 
 use octarium_domain::workspace::WorkspaceFileId;
-use octarium_store::files::{FileImage, FileOperationError, MAX_IMAGE_BYTES};
+use octarium_store::files::{
+    FileImage, FileImageSnapshotExt as _, FileOperationError, MAX_IMAGE_BYTES,
+};
 use octarium_wire::files::{WireFileOperation, WireFileValue};
 use tokio::sync::Semaphore;
 
@@ -32,7 +34,9 @@ impl Drop for CloseGuard {
         if let Some(image) = self.image.take() {
             let files = self.files.clone();
             crate::async_runtime::spawn(async move {
-                let _ = files.execute_async(WireFileOperation::ImageClose { image }).await;
+                let _ = files
+                    .execute_async(WireFileOperation::ImageClose { image })
+                    .await;
             });
         }
     }

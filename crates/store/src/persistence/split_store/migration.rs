@@ -9,9 +9,7 @@
 
 use std::{
     fs,
-    io::Write,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
 };
 
 use octarium_api::BackendId;
@@ -404,42 +402,8 @@ fn write_atomic(destination: &Path, bytes: &[u8]) -> Result<(), MigrationError> 
     if let Some(parent) = destination.parent() {
         fs::create_dir_all(parent).map_err(io_error)?;
     }
-    let temporary = temporary_path(destination);
-    let result = (|| {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)
-            .map_err(io_error)?;
-        file.write_all(bytes).map_err(io_error)?;
-        file.flush().map_err(io_error)?;
-        file.sync_all().map_err(io_error)?;
-        drop(file);
-        fs::rename(&temporary, destination).map_err(io_error)
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&temporary);
-    }
-    result?;
-    if let Some(parent) = destination.parent() {
-        sync_dir(parent)?;
-    }
-    Ok(())
-}
-
-fn temporary_path(path: &Path) -> PathBuf {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let mut name = std::ffi::OsString::from(".");
-    name.push(
-        path.file_name()
-            .unwrap_or_else(|| std::ffi::OsStr::new("gen")),
-    );
-    name.push(format!(
-        ".{}.{}.tmp",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    path.with_file_name(name)
+    crate::persistence::base::atomic::write_atomic(destination, bytes)
+        .map_err(|error| MigrationError::Io(error.to_string()))
 }
 
 fn sync_dir(path: &Path) -> Result<(), MigrationError> {

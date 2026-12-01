@@ -17,6 +17,7 @@ pub mod daemon;
 mod ipc;
 mod logging;
 mod management;
+mod persistence;
 mod preferences;
 
 pub mod nsh;

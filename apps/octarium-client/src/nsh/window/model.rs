@@ -137,18 +137,17 @@ impl Model {
                     agent: facts.settings_agent.clone(),
                     history_loading: facts.history_loading,
                 });
-        octarium_ui_sessions::tab::SessionTabFacts {
-            observed_title: self
-                .sessions
+        octarium_ui_sessions::tab::SessionTabFacts::from_host(
+            self.sessions
                 .iter()
                 .find(|row| &row.key == key)
                 .map(|row| row.title.clone()),
             settings,
-            saved: cached.map(|label| octarium_ui_sessions::tab::SavedLabel {
+            cached.map(|label| octarium_ui_sessions::tab::SavedLabel {
                 title: label.title.clone(),
                 agent: label.agent,
             }),
-        }
+        )
     }
 
     /// Whether this projection still belongs to the captured workspace registry.

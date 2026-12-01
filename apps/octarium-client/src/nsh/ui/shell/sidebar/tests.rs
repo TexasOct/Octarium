@@ -405,12 +405,12 @@ enum DragCase {
 }
 
 fn mounted_sidebar_drag(case: DragCase) {
+    use crate::persistence::client_store::{ClientStore, ProjectKey, Selector};
     use nsh_core::{
         PointerType, TouchEvent, TouchPhase, TouchPoint, TransformKind, TransitionProps, ViewStyle,
         geometry::Point,
     };
     use octarium_domain::workspace::{ProjectId, WorkspaceId};
-    use octarium_store::persistence::client_store::{ClientStore, ProjectKey, Selector};
 
     use crate::nsh::{
         ui::shell::layout::Layout,

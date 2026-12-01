@@ -237,17 +237,12 @@ fn file_form(
     let status = file.clone();
     let directory = file.kind() == octarium_ui_files::view::files::FileCreateKind::Directory;
     let tr = move |id| copy.with(|i| i.borrow_mut().tr(id, &[]));
+    let create_copy = octarium_ui_files::view::files::create_copy(file.kind());
     inline_naming(
         NamingForm {
             value,
             composing,
-            title: Rc::new(move || {
-                tr(if directory {
-                    MessageId::FileNewFolder
-                } else {
-                    MessageId::FileNewFile
-                })
-            }),
+            title: Rc::new(move || tr(create_copy.title)),
             confirm_label: Rc::new(move || tr(MessageId::FileCreateConfirm)),
             dismiss_label: Rc::new(move || tr(MessageId::NoticeDismiss)),
             check_label: Rc::new(move || tr(MessageId::NavigatorRenameCheck)),
@@ -269,13 +264,7 @@ fn file_form(
             check: Rc::new(move || check.check_file_receipt()),
             status: Rc::new(move || status.status(copy)),
         },
-        move || {
-            tr(if directory {
-                MessageId::FileCreateFolderPlaceholder
-            } else {
-                MessageId::FileCreateNamePlaceholder
-            })
-        },
+        move || tr(create_copy.placeholder),
         if directory {
             "folder-plus"
         } else {
@@ -352,14 +341,16 @@ pub(crate) fn inline_file_rename(
                     let cancel = form_state.clone();
                     let unchanged_name = current_name.clone();
                     let valid = computed(move || {
-                        let candidate = value.get();
-                        octarium_ui_files::view::files::validate_entry_rename(
-                            &unchanged_name,
-                            &candidate,
-                        )
-                        .is_ok()
+                        octarium_ui_files::view::files::RenameDraft {
+                            current: &unchanged_name,
+                            candidate: &value.get(),
+                        }
+                        .confirmable()
                     });
-                    let select_end = Some(rename_select_end(&current_name, is_directory));
+                    let select_end = Some(octarium_ui_files::view::files::rename_caret_end(
+                        &current_name,
+                        is_directory,
+                    ));
                     inline_naming(
                         NamingForm {
                             value,
@@ -388,14 +379,17 @@ pub(crate) fn inline_file_rename(
                             dismiss: Rc::new(move || cancel.dismiss_file_mutation()),
                             check: Rc::new(|| {}),
                             status: Rc::new(move || {
-                                if pending.get() {
-                                    return (
-                                        tr(MessageId::FileResourceRenamePending),
-                                        ColorRole::Muted,
-                                    );
-                                }
-                                if let Some(reason) = error.get() {
-                                    return (
+                                let draft = octarium_ui_files::view::files::RenameDraft {
+                                    current: &current_name,
+                                    candidate: &value.get(),
+                                };
+                                match draft.status(pending.get(), error.get().as_deref()) {
+                                    octarium_ui_files::view::files::RenameStatus::Pending => {
+                                        (tr(MessageId::FileResourceRenamePending), ColorRole::Muted)
+                                    }
+                                    octarium_ui_files::view::files::RenameStatus::Failed(
+                                        reason,
+                                    ) => (
                                         copy.with(|i| {
                                             i.borrow_mut().tr(
                                                 MessageId::FileResourceRenameFailed,
@@ -406,19 +400,14 @@ pub(crate) fn inline_file_rename(
                                             )
                                         }),
                                         ColorRole::Danger,
-                                    );
+                                    ),
+                                    octarium_ui_files::view::files::RenameStatus::Invalid => {
+                                        (tr(MessageId::FileCreateInvalid), ColorRole::Danger)
+                                    }
+                                    octarium_ui_files::view::files::RenameStatus::Idle => {
+                                        (String::new(), ColorRole::Muted)
+                                    }
                                 }
-                                let candidate = value.get();
-                                if candidate != current_name
-                                    && !candidate.is_empty()
-                                    && octarium_ui_files::view::files::validate_entry_name(
-                                        &candidate,
-                                    )
-                                    .is_err()
-                                {
-                                    return (tr(MessageId::FileCreateInvalid), ColorRole::Danger);
-                                }
-                                (String::new(), ColorRole::Muted)
                             }),
                         },
                         move || tr(MessageId::NavigatorRenameNewName),
@@ -432,19 +421,6 @@ pub(crate) fn inline_file_rename(
         },
     );
     octarium_ui_files::view::files::InlineRename { active, slot }
-}
-
-fn rename_select_end(name: &str, is_directory: bool) -> u32 {
-    let slice = if is_directory {
-        name
-    } else if let Some((stem, _ext)) = name.rsplit_once('.')
-        && !stem.is_empty()
-    {
-        stem
-    } else {
-        name
-    };
-    u32::try_from(slice.encode_utf16().count()).unwrap_or(u32::MAX)
 }
 
 pub(crate) fn file_mutation_dialogs(
@@ -477,16 +453,9 @@ pub(crate) fn file_mutation_dialogs(
             use octarium_ui_theme::style;
 
             let tr = move |id| copy.with(|i| i.borrow_mut().tr(id, &[]));
-            let title_id = if is_directory {
-                MessageId::FileResourceDeleteFolderTitle
-            } else {
-                MessageId::FileResourceDeleteTitle
-            };
-            let confirm_id = if is_directory {
-                MessageId::FileResourceDeleteFolderConfirm
-            } else {
-                MessageId::FileResourceDeleteConfirm
-            };
+            let delete_copy = octarium_ui_files::view::files::delete_copy(is_directory);
+            let title_id = delete_copy.title;
+            let confirm_id = delete_copy.confirm;
             let guarded = state.clone();
             let dismiss_state = state.clone();
             let confirm_state = state.clone();
@@ -519,17 +488,24 @@ pub(crate) fn file_mutation_dialogs(
                 move || pending.get() || error.get().is_some(),
                 move || {
                     text(move || {
-                        if pending.get() {
-                            tr(MessageId::FileResourceDeletePending)
-                        } else if let Some(reason) = error.get() {
-                            copy.with(|i| {
-                                i.borrow_mut().tr(
-                                    MessageId::FileResourceDeleteFailed,
-                                    &[("reason", octarium_i18n::message::UiValue::Text(reason))],
-                                )
-                            })
-                        } else {
-                            String::new()
+                        match octarium_ui_files::view::files::delete_status(
+                            pending.get(),
+                            error.get().as_deref(),
+                        ) {
+                            octarium_ui_files::view::files::DeleteStatus::Pending => {
+                                tr(MessageId::FileResourceDeletePending)
+                            }
+                            octarium_ui_files::view::files::DeleteStatus::Failed(reason) => copy
+                                .with(|i| {
+                                    i.borrow_mut().tr(
+                                        MessageId::FileResourceDeleteFailed,
+                                        &[(
+                                            "reason",
+                                            octarium_i18n::message::UiValue::Text(reason),
+                                        )],
+                                    )
+                                }),
+                            octarium_ui_files::view::files::DeleteStatus::Idle => String::new(),
                         }
                     })
                     .text_color(style::color(if pending.get() {

@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use nsh_core::prelude::*;
 use octarium_domain::workspace::WorkspaceFileId;
-use octarium_i18n::message::{MessageId, UiText};
+use octarium_i18n::message::UiText;
 use octarium_ui_files::{
     FilesTreePath, TreeProjectionKey, TreeProjectionKind,
     browser::{FilesAction, FilesIntent, FilesScope},
@@ -191,16 +191,16 @@ impl ViewState {
         target: &ResourceTarget,
     ) -> Result<(WorkspaceFileId, TreeProjectionKey, String), UiText> {
         if self.navigation_blocked() {
-            return Err(UiText::message(MessageId::ShellFinishComposing));
+            return Err(octarium_ui_files::view::files::ResourceError::FinishComposing.message());
         }
         if self
             .file_mutation
             .with_untracked(|m| m.as_ref().is_some_and(FileMutation::is_pending))
         {
-            return Err(UiText::message(MessageId::FileResourceStale));
+            return Err(octarium_ui_files::view::files::ResourceError::Stale.message());
         }
         if target.path == FilesTreePath::Root {
-            return Err(UiText::message(MessageId::FileResourceStale));
+            return Err(octarium_ui_files::view::files::ResourceError::Stale.message());
         }
         let current = self.model.with_untracked(|m| {
             m.connected
@@ -209,21 +209,21 @@ impl ViewState {
                 && m.files.scope.as_ref() == Some(&target.scope)
         });
         if !current {
-            return Err(UiText::message(MessageId::FileResourceStale));
+            return Err(octarium_ui_files::view::files::ResourceError::Stale.message());
         }
         let relative = target.path.as_relative_path();
         let file_id = WorkspaceFileId::new(relative)
-            .map_err(|_| UiText::message(MessageId::FileResourceStale))?;
+            .map_err(|_| octarium_ui_files::view::files::ResourceError::Stale.message())?;
         let entry_name = relative
             .file_name()
             .and_then(|name| name.to_str())
             .filter(|name| !name.is_empty())
-            .ok_or_else(|| UiText::message(MessageId::FileResourcePathEncoding))?
+            .ok_or_else(|| octarium_ui_files::view::files::ResourceError::PathEncoding.message())?
             .to_owned();
         let parent_key = match relative.parent() {
             Some(parent) if !parent.as_os_str().is_empty() => {
                 let parent_path = FilesTreePath::entry(parent)
-                    .map_err(|_| UiText::message(MessageId::FileResourceStale))?;
+                    .map_err(|_| octarium_ui_files::view::files::ResourceError::Stale.message())?;
                 TreeProjectionKey::Node(parent_path)
             }
             _ => TreeProjectionKey::Node(FilesTreePath::Root),

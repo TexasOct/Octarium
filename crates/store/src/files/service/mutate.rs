@@ -14,15 +14,7 @@ use super::{FileOperationError, WorkspaceError, WorkspaceService, map_io_error};
 #[cfg(test)]
 mod tests;
 
-pub fn valid_entry_name(name: &str) -> bool {
-    !name.is_empty()
-        && name != "."
-        && name != ".."
-        && name.len() <= 255
-        && !name
-            .chars()
-            .any(|c| c.is_control() || c == '/' || c == '\\')
-}
+pub use octarium_domain::files::valid_entry_name;
 
 impl WorkspaceService {
     /// Renames an existing workspace-relative file, symlink, or directory within its verified parent directory.
@@ -116,7 +108,10 @@ impl WorkspaceService {
         }
     }
 
-    fn resolve_contained_directory(&self, relative: &Path) -> Result<std::path::PathBuf, WorkspaceError> {
+    fn resolve_contained_directory(
+        &self,
+        relative: &Path,
+    ) -> Result<std::path::PathBuf, WorkspaceError> {
         if relative.as_os_str().is_empty() {
             return Ok(self.root.clone());
         }

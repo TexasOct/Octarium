@@ -12,6 +12,7 @@ const CLIENT_GENERATION: &str = "remote-client-v1";
 pub(super) struct RemoteClientStore {
     pub(super) path: PathBuf,
     backend: BackendId,
+    pub(super) full_registry: bool,
     registry: Arc<dyn Fn() -> Result<RegistrySnapshot, String> + Send + Sync>,
     pub(super) removal_authority: Option<
         Arc<
@@ -105,19 +106,40 @@ impl ClientPreferenceStore {
         seed: Option<ClientStateV4>,
         registry: impl Fn() -> Result<RegistrySnapshot, String> + Send + Sync + 'static,
     ) -> Result<Self, ClientPreferenceError> {
-        let path = path.into();
+        Self::open_remote(path.into(), backend, seed, registry, false)
+    }
+
+    /// Open using the full registry of this backend, including archived entries.
+    /// Only this view can prove that a reference in an existing document was removed.
+    pub fn remote_with_full_registry(
+        path: impl Into<PathBuf>,
+        backend: BackendId,
+        seed: Option<ClientStateV4>,
+        registry: impl Fn() -> Result<RegistrySnapshot, String> + Send + Sync + 'static,
+    ) -> Result<Self, ClientPreferenceError> {
+        Self::open_remote(path.into(), backend, seed, registry, true)
+    }
+
+    fn open_remote(
+        path: PathBuf,
+        backend: BackendId,
+        seed: Option<ClientStateV4>,
+        registry: impl Fn() -> Result<RegistrySnapshot, String> + Send + Sync + 'static,
+        full_registry: bool,
+    ) -> Result<Self, ClientPreferenceError> {
         let source = RemoteClientStore {
             path: path.clone(),
             backend: backend.clone(),
+            full_registry,
             registry: Arc::new(registry),
             removal_authority: None,
             file_identity: None,
         };
-        let projection = source.registry_projection(CLIENT_GENERATION)?;
         let _write = crate::persistence::SPLIT_STORE_WRITE_LOCK
             .lock()
             .map_err(|_| ClientPreferenceError::Io("split-state write lock is poisoned".into()))?;
-        let state = if path
+        let projection = source.registry_projection(CLIENT_GENERATION)?;
+        let mut state = if path
             .try_exists()
             .map_err(|e| ClientPreferenceError::Io(e.to_string()))?
         {
@@ -135,7 +157,11 @@ impl ClientPreferenceStore {
                 "detached client generation mismatch".into(),
             ));
         }
+        let repaired = full_registry && state.prune_missing_registry_references(&projection)?;
         state.validate_against_registry(&projection)?;
+        if repaired {
+            super::write_client_state_atomic(&path, &state)?;
+        }
         Ok(Self {
             paths: super::SplitStorePaths::new(
                 path.parent().unwrap_or_else(|| std::path::Path::new(".")),

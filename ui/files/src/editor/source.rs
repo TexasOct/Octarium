@@ -5,9 +5,9 @@
 //! Every call may block and runs on the editor's I/O thread, never the actor
 //! or UI thread. Draft recovery is not here: the editor consults the existing
 //! `FilesClientPersistence` before it asks for source text.
-use octarium_domain::workspace::WorkspaceFileId;
-use octarium_store::files::{
-    EditableText, FileFingerprint, FileImage, FileOperationError, FileSaveRequest,
+use octarium_domain::{
+    files::{EditableText, FileFingerprint, FileImage, FileOperationError, FileSaveRequest},
+    workspace::WorkspaceFileId,
 };
 
 pub trait SourceFiles: Send + Sync {

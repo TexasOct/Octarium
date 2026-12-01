@@ -45,21 +45,4 @@ impl DraftScope {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum DraftAdapterError {
-    WrongBackend,
-    WrongWorkspace,
-    IdentityMismatch,
-    Storage(String),
-}
-
-impl std::fmt::Display for DraftAdapterError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Storage(detail) => write!(formatter, "draft storage failed: {detail}"),
-            other => write!(formatter, "{other:?}"),
-        }
-    }
-}
-
-impl std::error::Error for DraftAdapterError {}
+pub use octarium_domain::files::DraftAdapterError;

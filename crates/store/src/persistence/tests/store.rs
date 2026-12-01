@@ -41,7 +41,7 @@ fn existing_temporary_symlink_is_not_followed_or_removed() {
     symlink(&outside, &collision).unwrap();
     let mut candidates = [collision.clone(), replacement.clone()].into_iter();
 
-    super::super::metadata::store::write_atomic_with_names(&destination, b"new metadata", || {
+    super::super::base::atomic::write_atomic_with_names(&destination, b"new metadata", || {
         candidates.next().unwrap()
     })
     .unwrap();

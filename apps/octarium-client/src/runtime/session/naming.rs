@@ -19,35 +19,33 @@ impl SessionCapture {
         sessions: &[SessionRow],
         settings_agent: Option<&str>,
     ) -> bool {
-        request == self.request
-            && scope == Some((&self.service, &self.session.workspace))
-            && self.service.backend == self.session.workspace.backend
-            && sessions
-                .iter()
-                .filter(|row| row.key == self.session)
-                .count()
-                == 1
-            && sessions.iter().any(|row| {
-                row.key == self.session && row.incarnation == Some(self.opening_incarnation)
-            })
-            && matches!(self.agent.as_str(), "pi" | "codex" | "claude")
-            && settings_agent == Some(self.agent.as_str())
+        let rows: Vec<_> = sessions
+            .iter()
+            .map(|row| (&row.key, row.incarnation))
+            .collect();
+        octarium_ui_sessions::tab::RenameCapture {
+            request: self.request,
+            service: self.service.clone(),
+            session: self.session.clone(),
+            opening_incarnation: self.opening_incarnation,
+            agent: self.agent.clone(),
+        }
+        .is_current(request, scope, &rows, settings_agent)
     }
 }
 
 impl SessionCapture {
     pub(crate) fn validate_title(name: &str) -> bool {
-        !name.is_empty() && name.trim() == name
+        octarium_ui_sessions::tab::validate_session_title(name).is_ok()
     }
     pub(crate) fn rename(self, name: String) -> Result<Command, String> {
-        if !Self::validate_title(&name) {
-            return Err("Use a nonempty session name".into());
-        }
-        Ok(Command::RenameSession {
+        octarium_ui_sessions::tab::RenameCapture {
+            request: self.request,
+            service: self.service,
             session: self.session,
-            name,
-            expected_service: self.service,
-            expected_opening_incarnation: self.opening_incarnation,
-        })
+            opening_incarnation: self.opening_incarnation,
+            agent: self.agent,
+        }
+        .command(name)
     }
 }

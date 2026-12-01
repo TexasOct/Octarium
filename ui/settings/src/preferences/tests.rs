@@ -1,5 +1,8 @@
 use octarium_api::{BackendId, snapshots::RegistrySnapshot};
 use octarium_domain::settings::appearance::{AppearancePreference, ThemePreset};
+use octarium_store::persistence::{
+    ClientPreferenceCoordinator, ClientPreferenceStore, ClientPreferences,
+};
 
 use super::*;
 use crate::selection::Selection;
@@ -49,7 +52,7 @@ fn offline_settings_are_consumed_before_any_online_opener_and_keep_early_choices
         move || Ok(local),
         move || {
             opened.fetch_add(1, Ordering::SeqCst);
-            Err("daemon offline".into())
+            Err::<ClientPreferenceStore, _>("daemon offline".into())
         },
     )
     .unwrap();
@@ -58,7 +61,7 @@ fn offline_settings_are_consumed_before_any_online_opener_and_keep_early_choices
     assert_eq!(selection.state.preferences(), &expected);
     assert!(selection.local_loaded);
     assert!(!selection.loaded, "offline hydration must not admit writes");
-    assert!(worker.local_state().document().is_none());
+    assert!(worker.local_state().navigation().is_none());
     thread::sleep(Duration::from_millis(30));
     assert_eq!(opens.load(Ordering::SeqCst), 0);
     selection.select(AppearancePreference::System, Some(&worker));
@@ -132,7 +135,9 @@ fn staged_online_hydration_persists_early_choice_without_replacing_local_sibling
 fn closing_before_local_activation_never_opens_the_daemon() {
     let worker = Preferences::start_with_local(
         || Ok(SettingsPreferences::default()),
-        || panic!("an unactivated preference worker must not connect"),
+        || -> Result<ClientPreferenceStore, String> {
+            panic!("an unactivated preference worker must not connect")
+        },
     )
     .unwrap();
     assert!(matches!(next(&worker), Update::LocalLoaded(Ok(_))));
@@ -147,17 +152,28 @@ fn local_hydration_does_not_consume_settings_update() {
     let worker = Preferences::start(move || Ok(store)).unwrap();
     let local = worker.local_state();
     assert!(matches!(next(&worker), Update::Loaded(_)));
-    assert_eq!(local.document(), Some(expected));
+    assert_eq!(
+        local.navigation(),
+        Some(LocalNavigation {
+            active_workspace: expected.active_workspace,
+            available_backends: expected
+                .backends
+                .into_iter()
+                .map(|entry| entry.backend_id)
+                .collect(),
+        })
+    );
     assert!(local.error().is_none());
 }
 
 #[test]
 fn local_bootstrap_error_is_visible_without_stealing_settings_error() {
-    let worker = Preferences::start(|| Err("identity refused".into())).unwrap();
+    let worker =
+        Preferences::start(|| Err::<ClientPreferenceStore, _>("identity refused".into())).unwrap();
     let local = worker.local_state();
     assert!(matches!(next(&worker), Update::Error(_)));
     assert_eq!(local.error().as_deref(), Some("identity refused"));
-    assert!(local.document().is_none());
+    assert!(local.navigation().is_none());
 }
 
 #[test]
@@ -230,7 +246,9 @@ fn failed_write_is_visible_and_stale_success_does_not_clear_unsaved_choice() {
 }
 #[test]
 fn refused_hydration_never_schedules_defaults_and_closing_refuses_selection() {
-    let worker = Preferences::start(|| Err("backend identity refused".into())).unwrap();
+    let worker =
+        Preferences::start(|| Err::<ClientPreferenceStore, _>("backend identity refused".into()))
+            .unwrap();
     let mut selection = Selection::default();
     selection.select(AppearancePreference::Dark, Some(&worker));
     selection.apply(next(&worker), Some(&worker));
@@ -492,7 +510,9 @@ fn shutdown_wait_preserves_admitted_patch_before_coalescing_and_reports_bootstra
     shutdown.wait().unwrap();
     assert_eq!(*shutdown.deadline.lock().unwrap(), deadline);
 
-    let worker = Preferences::start(|| Err("bootstrap identity refused".into())).unwrap();
+    let worker =
+        Preferences::start(|| Err::<ClientPreferenceStore, _>("bootstrap identity refused".into()))
+            .unwrap();
     let shutdown = worker.shutdown_handle();
     drop(worker);
     assert_eq!(shutdown.wait(), Err("bootstrap identity refused".into()));

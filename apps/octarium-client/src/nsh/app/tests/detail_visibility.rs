@@ -360,14 +360,12 @@ fn cold_and_warm_workspace_reveal_all_readings_in_the_first_dock_frame() {
 
 #[test]
 fn probe_realistic_large_split_workspace_timings() {
+    use crate::persistence::client_store::ClientStore;
     use crate::runtime::workspace::controller::{WorkspaceController, content::ContentLayout};
     use octarium_domain::workspace::WorkspacePanelPayload;
-    use octarium_store::{
-        persistence::client_store::ClientStore,
-        workspaces::{
-            dock::encode_panel_snapshot,
-            layout::{DesktopLayout, LayoutAxis, LayoutNode},
-        },
+    use octarium_store::workspaces::{
+        dock::encode_panel_snapshot,
+        layout::{DesktopLayout, LayoutAxis, LayoutNode},
     };
 
     let directory = tempfile::Builder::new()
@@ -612,13 +610,11 @@ fn probe_realistic_large_split_workspace_timings() {
 }
 
 fn cold_restore_split_panes(message_count: usize, message_bytes: usize, check_warm: bool) {
+    use crate::persistence::client_store::ClientStore;
     use octarium_domain::workspace::WorkspacePanelPayload;
-    use octarium_store::{
-        persistence::client_store::ClientStore,
-        workspaces::{
-            dock::encode_panel_snapshot,
-            layout::{DesktopLayout, LayoutAxis, LayoutNode},
-        },
+    use octarium_store::workspaces::{
+        dock::encode_panel_snapshot,
+        layout::{DesktopLayout, LayoutAxis, LayoutNode},
     };
 
     use crate::runtime::workspace::controller::{WorkspaceController, content::ContentLayout};

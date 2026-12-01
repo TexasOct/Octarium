@@ -306,7 +306,7 @@ fn alias_completion_cannot_capture_or_activate_a_later_locked_owner() {
 }
 #[test]
 fn moved_file_returns_to_its_pane_after_store_reopen_without_replaying_editor_open() {
-    use octarium_store::persistence::client_store::{ClientStore, FlushOutcome};
+    use crate::persistence::client_store::{ClientStore, FlushOutcome};
     use octarium_ui_surface::dock::tiling::Edge;
 
     use crate::runtime::workspace::controller::{WorkspaceController, content::ContentLayout};

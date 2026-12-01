@@ -125,6 +125,7 @@ pub(in crate::persistence) struct ClientStateUpdate {
     pub snapshot_registry: Option<crate::workspaces::WorkspaceRegistryAdapter>,
     pub preferences: Option<ClientPreferences>,
     pub navigation: Option<ClientNavigation>,
+    pub active_workspace: Option<octarium_api::WorkspaceKey>,
     pub snapshots: HashMap<
         WorkspaceId,
         (
@@ -620,7 +621,7 @@ impl ClientPreferenceStore {
         let _write_guard = crate::persistence::SPLIT_STORE_WRITE_LOCK
             .lock()
             .map_err(|_| ClientPreferenceError::Io("split-state write lock is poisoned".into()))?;
-        let mut client = self.read_validated_client()?;
+        let (mut client, backend) = self.read_validated_pair()?;
         if let Some(preferences) = &update.preferences {
             client.appearance = preferences.appearance;
             client.theme_preset = preferences.theme_preset;
@@ -644,7 +645,13 @@ impl ClientPreferenceStore {
         }
         // Revalidate the candidate against the backend registry before the
         // write, so a caller cannot durably publish an invalid locale.
-        let mut backend = self.read_backend()?;
+        // A detached update uses the same registry view to reconcile existing
+        // references and validate the candidate.
+        let mut backend = if self.remote.is_some() {
+            backend
+        } else {
+            self.read_backend()?
+        };
         let original_backend = backend.clone();
         if update
             .workspace_removals
@@ -728,6 +735,15 @@ impl ClientPreferenceStore {
             entry.project_order = navigation.project_order.clone();
             entry.workspace_order = navigation.workspace_order.clone();
             client.active_workspace = navigation.active_workspace.clone();
+        }
+        if let Some(key) = &update.active_workspace {
+            if key.backend != backend.backend_id {
+                return Err(ClientStateError::UnknownActiveBackend.into());
+            }
+            if !backend.workspaces.contains_key(&key.workspace) {
+                return Err(ClientStateError::UnknownActiveWorkspace.into());
+            }
+            client.active_workspace = Some(key.clone());
         }
         if !update.snapshots.is_empty() {
             let entry = client
@@ -836,11 +852,18 @@ impl ClientPreferenceStore {
         &self,
     ) -> Result<(ClientStateV4, BackendStateV2), ClientPreferenceError> {
         let backend = self.read_backend()?;
-        let client: ClientStateV4 = read_document(&self.client_state_path())?;
+        let mut client: ClientStateV4 = read_document(&self.client_state_path())?;
         if client.generation != self.generation || backend.generation != self.generation {
             return Err(ClientPreferenceError::Encoding(
                 "activated generation does not match the client document".to_owned(),
             ));
+        }
+        if self
+            .remote
+            .as_ref()
+            .is_some_and(|remote| remote.full_registry)
+        {
+            client.prune_missing_registry_references(&backend)?;
         }
         client.validate_against_registry(&backend)?;
         Ok((client, backend))

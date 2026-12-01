@@ -237,7 +237,7 @@ fn cold_restore_projects_background_tab_metadata_without_a_session_row() {
             .unwrap();
         assert!(matches!(
             store.flush(Duration::from_secs(5)),
-            octarium_store::persistence::client_store::FlushOutcome::Durable { .. }
+            crate::persistence::client_store::FlushOutcome::Durable { .. }
         ));
         drop(store);
         let store = ClientStore::open(dir.path()).unwrap();

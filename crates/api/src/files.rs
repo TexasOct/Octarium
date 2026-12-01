@@ -1,8 +1,37 @@
 //! Contained file results. Live identity resolution remains a backend operation.
-pub use octarium_domain::files::{FileFingerprint, LineEnding};
+pub use octarium_domain::files::{
+    DraftAdapterError, DraftSourceState, FileDraft, FileFingerprint, LineEnding,
+};
 use serde::{Deserialize, Serialize};
 
-use crate::identity::FileKey;
+use crate::{WorkspaceKey, identity::FileKey};
+
+/// Synchronous, client-local file-draft persistence contract.
+///
+/// Callers run these storage operations off the foreground thread. The scoped
+/// adapter exposes neither a server document nor arbitrary filesystem paths to
+/// a feature. Composer payloads and import receipts use the separate
+/// [`crate::SessionDraftPersistence`] port.
+pub trait FilesClientPersistence: Send + Sync {
+    /// Enumerate retained drafts in the exact captured workspace. Invalid
+    /// records are reported independently so one corrupt file cannot hide the
+    /// remaining recoverable buffers. Older adapters must opt into restoration.
+    fn load_workspace(
+        &self,
+        _workspace: &WorkspaceKey,
+    ) -> Result<(Vec<FileDraft>, Vec<String>), DraftAdapterError> {
+        Err(DraftAdapterError::Storage(
+            "Workspace draft restoration is unavailable".into(),
+        ))
+    }
+
+    /// Load one scoped file draft, if the client namespace has one.
+    fn load_file(&self, key: &FileKey) -> Result<Option<FileDraft>, DraftAdapterError>;
+    /// Store one scoped file draft. Returns the persisted revision.
+    fn store_file(&self, key: &FileKey, draft: FileDraft) -> Result<u64, DraftAdapterError>;
+    /// Remove one scoped file draft through a revision bound.
+    fn remove_file(&self, key: &FileKey, revision: u64) -> Result<(), DraftAdapterError>;
+}
 
 mod epoch;
 pub mod operations;

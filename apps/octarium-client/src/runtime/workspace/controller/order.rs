@@ -1,8 +1,8 @@
 //! Project-local order reduction. This has no daemon mutation effect.
 
+use crate::persistence::client_store::ProjectKey;
 use octarium_api::{BackendId, WorkspaceKey};
 use octarium_domain::workspace::{ProjectId, WorkspaceId};
-use octarium_store::persistence::client_store::ProjectKey;
 
 use super::{ProjectScope, Refusal};
 

@@ -339,7 +339,6 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "octarium-api",
                 "octarium-domain",
                 "octarium-i18n",
-                "octarium-store",
                 "octarium-sync",
                 "octarium-ui-component",
                 "octarium-ui-surface",
@@ -390,8 +389,8 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "serde_json",
             ],
         ),
-        // Settings writes through the store's coordinator and mounts its own
-        // window page over the shared syntax service.
+        // Settings owns its own selection and worker and delegates persistence
+        // through its storage-agnostic port without depending on `octarium-store`.
         (
             "octarium-ui-settings",
             &[
@@ -400,7 +399,6 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "octarium-api",
                 "octarium-domain",
                 "octarium-i18n",
-                "octarium-store",
                 "octarium-ui-component",
                 "octarium-ui-surface",
                 "octarium-ui-syntax",

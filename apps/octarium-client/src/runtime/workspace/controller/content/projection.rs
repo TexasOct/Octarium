@@ -5,13 +5,12 @@ use octarium_domain::workspace::{
     DecodedPanelPayload, PanelSnapshotInfo, WorkspacePanelPayload as Payload,
     WorkspaceTabKey as Key, decode_panel_payload,
 };
-use octarium_store::{
-    persistence::client_store::*,
-    workspaces::{
-        dock::encode_panel_snapshot,
-        layout::{DesktopLayout, LayoutAxis, LayoutFocus, LayoutNode},
-    },
+use octarium_store::workspaces::{
+    dock::encode_panel_snapshot,
+    layout::{DesktopLayout, LayoutAxis, LayoutFocus, LayoutNode},
 };
+
+use crate::persistence::client_store::*;
 
 fn pane(id: u32) -> PaneId {
     PaneId(NonZeroU64::new(u64::from(id) + 1).unwrap())

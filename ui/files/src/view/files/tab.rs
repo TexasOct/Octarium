@@ -5,9 +5,8 @@
 use std::{cell::RefCell, rc::Rc};
 
 use nsh_core::prelude::*;
-use octarium_domain::workspace::WorkspaceFileId;
+use octarium_domain::{files::valid_entry_name, workspace::WorkspaceFileId};
 use octarium_i18n::message::{MessageId, UiText, UiValue};
-use octarium_store::files::valid_entry_name;
 use octarium_ui_surface::window::{
     close::{CloseKind, ClosePrompt, Closeable},
     rename::{Renamable, RenameError, RenameLabel},
@@ -176,6 +175,66 @@ pub fn validate_entry_rename(current: &str, candidate: &str) -> Result<(), Renam
     Ok(())
 }
 
+/// The pure conditions of an inline rename form.
+pub struct RenameDraft<'a> {
+    pub current: &'a str,
+    pub candidate: &'a str,
+}
+
+impl RenameDraft<'_> {
+    /// Confirming needs a valid name that differs from the current one.
+    pub fn confirmable(&self) -> bool {
+        validate_entry_rename(self.current, self.candidate).is_ok()
+    }
+
+    /// Show the invalid-name hint only for a non-empty, changed name.
+    pub fn shows_invalid(&self) -> bool {
+        self.candidate != self.current
+            && !self.candidate.is_empty()
+            && validate_entry_name(self.candidate).is_err()
+    }
+}
+
+/// What the inline rename form's status line should show.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RenameStatus {
+    Pending,
+    Failed(String),
+    Invalid,
+    Idle,
+}
+
+impl RenameDraft<'_> {
+    /// Host state first (pending, failure), then the name rules.
+    pub fn status(&self, pending: bool, error: Option<&str>) -> RenameStatus {
+        if pending {
+            return RenameStatus::Pending;
+        }
+        if let Some(reason) = error {
+            return RenameStatus::Failed(reason.to_owned());
+        }
+        if self.shows_invalid() {
+            return RenameStatus::Invalid;
+        }
+        RenameStatus::Idle
+    }
+}
+
+/// Where the inline rename form puts its caret: the extension stays out of
+/// the selection for files, and the whole directory name is selected.
+pub fn rename_caret_end(name: &str, is_directory: bool) -> u32 {
+    let slice = if is_directory {
+        name
+    } else if let Some((stem, _extension)) = name.rsplit_once('.')
+        && !stem.is_empty()
+    {
+        stem
+    } else {
+        name
+    };
+    u32::try_from(slice.encode_utf16().count()).unwrap_or(u32::MAX)
+}
+
 /// This kind's row in a window close summary.
 pub struct Summary;
 /// One flag per retained document: whether it has unsaved edits.
@@ -301,3 +360,83 @@ pub fn file_close_prompt(name: &str, connected: bool) -> ClosePrompt {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod naming_tests {
+    use super::rename_caret_end;
+
+    #[test]
+    fn the_caret_stops_before_a_files_extension() {
+        assert_eq!(rename_caret_end("main.rs", false), 4);
+        assert_eq!(rename_caret_end("main", false), 4);
+        assert_eq!(rename_caret_end(".env", false), 4);
+        assert_eq!(rename_caret_end("src", true), 3);
+    }
+}
+
+#[cfg(test)]
+mod draft_tests {
+    use super::RenameDraft;
+
+    #[test]
+    fn a_rename_draft_needs_a_changed_valid_name() {
+        assert!(
+            RenameDraft {
+                current: "a.rs",
+                candidate: "b.rs"
+            }
+            .confirmable()
+        );
+        assert!(
+            !RenameDraft {
+                current: "a.rs",
+                candidate: "a.rs"
+            }
+            .confirmable()
+        );
+        assert!(
+            !RenameDraft {
+                current: "a.rs",
+                candidate: ""
+            }
+            .confirmable()
+        );
+        assert!(
+            RenameDraft {
+                current: "a.rs",
+                candidate: "dir/b.rs"
+            }
+            .shows_invalid()
+        );
+        assert!(
+            !RenameDraft {
+                current: "a.rs",
+                candidate: "a.rs"
+            }
+            .shows_invalid()
+        );
+    }
+
+    #[test]
+    fn host_state_wins_over_name_rules_in_the_status_line() {
+        use super::RenameStatus;
+        let draft = RenameDraft {
+            current: "a.rs",
+            candidate: "dir/b.rs",
+        };
+        assert_eq!(draft.status(true, Some("boom")), RenameStatus::Pending);
+        assert_eq!(
+            draft.status(false, Some("boom")),
+            RenameStatus::Failed("boom".into())
+        );
+        assert_eq!(draft.status(false, None), RenameStatus::Invalid);
+        assert_eq!(
+            RenameDraft {
+                current: "a.rs",
+                candidate: "b.rs"
+            }
+            .status(false, None),
+            RenameStatus::Idle
+        );
+    }
+}

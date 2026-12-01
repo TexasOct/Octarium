@@ -6,6 +6,7 @@
 
 pub(super) mod draft_scope;
 pub(super) mod file_drafts;
+mod redb_drafts;
 pub(super) mod session_drafts;
 
 use std::{
@@ -15,6 +16,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, bail};
+pub use octarium_domain::files::{DraftSourceState, FileDraft};
 use octarium_domain::workspace::{WorkspaceFileId, WorkspaceId};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -27,11 +29,8 @@ pub use self::{
     },
     session_drafts::SessionDraftStore,
 };
-use super::metadata::store::write_atomic_with_names;
-use crate::{
-    files::service::{FileFingerprint, LineEnding, MAX_EDITABLE_BYTES, validate_text_for_save},
-    persistence::UiMetadataStore,
-};
+use super::base::atomic::write_atomic_with_names;
+use crate::{files::service::MAX_EDITABLE_BYTES, persistence::UiMetadataStore};
 
 const VERSION: u32 = 1;
 // JSON can escape each byte in both the editor and baseline text as six bytes.
@@ -42,45 +41,6 @@ const MAX_RECORD_BYTES: u64 = MAX_EDITABLE_BYTES * 12 + 16384;
 struct Record {
     version: u32,
     draft: FileDraft,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum DraftSourceState {
-    Dirty,
-    Restored,
-    Conflict { actual: FileFingerprint },
-    Deleted,
-    Failed,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct FileDraft {
-    pub workspace_id: WorkspaceId,
-    pub file_id: WorkspaceFileId,
-    pub revision: u64,
-    pub text: String,
-    pub baseline_text: Option<String>,
-    pub baseline_fingerprint: Option<FileFingerprint>,
-    pub line_ending: LineEnding,
-    pub source_state: DraftSourceState,
-}
-
-impl FileDraft {
-    pub fn validate(&self, workspace: &WorkspaceId) -> Result<()> {
-        if &self.workspace_id != workspace {
-            bail!("draft belongs to a different workspace");
-        }
-        validate_text_for_save(&self.text).context("draft text exceeds editor limits")?;
-        if let Some(text) = &self.baseline_text {
-            validate_text_for_save(text).context("draft baseline exceeds editor limits")?;
-        }
-        if self.baseline_text.is_some() != self.baseline_fingerprint.is_some() {
-            bail!("draft baseline is incomplete");
-        }
-        Ok(())
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -118,15 +78,8 @@ impl DraftStore {
     }
 
     pub fn save(&self, draft: &FileDraft) -> Result<()> {
-        draft.validate(&draft.workspace_id)?;
         let path = self.path(&draft.workspace_id, &draft.file_id);
-        let bytes = serde_json::to_vec(&Record {
-            version: VERSION,
-            draft: draft.clone(),
-        })?;
-        if bytes.len() as u64 > MAX_RECORD_BYTES {
-            bail!("draft record exceeds {MAX_RECORD_BYTES} bytes");
-        }
+        let bytes = encode_record(draft)?;
         fs::create_dir_all(path.parent().expect("draft directory"))?;
         // Reuse the metadata store's synced temporary-file and atomic rename protocol.
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -158,19 +111,9 @@ impl DraftStore {
             .by_ref()
             .take(MAX_RECORD_BYTES + 1)
             .read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > MAX_RECORD_BYTES {
-            bail!("draft record is oversized: {}", path.display());
-        }
-        let record: Record = serde_json::from_slice(&bytes).context("invalid draft record")?;
-        if record.version != VERSION {
-            bail!("unsupported draft version");
-        }
-        let draft = record.draft;
-        draft.validate(workspace)?;
-        if &draft.file_id != file {
-            bail!("draft file identity mismatch");
-        }
-        Ok(Some(draft))
+        decode_record_checked(workspace, &bytes, |id| id == file)
+            .with_context(|| format!("invalid draft record at {}", path.display()))
+            .map(Some)
     }
 
     /// Invalid records do not block mounting the remaining tabs.
@@ -211,19 +154,9 @@ impl DraftStore {
         file.by_ref()
             .take(MAX_RECORD_BYTES + 1)
             .read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > MAX_RECORD_BYTES {
-            bail!("oversized draft");
-        }
-        let record: Record = serde_json::from_slice(&bytes)?;
-        if record.version != VERSION {
-            bail!("unsupported draft version");
-        }
-        let draft = record.draft;
-        draft.validate(workspace)?;
-        if hex_digest(draft.file_id.to_string().as_bytes()) != name {
-            bail!("draft filename does not match file identity");
-        }
-        Ok(draft)
+        decode_record_checked(workspace, &bytes, |file_id| {
+            hex_digest(file_id.to_string().as_bytes()) == name
+        })
     }
 
     /// A clean save may include edits made after the last persisted snapshot.
@@ -243,6 +176,40 @@ impl DraftStore {
         }
         Ok(())
     }
+}
+
+pub(super) fn encode_record(draft: &FileDraft) -> Result<Vec<u8>> {
+    draft
+        .validate(&draft.workspace_id)
+        .map_err(anyhow::Error::msg)?;
+    let bytes = serde_json::to_vec(&Record {
+        version: VERSION,
+        draft: draft.clone(),
+    })?;
+    if bytes.len() as u64 > MAX_RECORD_BYTES {
+        bail!("draft record exceeds {MAX_RECORD_BYTES} bytes");
+    }
+    Ok(bytes)
+}
+
+pub(super) fn decode_record_checked(
+    workspace: &WorkspaceId,
+    bytes: &[u8],
+    key_matches: impl FnOnce(&WorkspaceFileId) -> bool,
+) -> Result<FileDraft> {
+    if bytes.len() as u64 > MAX_RECORD_BYTES {
+        bail!("draft record is oversized");
+    }
+    let record: Record = serde_json::from_slice(bytes).context("invalid draft record")?;
+    if record.version != VERSION {
+        bail!("unsupported draft version");
+    }
+    let draft = record.draft;
+    draft.validate(workspace).map_err(anyhow::Error::msg)?;
+    if !key_matches(&draft.file_id) {
+        bail!("draft file identity mismatch");
+    }
+    Ok(draft)
 }
 
 fn hex_digest(bytes: &[u8]) -> String {

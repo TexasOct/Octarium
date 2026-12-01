@@ -15,13 +15,12 @@ use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
 use octarium_domain::workspace::{
     DecodedPanelPayload, PanelSnapshotInfo, WorkspacePanelPayload, decode_panel_payload,
 };
-use octarium_store::{
-    persistence::client_store::ClientStore,
-    workspaces::{
-        dock::encode_panel_snapshot,
-        layout::{DesktopLayout, FocusTarget, LayoutFocus, LayoutNode, SessionTabLabels},
-    },
+use octarium_store::workspaces::{
+    dock::encode_panel_snapshot,
+    layout::{DesktopLayout, FocusTarget, LayoutFocus, LayoutNode, SessionTabLabels},
 };
+
+use crate::persistence::client_store::ClientStore;
 use octarium_ui_settings::preferences::LocalStateHandle;
 
 use super::{
@@ -279,7 +278,7 @@ impl ViewState {
         }));
         let state = self.clone();
         set_interval(Duration::from_millis(100), move || {
-            let document = local.as_ref().and_then(|local| local.document());
+            let navigation = local.as_ref().and_then(|local| local.navigation());
             if state.navigation_blocked() || !state.closes.with_untracked(|q| q.requests.is_empty())
             {
                 return;
@@ -305,8 +304,8 @@ impl ViewState {
                             || state.explicit_workspace_navigation.get_untracked()
                         {
                             retained.startup_checked = true;
-                        } else if let Some(document) = &document {
-                            match &document.active_workspace {
+                        } else if let Some(navigation) = &navigation {
+                            match &navigation.active_workspace {
                                 None => retained.startup_checked = true,
                                 Some(saved) => {
                                     if let Some(present) = startup_workspace_present(model, saved) {
@@ -365,7 +364,7 @@ impl ViewState {
                 state.model.update(|m| m.error = Some(error));
                 return;
             }
-            if document.is_some()
+            if navigation.is_some()
                 && let Some(local) = &local
                 && let Some(workspace) = retained.navigation_pending.as_ref()
             {
