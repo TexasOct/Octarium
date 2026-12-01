@@ -86,12 +86,18 @@ fn panel_payload_errors_keep_wrong_types_extras_and_precedence() {
             Err(PanelPayloadError::InvalidSessionId)
         );
     }
-    for kind in ["session", "file", "future"] {
+    for kind in ["session", "file"] {
         assert_eq!(
             decode_panel_payload(&json!({"kind": kind, "extra": null})),
             Err(PanelPayloadError::UnexpectedField("extra".into()))
         );
     }
+    // A kind this host does not model owns its fields; they are retained
+    // verbatim rather than rejected.
+    assert!(matches!(
+        decode_panel_payload(&json!({"kind": "future", "extra": null})),
+        Ok(DecodedPanelPayload::Unknown { .. })
+    ));
     for kind in ["file", "future"] {
         assert_eq!(
             decode_panel_payload(&json!({"kind": kind, "path": null})),

@@ -271,7 +271,9 @@ pub fn decode_panel_payload(value: &Value) -> Result<DecodedPanelPayload, PanelP
             Ok(DecodedPanelPayload::Known(payload))
         }
         PanelPayloadWire::Unknown(_) => {
-            reject_unexpected_fields(object.keys(), &["kind", "id", "path"])?;
+            // A kind this host does not model owns its fields. Keep them
+            // verbatim so a writer can round-trip its own schema; only the
+            // optional shared identity fields are validated below.
             let fields: FuturePanelFieldsWire = serde_json::from_value(value.clone())
                 .expect("object fields are represented as JSON values");
             if object.contains_key("id")

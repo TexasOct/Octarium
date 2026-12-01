@@ -32,6 +32,27 @@ pub use octarium_domain::workspace::{
     DockSidePlacement, DockSnapshot, PanelSnapshot, PanelSnapshotInfo, SideDockSnapshot,
 };
 
+/// Encode a tab kind this crate does not model.
+///
+/// The fields are carried verbatim under a `kind` header, so a newer host can
+/// persist its own panels and older hosts decode them as
+/// `DecodedPanelPayload::Unknown` instead of rejecting the layout.
+pub fn encode_open_panel(
+    kind: &str,
+    fields: serde_json::Map<String, Value>,
+) -> Result<PanelSnapshot, PanelPayloadError> {
+    if kind.is_empty() || kind.len() > 64 || kind.chars().any(char::is_control) {
+        return Err(PanelPayloadError::MissingKind);
+    }
+    let mut object = fields;
+    object.insert("kind".to_owned(), Value::String(kind.to_owned()));
+    Ok(PanelSnapshot {
+        panel_name: kind.to_owned(),
+        children: Vec::new(),
+        info: PanelSnapshotInfo::Panel(Value::Object(object)),
+    })
+}
+
 pub fn encode_panel_snapshot(payload: &WorkspacePanelPayload) -> PanelSnapshot {
     PanelSnapshot {
         panel_name: payload.panel_name().to_owned(),
@@ -693,3 +714,28 @@ fn validate_node<F: Fn(&SessionId) -> bool>(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod open_panel_tests {
+    use super::*;
+
+    #[test]
+    fn an_unmodelled_kind_round_trips_as_unknown() {
+        let fields = serde_json::json!({"value": 3});
+        let panel =
+            encode_open_panel("future-widget", fields.as_object().unwrap().clone()).unwrap();
+        let PanelSnapshotInfo::Panel(value) = &panel.info else {
+            panic!("open panels are panel snapshots");
+        };
+        match decode_panel_payload(value).unwrap() {
+            DecodedPanelPayload::Unknown { kind, .. } => assert_eq!(kind, "future-widget"),
+            other => panic!("expected an unknown kind, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_invalid_kind_is_rejected_before_writing() {
+        assert!(encode_open_panel("", Default::default()).is_err());
+        assert!(encode_open_panel("bad\nkind", Default::default()).is_err());
+    }
+}
