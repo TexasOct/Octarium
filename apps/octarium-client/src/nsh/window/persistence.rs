@@ -19,9 +19,7 @@ use octarium_store::{
     persistence::client_store::ClientStore,
     workspaces::{
         dock::encode_panel_snapshot,
-        layout::{
-            DesktopLayout, FocusTarget, LayoutFocus, LayoutNode, SessionTabLabel, SessionTabLabels,
-        },
+        layout::{DesktopLayout, FocusTarget, LayoutFocus, LayoutNode, SessionTabLabels},
     },
 };
 use octarium_ui_settings::preferences::LocalStateHandle;
@@ -436,44 +434,9 @@ impl ViewState {
                     *tabs = items
                         .iter()
                         .map(|item| {
-                            Some(encode_panel_snapshot(&match item {
-                                PaneItem::Session(key) => {
-                                    if &key.workspace != workspace {
-                                        return None;
-                                    }
-                                    let cached =
-                                        saved.and_then(|labels| labels.get(&key.session.0));
-                                    let (title, agent) = model.session_tab_label(key, cached);
-                                    // The saved label predates the key: it only ever
-                                    // carries an adapted agent, never an ACP-only one.
-                                    let agent = agent.and_then(|mark| mark.adapted);
-                                    if let Some(label) = SessionTabLabel::new(&title, agent) {
-                                        labels.insert(key.session.0.clone(), label);
-                                    }
-                                    WorkspacePanelPayload::Session(key.session.clone())
-                                }
-                                PaneItem::File(file) => WorkspacePanelPayload::File(file.clone()),
-                                PaneItem::Terminal(request) => {
-                                    let b =
-                                        state.connection.as_ref()?.retained_terminal(*request)?;
-                                    let id = b.scope.terminal().clone();
-                                    match b.agent_intent.map(|intent| {
-                                        match b
-                                            .controller
-                                            .latest()
-                                            .and_then(|v| v.resume_selection.clone())
-                                        {
-                                            Some(locator) => intent.with_locator(locator),
-                                            None => intent,
-                                        }
-                                    }) {
-                                        Some(restore) => {
-                                            WorkspacePanelPayload::ManagedTerminal { id, restore }
-                                        }
-                                        None => WorkspacePanelPayload::Terminal(id),
-                                    }
-                                }
-                            }))
+                            Some(encode_panel_snapshot(&super::kinds::persistence::encode(
+                                state, model, workspace, item, saved, labels,
+                            )?))
                         })
                         .collect::<Option<Vec<_>>>()?;
                 }

@@ -5,3 +5,4 @@
 //! enum themselves.
 pub(crate) mod drag;
 pub(crate) mod pane;
+pub(crate) mod persistence;
