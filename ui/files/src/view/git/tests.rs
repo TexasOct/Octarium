@@ -286,6 +286,60 @@ fn tiled_graph_reloads_once_after_repository_authority_returns() {
 }
 
 #[test]
+fn tiled_topology_waits_for_the_reader_and_recovers_with_repository_authority() {
+    let mut ui = Mounted::mount(true);
+    let update_git = |change: fn(&mut GitView)| {
+        move || MODEL.with(|slot| slot.borrow().unwrap().update(|m| change(&mut m.git)))
+    };
+    ui.update(|| {
+        let model = MODEL.with(|slot| slot.borrow().unwrap());
+        let scope = model.with_untracked(|m| m.git.scope.clone().unwrap());
+        model.update(|m| m.git.loading = true);
+        TILE.with(|slot| {
+            slot.borrow().unwrap().set(Some(tiled::GitTile {
+                scope,
+                target: None,
+            }))
+        });
+    });
+    ui.press(ui.target("Branch ancestry"));
+    assert!(INTENTS.with(|slot| slot.borrow().is_empty()));
+
+    let expect_topology = |generation| {
+        INTENTS.with(|slot| {
+            let intents = std::mem::take(&mut *slot.borrow_mut());
+            assert_eq!(intents.len(), 1);
+            assert_eq!(intents[0].generation, generation);
+            assert!(matches!(&intents[0].action, GitAction::Graph(query) if query.topology));
+        })
+    };
+    ui.update(update_git(|git| {
+        git.loading = false;
+        git.generation = 8;
+    }));
+    expect_topology(8);
+    ui.update(update_git(|git| {
+        git.topology_error = Some("Fixture topology failure".into());
+        git.generation = 9;
+    }));
+    assert!(INTENTS.with(|slot| slot.borrow().is_empty()));
+    ui.press(ui.target("Refresh"));
+    expect_topology(9);
+
+    ui.update(update_git(|git| {
+        git.overview = None;
+        git.presence = GitPresence::Failed;
+        git.generation = 10;
+    }));
+    assert!(INTENTS.with(|slot| slot.borrow().is_empty()));
+    ui.update(update_git(|git| {
+        git.overview = model().git.overview;
+        git.presence = GitPresence::Repository;
+    }));
+    expect_topology(10);
+}
+
+#[test]
 fn tiled_graph_continuation_failure_requires_explicit_retry() {
     let mut ui = Mounted::mount(true);
     ui.update(|| {

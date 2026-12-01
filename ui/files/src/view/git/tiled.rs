@@ -6,7 +6,9 @@ use nsh_core::{
     element::{Painter, canvas},
     prelude::*,
 };
-use octarium_api::git::{GitCommitTarget, GitGraphCursor, GitGraphFilter, GitGraphQuery};
+use octarium_api::git::{
+    GitCommitTarget, GitGraphCursor, GitGraphFilter, GitGraphQuery, GitRepository,
+};
 use octarium_i18n::message::MessageId;
 use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space};
 
@@ -126,6 +128,49 @@ pub fn pane<M: FilesModel>(
     });
     let refresh = read.clone();
     let graph_reload = signal(0u64);
+    let topology_reload = signal(0u64);
+    let repository = repository_authority(model);
+    let last_topology = signal(None::<(_, _, u64)>);
+    effect({
+        let read = read.clone();
+        move || {
+            let Some(repo) = repository.get() else {
+                last_topology.set(None);
+                return;
+            };
+            let Some(scope) = scoped.with(|tile| tile.as_ref().map(|tile| tile.scope.clone()))
+            else {
+                last_topology.set(None);
+                return;
+            };
+            if !topology_open.get() {
+                last_topology.set(None);
+                return;
+            }
+            let (loading, accepted) = model.with(|m| {
+                let git = m.git();
+                (
+                    git.loading,
+                    git.topology
+                        .as_ref()
+                        .is_some_and(|topology| topology.repository == repo),
+                )
+            });
+            if loading {
+                return;
+            }
+            let reload = topology_reload.get();
+            let identity = (scope, repo, reload);
+            let previous = last_topology.get_untracked();
+            if previous.as_ref() != Some(&identity) {
+                let explicit = previous.is_some_and(|(_, _, last_reload)| last_reload != reload);
+                last_topology.set(Some(identity));
+                if explicit || !accepted {
+                    read(topology::query());
+                }
+            }
+        }
+    });
     let show_graph = controls.open.clone();
     let maximize = controls.toggle_maximized.clone();
     let restore = controls.toggle_maximized.clone();
@@ -165,7 +210,7 @@ pub fn pane<M: FilesModel>(
         .child(
             icon_action("refresh-cw", copy, MessageId::GitRefresh).on_press(move || {
                 if topology_open.get_untracked() {
-                    refresh(topology::query());
+                    topology_reload.update(|n| *n = n.wrapping_add(1));
                     return;
                 }
                 if let Some(target) = scoped.get_untracked().and_then(|tile| tile.target) {
@@ -234,14 +279,10 @@ pub fn pane<M: FilesModel>(
             style::equal_segment("worktree")
                 .accessibility_label(move || Some(tr(copy, MessageId::GitTopology).into()))
                 .selected(move || topology_open.get())
-                .on_press({
-                    let read = read.clone();
-                    move || {
-                        if let Some(tile) = scoped.get_untracked() {
-                            (controls_for_topology)(tile.scope, None);
-                        }
+                .on_press(move || {
+                    if let Some(tile) = scoped.get_untracked() {
+                        (controls_for_topology)(tile.scope, None);
                         topology_open.set(true);
-                        read(topology::query());
                     }
                 })
                 .child(text(move || tr(copy, MessageId::GitTopology)).truncate()),
@@ -546,6 +587,20 @@ const MAX_LANES: usize = 16;
 
 type Read = Rc<dyn Fn(GitAction)>;
 
+// Live overview proves the repository belongs to this attachment. A retained
+// tile can outlive a repository disappearing and reappearing.
+fn repository_authority<M: FilesModel>(model: Signal<M>) -> Memo<Option<GitRepository>> {
+    computed(move || {
+        model.with(|m| {
+            m.git()
+                .overview
+                .as_deref()
+                .and_then(|overview| overview.repository())
+                .cloned()
+        })
+    })
+}
+
 fn graph<M: FilesModel>(
     model: Signal<M>,
     tile: Memo<Option<GitTile>>,
@@ -569,17 +624,7 @@ fn graph<M: FilesModel>(
         search: Some(settled_search.get().trim().to_owned()).filter(|text| !text.is_empty()),
         first_parent: linear.get(),
     });
-    // Live overview proves the repository belongs to this attachment. A
-    // retained tile can outlive a repository disappearing and reappearing.
-    let repository = computed(move || {
-        model.with(|m| {
-            m.git()
-                .overview
-                .as_deref()
-                .and_then(|overview| overview.repository())
-                .cloned()
-        })
-    });
+    let repository = repository_authority(model);
     let last_query = signal(None::<(_, _, _, u64)>);
     let graph_ready = computed(move || {
         model.with(|m| {
