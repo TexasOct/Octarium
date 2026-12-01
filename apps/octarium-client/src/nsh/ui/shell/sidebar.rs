@@ -727,7 +727,7 @@ fn row_menu(
                         let state = remove_project.clone();
                         let enabled = state.clone();
                         octarium_ui_surface::menu::action(
-                            "trash-2",
+                            "trash",
                             copy.with(|i| {
                                 i.borrow_mut().tr(MessageId::NavigatorRemoveProject, &[])
                             }),

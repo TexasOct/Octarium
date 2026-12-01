@@ -119,7 +119,7 @@ pub(crate) fn modal(
                                 }
                             }
                         })
-                        .child(dialog::heading("trash-2", move || {
+                        .child(dialog::heading("trash", move || {
                             tr(MessageId::NavigatorRemoveProject)
                         }))
                         .child(dialog::notice(
@@ -152,7 +152,7 @@ pub(crate) fn modal(
                                         .child(text(move || tr(MessageId::NavigatorCancel))),
                                 )
                                 .child(
-                                    dialog::action("trash-2", Action::Danger)
+                                    dialog::action("trash", Action::Danger)
                                         .on_press(move || {
                                             let Some(target) = removal.0.get_untracked() else {
                                                 return;

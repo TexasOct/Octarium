@@ -15,7 +15,9 @@ macro_rules! drawings {
 /// Sorted by semantic name for binary search, not by upstream filename.
 pub const DRAWINGS: &[(&str, &str)] = drawings![
     "alert-circle" => "outline/alert-circle.svg",
+    "archive" => "outline/archive.svg",
     "arrow-down" => "outline/arrow-down.svg",
+    "arrow-left" => "outline/arrow-left.svg",
     "arrow-right" => "outline/arrow-right.svg",
     "arrow-up" => "outline/arrow-up.svg",
     "asterisk" => "outline/asterisk.svg",
@@ -173,6 +175,13 @@ mod tests {
             "close",
             "wrench",
         ] {
+            assert!(drawing(&format!("icons/{name}.svg")).is_some(), "{name}");
+        }
+    }
+
+    #[test]
+    fn host_and_project_action_icons_are_registered() {
+        for name in ["arrow-left", "archive", "undo-2", "trash"] {
             assert!(drawing(&format!("icons/{name}.svg")).is_some(), "{name}");
         }
     }

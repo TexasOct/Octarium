@@ -590,7 +590,7 @@ fn labeled_action(
         MessageId::NavigatorAddProjectFolder => ("plus", Action::Neutral),
         MessageId::NavigatorRenameProject => ("pencil", Action::Neutral),
         MessageId::NavigatorHostArchiveProject => ("archive", Action::Neutral),
-        MessageId::NavigatorHostRestoreProject => ("archive-restore", Action::Neutral),
+        MessageId::NavigatorHostRestoreProject => ("undo-2", Action::Neutral),
         MessageId::NavigatorHostBack => ("arrow-left", Action::Neutral),
         MessageId::NavigatorHostArchivedProjects => ("archive", Action::Neutral),
         _ => ("close", Action::Neutral),
