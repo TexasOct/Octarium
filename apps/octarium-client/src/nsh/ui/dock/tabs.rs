@@ -99,7 +99,7 @@ pub(in crate::nsh) fn session_tab_presentation(
             facts: model.session_tab_facts(key, cached),
             state: row.map(|row| row.state.clone()),
             status: None,
-            copy: copy.read_only(),
+            copy: Some(copy.read_only()),
             commit_rename: None,
         };
         (tab.title(), tab.agent(), row.is_some())

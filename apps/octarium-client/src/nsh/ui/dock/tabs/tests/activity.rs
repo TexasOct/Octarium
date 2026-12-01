@@ -316,7 +316,7 @@ fn MarksFixture() -> impl IntoElement {
                 projection: None,
                 agent_kind: Some(TerminalAgentKind::Pi),
                 status: Some(status),
-                copy,
+                copy: Some(copy),
             }
             .decoration()
         } else {
@@ -330,7 +330,7 @@ fn MarksFixture() -> impl IntoElement {
                 },
                 state: None,
                 status: Some(status),
-                copy,
+                copy: Some(copy),
                 commit_rename: None,
             }
             .decoration()

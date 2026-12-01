@@ -1,14 +1,13 @@
 //! Close confirmation policy, state assessment, and prompt injection for tabs, panes, and windows.
 use std::rc::Rc;
 
-use octarium_api::SessionKey;
-use octarium_domain::workspace::WorkspaceFileId;
 use octarium_i18n::message::{MessageId, UiText, UiValue};
-use octarium_ui_terminal::{controller::TerminalState, view::TerminalTabState};
+use octarium_ui_terminal::controller::TerminalState;
 
 use super::queue::ClosePhase;
 use crate::nsh::window::{ViewState, pane::item::PaneItem};
 
+use octarium_ui_surface::window::close::Closeable;
 pub(crate) use octarium_ui_surface::window::close::{ClosePrompt, ClosePromptItem};
 
 /// Whether a close target may proceed immediately or requires user confirmation.
@@ -56,138 +55,81 @@ pub(crate) fn terminal_state_is_running(state: TerminalState) -> bool {
     )
 }
 
-pub(crate) fn terminal_tab_state_is_running(state: TerminalTabState) -> bool {
-    matches!(
-        state,
-        TerminalTabState::Starting | TerminalTabState::Running | TerminalTabState::Closing
-    )
-}
-
-fn session_is_running(state: &ViewState, key: &SessionKey) -> bool {
-    state.model.with_untracked(|model| {
-        model
-            .sessions
-            .iter()
-            .find(|row| &row.key == key)
-            .is_some_and(|row| row.state.blocks_archive())
-    })
-}
-
-pub(crate) fn terminal_is_running(state: &ViewState, request: u64) -> bool {
-    if let Some(binding) = state
-        .connection
-        .as_ref()
-        .and_then(|connection| connection.retained_terminal(request))
-    {
-        return match binding.controller.latest() {
-            Some(view) => terminal_state_is_running(view.state),
-            None => binding.controller.generation() != 0,
-        };
-    }
-    state.terminal_projection.with_untracked(|projection| {
-        projection
-            .get(&request)
-            .is_some_and(|entry| terminal_tab_state_is_running(entry.state.get_untracked()))
-    })
-}
-
-pub(crate) fn file_needs_saving(state: &ViewState, file: &WorkspaceFileId) -> bool {
-    let Some(workspace) = state.model.with_untracked(|model| model.selected.clone()) else {
-        return false;
-    };
-    state.file_editor(&workspace).is_some_and(|editor| {
-        editor
-            .view()
-            .documents
-            .iter()
-            .any(|doc| &doc.file == file && doc.dirty)
-    })
-}
-
-fn session_title(state: &ViewState, key: &SessionKey) -> String {
-    let raw = state.model.with_untracked(|model| {
-        let cached = state.saved_session_tab_labels.with_untracked(|saved| {
-            saved
-                .as_ref()
-                .filter(|(workspace, _)| workspace == &key.workspace)
-                .and_then(|(_, labels)| labels.get(&key.session.0))
-                .cloned()
-        });
-        model.session_tab_label(key, cached.as_ref()).0
-    });
-    if raw.trim().is_empty() || raw == "Untitled session" {
-        if let Some(render) = state.render_reading_text() {
-            return render(&UiText::message(MessageId::SessionsUntitled));
-        }
-        return "Untitled session".to_owned();
-    }
-    raw
-}
-
-fn file_name(file: &WorkspaceFileId) -> String {
-    let path = file.as_path();
-    path.file_name()
-        .unwrap_or(path.as_os_str())
-        .to_string_lossy()
-        .into_owned()
-}
-
-/// A close target owns the consent policy and copy, not admission or settlement.
+/// A close target owns consent, not admission or settlement.
 pub(crate) trait ClosePolicy {
     fn close_requirement(&self, state: &ViewState) -> CloseRequirement;
 }
 
-impl ClosePolicy for SessionKey {
-    fn close_requirement(&self, state: &ViewState) -> CloseRequirement {
-        let key = self;
-        if !session_is_running(state, key) {
-            return CloseRequirement::Direct;
-        }
-        let title = session_title(state, key);
-        CloseRequirement::Confirm(octarium_ui_sessions::tab::session_close_prompt(&title))
+fn map_kind(kind: octarium_ui_surface::window::close::CloseKind) -> CloseRequirement {
+    use octarium_ui_surface::window::close::CloseKind;
+    match kind {
+        CloseKind::Direct => CloseRequirement::Direct,
+        CloseKind::Confirm(prompt) => CloseRequirement::Confirm(prompt),
+        CloseKind::Decide(prompt) => CloseRequirement::DirectWithPrompt(prompt),
     }
 }
 
-struct TerminalTab(u64);
-
-impl ClosePolicy for TerminalTab {
-    fn close_requirement(&self, state: &ViewState) -> CloseRequirement {
-        if !terminal_is_running(state, self.0) {
-            return CloseRequirement::Direct;
-        }
-        // The feature owns the prompt copy and its naming rule.
-        let prompt = state.terminal_projection.with_untracked(|projection| {
-            octarium_ui_terminal::view::terminal_close_prompt(projection.get(&self.0))
-        });
-        CloseRequirement::Confirm(prompt)
-    }
+fn file_label(state: &ViewState) -> Option<octarium_ui_files::view::editor::FileTabLabel> {
+    state
+        .model
+        .with_untracked(|model| model.selected.clone())
+        .and_then(|workspace| state.file_editor(&workspace))
+        .and_then(|editor| octarium_ui_files::view::editor::file_tab_label(&editor.view()))
 }
 
-impl ClosePolicy for WorkspaceFileId {
-    fn close_requirement(&self, state: &ViewState) -> CloseRequirement {
-        let actor_owns_decision = state.connection.is_some();
-        if !actor_owns_decision && !file_needs_saving(state, self) {
-            return CloseRequirement::Direct;
+/// The window supplies facts; the tab that owns the resource decides whether
+/// consent is needed and with which copy.
+fn leaf_requirement(state: &ViewState, item: &PaneItem) -> CloseRequirement {
+    let copy = state.shell_copy();
+    match item {
+        PaneItem::Session(key) => {
+            let saved = state.saved_session_tab_labels.get_untracked();
+            let cached = saved
+                .as_ref()
+                .filter(|(workspace, _)| workspace == &key.workspace)
+                .and_then(|(_, labels)| labels.get(&key.session.0))
+                .cloned();
+            state.model.with_untracked(|model| {
+                let row = model.sessions.iter().find(|row| &row.key == key);
+                let tab = octarium_ui_sessions::tab::SessionTab {
+                    facts: model.session_tab_facts(key, cached.as_ref()),
+                    state: row.map(|row| row.state.clone()),
+                    status: None,
+                    copy,
+                    commit_rename: None,
+                };
+                map_kind(tab.close_kind())
+            })
         }
-        let prompt = octarium_ui_files::view::files::file_close_prompt(
-            &file_name(self),
-            actor_owns_decision,
-        );
-        if actor_owns_decision {
-            CloseRequirement::DirectWithPrompt(prompt)
-        } else {
-            CloseRequirement::Confirm(prompt)
+        PaneItem::File(file) => {
+            let label = file_label(state);
+            let tab = octarium_ui_files::view::files::FileTab {
+                file,
+                label: label.as_ref(),
+                connected: state.connection.is_some(),
+                copy,
+                commit_rename: None,
+            };
+            map_kind(tab.close_kind())
+        }
+        PaneItem::Terminal(request) => {
+            let projection = state
+                .terminal_projection
+                .with_untracked(|m| m.get(request).cloned());
+            let tab = octarium_ui_terminal::view::TerminalTab {
+                projection,
+                agent_kind: None,
+                status: None,
+                copy,
+            };
+            map_kind(tab.close_kind())
         }
     }
 }
 
 impl ClosePolicy for PaneItem {
     fn close_requirement(&self, state: &ViewState) -> CloseRequirement {
-        match self {
-            Self::Session(key) => key.close_requirement(state),
-            Self::Terminal(request) => TerminalTab(*request).close_requirement(state),
-            Self::File(file) => file.close_requirement(state),
-        }
+        leaf_requirement(state, self)
     }
 }
 
@@ -237,11 +179,29 @@ pub(crate) fn assess_leaf_close(state: &ViewState, items: &[PaneItem]) -> CloseR
     let mut dirty_files = 0usize;
     for item in items {
         match item {
-            PaneItem::Session(key) if session_is_running(state, key) => running_sessions += 1,
-            PaneItem::Terminal(request) if terminal_is_running(state, *request) => {
+            PaneItem::Session(_)
+                if matches!(leaf_requirement(state, item), CloseRequirement::Confirm(_)) =>
+            {
+                running_sessions += 1
+            }
+            PaneItem::Terminal(_)
+                if matches!(leaf_requirement(state, item), CloseRequirement::Confirm(_)) =>
+            {
                 running_terminals += 1
             }
-            PaneItem::File(file) if file_needs_saving(state, file) => dirty_files += 1,
+            PaneItem::File(file) => {
+                let label = file_label(state);
+                let tab = octarium_ui_files::view::files::FileTab {
+                    file,
+                    label: label.as_ref(),
+                    connected: false,
+                    copy: None,
+                    commit_rename: None,
+                };
+                if tab.needs_saving() {
+                    dirty_files += 1;
+                }
+            }
             _ => {}
         }
     }
@@ -264,10 +224,25 @@ pub(crate) fn assess_leaf_close(state: &ViewState, items: &[PaneItem]) -> CloseR
 /// Evaluates window-wide active runs and unsaved files before closing or quitting.
 pub(crate) fn assess_window_close(state: &ViewState, kind: WindowCloseKind) -> CloseRequirement {
     let running_sessions = state.model.with_untracked(|model| {
+        let saved = state.saved_session_tab_labels.get_untracked();
         model
             .sessions
             .iter()
-            .filter(|row| row.state.blocks_archive())
+            .filter(|row| {
+                let cached = saved
+                    .as_ref()
+                    .filter(|(workspace, _)| workspace == &row.key.workspace)
+                    .and_then(|(_, labels)| labels.get(&row.key.session.0))
+                    .cloned();
+                octarium_ui_sessions::tab::SessionTab {
+                    facts: model.session_tab_facts(&row.key, cached.as_ref()),
+                    state: Some(row.state.clone()),
+                    status: None,
+                    copy: None,
+                    commit_rename: None,
+                }
+                .active()
+            })
             .count()
     });
     let running_terminals = if let Some(connection) = &state.connection {
@@ -283,7 +258,11 @@ pub(crate) fn assess_window_close(state: &ViewState, kind: WindowCloseKind) -> C
             state.terminal_projection.with_untracked(|projection| {
                 projection
                     .values()
-                    .filter(|entry| terminal_tab_state_is_running(entry.state.get_untracked()))
+                    .filter(|entry| {
+                        octarium_ui_terminal::view::TerminalTab::is_active(
+                            entry.state.get_untracked(),
+                        )
+                    })
                     .count()
             })
         }
@@ -291,7 +270,9 @@ pub(crate) fn assess_window_close(state: &ViewState, kind: WindowCloseKind) -> C
         state.terminal_projection.with_untracked(|projection| {
             projection
                 .values()
-                .filter(|entry| terminal_tab_state_is_running(entry.state.get_untracked()))
+                .filter(|entry| {
+                    octarium_ui_terminal::view::TerminalTab::is_active(entry.state.get_untracked())
+                })
                 .count()
         })
     };

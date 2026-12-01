@@ -21,7 +21,7 @@ pub fn editor_tab_label(current: Current) -> Memo<Option<FileTabLabel>> {
             return;
         }
         *last.borrow_mut() = Some(key);
-        let next = editor.and_then(|editor| tab_label(&editor.view()));
+        let next = editor.and_then(|editor| file_tab_label(&editor.view()));
         if label.get_untracked() != next {
             label.set(next);
         }
@@ -31,7 +31,7 @@ pub fn editor_tab_label(current: Current) -> Memo<Option<FileTabLabel>> {
     computed(move || label.get())
 }
 
-pub(super) fn tab_label(snapshot: &EditorView) -> Option<FileTabLabel> {
+pub fn file_tab_label(snapshot: &EditorView) -> Option<FileTabLabel> {
     let document = snapshot
         .documents
         .iter()

@@ -414,7 +414,7 @@ fn tab_label_projects_only_the_active_canonical_document() {
     let (editor, _) = crate::editor::tests::mounted_editor();
     let mut snapshot = editor.view();
     assert_eq!(
-        body::tab_label(&snapshot),
+        body::file_tab_label(&snapshot),
         Some(FileTabLabel {
             name: "canonical.rs".into(),
             directory: String::new(),
@@ -426,7 +426,7 @@ fn tab_label_projects_only_the_active_canonical_document() {
     snapshot.active = Some(snapshot.documents[0].file.clone());
     snapshot.documents[0].dirty = true;
     assert_eq!(
-        body::tab_label(&snapshot),
+        body::file_tab_label(&snapshot),
         Some(FileTabLabel {
             name: "路径.rs".into(),
             directory: "src".into(),
@@ -434,7 +434,7 @@ fn tab_label_projects_only_the_active_canonical_document() {
         })
     );
     snapshot.active = None;
-    assert_eq!(body::tab_label(&snapshot), None);
+    assert_eq!(body::file_tab_label(&snapshot), None);
 }
 
 #[test]

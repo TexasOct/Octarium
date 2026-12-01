@@ -38,7 +38,8 @@ pub struct TerminalTab {
     pub agent_kind: Option<octarium_api::terminal_agents::TerminalAgentKind>,
     /// The activity light, absent when the host only projects labels.
     pub status: Option<Memo<StatusLight>>,
-    pub copy: ReadSignal<Rc<RefCell<I18n>>>,
+    /// Localized copy, absent when the host only asks for close policy.
+    pub copy: Option<ReadSignal<Rc<RefCell<I18n>>>>,
 }
 
 impl TerminalTab {
@@ -54,10 +55,15 @@ impl TerminalTab {
             },
         );
         let intent = self.agent_kind.or(intent);
-        let copy = self.copy;
-        copy.with(|i18n| {
-            terminal_tab_label(&mut i18n.borrow_mut(), state, intent, observed.as_deref())
-        })
+        match self.copy {
+            Some(copy) => copy.with(|i18n| {
+                terminal_tab_label(&mut i18n.borrow_mut(), state, intent, observed.as_deref())
+            }),
+            None => {
+                let mut i18n = I18n::new(octarium_domain::settings::locale::SupportedLocale::EnUs);
+                terminal_tab_label(&mut i18n, state, intent, observed.as_deref())
+            }
+        }
     }
 
     /// The identity mark this tab shows: the observed agent, else its intent.
@@ -65,6 +71,14 @@ impl TerminalTab {
         self.label()
             .agent
             .map(octarium_ui_theme::brand::adapted_mark)
+    }
+
+    /// The one running-state rule, shared with window-level prompts.
+    pub fn is_active(state: TerminalTabState) -> bool {
+        matches!(
+            state,
+            TerminalTabState::Starting | TerminalTabState::Running | TerminalTabState::Closing
+        )
     }
 
     /// A terminal is asked about while a process may still be running; a

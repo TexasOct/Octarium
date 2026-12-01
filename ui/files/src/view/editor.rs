@@ -15,7 +15,7 @@ use octarium_ui_syntax::service::{CatalogRead, CatalogSnapshot, SyntaxService};
 mod body;
 mod hosts;
 mod preview;
-pub use body::{FileTabLabel, editor_body, editor_tab_label};
+pub use body::{FileTabLabel, editor_body, editor_tab_label, file_tab_label};
 use hosts::HostedDocument;
 pub use hosts::{
     DocumentHost, DocumentKey, DocumentLineJump, DocumentScope, RetainedEditors, document_hosts,

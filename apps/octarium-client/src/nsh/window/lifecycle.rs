@@ -25,6 +25,11 @@ impl ViewState {
         self.copy.set(Some(copy));
     }
 
+    /// The shell copy, when the host has already attached it.
+    pub(crate) fn shell_copy(&self) -> Option<ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>> {
+        self.copy.get()
+    }
+
     /// Renders authored composer text for a native editor request.
     pub(crate) fn render_reading_text(&self) -> Option<ReadingRenderer> {
         self.copy.get().map(|copy| {

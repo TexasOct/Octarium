@@ -335,6 +335,11 @@ impl std::fmt::Debug for CloseHandle {
 /// the host owns admission, ordering and settlement.
 pub trait Closeable {
     fn close_kind(&self) -> CloseKind;
+
+    /// Whether this tab still holds live work: a running session, a live
+    /// process, unsaved edits. Window-level prompts count these instead of
+    /// re-deriving resource state.
+    fn active(&self) -> bool;
 }
 
 /// The single erasure point for a closeable value. `into_kind`

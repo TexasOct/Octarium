@@ -30,7 +30,8 @@ pub struct FileTab<'a> {
     pub label: Option<&'a FileTabLabel>,
     /// The workspace lane is connected: closing asks for a save decision.
     pub connected: bool,
-    pub copy: Copy,
+    /// Localized copy, absent when the host only asks for close policy.
+    pub copy: Option<Copy>,
     /// Injected rename commit; `None` when this tab cannot rename.
     pub commit_rename: Option<CommitRename>,
 }
@@ -60,6 +61,11 @@ impl FileTab<'_> {
 
     fn dirty(&self) -> bool {
         self.label.is_some_and(|label| label.dirty)
+    }
+
+    /// Whether this buffer has unsaved edits.
+    pub fn needs_saving(&self) -> bool {
+        self.dirty()
     }
 
     /// Ask for a save decision on a connected lane; otherwise only an unsaved
@@ -92,10 +98,13 @@ impl Tab for FileTab<'_> {
             (MessageId::ShellSelectFile, "title")
         };
         let qualified = self.qualified();
-        self.copy.with(|i18n| {
-            i18n.borrow_mut()
-                .tr(message, &[(argument, UiValue::Text(qualified))])
-        })
+        match self.copy {
+            Some(copy) => copy.with(|i18n| {
+                i18n.borrow_mut()
+                    .tr(message, &[(argument, UiValue::Text(qualified))])
+            }),
+            None => qualified,
+        }
     }
 
     fn dirty(&self) -> bool {
@@ -115,6 +124,10 @@ impl Tab for FileTab<'_> {
 impl Closeable for FileTab<'_> {
     fn close_kind(&self) -> CloseKind {
         Self::close_kind(self)
+    }
+
+    fn active(&self) -> bool {
+        self.needs_saving()
     }
 }
 

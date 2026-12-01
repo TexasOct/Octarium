@@ -115,7 +115,7 @@ pub(super) fn tab<'a>(
                 facts: model.session_tab_facts(key, cached),
                 state: row.map(|row| row.state.clone()),
                 status,
-                copy: cx.copy,
+                copy: Some(cx.copy),
                 commit_rename: None,
             })
         }
@@ -127,7 +127,7 @@ pub(super) fn tab<'a>(
                 file,
                 label,
                 connected: cx.model.connected,
-                copy: cx.copy,
+                copy: Some(cx.copy),
                 commit_rename: None,
             })
         }
@@ -135,7 +135,7 @@ pub(super) fn tab<'a>(
             projection: cx.terminals.with(|bindings| bindings.get(request).cloned()),
             agent_kind: None,
             status,
-            copy: cx.copy,
+            copy: Some(cx.copy),
         }),
     }
 }

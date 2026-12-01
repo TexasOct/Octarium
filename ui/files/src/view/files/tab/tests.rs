@@ -29,7 +29,7 @@ fn fixture(
         file,
         label: Some(&*label),
         connected,
-        copy: copy.read_only(),
+        copy: Some(copy.read_only()),
         commit_rename: commit,
     }
 }

@@ -81,7 +81,8 @@ pub struct SessionTab<'a> {
     pub state: Option<RuntimeState>,
     /// The activity light, absent when the host only projects labels.
     pub status: Option<Memo<StatusLight>>,
-    pub copy: Copy,
+    /// Localized copy, absent when the host only asks for close policy.
+    pub copy: Option<Copy>,
     pub commit_rename: Option<CommitRename>,
 }
 
@@ -97,8 +98,12 @@ impl SessionTab<'_> {
     fn title(&self) -> String {
         let raw = self.close_title();
         if raw.trim().is_empty() || raw == "Untitled session" {
-            self.copy
-                .with(|i18n| i18n.borrow_mut().tr(MessageId::SessionsUntitled, &[]))
+            match self.copy {
+                Some(copy) => {
+                    copy.with(|i18n| i18n.borrow_mut().tr(MessageId::SessionsUntitled, &[]))
+                }
+                None => raw,
+            }
         } else {
             raw
         }
@@ -135,22 +140,27 @@ impl Tab for SessionTab<'_> {
         let status = self
             .state
             .as_ref()
-            .map(|state| {
-                self.copy.with(|i18n| {
-                    i18n.borrow_mut()
-                        .tr(octarium_ui_message::locale::runtime(state), &[])
+            .and_then(|state| {
+                self.copy.map(|copy| {
+                    copy.with(|i18n| {
+                        i18n.borrow_mut()
+                            .tr(octarium_ui_message::locale::runtime(state), &[])
+                    })
                 })
             })
             .unwrap_or_default();
-        self.copy.with(|i18n| {
-            i18n.borrow_mut().tr(
-                MessageId::SessionsOpen,
-                &[
-                    ("title", UiValue::Text(title)),
-                    ("state", UiValue::Text(status)),
-                ],
-            )
-        })
+        match self.copy {
+            Some(copy) => copy.with(|i18n| {
+                i18n.borrow_mut().tr(
+                    MessageId::SessionsOpen,
+                    &[
+                        ("title", UiValue::Text(title)),
+                        ("state", UiValue::Text(status)),
+                    ],
+                )
+            }),
+            None => title,
+        }
     }
 
     fn dirty(&self) -> bool {
@@ -177,6 +187,10 @@ impl Tab for SessionTab<'_> {
 impl Closeable for SessionTab<'_> {
     fn close_kind(&self) -> CloseKind {
         Self::close_kind(self)
+    }
+
+    fn active(&self) -> bool {
+        self.running()
     }
 }
 
