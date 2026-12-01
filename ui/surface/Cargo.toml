@@ -4,7 +4,8 @@ name              = "octarium-ui-surface"
 version.workspace = true
 
 [dependencies]
-nsh-base.workspace          = true
-nsh-core.workspace          = true
-octarium-i18n.workspace     = true
-octarium-ui-theme.workspace = true
+nsh-base.workspace              = true
+nsh-core.workspace              = true
+octarium-i18n.workspace         = true
+octarium-ui-component.workspace = true
+octarium-ui-theme.workspace     = true

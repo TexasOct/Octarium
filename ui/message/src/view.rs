@@ -563,12 +563,7 @@ fn standard_message(
         // No clipping here: the disclosure button owns its focus ring.
         .style_when(
             move || compact.get() && (!disclosable.get() || open.get()),
-            |s| {
-                s.modern_inset()
-                    .rounded(px(style::shape::CODE))
-                    .border(px(dimension::BORDER))
-                    .border_color(style::color(ColorRole::SoftBorder))
-            },
+            octarium_ui_component::surface::style_code_box,
         )
         // A folded notice or failure keeps a visible frame in its own tone.
         // The header icon carries the same tone, so severity survives collapse.
@@ -1263,13 +1258,7 @@ fn section_body(
                         )
                     })
             },
-            |s| {
-                s.modern_inset()
-                    .p(px(space::LG))
-                    .rounded(px(style::shape::CODE))
-                    .border(px(dimension::BORDER))
-                    .border_color(style::color(ColorRole::SoftBorder))
-            },
+            |s| octarium_ui_component::surface::style_code_box(s).p(px(space::LG)),
         )
         .style_when(
             move || {

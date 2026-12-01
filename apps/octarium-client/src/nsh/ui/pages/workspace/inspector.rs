@@ -234,26 +234,17 @@ fn inspector_contents(
         image_model.with_untracked(|model| model.selected.clone())
     }));
 
-    use octarium_ui_theme::style::ModernStyled;
     inspector::inspector_frame(state, layout, open, blocked, slide, copy)
         .test_id("workspace-inspector-drawer")
         .child(
-            view()
-                .flex_1()
-                .min_h(px(0.0))
-                .items_center()
-                .justify_center()
-                .pointer_events(PointerEvents::None)
-                .style_when(move || !open.get() || !blocked.get(), |s| s.hidden())
-                .child(
-                    text(move || {
-                        copy.with(|i18n| {
-                            i18n.borrow_mut()
-                                .tr(octarium_i18n::message::MessageId::FileLoading, &[])
-                        })
-                    })
-                    .modern_secondary(),
-                ),
+            octarium_ui_component::surface::loading_state(move || {
+                copy.with(|i18n| {
+                    i18n.borrow_mut()
+                        .tr(octarium_i18n::message::MessageId::FileLoading, &[])
+                })
+            })
+            .pointer_events(PointerEvents::None)
+            .style_when(move || !open.get() || !blocked.get(), |s| s.hidden()),
         )
         .child(
             view()

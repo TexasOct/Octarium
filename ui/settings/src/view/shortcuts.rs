@@ -1,9 +1,11 @@
 //! Live keyboard shortcuts and per-command preference edits.
-use nsh_core::{
-    element::{Composition, input},
-    prelude::*,
-};
+use nsh_core::{element::Composition, prelude::*};
 use octarium_domain::settings::shortcuts::{Platform, Shortcut, ShortcutError, ShortcutOverride};
+use octarium_ui_component::{
+    button::{ButtonSize, ButtonTone, icon_button, labeled_button},
+    input::text_field,
+    menu::tooltip,
+};
 use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space};
 
 use super::{copy::MessageId as T, panel::SettingsPanel};
@@ -130,7 +132,7 @@ fn row(panel: SettingsPanel, action: Shortcut) -> impl IntoElement {
                                 .into_element()
                         }))
                         .child(
-                            input()
+                            text_field()
                                 .label(move || {
                                     format!(
                                         "{}: {}",
@@ -151,35 +153,15 @@ fn row(panel: SettingsPanel, action: Shortcut) -> impl IntoElement {
                                 .on_submit(move |_: &str| submit())
                                 .w(px(148.0))
                                 .max_w(percentage(1.0))
-                                .h(px(28.0))
-                                .px(px(9.0))
-                                .rounded(px(7.0))
+                                .min_h(px(ButtonSize::Dense.height()))
+                                .h(px(ButtonSize::Dense.height()))
                                 .bg(style::color(ColorRole::Pane))
-                                .border(px(dimension::BORDER))
                                 .border_color(style::color(ColorRole::SoftBorder))
                                 .modern_type(style::typography::SETTINGS_NOTE)
-                                .font_family(style::typography::KEYBOARD_FAMILY)
-                                .text_color(style::color(ColorRole::Text))
-                                .focus(|s| s.border_color(style::color(ColorRole::Accent))),
+                                .font_family(style::typography::KEYBOARD_FAMILY),
                         )
                         .child(
-                            style::label_action("check")
-                                .h(px(28.0))
-                                .min_h(px(28.0))
-                                .px(px(9.0))
-                                .gap(px(4.0))
-                                .rounded(px(7.0))
-                                .bg(style::selection_surface())
-                                .border(px(dimension::BORDER))
-                                .border_color(style::selection_border())
-                                .text_color(style::color(ColorRole::Accent))
-                                .hover(|s| s.border_color(style::color(ColorRole::Accent)))
-                                .disabled_style(|s| {
-                                    s.bg(AdaptiveColor::TRANSPARENT)
-                                        .border_color(style::color(ColorRole::SoftBorder))
-                                        .text_color(style::color(ColorRole::Quiet))
-                                        .opacity(0.4)
-                                })
+                            labeled_button(ButtonTone::AccentSoft, ButtonSize::Dense, "check")
                                 .accessibility_label(move || {
                                     Some(
                                         format!(
@@ -268,26 +250,10 @@ fn shortcut_icon_button(
     disabled: impl Fn() -> bool + 'static,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    view()
-        .tooltip(octarium_ui_theme::occlusion::TooltipContent(
-            text(hint).modern_secondary().into_element(),
-        ))
-        .child(
-            style::icon_action(icon)
-                .w(px(28.0))
-                .h(px(28.0))
-                .rounded(px(7.0))
-                .bg(style::color(ColorRole::Pane))
-                .border(px(dimension::BORDER))
-                .border_color(style::color(ColorRole::SoftBorder))
-                .text_color(style::color(ColorRole::Muted))
-                .hover(|s| {
-                    s.bg(style::hover_surface())
-                        .border_color(style::color(ColorRole::Muted))
-                        .text_color(style::color(ColorRole::Text))
-                })
-                .accessibility_label(move || Some(aria_label().into()))
-                .disabled(disabled)
-                .on_press(on_press),
-        )
+    view().tooltip(tooltip(hint)).child(
+        icon_button(ButtonTone::Surface, ButtonSize::Dense, icon)
+            .accessibility_label(move || Some(aria_label().into()))
+            .disabled(disabled)
+            .on_press(on_press),
+    )
 }

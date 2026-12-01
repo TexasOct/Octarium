@@ -25,20 +25,13 @@ fn tr(copy: Copy, id: MessageId) -> String {
 }
 
 pub(super) fn hint(value: impl Fn() -> String + 'static) -> TooltipContent {
-    TooltipContent(
-        text(value)
-            .modern_type(typography::SECONDARY)
-            .text_color(style::color(ColorRole::Body))
-            .into_element(),
-    )
+    octarium_ui_component::menu::tooltip(value)
 }
 
 pub(super) const TOOLBAR_HEIGHT: f32 = dimension::TITLEBAR_ACTION;
 
 pub(super) fn toolbar_icon(icon: &str) -> nsh_base::ButtonElement {
-    style::ghost_icon(icon)
-        .w(px(TOOLBAR_HEIGHT))
-        .h(px(TOOLBAR_HEIGHT))
+    octarium_ui_component::button::toolbar_icon_button(icon, TOOLBAR_HEIGHT)
 }
 
 pub(super) fn view_switcher(
@@ -65,11 +58,9 @@ pub(super) fn view_switcher(
                 .on_press(move || mode.set(value)),
         )
     };
-    view()
+    octarium_ui_component::control::segmented_track()
         .test_id("sidebar-view-switcher")
-        .flex_row()
         .flex_none()
-        .items_center()
         .h(px(TOOLBAR_HEIGHT))
         .style_when(
             move || compact.get(),
@@ -80,10 +71,6 @@ pub(super) fn view_switcher(
         )
         .gap(px(space::XXS))
         .p(px(INSET))
-        .rounded(px(shape::CONTROL))
-        .bg(style::neutral(style::surface::GROOVE))
-        .border(px(dimension::BORDER))
-        .border_color(style::neutral(style::surface::GROOVE_EDGE))
         .child(option(
             Mode::Projects,
             "folder",

@@ -19,7 +19,7 @@ use octarium_ui_sessions::{
         transcript_with_handoff_autofill,
     },
 };
-use octarium_ui_theme::style::{self, ModernStyled};
+use octarium_ui_theme::style::ModernStyled;
 
 use crate::nsh::{
     ui::shell::layout::Layout,
@@ -336,19 +336,10 @@ pub(crate) fn conversation_reading(
         })
         .style_when(move || !conversation_visible.get(), |s| s.hidden())
         .child(
-            view()
-                .flex_1()
-                .items_center()
-                .justify_center()
-                .style_when(move || !opening.get(), |s| s.hidden())
-                .child(
-                    text(move || {
-                        copy.with(|i18n| {
-                            i18n.borrow_mut().tr(MessageId::StatusOpeningWorkspace, &[])
-                        })
-                    })
-                    .modern_secondary(),
-                ),
+            octarium_ui_component::surface::loading_state(move || {
+                copy.with(|i18n| i18n.borrow_mut().tr(MessageId::StatusOpeningWorkspace, &[]))
+            })
+            .style_when(move || !opening.get(), |s| s.hidden()),
         )
         .child(
             text(move || {
@@ -362,30 +353,26 @@ pub(crate) fn conversation_reading(
             .modern_secondary()
             .style_when(move || transition.get().is_none(), |s| s.hidden()),
         )
-        .child(each(
+        .child(when(
+            move || !opening.get() && session.get().is_none() && transition.get().is_none(),
             move || {
-                if opening.get() || session.get().is_some() || transition.get().is_some() {
-                    return Vec::new();
-                }
-                copy.with(|i18n| {
-                    let mut i18n = i18n.borrow_mut();
-                    vec![(
-                        i18n.tr(empty_reason.get().0, &[]),
-                        i18n.tr(empty_reason.get().1, &[]),
-                    )]
-                })
-            },
-            |labels| labels.clone(),
-            move |labels, _| {
-                let (title, detail) = labels.get_untracked();
                 let create = create.clone();
-                style::empty_state("message-square", &title, &detail).child(
-                    style::label_action("plus")
-                        .disabled_style(|s| {
-                            s.opacity(move || {
-                                style::availability_opacity(creating_unavailable.get(), 1.0)
-                            })
-                        })
+                octarium_ui_component::surface::empty_state(
+                    "message-square",
+                    move || {
+                        copy.with(|i18n| i18n.borrow_mut().tr(empty_reason.get().0, &[]))
+                    },
+                    move || {
+                        copy.with(|i18n| i18n.borrow_mut().tr(empty_reason.get().1, &[]))
+                    },
+                )
+                .child(
+                    octarium_ui_component::button::with_availability(
+                        octarium_ui_component::button::labeled_button(
+                            octarium_ui_component::button::ButtonTone::Secondary,
+                            octarium_ui_component::button::ButtonSize::Default,
+                            "plus",
+                        )
                         .disabled(move || creating_blocked.get())
                         .accessibility_label(move || {
                             Some(
@@ -401,6 +388,8 @@ pub(crate) fn conversation_reading(
                                 i18n.borrow_mut().tr(MessageId::ShellCreateSession, &[])
                             })
                         })),
+                        creating_unavailable,
+                    ),
                 )
             },
         ))
@@ -413,19 +402,9 @@ pub(crate) fn conversation_reading(
             },
             |()| (),
             move |_, _| {
-                view()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        text(move || {
-                            copy.with(|i18n| {
-                                i18n.borrow_mut().tr(MessageId::SessionReadingLoading, &[])
-                            })
-                        })
-                        .modern_secondary(),
-                    )
+                octarium_ui_component::surface::loading_state(move || {
+                    copy.with(|i18n| i18n.borrow_mut().tr(MessageId::SessionReadingLoading, &[]))
+                })
             },
         ))
         .child({

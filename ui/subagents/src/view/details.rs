@@ -341,15 +341,7 @@ impl Details {
                     .horizontal()
                     .min_w(px(0.0))
                     .child(
-                        view()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(dimension::SEGMENTED_GROUP_GAP))
-                            .p(px(style::space::XXS))
-                            .rounded(px(style::shape::CONTROL + style::space::XXS))
-                            .bg(style::color(ColorRole::Inset))
-                            .border(px(dimension::BORDER))
-                            .border_color(style::color(ColorRole::SoftBorder))
+                        octarium_ui_component::control::segmented_track()
                             .child(segment(
                                 copy,
                                 composing,
@@ -404,15 +396,8 @@ impl Details {
                     .child(reading::child_conversation(conversation, copy)),
             )
             .child(
-                view()
-                    .w_full()
-                    .min_w(px(0.0))
+                octarium_ui_component::surface::code_box()
                     .mt(px(style::space::SM))
-                    .modern_inset()
-                    .border(px(dimension::BORDER))
-                    .border_color(style::color(ColorRole::SoftBorder))
-                    .rounded(px(style::shape::CODE))
-                    .p(px(style::space::SM))
                     .style_when(
                         move || self.tab.get() == Tab::Transcript,
                         |style| style.hidden(),
@@ -442,28 +427,14 @@ impl Details {
     }
 
     fn fact(self, copy: SubagentsCopy, label: MessageId) -> impl IntoElement {
-        view()
-            .flex_row()
-            .items_baseline()
-            .min_w(px(0.0))
-            .gap(px(dimension::AGENT_FACT_GAP))
-            .py(px(dimension::AGENT_FACT_INSET_Y))
-            .modern_type(typography::AGENT_FACT)
-            .child(
-                text(move || tr(copy, label))
-                    .flex_none()
-                    .text_color(style::color(ColorRole::Muted)),
-            )
-            .child(
-                text(move || {
-                    self.current
-                        .get()
-                        .map_or_else(String::new, |current| fact_value(copy, &current, label))
-                })
-                .flex_1()
-                .min_w(px(0.0))
-                .text_right(),
-            )
+        octarium_ui_component::row::key_value_row(
+            move || tr(copy, label),
+            move || {
+                self.current
+                    .get()
+                    .map_or_else(String::new, |current| fact_value(copy, &current, label))
+            },
+        )
     }
 
     fn status(self, copy: SubagentsCopy) -> String {

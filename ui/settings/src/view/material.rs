@@ -2,7 +2,11 @@
 use nsh_base::SliderValue;
 use nsh_core::prelude::*;
 use octarium_domain::settings::material::MaterialIntensity;
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, shape, space};
+use octarium_ui_component::{
+    badge::{BadgeTone, chip},
+    control::{slider_bar, switch},
+};
+use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space};
 
 use super::{copy::MessageId as T, panel::SettingsPanel};
 
@@ -21,42 +25,21 @@ pub(super) fn controls(panel: SettingsPanel) -> impl IntoElement {
         .modern_type(style::typography::SETTINGS_ROW)
         .gap(px(space::SM))
         .child(
-            nsh_base::switch()
-                .checked(move || feedback.get().preferences.materials.enabled)
-                .disabled(move || blocked.get())
-                .accessibility_label(move || Some(copy.text(T::SettingsMaterial).into()))
-                .flex_row_reverse()
-                .w_full()
-                .justify_between()
-                .items_center()
-                .gap(px(space::MD))
-                .py(px(space::XS))
-                .rounded(px(shape::CONTROL))
-                .border(px(dimension::BORDER))
-                .border_color(AdaptiveColor::TRANSPARENT)
-                .disabled_style(|s| s.opacity(octarium_ui_theme::design::state::DISABLED_OPACITY))
-                .track_class("w-9 h-5 rounded-full p-0.5")
-                .track_style(move |s| {
-                    s.bg(style::color(
-                        if feedback.get().preferences.materials.enabled {
-                            ColorRole::Accent
-                        } else {
-                            ColorRole::Border
-                        },
-                    ))
-                })
-                .thumb_class("w-4 h-4 rounded-full checked:translate-x-4")
-                .thumb_style(|s| s.bg(style::color(ColorRole::Pane)))
-                .on_change(move |enabled: &bool| {
+            switch(
+                move || feedback.get().preferences.materials.enabled,
+                move || blocked.get(),
+                move || copy.text(T::SettingsMaterial),
+                move |enabled| {
                     if !blocked.get() {
-                        choose.choose_material_enabled(*enabled);
+                        choose.choose_material_enabled(enabled);
                     }
-                })
-                .child(
-                    text(move || copy.text(T::SettingsMaterial))
-                        .modern_type(style::typography::SETTINGS_TITLE)
-                        .font_weight(style::weight::EMPHASIS),
-                ),
+                },
+            )
+            .child(
+                text(move || copy.text(T::SettingsMaterial))
+                    .modern_type(style::typography::SETTINGS_TITLE)
+                    .font_weight(style::weight::EMPHASIS),
+            ),
         )
         .child(
             text(move || copy.text(T::SettingsMaterialHint))
@@ -78,7 +61,7 @@ pub(super) fn controls(panel: SettingsPanel) -> impl IntoElement {
                         .max_w(percentage(0.35)),
                 )
                 .child(
-                    nsh_base::slider()
+                    slider_bar()
                         .min(0.0)
                         .max(100.0)
                         .step(1.0)
@@ -91,21 +74,8 @@ pub(super) fn controls(panel: SettingsPanel) -> impl IntoElement {
                         .accessibility_label(move || {
                             Some(copy.text(T::SettingsMaterialIntensity).into())
                         })
-                        .flex_1()
                         .max_w(px(dimension::SETTINGS_CHOICES))
                         .ml(auto())
-                        .min_w(px(0.0))
-                        .disabled_style(|s| s.opacity(1.0_f32))
-                        .track_class("h-8 justify-center mx-2")
-                        .indicator_class("h-1 rounded-full")
-                        .indicator_style(|s| s.bg(style::color(ColorRole::Border)))
-                        .range_class("rounded-full")
-                        .range_style(|s| s.bg(style::color(ColorRole::Accent)))
-                        .thumb_class("size-4 rounded-full border focus-visible:border-2")
-                        .thumb_style(|s| {
-                            s.bg(style::color(ColorRole::Pane))
-                                .border_color(style::color(ColorRole::Accent))
-                        })
                         // Change fires for every drag update, not just pointer release.
                         // Publishing is synchronous; the shared writer coalesces disk I/O.
                         .on_change(move |value: &SliderValue| {
@@ -123,16 +93,12 @@ pub(super) fn controls(panel: SettingsPanel) -> impl IntoElement {
                         }),
                 )
                 .child(
-                    view()
-                        .flex_none()
+                    chip(BadgeTone::Neutral)
                         .w(px(48.0))
                         .py(px(3.0))
                         .px(px(6.0))
-                        .items_center()
                         .justify_center()
-                        .rounded(px(6.0))
                         .bg(style::color(ColorRole::Pane))
-                        .border(px(dimension::BORDER))
                         .border_color(style::color(ColorRole::SoftBorder))
                         .child(
                             text(move || {

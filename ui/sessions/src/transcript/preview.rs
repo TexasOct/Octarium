@@ -42,13 +42,7 @@ pub fn captured_reading(
                 .min_w(px(0.0))
                 .px(move || px(inset.get()))
                 .child(
-                    view()
-                        .flex_col()
-                        .w_full()
-                        .max_w(px(dimension::READING_MAX))
-                        .mx(auto())
-                        .min_w(px(0.0))
-                        .px(px(dimension::READING_INSET_X))
+                    octarium_ui_component::surface::reading_column()
                         .pt(px(space::LG))
                         .child(
                             virtual_list(count, move |position| {

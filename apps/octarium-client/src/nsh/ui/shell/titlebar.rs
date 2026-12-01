@@ -34,11 +34,15 @@ fn naming_status(
     };
     let resume_guard = state;
     view().flex_row().flex_none().child(
-        style::icon_action("clock")
-            .disabled_style(|s| {
-                s.opacity(move || style::availability_opacity(unavailable.get(), 1.0))
-            })
-            .accessibility_label(move || {
+        octarium_ui_component::button::with_availability(
+            octarium_ui_component::button::icon_button(
+                octarium_ui_component::button::ButtonTone::Ghost,
+                octarium_ui_component::button::ButtonSize::Default,
+                "clock",
+            ),
+            unavailable,
+        )
+        .accessibility_label(move || {
                 Some(
                     copy.with(|i| i.borrow_mut().tr(MessageId::NavigatorRenameStatus, &[]))
                         .into(),
@@ -245,9 +249,7 @@ pub(crate) fn titlebar(
                         // replaces the drawer toggle and returns to Files or
                         // the conversation.
                         .style_when(move || !compact_subscreen.get(), |s| s.hidden())
-                        .tooltip(octarium_ui_theme::occlusion::TooltipContent(
-                            text(subscreen_back_label).modern_secondary().into_element(),
-                        ))
+                        .tooltip(octarium_ui_component::menu::tooltip(subscreen_back_label))
                         .child(
                             style::disclosure_action("chevron-left")
                                 .disabled_style(|s| s.opacity(1.0))
@@ -265,20 +267,16 @@ pub(crate) fn titlebar(
                 .child(
                     view()
                         .style_when(move || compact_subscreen.get(), |s| s.hidden())
-                        .tooltip(octarium_ui_theme::occlusion::TooltipContent(
-                            text(move || {
-                                key_hint(
-                                    octarium_domain::settings::shortcuts::Shortcut::ToggleSidebar,
-                                    tr(if navigation_visible.get() {
-                                        MessageId::ShellHideSidebar
-                                    } else {
-                                        MessageId::ShellShowSidebar
-                                    }),
-                                )
-                            })
-                            .modern_secondary()
-                            .into_element(),
-                        ))
+                        .tooltip(octarium_ui_component::menu::tooltip(move || {
+                            key_hint(
+                                octarium_domain::settings::shortcuts::Shortcut::ToggleSidebar,
+                                tr(if navigation_visible.get() {
+                                    MessageId::ShellHideSidebar
+                                } else {
+                                    MessageId::ShellShowSidebar
+                                }),
+                            )
+                        }))
                         .child(
                             style::disclosure_action("panel-left-open")
                                 .disabled_style(|s| s.opacity(1.0))
@@ -528,20 +526,16 @@ pub(crate) fn titlebar(
                 .child(
                     view()
                         .style_when(move || settings_open.get(), |s| s.hidden())
-                        .tooltip(octarium_ui_theme::occlusion::TooltipContent(
-                            text(move || {
-                                key_hint(
-                                    octarium_domain::settings::shortcuts::Shortcut::ToggleInspector,
-                                    tr(if inspector_open.get() {
-                                        MessageId::ShellHideInspector
-                                    } else {
-                                        MessageId::ShellShowInspector
-                                    }),
-                                )
-                            })
-                            .modern_secondary()
-                            .into_element(),
-                        ))
+                        .tooltip(octarium_ui_component::menu::tooltip(move || {
+                            key_hint(
+                                octarium_domain::settings::shortcuts::Shortcut::ToggleInspector,
+                                tr(if inspector_open.get() {
+                                    MessageId::ShellHideInspector
+                                } else {
+                                    MessageId::ShellShowInspector
+                                }),
+                            )
+                        }))
                         .child(
                             style::glass_icon("panel-right-open")
                                 .selected(move || inspector_open.get())

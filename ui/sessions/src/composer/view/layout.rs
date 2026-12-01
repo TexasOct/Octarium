@@ -6,13 +6,8 @@ use crate::composer::protocol::EditorMeasure;
 
 /// Reading-width column surrounding the composer surface.
 pub fn composer_column() -> View {
-    view()
-        .flex_col()
+    octarium_ui_component::surface::reading_column()
         .flex_none()
-        .w_full()
-        .min_w(px(0.0))
-        .max_w(px(dimension::READING_MAX))
-        .mx(auto())
         // No band above the surface: the input starts where the stream's
         // viewport ends, and the floating controls hang over the stream.
         .px(px(dimension::COMPOSER_WRAP_INSET_X))

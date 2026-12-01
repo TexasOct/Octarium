@@ -206,7 +206,12 @@ pub(crate) fn navigation(
                 .child(
                     view().flex_shrink(1.0).min_w(px(0.0))
                     .tooltip(presentation::hint(move || tr(MessageId::WorkspaceDraftOpen)))
-                    .child(style::ghost_label_button("plus")
+                    .child(
+                        octarium_ui_component::button::labeled_button(
+                            octarium_ui_component::button::ButtonTone::Ghost,
+                            octarium_ui_component::button::ButtonSize::Compact,
+                            "plus",
+                        )
                         .modern_type(typography::WORKSPACE)
                         .font_weight(weight::MEDIUM)
                         .h(px(presentation::TOOLBAR_HEIGHT))
@@ -218,12 +223,6 @@ pub(crate) fn navigation(
                         })
                         .min_w(px(0.0))
                         .flex_shrink(1.0)
-                        .px(px(style::space::SM))
-                        .gap(px(style::space::XS))
-                        .rounded(px(shape::CONTROL))
-                        .text_color(style::color(ColorRole::Muted))
-                        .hover(|s| s.bg(style::neutral(style::surface::GHOST_HOVER)).text_color(style::color(ColorRole::Text)))
-                        .focus_visible(|s| s.outline(px(dimension::BORDER)).outline_color(style::color(ColorRole::Focus)))
                         .disabled_style(|s| s.opacity(1.0))
                         .accessibility_label(move || Some(tr(MessageId::WorkspaceDraftOpen).into()))
                         .disabled(move || composing.get())
@@ -469,10 +468,11 @@ pub(crate) fn navigation(
                             row,
                             action_trigger.clone(),
                             view().element_ref(&action_trigger).child(
-                                style::icon_action("ellipsis")
-                                    .w(px(dimension::SIDEBAR_ROW_ACTION))
-                                    .h(px(dimension::SIDEBAR_ROW_ACTION))
-                                    .on_press(move || action_open.update(|open| *open = !*open))
+                                octarium_ui_component::button::toolbar_icon_button(
+                                    "ellipsis",
+                                    dimension::SIDEBAR_ROW_ACTION,
+                                )
+                                .on_press(move || action_open.update(|open| *open = !*open))
                                     .accessibility_label(move || {
                                         Some(
                                             tr(if project {
@@ -1163,13 +1163,13 @@ fn host_menu_pill(
         .child(
             octarium_ui_surface::menu::fit_menu_body(host_menu_height)
                 .child(
-                    view().px(px(8.0)).pt(px(7.0)).pb(px(5.0)).child(
-                        text(move || tr(MessageId::NavigatorHostMenuTitle))
-                            .modern_type(typography::SIDEBAR_HEADING)
-                            .font_weight(weight::STRONG)
-                            .letter_spacing(px(typography::SIDEBAR_HEADING_TRACKING))
-                            .text_color(style::color(ColorRole::Quiet)),
-                    ),
+                    octarium_ui_component::row::section_heading(move || {
+                        tr(MessageId::NavigatorHostMenuTitle)
+                    })
+                    .h(auto())
+                    .px(px(8.0))
+                    .pt(px(7.0))
+                    .pb(px(5.0)),
                 )
                 .child(dynamic(move || {
                     let fallback = tr(MessageId::CoreUnavailable);
@@ -1254,14 +1254,8 @@ fn host_menu_pill(
                         } else {
                             format!("{role_text} · {status_text}")
                         };
-                        let dot = view()
-                            .flex_none()
-                            .w(px(7.0))
-                            .h(px(7.0))
-                            .rounded_full()
-                            .border(px(1.25))
-                            .border_color(style::host_dot_color(idx))
-                            .style_when(move || online, move |s| s.bg(style::host_dot_color(idx)));
+                        let dot =
+                            octarium_ui_component::badge::host_dot(move || idx, move || online);
                         let filter = host_menu_row(
                             dot,
                             entry.name.clone(),
@@ -1361,24 +1355,29 @@ fn host_menu_pill(
                 .flex_none()
                 .tooltip(presentation::hint(move || tr(MessageId::ShellReconnect)))
                 .child(
-                    presentation::toolbar_icon("refresh-cw")
-                        .style_when(
-                            move || compact.get(),
-                            |s| s.size(px(dimension::MOBILE_TOUCH)),
-                        )
-                        .disabled_style(|s| {
-                            s.opacity(style::availability_opacity(reconnect_unavailable, 1.0))
-                        })
-                        .accessibility_label(move || Some(tr(MessageId::ShellReconnect).into()))
-                        .disabled(move || reconnect_unavailable || composing.get())
-                        .on_press(move || reconnect.reconnect()),
+                    octarium_ui_component::button::with_availability(
+                        presentation::toolbar_icon("refresh-cw")
+                            .style_when(
+                                move || compact.get(),
+                                |s| s.size(px(dimension::MOBILE_TOUCH)),
+                            )
+                            .accessibility_label(move || Some(tr(MessageId::ShellReconnect).into()))
+                            .disabled(move || reconnect_unavailable || composing.get())
+                            .on_press(move || reconnect.reconnect()),
+                        computed(move || reconnect_unavailable),
+                    ),
                 ),
         )
 }
 
 fn directory_empty(compact: bool, icon: &str, title: String, detail: String) -> AnyElement {
+    let body = octarium_ui_component::surface::empty_state(
+        icon,
+        move || title.clone(),
+        move || detail.clone(),
+    );
     if !compact {
-        return style::empty_state(icon, &title, &detail).into_element();
+        return body.into_element();
     }
     view()
         .flex_1()
@@ -1387,28 +1386,12 @@ fn directory_empty(compact: bool, icon: &str, title: String, detail: String) -> 
         .justify_center()
         .px(px(style::space::LG))
         .child(
-            view()
+            octarium_ui_component::surface::item_card()
                 .w_full()
-                .flex_col()
-                .items_center()
-                .gap(px(style::space::SM))
                 .p(px(style::space::XL))
-                .rounded(px(shape::CARD))
                 .bg(style::surface_fill(style::SurfaceRole::Card))
-                .border(px(dimension::BORDER))
                 .border_color(style::surface_edge(style::SurfaceRole::Card))
-                .child(
-                    style::icon(icon)
-                        .size(px(dimension::EMPTY_STATE_ICON))
-                        .text_color(style::color(ColorRole::Quiet)),
-                )
-                .child(
-                    text(title)
-                        .modern_type(typography::HEADING)
-                        .font_weight(weight::STRONG)
-                        .text_center(),
-                )
-                .child((!detail.is_empty()).then(|| text(detail).modern_secondary().text_center())),
+                .child(body),
         )
         .into_element()
 }

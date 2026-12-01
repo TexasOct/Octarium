@@ -3,7 +3,10 @@
 use std::rc::Rc;
 
 use nsh_core::{overlay::Align, prelude::*};
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space};
+use octarium_ui_component::menu as shared;
+use octarium_ui_theme::style::{self, ColorRole, dimension, space};
+
+pub use shared::{fit_menu_body, fit_menu_popup_style, menu_separator as separator};
 
 #[cfg(test)]
 mod tests;
@@ -25,52 +28,6 @@ pub fn panel_menu(
         items,
         octarium_ui_theme::occlusion::Popup::new(),
     )
-}
-
-/// Wraps fixed or dynamic menu rows in a non-shrinking, overflow-clipped column
-/// and measures its natural height so popup menus expand without scrollbars.
-pub fn fit_menu_body(content_height: Signal<Option<f32>>) -> View {
-    view()
-        .flex_col()
-        .flex_none()
-        // Keep decorative/fractional overflow inside the natural inventory
-        // bounds instead of creating a scroll range.
-        .overflow_hidden()
-        // Measure the non-shrinking inventory, not the constrained popup, so a
-        // clipped height cannot feed back into layout.
-        .on_layout(move |bounds: &nsh_core::Bounds<Points>| {
-            content_height.set(Some(bounds.size.height.0));
-        })
-}
-
-/// Applies the unified menu surface with content-driven width and height
-/// bounds clamped to the window viewport.
-pub fn fit_menu_popup_style(
-    style: nsh_core::element::StyleRefinement,
-    content_height: Signal<Option<f32>>,
-    min_width: f32,
-    max_width: f32,
-) -> nsh_core::element::StyleRefinement {
-    let chrome = 2.0 * (dimension::COMPOSER_POPUP_INSET + dimension::BORDER);
-    style
-        .modern_menu_card()
-        .min_w(move || {
-            let viewport_max =
-                (window().width.0 - dimension::COMPOSER_POPUP_VIEWPORT_INSET).max(0.0);
-            px(min_width.min(viewport_max))
-        })
-        .max_w(move || {
-            let viewport_max =
-                (window().width.0 - dimension::COMPOSER_POPUP_VIEWPORT_INSET).max(0.0);
-            px(max_width.min(viewport_max))
-        })
-        .min_h(move || {
-            let viewport_max =
-                (window().height.0 - dimension::COMPOSER_POPUP_VIEWPORT_INSET).max(0.0);
-            px(content_height
-                .get()
-                .map_or(0.0, |h| (h + chrome).min(viewport_max)))
-        })
 }
 
 pub fn panel_menu_for_popup(
@@ -112,19 +69,18 @@ pub fn panel_menu_for_popup(
         .offset(Points(space::XS))
         .margin(Points(dimension::COMPOSER_POPUP_VIEWPORT_INSET / 2.0))
         .popup_style(move |s| {
-            s.modern_menu_card()
-                .w(move || {
-                    px(dimension::COMPOSER_POPUP_MAX.min(
-                        (window().width.0 - dimension::COMPOSER_POPUP_VIEWPORT_INSET).max(0.0),
-                    ))
-                })
-                // Menu retains its semantic scroll host, but fixed panel
-                // commands must all fit at once. The natural minimum also
-                // overrides Menu's available-space cap in a short window.
-                .min_h(move || {
-                    px(content_height.get().unwrap_or_default()
-                        + 2.0 * (dimension::COMPOSER_POPUP_INSET + dimension::BORDER))
-                })
+            fit_menu_popup_style(
+                s,
+                content_height,
+                dimension::COMPOSER_POPUP_MAX,
+                dimension::COMPOSER_POPUP_MAX,
+            )
+            // Fixed panel commands must all fit at once, overriding Menu's
+            // available-space cap in a short window.
+            .min_h(move || {
+                px(content_height.get().unwrap_or_default()
+                    + 2.0 * (dimension::COMPOSER_POPUP_INSET + dimension::BORDER))
+            })
         })
         .trigger(
             style::disclosure_action(icon)
@@ -174,26 +130,7 @@ pub fn action_with_icon(
     icon: impl IntoElement,
     label: impl Into<SharedString>,
 ) -> nsh_base::MenuItemElement {
-    let label = label.into();
-    style::picker_option()
-        .accessibility_label(label.clone())
-        .indicator(
-            style::icon("check")
-                .w(px(dimension::MENU_ICON))
-                .h(px(dimension::MENU_ICON))
-                .text_color(style::color(ColorRole::Accent))
-                .opacity(0.0),
-        )
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .flex_1()
-                .min_w(px(0.0))
-                .gap(px(dimension::PICKER_OPTION_GAP))
-                .child(icon)
-                .child(text(label).flex_1().min_w(px(0.0)).truncate()),
-        )
+    shared::menu_item_with_leading(icon, label)
 }
 
 pub fn choice(
@@ -201,22 +138,5 @@ pub fn choice(
     label: impl Into<SharedString>,
     selected: bool,
 ) -> nsh_base::MenuItemElement {
-    action(icon, label)
-        .role(Some(AccessibilityRole::MenuItemRadio))
-        .checked(Some(selected))
-        .indicator(
-            style::icon("check")
-                .w(px(dimension::MENU_ICON))
-                .h(px(dimension::MENU_ICON))
-                .text_color(style::color(ColorRole::Accent))
-                .opacity(if selected { 1.0 } else { 0.0 }),
-        )
-}
-
-pub fn separator() -> impl IntoElement {
-    nsh_base::menu_separator()
-        .h(px(dimension::BORDER))
-        .my(px(space::XS))
-        .mx(px(space::XXS))
-        .bg(style::color(ColorRole::SoftBorder))
+    shared::menu_item(Some(icon), label, Some(selected))
 }

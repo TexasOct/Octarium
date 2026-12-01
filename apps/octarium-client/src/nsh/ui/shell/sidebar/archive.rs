@@ -352,51 +352,34 @@ pub(crate) fn modal(
                                     controls_height.set(bounds.size.height.0);
                                 })
                                 .child(
-                                    view()
-                                        .flex_row()
-                                        .items_center()
-                                        .gap(px(space::SM))
-                                        .px(px(space::MD))
-                                        .min_h(px(dimension::DIALOG_FIELD))
-                                        .rounded(px(shape::CONTROL))
-                                        .bg(style::surface_fill(style::SurfaceRole::DialogField))
-                                        .border(px(dimension::BORDER))
-                                        .border_color(style::surface_edge(style::SurfaceRole::DialogField))
-                                        .style_when(
-                                            move || search_focused.get(),
-                                            |s| s.border_color(style::selection_border()),
-                                        )
-                                        .child(
-                                            style::icon("search")
-                                                .w(px(14.0))
-                                                .h(px(14.0))
-                                                .text_color(style::color(ColorRole::Quiet)),
-                                        )
-                                        .child(
-                                            nsh_base::input()
-                                                .element_ref(&search_ref)
-                                                .label(move || {
-                                                    tr(MessageId::NavigatorArchiveSearchPlaceholder)
-                                                })
-                                                .placeholder(move || {
-                                                    tr(MessageId::NavigatorArchiveSearchPlaceholder)
-                                                })
-                                                .value(move || query.get())
-                                                .on_change(move |v: &str| query.set(v.to_owned()))
-                                                .on_composition_change(move |ev: &Composition| {
-                                                    search_composing.set(ev.composing);
-                                                })
-                                                .on_focus(move || search_focused.set(true))
-                                                .on_blur(move || {
-                                                    search_focused.set(false);
-                                                    search_composing.set(false);
-                                                })
-                                                .flex_1()
-                                                .min_w(px(0.0))
-                                                .bg(nsh_core::element::AdaptiveColor::TRANSPARENT)
-                                                .modern_type(typography::PROJECT)
-                                                .text_color(style::color(ColorRole::Text)),
-                                        ),
+                                    octarium_ui_component::input::search_field_frame(
+                                        Some(move || search_focused.get()),
+                                        octarium_ui_component::input::search_inner_input()
+                                            .element_ref(&search_ref)
+                                            .label(move || {
+                                                tr(MessageId::NavigatorArchiveSearchPlaceholder)
+                                            })
+                                            .placeholder(move || {
+                                                tr(MessageId::NavigatorArchiveSearchPlaceholder)
+                                            })
+                                            .value(move || query.get())
+                                            .on_change(move |v: &str| query.set(v.to_owned()))
+                                            .on_composition_change(move |ev: &Composition| {
+                                                search_composing.set(ev.composing);
+                                            })
+                                            .on_focus(move || search_focused.set(true))
+                                            .on_blur(move || {
+                                                search_focused.set(false);
+                                                search_composing.set(false);
+                                            })
+                                            .modern_type(typography::PROJECT),
+                                    )
+                                    .px(px(space::MD))
+                                    .min_h(px(dimension::DIALOG_FIELD))
+                                    .bg(style::surface_fill(style::SurfaceRole::DialogField))
+                                    .border_color(style::surface_edge(
+                                        style::SurfaceRole::DialogField,
+                                    )),
                                 )
                                 .child(dynamic(move || {
                                     let fallback = tr(MessageId::CoreUnavailable);
@@ -610,41 +593,24 @@ fn archive_host_chip(
     active: bool,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    nsh_base::button()
-        .flex_row()
-        .items_center()
-        .flex_none()
-        .gap(px(space::XS))
-        .h(px(dimension::CONTROL_HEIGHT))
-        .px(px(space::SM))
-        .rounded_full()
-        .bg(style::surface_tint())
-        .border(px(dimension::BORDER))
-        .border_color(style::surface_border())
-        .text_color(style::color(ColorRole::Muted))
-        .hover(|s| {
-            s.bg(style::hover_surface())
-                .text_color(style::color(ColorRole::Text))
-        })
-        .selected(move || active)
-        .selected_style(|s| {
-            s.bg(style::selection_surface())
-                .border_color(style::selection_border())
-                .text_color(style::color(ColorRole::Text))
-        })
-        .on_press(on_press)
+    octarium_ui_component::button::button(
+        octarium_ui_component::button::ButtonTone::Secondary,
+        octarium_ui_component::button::ButtonSize::Default,
+    )
+    .rounded_full()
+    .text_color(style::color(ColorRole::Muted))
+    .selected(move || active)
+    .selected_style(|s| {
+        s.bg(style::selection_surface())
+            .border_color(style::selection_border())
+            .text_color(style::color(ColorRole::Text))
+    })
+    .on_press(on_press)
         .child(when(
             move || dot.is_some(),
             move || {
                 let (idx, online) = dot.unwrap_or((0, true));
-                view()
-                    .flex_none()
-                    .w(px(6.0))
-                    .h(px(6.0))
-                    .rounded_full()
-                    .border(px(1.2))
-                    .border_color(style::host_dot_color(idx))
-                    .style_when(move || online, move |s| s.bg(style::host_dot_color(idx)))
+                octarium_ui_component::badge::host_dot(move || idx, move || online)
             },
         ))
         .child(
@@ -692,12 +658,12 @@ pub(super) fn manager(
             .gap(px(space::SM))
             .child(
                 view().flex_1().min_w(px(0.0)).child(
-                    footer_action("inbox")
-                        .disabled(move || unavailable.get() || blocked.get())
-                        .disabled_style(|s| {
-                            s.opacity(move || style::availability_opacity(unavailable.get(), 1.0))
-                        })
-                        .selected(move || opened.get())
+                    octarium_ui_component::button::with_availability(
+                        footer_action("inbox")
+                            .disabled(move || unavailable.get() || blocked.get()),
+                        unavailable,
+                    )
+                    .selected(move || opened.get())
                         .on_press(move || {
                             if opened.get_untracked() {
                                 opened.set(false);
@@ -714,21 +680,9 @@ pub(super) fn manager(
                                 })
                             },
                             move || {
-                                view()
-                                    .flex_none()
-                                    .h(px(16.0))
-                                    .px(px(5.0))
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(5.0))
-                                    .bg(style::surface_tint())
-                                    .child(
-                                        text(move || {
-                                            model.with(|m| m.archive.rows.len().to_string())
-                                        })
-                                        .modern_type(typography::WORKSPACE_METADATA)
-                                        .text_color(style::color(ColorRole::Quiet)),
-                                    )
+                                octarium_ui_component::badge::count_badge(move || {
+                                    model.with(|m| m.archive.rows.len().to_string())
+                                })
                             },
                         )),
                 ),

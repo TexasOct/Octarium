@@ -17,6 +17,7 @@ markdown.workspace = true
 nsh-base = { workspace = true, features = ["highlight"] }
 nsh-core.workspace = true
 octarium-sync.workspace = true
+octarium-ui-component.workspace = true
 octarium-ui-theme.workspace = true
 
 [dev-dependencies]

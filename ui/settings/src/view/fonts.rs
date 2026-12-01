@@ -222,50 +222,21 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                                                 None => {}
                                             }
                                         })
-                                        .trigger(
-                                            view()
-                                                .flex_row()
-                                                .items_center()
-                                                .gap(px(space::SM))
-                                                .w_full()
-                                                .modern_value_field()
-                                                .bg(style::color(ColorRole::Pane))
-                                                .border_color(style::color(ColorRole::SoftBorder))
-                                                .hover(|s| {
-                                                    s.border_color(style::color(ColorRole::Muted))
-                                                })
-                                                .active(|s| s.bg(style::color(ColorRole::Inset)))
-                                                .style_when(
-                                                    move || expanded.get(),
-                                                    |s| {
-                                                        s.bg(style::color(ColorRole::Selection))
-                                                            .border_color(style::color(
-                                                                ColorRole::Accent,
-                                                            ))
-                                                    },
-                                                )
-                                                .child(
-                                                    style::icon("case-sensitive")
-                                                        .text_color(style::color(ColorRole::Quiet)),
-                                                )
-                                                .child(
-                                                    text(move || {
-                                                        feedback
-                                                            .get()
-                                                            .preferences
-                                                            .fonts
-                                                            .get(target)
-                                                            .map_or_else(
-                                                                || copy.text(inherit),
-                                                                str::to_owned,
-                                                            )
-                                                    })
-                                                    .min_w(px(0.0))
-                                                    .flex_1()
-                                                    .truncate(),
-                                                )
-                                                .child(style::icon("chevron-down")),
-                                        ),
+                                        .trigger(octarium_ui_component::input::select_trigger(
+                                            "case-sensitive",
+                                            move || {
+                                                feedback
+                                                    .get()
+                                                    .preferences
+                                                    .fonts
+                                                    .get(target)
+                                                    .map_or_else(
+                                                        || copy.text(inherit),
+                                                        str::to_owned,
+                                                    )
+                                            },
+                                            move || expanded.get(),
+                                        )),
                                 )
                                 .child(
                                     input()

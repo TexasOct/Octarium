@@ -79,20 +79,11 @@ fn stack(items: Memo<Vec<Section>>, width: ReadSignal<Option<f32>>, copy: ViewCo
                     })
                 })
                 .trigger(
-                    nsh_base::button()
+                    octarium_ui_component::button::tile_button(edge)
                         .element_ref(&trigger)
                         .accessibility_label(move || Some(count_label().into()))
                         .w_full()
-                        .h(px(edge))
-                        .p(px(0.0))
                         .rounded(px(style::shape::CODE))
-                        .border(px(dimension::BORDER))
-                        .border_color(style::color(ColorRole::SoftBorder))
-                        .bg(style::color(ColorRole::Inset))
-                        .hover(|s| s.bg(style::color(ColorRole::Hover)))
-                        .flex_col()
-                        .items_center()
-                        .justify_center()
                         .gap(px(space::XS))
                         .child(
                             style::icon("window-restore")
@@ -352,22 +343,15 @@ fn file_tile(
                 .w(move || px(tile_width(width)))
                 .h(px(edge))
                 .child(
-                    nsh_base::button()
+                    octarium_ui_component::button::tile_button(edge)
                         .element_ref(&trigger)
-                        .accessibility_label(move || Some(file_title(copy, &title).into()))
-                        .on_press(move || open.set(true))
                         .w_full()
                         .h_full()
                         .p(px(space::XS))
                         .rounded(px(style::shape::CODE))
-                        .border(px(dimension::BORDER))
-                        .border_color(style::color(ColorRole::SoftBorder))
-                        .bg(style::color(ColorRole::Inset))
-                        .hover(|s| s.bg(style::color(ColorRole::Hover)))
-                        .flex_col()
-                        .items_center()
-                        .justify_center()
                         .gap(px(space::XS))
+                        .accessibility_label(move || Some(file_title(copy, &title).into()))
+                        .on_press(move || open.set(true))
                         .child(file_icon())
                         .child(
                             text(name)
@@ -430,11 +414,18 @@ fn file_preview(
                                 .number_of_lines(1u32)
                                 .modern_type(typography::BODY),
                         )
-                        .child(nsh_base::button().on_press(close).child(text(move || {
-                            copy.with(|i18n| {
-                                i18n.borrow_mut().tr(MessageId::SessionImageClose, &[])
-                            })
-                        }))),
+                        .child(
+                            octarium_ui_component::button::button(
+                                octarium_ui_component::button::ButtonTone::Secondary,
+                                octarium_ui_component::button::ButtonSize::Compact,
+                            )
+                            .on_press(close)
+                            .child(text(move || {
+                                copy.with(|i18n| {
+                                    i18n.borrow_mut().tr(MessageId::SessionImageClose, &[])
+                                })
+                            })),
+                        ),
                 )
                 .child(
                     scroll()

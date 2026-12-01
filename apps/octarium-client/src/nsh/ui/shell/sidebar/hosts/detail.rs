@@ -82,11 +82,9 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
             blocked,
         } = *self;
         let model = state.model;
-        view()
-            .flex_col()
-            .gap(px(space::SM))
-            .p(px(space::MD))
+        octarium_ui_component::surface::item_card()
             .rounded(px(shape::MEDIA))
+            .border(px(0.0))
             .bg(style::neutral(style::surface::BADGE))
             .test_id("host-manager-local")
             .child(
@@ -126,11 +124,9 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
         let model = state.model.get();
         let row = HostTarget::Attached.row(&model.daemons)?;
         Some(
-            view()
-                .flex_col()
-                .gap(px(space::SM))
-                .p(px(space::MD))
+            octarium_ui_component::surface::item_card()
                 .rounded(px(shape::MEDIA))
+                .border(px(0.0))
                 .bg(style::neutral(style::surface::BADGE))
                 .child(
                     text(

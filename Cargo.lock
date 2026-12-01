@@ -5088,6 +5088,7 @@ dependencies = [
  "octarium-store",
  "octarium-sync",
  "octarium-transport",
+ "octarium-ui-component",
  "octarium-ui-files",
  "octarium-ui-message",
  "octarium-ui-sessions",
@@ -5418,6 +5419,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "octarium-ui-component"
+version = "0.1.0"
+dependencies = [
+ "nsh-base",
+ "nsh-core",
+ "octarium-ui-theme",
+]
+
+[[package]]
 name = "octarium-ui-files"
 version = "0.1.0"
 dependencies = [
@@ -5428,6 +5438,7 @@ dependencies = [
  "octarium-i18n",
  "octarium-store",
  "octarium-sync",
+ "octarium-ui-component",
  "octarium-ui-surface",
  "octarium-ui-syntax",
  "octarium-ui-text",
@@ -5449,6 +5460,7 @@ dependencies = [
  "octarium-domain",
  "octarium-i18n",
  "octarium-pi",
+ "octarium-ui-component",
  "octarium-ui-text",
  "octarium-ui-theme",
  "octarium-wire",
@@ -5480,6 +5492,7 @@ dependencies = [
  "octarium-store",
  "octarium-sync",
  "octarium-test-support",
+ "octarium-ui-component",
  "octarium-ui-message",
  "octarium-ui-subagents",
  "octarium-ui-text",
@@ -5499,6 +5512,7 @@ dependencies = [
  "octarium-domain",
  "octarium-i18n",
  "octarium-store",
+ "octarium-ui-component",
  "octarium-ui-surface",
  "octarium-ui-syntax",
  "octarium-ui-theme",
@@ -5516,6 +5530,7 @@ dependencies = [
  "octarium-domain",
  "octarium-i18n",
  "octarium-pi",
+ "octarium-ui-component",
  "octarium-ui-message",
  "octarium-ui-surface",
  "octarium-ui-theme",
@@ -5529,6 +5544,7 @@ dependencies = [
  "nsh-base",
  "nsh-core",
  "octarium-i18n",
+ "octarium-ui-component",
  "octarium-ui-theme",
 ]
 
@@ -5559,6 +5575,7 @@ dependencies = [
  "octarium-i18n",
  "octarium-logging",
  "octarium-sync",
+ "octarium-ui-component",
  "octarium-ui-surface",
  "octarium-ui-text",
  "octarium-ui-theme",
@@ -5578,6 +5595,7 @@ dependencies = [
  "nsh-base",
  "nsh-core",
  "octarium-sync",
+ "octarium-ui-component",
  "octarium-ui-theme",
  "tokio",
 ]

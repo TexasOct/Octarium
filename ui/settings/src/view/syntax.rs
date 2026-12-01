@@ -573,37 +573,11 @@ pub(super) fn row(panel: SettingsPanel, dark: bool) -> impl IntoElement {
     view()
         .flex_col()
         .modern_type(style::typography::SETTINGS_ROW)
-        .py(px(dimension::SETTINGS_ROW_INSET_Y))
-        .child(
-            view()
-                .flex_row()
-                .items_start()
-                .gap(px(dimension::SETTINGS_ROW_GAP))
-                .style_when(
-                    || window().width.0 <= dimension::SETTINGS_STACK_WINDOW,
-                    |s| s.flex_col().items_stretch(),
-                )
-                .child(
-                    view()
-                        .flex_col()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .child(
-                            text(move || copy.text(title))
-                                .modern_type(style::typography::SETTINGS_TITLE)
-                                .font_weight(style::weight::EMPHASIS),
-                        )
-                        .child(
-                            text(move || {
-                                stored_text(copy, &feedback.get(), catalog.get().as_ref(), dark)
-                            })
-                            .modern_type(style::typography::SETTINGS_NOTE)
-                            .text_color(style::color(ColorRole::Muted))
-                            .mt(px(space::XS)),
-                        ),
-                )
-                .child(options(panel, dark)),
-        )
+        .child(octarium_ui_component::row::setting_row(
+            move || copy.text(title),
+            Some(move || stored_text(copy, &feedback.get(), catalog.get().as_ref(), dark)),
+            options(panel, dark),
+        ))
         .child(dynamic(move || {
             preview.get().map_or_else(
                 || view().into_element(),
@@ -675,45 +649,24 @@ fn options(panel: SettingsPanel, dark: bool) -> impl IntoElement {
                 None => {}
             }
         })
-        .trigger(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(space::SM))
-                .w_full()
-                .modern_value_field()
-                .bg(style::color(ColorRole::Pane))
-                .border_color(style::color(ColorRole::SoftBorder))
-                .hover(|s| s.border_color(style::color(ColorRole::Muted)))
-                .style_when(
-                    move || expanded.get(),
-                    |s| {
-                        s.bg(style::color(ColorRole::Selection))
-                            .border_color(style::color(ColorRole::Accent))
-                    },
-                )
-                .child(style::icon("code").text_color(style::color(ColorRole::Quiet)))
-                .child(
-                    text(move || {
-                        let Some(id) = stored_id(&feedback.get().preferences.syntax, dark) else {
-                            return copy.text(T::SyntaxDefault);
-                        };
-                        catalog
-                            .get()
-                            .and_then(|view| {
-                                view.themes
-                                    .into_iter()
-                                    .find(|theme| theme.id == id)
-                                    .map(|theme| theme.name)
-                            })
-                            .unwrap_or(id)
+        .trigger(octarium_ui_component::input::select_trigger(
+            "code",
+            move || {
+                let Some(id) = stored_id(&feedback.get().preferences.syntax, dark) else {
+                    return copy.text(T::SyntaxDefault);
+                };
+                catalog
+                    .get()
+                    .and_then(|view| {
+                        view.themes
+                            .into_iter()
+                            .find(|theme| theme.id == id)
+                            .map(|theme| theme.name)
                     })
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .truncate(),
-                )
-                .child(style::icon("chevron-down")),
-        )
+                    .unwrap_or(id)
+            },
+            move || expanded.get(),
+        ))
 }
 
 pub(super) fn resource_section(panel: SettingsPanel) -> impl IntoElement {
@@ -790,26 +743,15 @@ fn action_buttons(
     let composing = panel.interaction_blocked();
     let picking = panel.syntax_picker_open;
     let import_panel = panel;
+    use octarium_ui_component::button::{ButtonSize, ButtonTone, labeled_button};
+
     view()
         .flex_row()
         .flex_wrap()
         .items_center()
         .gap(px(space::SM))
         .child(
-            style::label_action("refresh-cw")
-                .h(px(30.0))
-                .min_h(px(30.0))
-                .px(px(12.0))
-                .gap(px(6.0))
-                .rounded(px(style::shape::CONTROL))
-                .bg(style::color(ColorRole::Pane))
-                .border(px(dimension::BORDER))
-                .border_color(style::color(ColorRole::SoftBorder))
-                .hover(|s| {
-                    s.bg(style::hover_surface())
-                        .border_color(style::color(ColorRole::Muted))
-                        .text_color(style::color(ColorRole::Text))
-                })
+            labeled_button(ButtonTone::Surface, ButtonSize::Medium, "refresh-cw")
                 .accessibility_label(move || Some(copy.text(T::SettingsSyntaxReload).into()))
                 .disabled(move || composing.get() || reload_busy.get().is_busy())
                 .on_press(move || {
@@ -823,8 +765,6 @@ fn action_buttons(
                         );
                     }
                 })
-                .text_color(style::color(ColorRole::Muted))
-                .disabled_style(|s| s.opacity(0.4))
                 .child(text(move || copy.text(T::SettingsSyntaxReload))),
         )
         .child(when(
@@ -835,16 +775,7 @@ fn action_buttons(
             },
             move || {
                 let import_panel = import_panel.clone();
-                style::label_action("import")
-                    .h(px(30.0))
-                    .min_h(px(30.0))
-                    .px(px(12.0))
-                    .gap(px(6.0))
-                    .rounded(px(style::shape::CONTROL))
-                    .bg(style::selection_surface())
-                    .border(px(dimension::BORDER))
-                    .border_color(style::selection_border())
-                    .hover(|s| s.border_color(style::color(ColorRole::Accent)))
+                labeled_button(ButtonTone::AccentSoft, ButtonSize::Medium, "import")
                     .accessibility_label(move || Some(copy.text(T::SettingsSyntaxImport).into()))
                     .disabled(move || composing.get() || import_busy.get().is_busy())
                     .on_press(move || {
@@ -886,8 +817,6 @@ fn action_buttons(
                             }
                         });
                     })
-                    .text_color(style::color(ColorRole::Accent))
-                    .disabled_style(|s| s.opacity(0.4))
                     .child(text(move || copy.text(T::SettingsSyntaxImport)))
             },
         ))

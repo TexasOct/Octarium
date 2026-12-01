@@ -92,13 +92,15 @@ impl Grid {
                     })
                     .child(match face {
                         KeyFace::Text(text) => style::kbd(text).into_element(),
-                        KeyFace::Arrow(name, reverse) => glyph(name)
-                            .rotate(nsh_core::geometry::Radians(if reverse {
-                                std::f32::consts::PI
-                            } else {
-                                0.0
-                            }))
-                            .into_element(),
+                        KeyFace::Arrow(name, reverse) => {
+                            octarium_ui_component::button::compact_icon(name)
+                                .rotate(nsh_core::geometry::Radians(if reverse {
+                                    std::f32::consts::PI
+                                } else {
+                                    0.0
+                                }))
+                                .into_element()
+                        }
                     }),
             );
         }
@@ -146,7 +148,7 @@ impl Grid {
                                 }
                             });
                         })
-                        .child(glyph("clipboard")),
+                        .child(octarium_ui_component::button::compact_icon("clipboard")),
                 ),
             )
     }
@@ -171,16 +173,7 @@ fn key_command(key: &str, control: bool) -> Command {
 }
 
 fn touch_button() -> nsh_base::ButtonElement {
-    style::ghost_button()
-        .w(px(dimension::TOUCH_TARGET))
-        .h(px(dimension::TOUCH_TARGET))
-        .px(px(0.0))
-}
-
-fn glyph(name: &str) -> impl Styled + IntoElement {
-    style::icon(name)
-        .size(px(dimension::COMPACT_ICON))
-        .accessibility_elements_hidden(true)
+    octarium_ui_component::button::touch_button()
 }
 
 #[cfg(test)]

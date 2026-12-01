@@ -88,10 +88,11 @@ pub fn editor_body(
         .child(when(
             move || snapshot.with(|view| view.documents.is_empty()),
             move || {
-                dynamic(move || {
-                    let (title, hint) = empty_copy.get();
-                    style::empty_state("file-text", &title, &hint)
-                })
+                octarium_ui_component::surface::empty_state(
+                    "file-text",
+                    move || empty_copy.get().0,
+                    move || empty_copy.get().1,
+                )
             },
         ))
         .child(each(

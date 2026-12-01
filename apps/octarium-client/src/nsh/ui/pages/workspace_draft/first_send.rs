@@ -312,18 +312,14 @@ pub(super) fn actions(
         )
         .child(
             view()
-                .tooltip(octarium_ui_theme::occlusion::TooltipContent(
-                    text(move || {
-                        let label = tr(copy, MessageId::WorkspaceDraftSendAccessibility);
-                        if let Some(hint) = shortcuts.and_then(|keys| keys.hint()) {
-                            format!("{label} · {hint}")
-                        } else {
-                            label
-                        }
-                    })
-                    .modern_secondary()
-                    .into_element(),
-                ))
+                .tooltip(octarium_ui_component::menu::tooltip(move || {
+                    let label = tr(copy, MessageId::WorkspaceDraftSendAccessibility);
+                    if let Some(hint) = shortcuts.and_then(|keys| keys.hint()) {
+                        format!("{label} · {hint}")
+                    } else {
+                        label
+                    }
+                }))
                 .child(
                     style::send_action_with_status(
                         computed(move || !can_send.get()),

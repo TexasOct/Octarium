@@ -362,10 +362,11 @@ impl Panel {
                                         && availability(self.source.get().as_ref()).is_empty()
                                 },
                                 move || {
-                                    dynamic(move || {
-                                        let (title, detail) = empty_copy.get();
-                                        style::empty_state("bot", &title, &detail)
-                                    })
+                                    octarium_ui_component::surface::empty_state(
+                                        "bot",
+                                        move || empty_copy.get().0,
+                                        move || empty_copy.get().1,
+                                    )
                                 },
                             ))
                             .child(self.observation_notes(composing, copy)),
@@ -513,31 +514,19 @@ impl Panel {
             .min_w(px(0.0))
             .px(px(dimension::AGENT_LIST_INSET_X))
             .child(
-                style::row()
-                    .h(auto())
-                    .py(px(dimension::AGENT_FACT_INSET_Y))
-                    .modern_type(typography::AGENT_META)
-                    .role(AccessibilityRole::Button)
-                    .disabled(move || composing.get())
-                    .label(move || tr(copy, MessageId::SubagentsObservation))
-                    .accessibility_state(move || nsh_core::AccessibilityState {
-                        expanded: Some(expanded.get()),
-                        ..Default::default()
-                    })
-                    .on_press(move || {
+                octarium_ui_component::button::disclosure_view(
+                    move || expanded.get(),
+                    move || tr(copy, MessageId::SubagentsObservation),
+                    move || {
                         if !composing.get_untracked() {
                             expanded.update(|value| *value = !*value);
                         }
-                    })
-                    .child(
-                        style::icon("chevron-down")
-                            .style_when(move || !expanded.get(), |style| style.hidden()),
-                    )
-                    .child(
-                        style::icon("chevron-right")
-                            .style_when(move || expanded.get(), |style| style.hidden()),
-                    )
-                    .child(text(move || tr(copy, MessageId::SubagentsObservation))),
+                    },
+                )
+                .h(auto())
+                .py(px(dimension::AGENT_FACT_INSET_Y))
+                .modern_type(typography::AGENT_META)
+                .disabled(move || composing.get()),
             )
             .child(
                 text(move || status(copy, self.source.get().as_ref()))

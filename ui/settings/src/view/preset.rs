@@ -16,33 +16,11 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
     for preset in ThemePreset::ALL {
         options = options.child(option(panel.clone(), preset));
     }
-    view()
-        .flex_row()
-        .items_start()
-        .gap(px(dimension::SETTINGS_ROW_GAP))
-        .py(px(dimension::SETTINGS_ROW_INSET_Y))
-        .style_when(
-            || window().width.0 <= dimension::SETTINGS_STACK_WINDOW,
-            |s| s.flex_col().items_stretch(),
-        )
-        .child(
-            view()
-                .flex_col()
-                .flex_1()
-                .min_w(px(0.0))
-                .child(
-                    text(move || copy.text(T::SettingsThemeColors))
-                        .modern_type(style::typography::SETTINGS_TITLE)
-                        .font_weight(style::weight::EMPHASIS),
-                )
-                .child(
-                    text(move || copy.text(T::SettingsPresetHint))
-                        .modern_type(style::typography::SETTINGS_INTRO)
-                        .text_color(style::color(ColorRole::Muted))
-                        .mt(px(space::XS)),
-                ),
-        )
-        .child(options)
+    octarium_ui_component::row::setting_row(
+        move || copy.text(T::SettingsThemeColors),
+        Some(move || copy.text(T::SettingsPresetHint)),
+        options,
+    )
 }
 
 fn option(panel: SettingsPanel, value: ThemePreset) -> impl IntoElement {

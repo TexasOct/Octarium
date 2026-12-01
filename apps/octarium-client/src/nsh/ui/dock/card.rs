@@ -75,8 +75,12 @@ pub(in crate::nsh::ui) fn pane_card(
                         let disabled = state.clone();
                         let layout = back_layout.clone();
                         view().flex_none().pl(px(dimension::TAB_INSET_Y)).child(
-                            style::icon_action("chevron-left")
-                                .disabled_style(|s| s.opacity(1.0))
+                            octarium_ui_component::button::icon_button(
+                                octarium_ui_component::button::ButtonTone::Ghost,
+                                octarium_ui_component::button::ButtonSize::Default,
+                                "chevron-left",
+                            )
+                            .disabled_style(|s| s.opacity(1.0))
                                 .accessibility_label(move || {
                                     Some(
                                         back_copy

@@ -628,49 +628,25 @@ impl SettingsPanel {
     }
     pub(super) fn theme(&self) -> impl IntoElement {
         let copy = self.copy;
-        view().flex_col().child(
-            view()
-                .flex_row()
-                .items_start()
-                .py(px(dimension::SETTINGS_ROW_INSET_Y))
-                .gap(px(dimension::SETTINGS_ROW_GAP))
-                .style_when(
-                    || window().width.0 <= dimension::SETTINGS_STACK_WINDOW,
-                    |s| s.flex_col().items_stretch(),
-                )
-                .child(
-                    view()
-                        .flex_col()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .child(
-                            text(move || copy.text(T::SettingsTheme))
-                                .modern_type(style::typography::SETTINGS_TITLE)
-                                .font_weight(octarium_ui_theme::design::weight::EMPHASIS),
-                        )
-                        .child(
-                            text(move || copy.text(T::SettingsAppearanceHint))
-                                .modern_type(style::typography::SETTINGS_INTRO)
-                                .text_color(style::color(ColorRole::Muted))
-                                .mt(px(space::XS)),
-                        ),
-                )
-                .child(
-                    view()
-                        .flex_row()
-                        .flex_wrap()
-                        .w(px(dimension::SETTINGS_CHOICES))
-                        .max_w(percentage(1.0))
-                        .gap(px(10.0))
-                        .style_when(
-                            || window().width.0 <= dimension::SETTINGS_STACK_WINDOW,
-                            |s| s.w_full(),
-                        )
-                        .child(self.option(AppearancePreference::Light, T::AppearanceLight))
-                        .child(self.option(AppearancePreference::Dark, T::AppearanceDark))
-                        .child(self.option(AppearancePreference::System, T::AppearanceSystem)),
-                ),
-        )
+        view()
+            .flex_col()
+            .child(octarium_ui_component::row::setting_row(
+                move || copy.text(T::SettingsTheme),
+                Some(move || copy.text(T::SettingsAppearanceHint)),
+                view()
+                    .flex_row()
+                    .flex_wrap()
+                    .w(px(dimension::SETTINGS_CHOICES))
+                    .max_w(percentage(1.0))
+                    .gap(px(10.0))
+                    .style_when(
+                        || window().width.0 <= dimension::SETTINGS_STACK_WINDOW,
+                        |s| s.w_full(),
+                    )
+                    .child(self.option(AppearancePreference::Light, T::AppearanceLight))
+                    .child(self.option(AppearancePreference::Dark, T::AppearanceDark))
+                    .child(self.option(AppearancePreference::System, T::AppearanceSystem)),
+            ))
     }
     fn option(&self, value: AppearancePreference, label: T) -> impl IntoElement {
         let feedback = self.feedback;
@@ -711,12 +687,12 @@ impl SettingsPanel {
                         .gap(px(space::XS))
                         .child(text(move || copy.text(label)).flex_1().min_w(px(0.0)))
                         .child(
-                            style::row()
+                            view()
                                 .size(px(16.0))
                                 .flex_none()
                                 .items_center()
                                 .justify_center()
-                                .rounded(px(16.0))
+                                .rounded_full()
                                 .bg(style::color(ColorRole::Accent))
                                 .style_when(
                                     move || feedback.get().preferences.appearance != value,

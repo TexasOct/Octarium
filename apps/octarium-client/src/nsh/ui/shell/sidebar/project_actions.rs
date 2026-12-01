@@ -1,7 +1,6 @@
 //! Project actions shared by the row context menu and its trailing button.
 use octarium_api::{ServiceId, snapshots::RegistryVersion};
 use octarium_domain::workspace::ProjectId;
-use octarium_ui_surface::dialog::{self, Action};
 
 use super::*;
 
@@ -99,85 +98,53 @@ pub(crate) fn modal(
     when(
         move || removal.0.with(Option::is_some),
         move || {
-            let cancel = element_ref();
-            let focused = std::cell::Cell::new(false);
             let submit = state.clone();
-            dialog::overlay(55)
-                .test_id("remove-project-dialog")
-                .label(move || SharedString::from(tr(MessageId::NavigatorRemoveProject)))
-                .child(when(|| true, octarium_ui_theme::occlusion::modal))
-                .child(dialog::backdrop().on_press(move || removal.0.set(None)))
-                .child(
-                    dialog::card(460.0)
-                        .p(px(dimension::DIALOG_INSET))
-                        .gap(px(style::space::MD))
-                        .on_layout({
-                            let cancel = cancel.clone();
-                            move |_: &Bounds<Points>| {
-                                if !focused.replace(true) {
-                                    cancel.focus();
-                                }
-                            }
-                        })
-                        .child(dialog::heading("trash", move || {
-                            tr(MessageId::NavigatorRemoveProject)
-                        }))
-                        .child(dialog::notice(
-                            "alert-circle",
-                            move || {
-                                let title = removal.0.with(|target| {
-                                    target
-                                        .as_ref()
-                                        .map(|target| target.title.clone())
-                                        .unwrap_or_default()
-                                });
-                                copy.with(|i| {
-                                    i.borrow_mut().tr(
-                                        MessageId::NavigatorRemoveProjectConfirm,
-                                        &[("project", UiValue::Text(title))],
-                                    )
-                                })
-                            },
-                            ColorRole::Danger,
-                        ))
-                        .child(
-                            dialog::actions()
-                                .child(
-                                    dialog::text_action(|| Action::Neutral)
-                                        .element_ref(&cancel)
-                                        .accessibility_label(move || {
-                                            Some(tr(MessageId::NavigatorCancel).into())
-                                        })
-                                        .on_press(move || removal.0.set(None))
-                                        .child(text(move || tr(MessageId::NavigatorCancel))),
-                                )
-                                .child(
-                                    dialog::action("trash", Action::Danger)
-                                        .on_press(move || {
-                                            let Some(target) = removal.0.get_untracked() else {
-                                                return;
-                                            };
-                                            removal.0.set(None);
-                                            if submit.navigation_blocked() {
-                                                return;
-                                            }
-                                            if let Some(connection) = &submit.connection
-                                                && let Err(error) = connection.remove_project(
-                                                    crate::runtime::archive::RemoveProject {
-                                                        request: target.request,
-                                                        service: target.service,
-                                                        project: target.project,
-                                                        version: target.version,
-                                                    },
-                                                )
-                                            {
-                                                submit.model.update(|m| m.error = Some(error));
-                                            }
-                                        })
-                                        .child(text(move || tr(MessageId::NavigatorRemoveProject))),
-                                ),
-                        ),
-                )
+            octarium_ui_component::dialog::confirm_dialog(
+                55,
+                "remove-project-dialog",
+                "trash",
+                move || tr(MessageId::NavigatorRemoveProject),
+                move || {
+                    let title = removal.0.with(|target| {
+                        target
+                            .as_ref()
+                            .map(|target| target.title.clone())
+                            .unwrap_or_default()
+                    });
+                    copy.with(|i| {
+                        i.borrow_mut().tr(
+                            MessageId::NavigatorRemoveProjectConfirm,
+                            &[("project", UiValue::Text(title))],
+                        )
+                    })
+                },
+                move || tr(MessageId::NavigatorCancel),
+                move || tr(MessageId::NavigatorRemoveProject),
+                None,
+                || false,
+                None,
+                move || removal.0.set(None),
+                move || {
+                    let Some(target) = removal.0.get_untracked() else {
+                        return;
+                    };
+                    removal.0.set(None);
+                    if submit.navigation_blocked() {
+                        return;
+                    }
+                    if let Some(connection) = &submit.connection
+                        && let Err(error) =
+                            connection.remove_project(crate::runtime::archive::RemoveProject {
+                                request: target.request,
+                                service: target.service,
+                                project: target.project,
+                                version: target.version,
+                            })
+                    {
+                        submit.model.update(|m| m.error = Some(error));
+                    }
+                },
+            )
         },
     )
 }

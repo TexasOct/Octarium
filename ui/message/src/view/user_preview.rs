@@ -2,11 +2,9 @@
 //! the source. Measure the unconstrained inner flow so soft wraps count too.
 use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
-use octarium_ui_theme::style::{
-    self, ColorRole, ModernStyled, dimension, shape, space, typography,
-};
+use octarium_ui_theme::style::{ModernStyled, dimension, space, typography};
 
-use super::{Disclosures, ViewCopy, header};
+use super::{Disclosures, ViewCopy};
 use crate::rows::{RowPresentation, TranscriptRow, find_row};
 
 const PREVIEW_HEIGHT: f32 = dimension::USER_PREVIEW_LINES as f32 * typography::BODY.line_height;
@@ -64,20 +62,10 @@ pub(super) fn body(
         .child(when(
             move || tall.get(),
             move || {
-                style::disclosure_action("chevron-down")
-                    .focusable(true)
-                    .w(auto())
-                    .h(px(dimension::COMPACT_CONTROL_HEIGHT))
-                    .mr(auto())
-                    .gap(px(space::XS))
-                    .px(px(space::XS))
-                    .mt(px(space::XS))
-                    .rounded(px(shape::CONTROL))
-                    .modern_type(typography::REPLY_ACTION)
-                    .text_color(style::color(ColorRole::Muted))
-                    .accessibility_state(move || header::disclosure_state(open.get()))
-                    .optional_label(move || Some(label().into()))
-                    .on_press(move || {
+                octarium_ui_component::button::disclosure_view(
+                    move || open.get(),
+                    label,
+                    move || {
                         if current.with_untracked(|rows| {
                             find_row(rows, id)
                                 .is_some_and(|row| row.presentation == RowPresentation::User)
@@ -88,8 +76,11 @@ pub(super) fn body(
                                 *open = !*open;
                             });
                         }
-                    })
-                    .child(text(label))
+                    },
+                )
+                .mr(auto())
+                .mt(px(space::XS))
+                .modern_type(typography::REPLY_ACTION)
             },
         ))
 }

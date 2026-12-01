@@ -353,9 +353,7 @@ fn inventory<M: FilesModel>(
                     }
                 })
             };
-            style::picker_option()
-                .flex_row()
-                .accessibility_label(move || Some(label().into()))
+            octarium_ui_component::menu::reactive_menu_item(Some(action.icon()), label)
                 .disabled(move || {
                     blocked()
                         || model.with(|model| {
@@ -410,19 +408,6 @@ fn inventory<M: FilesModel>(
                         })
                     }));
                 })
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(space::SM))
-                        .child(
-                            style::icon(action.icon())
-                                .w(px(style::dimension::MENU_ICON))
-                                .h(px(style::dimension::MENU_ICON))
-                                .text_color(style::color(ColorRole::Quiet)),
-                        )
-                        .child(text(label)),
-                )
                 .into_element()
         })
         .collect()

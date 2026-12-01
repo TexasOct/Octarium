@@ -11,7 +11,7 @@ use std::{cell::Cell, cell::RefCell, rc::Rc, time::Duration};
 use nsh_core::prelude::*;
 
 use super::nsh;
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, space, typography};
+use octarium_ui_theme::style::{self, ModernStyled, space, typography};
 
 pub use self::{
     actions::{

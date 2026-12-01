@@ -6,7 +6,7 @@ pub(in crate::nsh) use inspector::workspace_inspector_for_handoff;
 #[cfg(test)]
 pub(in crate::nsh) use inspector::{opening_inspector_space, workspace_inspector};
 use nsh_core::prelude::*;
-use octarium_ui_theme::style::{self, ModernStyled, dimension, space, typography};
+use octarium_ui_theme::style::{ModernStyled, dimension, space, typography};
 
 use crate::nsh::{
     ui::{dock::pane_card, hosts::terminal as terminal_hosts, shell::layout::Layout},
@@ -46,8 +46,12 @@ pub(in crate::nsh) fn workspace_landing(
                     move |row, _| {
                         let select = select.clone();
                         let workspace_layout = layout.clone();
-                        style::label_action("folder")
-                            .on_press(move || {
+                        octarium_ui_component::button::labeled_button(
+                            octarium_ui_component::button::ButtonTone::Secondary,
+                            octarium_ui_component::button::ButtonSize::Default,
+                            "folder",
+                        )
+                        .on_press(move || {
                                 let key = row.get_untracked().key;
                                 if select.is_current_workspace(&key) {
                                     return;
@@ -59,8 +63,12 @@ pub(in crate::nsh) fn workspace_landing(
                     },
                 ))
                 .child(
-                    style::label_action("plus")
-                        .on_press(move || {
+                    octarium_ui_component::button::labeled_button(
+                        octarium_ui_component::button::ButtonTone::Secondary,
+                        octarium_ui_component::button::ButtonSize::Default,
+                        "plus",
+                    )
+                    .on_press(move || {
                             if draft.open_draft(None) {
                                 drawer.set(false);
                             }
@@ -97,19 +105,10 @@ fn workspace_opening(
     copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
 ) -> View {
     use octarium_i18n::message::MessageId;
-    view()
-        .flex_1()
-        .min_w(px(0.0))
-        .min_h(px(0.0))
-        .items_center()
-        .justify_center()
-        .style_when(move || !opening.get(), |s| s.hidden())
-        .child(
-            text(move || {
-                copy.with(|i18n| i18n.borrow_mut().tr(MessageId::StatusOpeningWorkspace, &[]))
-            })
-            .modern_secondary(),
-        )
+    octarium_ui_component::surface::loading_state(move || {
+        copy.with(|i18n| i18n.borrow_mut().tr(MessageId::StatusOpeningWorkspace, &[]))
+    })
+    .style_when(move || !opening.get(), |s| s.hidden())
 }
 
 /// One permanent relative parent; splitting never reparents a native editor.

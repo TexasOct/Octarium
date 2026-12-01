@@ -2,7 +2,9 @@ use nsh_core::{
     element::{SubmitBehavior, input},
     prelude::*,
 };
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, shape, space, typography};
+use octarium_ui_theme::style::{
+    self, ColorRole, ModernStyled, dimension, shape, space, typography,
+};
 
 use super::NamingForm;
 
@@ -129,10 +131,7 @@ pub fn inline_naming(
                                 .test_id("shared-name-input")
                                 .label(move || title())
                                 .placeholder(placeholder)
-                                .placeholder_color(|| {
-                                    let paint: AdaptiveColor = style::color(ColorRole::Quiet).into();
-                                    if dark() { paint.dark } else { paint.light }
-                                })
+                                .placeholder_color(octarium_ui_component::input::placeholder_quiet)
                                 .value(move || value.get())
                                 .auto_focus(true)
                                 .on_focus(move || {
@@ -160,7 +159,9 @@ pub fn inline_naming(
                                 .on_composition_change({
                                     let current = current.clone();
                                     move |event: &Composition| {
-                                        if current() && (editable.get_untracked() || !event.composing) {
+                                        if current()
+                                            && (editable.get_untracked() || !event.composing)
+                                        {
                                             composing.set(event.composing);
                                         }
                                     }
@@ -239,9 +240,9 @@ pub fn inline_naming(
                         .flex_col()
                         .flex_1()
                         .min_w(px(0.0))
-                        .pl(px(
-                            dimension::FILE_TREE_ROW_INSET_X + dimension::FILE_TREE_ICON + space::XS
-                        ))
+                        .pl(px(dimension::FILE_TREE_ROW_INSET_X
+                            + dimension::FILE_TREE_ICON
+                            + space::XS))
                         .pr(px(dimension::FILE_TREE_ROW_INSET_X))
                         .pt(px(2.0))
                         .pb(px(space::XS))

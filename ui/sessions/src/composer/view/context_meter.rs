@@ -151,24 +151,12 @@ fn details(copy: Translations, usage: Memo<Option<ContextUsage>>) -> impl IntoEl
                 )),
         )
         .child(when(has_window, move || {
-            view()
-                .relative()
-                .h(px(dimension::COMPOSER_CONTEXT_BAR))
-                .w_full()
-                .rounded_full()
-                .bg(style::color(ColorRole::Raised))
-                .test_id("session-context-bar-track")
-                .child(
-                    view()
-                        .absolute()
-                        .left(px(0.0))
-                        .top(px(0.0))
-                        .bottom(px(0.0))
-                        .rounded_full()
-                        .w(move || percentage(ratio().unwrap_or_default().clamp(0.0, 1.0) as f32))
-                        .bg(move || style::color(status_color(ratio())))
-                        .test_id("session-context-bar-fill"),
-                )
+            octarium_ui_component::surface::progress_bar(
+                move || ratio().unwrap_or_default() as f32,
+                move || style::color(status_color(ratio())),
+                Some("session-context-bar-fill"),
+            )
+            .test_id("session-context-bar-track")
         }))
         .child(when(has_window, move || {
             view()
@@ -346,14 +334,10 @@ fn breakdown_chip(
     label: MessageId,
     value: impl Fn() -> String + 'static,
 ) -> impl IntoElement {
-    view()
-        .flex_row()
-        .items_center()
+    octarium_ui_component::badge::chip(octarium_ui_component::badge::BadgeTone::Neutral)
         .gap(px(space::XXS))
-        .px(px(space::SM))
-        .py(px(space::XXS))
-        .rounded(px(style::shape::CONTROL))
         .bg(style::color(ColorRole::Inset))
+        .border(px(0.0))
         .child(
             text(move || tr(copy, label, &[]))
                 .modern_type(typography::COMPOSER_HINT)

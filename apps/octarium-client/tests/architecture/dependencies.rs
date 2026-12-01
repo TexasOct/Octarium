@@ -313,6 +313,10 @@ fn shared_production_paths_cannot_point_back_to_features() {
             "octarium-ui-theme",
             &["nsh-base", "nsh-core", "octarium-domain"],
         ),
+        (
+            "octarium-ui-component",
+            &["nsh-base", "nsh-core", "octarium-ui-theme"],
+        ),
         // Ropey shares immutable UTF-8 prefixes across published stream drafts.
         (
             "octarium-domain",
@@ -337,6 +341,7 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "octarium-i18n",
                 "octarium-store",
                 "octarium-sync",
+                "octarium-ui-component",
                 "octarium-ui-surface",
                 "octarium-ui-syntax",
                 "octarium-ui-text",
@@ -348,7 +353,13 @@ fn shared_production_paths_cannot_point_back_to_features() {
         ),
         (
             "octarium-ui-surface",
-            &["nsh-base", "nsh-core", "octarium-i18n", "octarium-ui-theme"],
+            &[
+                "nsh-base",
+                "nsh-core",
+                "octarium-i18n",
+                "octarium-ui-component",
+                "octarium-ui-theme",
+            ],
         ),
         // Terminal observes daemon PTYs through its own `pty` seam; Wire stays in
         // the client's IPC adapter. NSH/AppKit edges are macOS-only, for `view`.
@@ -372,6 +383,7 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "nsh-core",
                 "nsh-platform-macos",
                 "objc2",
+                "octarium-ui-component",
                 "octarium-ui-text",
                 "octarium-ui-theme",
                 "serde",
@@ -389,6 +401,7 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "octarium-domain",
                 "octarium-i18n",
                 "octarium-store",
+                "octarium-ui-component",
                 "octarium-ui-surface",
                 "octarium-ui-syntax",
                 "octarium-ui-theme",
@@ -411,6 +424,7 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "octarium-logging",
                 // Draft/acknowledgment queues share neutral recovery.
                 "octarium-sync",
+                "octarium-ui-component",
                 "octarium-ui-message",
                 "octarium-ui-subagents",
                 // Shared bounded image admission, resident leases and preview;
@@ -436,6 +450,7 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "octarium-api",
                 "octarium-domain",
                 "octarium-i18n",
+                "octarium-ui-component",
                 "octarium-ui-message",
                 "octarium-ui-surface",
                 "octarium-ui-theme",
@@ -452,6 +467,7 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "octarium-api",
                 "octarium-domain",
                 "octarium-i18n",
+                "octarium-ui-component",
                 "octarium-ui-text",
                 "octarium-ui-theme",
                 "serde",

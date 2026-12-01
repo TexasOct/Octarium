@@ -322,17 +322,21 @@ fn retained_document_surface(
                                     i18n.borrow_mut().tr(MessageId::FileRetryOpen, &[])
                                 })
                             };
-                            style::label_action("refresh-cw")
-                                .accessibility_label(move || Some(label().into()))
-                                .disabled(move || !may_retry())
-                                .on_press(move || {
-                                    if untracked(may_retry)
-                                        && (independent || document_admitted(row, owner))
-                                    {
-                                        retry(row.get_untracked(), EditorAction::RetryLoad);
-                                    }
-                                })
-                                .child(text(label))
+                            octarium_ui_component::button::labeled_button(
+                                octarium_ui_component::button::ButtonTone::Secondary,
+                                octarium_ui_component::button::ButtonSize::Default,
+                                "refresh-cw",
+                            )
+                            .accessibility_label(move || Some(label().into()))
+                            .disabled(move || !may_retry())
+                            .on_press(move || {
+                                if untracked(may_retry)
+                                    && (independent || document_admitted(row, owner))
+                                {
+                                    retry(row.get_untracked(), EditorAction::RetryLoad);
+                                }
+                            })
+                            .child(text(label))
                         },
                     ))
             }),
@@ -473,48 +477,35 @@ fn loaded_document_surface(
         });
     }
     let button = move |label: UiText, intent| {
-        let accessible_label = label.clone();
-        let action = dispatch(owner, snapshot, composing, copy, surface);
-        style::label_action(match intent {
-            EditorAction::Save | EditorAction::SaveAndClose => "save",
-            EditorAction::Close | EditorAction::DiscardAndClose => "close",
-            EditorAction::CheckDisk | EditorAction::RetryLoad | EditorAction::ReloadConflict => {
-                "refresh-cw"
-            }
-            _ => "file-text",
-        })
-        .accessibility_label(move || {
-            Some(
-                copy.with(|i18n| i18n.borrow_mut().render(&accessible_label))
-                    .into(),
-            )
-        })
-        .on_press(move || action(row.get_untracked(), intent))
-        .disabled(move || composing.get() || !current())
-        .child(text(move || {
-            copy.with(|i18n| i18n.borrow_mut().render(&label))
-        }))
+        document_action_button(
+            row,
+            owner,
+            snapshot,
+            composing,
+            copy,
+            surface.clone(),
+            current,
+            label,
+            intent,
+            text_action_icon(intent),
+            true,
+        )
     };
     // The modern bar speaks in icons: the label stays as the accessible name.
     let icon = move |label: UiText, intent| {
-        let accessible_label = label;
-        let action = dispatch(owner, snapshot, composing, copy, surface);
-        style::icon_action(match intent {
-            EditorAction::Save | EditorAction::SaveAndClose => "save",
-            EditorAction::Close | EditorAction::DiscardAndClose => "close",
-            EditorAction::CheckDisk | EditorAction::RetryLoad | EditorAction::ReloadConflict => {
-                "refresh-cw"
-            }
-            _ => "file-text",
-        })
-        .accessibility_label(move || {
-            Some(
-                copy.with(|i18n| i18n.borrow_mut().render(&accessible_label))
-                    .into(),
-            )
-        })
-        .on_press(move || action(row.get_untracked(), intent))
-        .disabled(move || composing.get() || !current())
+        document_action_button(
+            row,
+            owner,
+            snapshot,
+            composing,
+            copy,
+            surface.clone(),
+            current,
+            label,
+            intent,
+            text_action_icon(intent),
+            false,
+        )
     };
     view()
         .flex_col()
@@ -682,76 +673,49 @@ fn loaded_document_surface(
         .child(when(
             move || row.get().conflict,
             move || {
-                view()
-                    .flex_row()
-                    .flex_wrap()
-                    .items_center()
-                    .child(
-                        text(move || {
-                            copy.with(|i18n| {
-                                i18n.borrow_mut().tr(MessageId::FileConflictPrompt, &[])
-                            })
-                        })
-                        .modern_secondary(),
-                    )
-                    .gap(px(space::SM))
-                    .child(button(
-                        octarium_i18n::message::UiText::message(MessageId::FileReload),
-                        EditorAction::ReloadConflict,
-                    ))
-                    .child(button(
-                        octarium_i18n::message::UiText::message(MessageId::FileOverwrite),
-                        EditorAction::OverwriteConflict,
-                    ))
+                octarium_ui_component::surface::banner_strip(move || {
+                    copy.with(|i18n| i18n.borrow_mut().tr(MessageId::FileConflictPrompt, &[]))
+                })
+                .child(button(
+                    octarium_i18n::message::UiText::message(MessageId::FileReload),
+                    EditorAction::ReloadConflict,
+                ))
+                .child(button(
+                    octarium_i18n::message::UiText::message(MessageId::FileOverwrite),
+                    EditorAction::OverwriteConflict,
+                ))
             },
         ))
         .child(when(
             move || row.get().deleted,
             move || {
-                view()
-                    .flex_row()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(space::SM))
-                    .child(
-                        text(move || {
-                            copy.with(|i18n| {
-                                i18n.borrow_mut().tr(MessageId::FileDeletedPrompt, &[])
-                            })
-                        })
-                        .modern_secondary(),
-                    )
-                    .child(button(
-                        UiText::message(MessageId::FileRecreate),
-                        EditorAction::Recreate,
-                    ))
+                octarium_ui_component::surface::banner_strip(move || {
+                    copy.with(|i18n| i18n.borrow_mut().tr(MessageId::FileDeletedPrompt, &[]))
+                })
+                .child(button(
+                    UiText::message(MessageId::FileRecreate),
+                    EditorAction::Recreate,
+                ))
             },
         ))
         .child(when(
             move || row.get().close_requested,
             move || {
-                view()
-                    .flex_row()
-                    .flex_wrap()
-                    .gap(px(space::SM))
-                    .child(
-                        text(move || {
-                            copy.with(|i18n| i18n.borrow_mut().tr(MessageId::FileClosePrompt, &[]))
-                        })
-                        .modern_secondary(),
-                    )
-                    .child(button(
-                        UiText::message(MessageId::FileSaveAndClose),
-                        EditorAction::SaveAndClose,
-                    ))
-                    .child(button(
-                        octarium_i18n::message::UiText::message(MessageId::FileDiscardAndClose),
-                        EditorAction::DiscardAndClose,
-                    ))
-                    .child(button(
-                        UiText::message(MessageId::FileKeepOpen),
-                        EditorAction::CancelClose,
-                    ))
+                octarium_ui_component::surface::banner_strip(move || {
+                    copy.with(|i18n| i18n.borrow_mut().tr(MessageId::FileClosePrompt, &[]))
+                })
+                .child(button(
+                    UiText::message(MessageId::FileSaveAndClose),
+                    EditorAction::SaveAndClose,
+                ))
+                .child(button(
+                    octarium_i18n::message::UiText::message(MessageId::FileDiscardAndClose),
+                    EditorAction::DiscardAndClose,
+                ))
+                .child(button(
+                    UiText::message(MessageId::FileKeepOpen),
+                    EditorAction::CancelClose,
+                ))
             },
         ))
         .child(
@@ -934,41 +898,34 @@ fn image_document_surface(
         }),
     };
     let button = move |label: UiText, intent| {
-        let accessible_label = label.clone();
-        let action = dispatch(owner, snapshot, composing, copy, surface);
-        style::label_action(match intent {
-            EditorAction::Close => "close",
-            EditorAction::CheckDisk | EditorAction::RetryLoad => "refresh-cw",
-            _ => "image",
-        })
-        .accessibility_label(move || {
-            Some(
-                copy.with(|i18n| i18n.borrow_mut().render(&accessible_label))
-                    .into(),
-            )
-        })
-        .on_press(move || action(row.get_untracked(), intent))
-        .disabled(move || composing.get() || !current())
-        .child(text(move || {
-            copy.with(|i18n| i18n.borrow_mut().render(&label))
-        }))
+        document_action_button(
+            row,
+            owner,
+            snapshot,
+            composing,
+            copy,
+            surface.clone(),
+            current,
+            label,
+            intent,
+            image_action_icon(intent),
+            true,
+        )
     };
     let icon = move |label: UiText, intent| {
-        let accessible_label = label;
-        let action = dispatch(owner, snapshot, composing, copy, surface);
-        style::icon_action(match intent {
-            EditorAction::Close => "close",
-            EditorAction::CheckDisk | EditorAction::RetryLoad => "refresh-cw",
-            _ => "image",
-        })
-        .accessibility_label(move || {
-            Some(
-                copy.with(|i18n| i18n.borrow_mut().render(&accessible_label))
-                    .into(),
-            )
-        })
-        .on_press(move || action(row.get_untracked(), intent))
-        .disabled(move || composing.get() || !current())
+        document_action_button(
+            row,
+            owner,
+            snapshot,
+            composing,
+            copy,
+            surface.clone(),
+            current,
+            label,
+            intent,
+            image_action_icon(intent),
+            false,
+        )
     };
     let image_labels = move || {
         copy.with(|i18n| {
@@ -1066,19 +1023,19 @@ fn image_document_surface(
                     .p(px(space::SM))
                     .child(
                         text(move || {
-                            copy.with(|i18n| {
-                                i18n.borrow_mut().tr(MessageId::FileOpenMissing, &[])
-                            })
+                            copy.with(|i18n| i18n.borrow_mut().tr(MessageId::FileOpenMissing, &[]))
                         })
                         .modern_secondary(),
                     )
             },
         ))
-        .child(
-            each(
-                move || {
-                    row.with(|document| {
-                        document.image.clone().map(|image| {
+        .child(each(
+            move || {
+                row.with(|document| {
+                    document
+                        .image
+                        .clone()
+                        .map(|image| {
                             (
                                 document.workspace.clone(),
                                 document.file.clone(),
@@ -1089,33 +1046,32 @@ fn image_document_surface(
                         })
                         .into_iter()
                         .collect::<Vec<_>>()
-                    })
-                },
-                |(workspace, file, incarnation, revision, _)| {
-                    (workspace.clone(), file.clone(), *incarnation, *revision)
-                },
-                move |entry, _| {
-                    let (_, file, incarnation, revision, image) = entry.get_untracked();
-                    let path = file.as_path();
-                    let label = path
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        .filter(|name| !name.is_empty())
-                        .unwrap_or_else(|| path.to_str().unwrap_or("image"));
-                    let mime = image_mime_for_path(path);
-                    let request = octarium_ui_text::image::ImageRequest::new(
-                        image.0.bytes(),
-                        mime,
-                        label,
-                    );
-                    octarium_ui_text::image::mount_tab_image(
-                        format!("file-image-{}-{incarnation}-{revision}", file.as_path().display()),
-                        request,
-                        image_labels,
-                    )
-                },
-            ),
-        )
+                })
+            },
+            |(workspace, file, incarnation, revision, _)| {
+                (workspace.clone(), file.clone(), *incarnation, *revision)
+            },
+            move |entry, _| {
+                let (_, file, incarnation, revision, image) = entry.get_untracked();
+                let path = file.as_path();
+                let label = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| path.to_str().unwrap_or("image"));
+                let mime = image_mime_for_path(path);
+                let request =
+                    octarium_ui_text::image::ImageRequest::new(image.0.bytes(), mime, label);
+                octarium_ui_text::image::mount_tab_image(
+                    format!(
+                        "file-image-{}-{incarnation}-{revision}",
+                        file.as_path().display()
+                    ),
+                    request,
+                    image_labels,
+                )
+            },
+        ))
         .into_element()
 }
 
@@ -1156,6 +1112,67 @@ fn status_key(document: &DocumentView, pending: bool) -> MessageId {
     } else {
         MessageId::FileStatusSaved
     }
+}
+
+fn text_action_icon(intent: EditorAction) -> &'static str {
+    match intent {
+        EditorAction::Save | EditorAction::SaveAndClose => "save",
+        EditorAction::Close | EditorAction::DiscardAndClose => "close",
+        EditorAction::CheckDisk | EditorAction::RetryLoad | EditorAction::ReloadConflict => {
+            "refresh-cw"
+        }
+        _ => "file-text",
+    }
+}
+
+fn image_action_icon(intent: EditorAction) -> &'static str {
+    match intent {
+        EditorAction::Close => "close",
+        EditorAction::CheckDisk | EditorAction::RetryLoad => "refresh-cw",
+        _ => "image",
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn document_action_button(
+    row: ReadSignal<DocumentView>,
+    owner: Signal<Option<Editor>>,
+    snapshot: Signal<EditorView>,
+    composing: Signal<bool>,
+    copy: ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
+    surface: Surface,
+    current: impl Fn() -> bool + Copy + 'static,
+    label: UiText,
+    intent: EditorAction,
+    icon_name: &'static str,
+    with_label: bool,
+) -> nsh_base::ButtonElement {
+    let accessible_label = label.clone();
+    let action = dispatch(owner, snapshot, composing, copy, surface);
+    let base = if with_label {
+        octarium_ui_component::button::labeled_button(
+            octarium_ui_component::button::ButtonTone::Secondary,
+            octarium_ui_component::button::ButtonSize::Default,
+            icon_name,
+        )
+        .child(text(move || {
+            copy.with(|i18n| i18n.borrow_mut().render(&label))
+        }))
+    } else {
+        octarium_ui_component::button::icon_button(
+            octarium_ui_component::button::ButtonTone::Ghost,
+            octarium_ui_component::button::ButtonSize::Default,
+            icon_name,
+        )
+    };
+    base.accessibility_label(move || {
+        Some(
+            copy.with(|i18n| i18n.borrow_mut().render(&accessible_label))
+                .into(),
+        )
+    })
+    .on_press(move || action(row.get_untracked(), intent))
+    .disabled(move || composing.get() || !current())
 }
 
 fn preview_for(path: &Path, detected: bool) -> PreviewKind {

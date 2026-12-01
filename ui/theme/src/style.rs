@@ -447,11 +447,6 @@ pub trait ModernStyled: Styled + Sized {
             .bg(color(ColorRole::Inset))
             .rounded(px(shape::INPUT))
     }
-
-    /// A reading column: full width, inset so text keeps the Modern measure.
-    fn modern_reading(self) -> Self {
-        self.min_w(px(0.0)).w_full().px(px(space::LG))
-    }
 }
 
 impl<E: Styled> ModernStyled for E {}
@@ -521,39 +516,6 @@ fn action_frame<E: ModernStyled>(base: E) -> E {
         .rounded(px(shape::CONTROL))
         .bg(surface_tint())
         .text_color(color(ColorRole::Text))
-        .modern_type(typography::UI)
-}
-
-/// The one action a section commits to. A form with two primary buttons has no
-/// primary button, so alternatives use [`action`] or plain text instead.
-pub fn primary_action() -> View {
-    control_feedback(view())
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .flex_none()
-        .h(px(dimension::CONTROL_HEIGHT))
-        .px(px(space::SM))
-        .gap(px(space::XS))
-        .rounded(px(shape::CONTROL))
-        .bg(color(ColorRole::Accent))
-        .text_color(color(ColorRole::OnAccent))
-        .hover(|s| s.bg(super::style::color(ColorRole::AccentHover)))
-        .modern_type(typography::UI)
-}
-
-/// A quiet alternative beside a primary action: no surface, secondary text.
-pub fn quiet_action() -> View {
-    control_feedback(view())
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .flex_none()
-        .h(px(dimension::CONTROL_HEIGHT))
-        .px(px(space::XS))
-        .gap(px(space::XS))
-        .rounded(px(shape::CONTROL))
-        .text_color(color(ColorRole::Muted))
         .modern_type(typography::UI)
 }
 
@@ -657,43 +619,6 @@ fn tree_guides(depth: usize, step: f32) -> View {
                 .border_r(px(dimension::FILE_TREE_GUIDE_WIDTH))
                 .border_color(color(ColorRole::SoftBorder))
         }))
-}
-
-/// A region boundary that dissolves into the surface at both ends.
-///
-/// A full-bleed `border_b`/`border_t` draws one uniform line, so it ends on a
-/// pixel edge and reads like the edge of a card rather than a boundary between
-/// two regions. This keeps the same 1px hairline in the middle and tapers it
-/// out: the ends stay transparent while still changing, so nothing looks drawn
-/// on top of the surface behind them.
-pub fn divider(role: ColorRole) -> View {
-    let clear = color(role).opacity(0.0);
-    let solid = color(role);
-    let taper = px(dimension::DIVIDER_TAPER);
-    view()
-        .flex_row()
-        .w_full()
-        .flex_none()
-        .h(px(dimension::BORDER))
-        .child(
-            view()
-                .w(taper)
-                .h_full()
-                .flex_none()
-                .bg_linear_to_r()
-                .gradient_from(clear)
-                .gradient_to(solid),
-        )
-        .child(view().flex_1().min_w(px(0.0)).h_full().bg(solid))
-        .child(
-            view()
-                .w(taper)
-                .h_full()
-                .flex_none()
-                .bg_linear_to_r()
-                .gradient_from(solid)
-                .gradient_to(clear),
-        )
 }
 
 /// Agent inventory command root: Hover and Selection follow the clean sidebar row palette.
@@ -1326,13 +1251,6 @@ pub fn send_action() -> nsh_base::ButtonElement {
         )
 }
 
-/// The send recipe with stable rest ink during ordinary local edit ACKs only.
-/// No hover/pressed feedback or command authority is granted by this skin.
-pub fn send_action_with_availability(unavailable: Memo<bool>) -> nsh_base::ButtonElement {
-    let sending = computed(|| false);
-    send_action_with_status(unavailable, sending)
-}
-
 /// Send button that distinguishes temporary unavailability from an active
 /// asynchronous send (keeping Accent fill and showing a spinning loader).
 pub fn send_action_with_status(
@@ -1463,14 +1381,6 @@ pub fn attachment_remove() -> nsh_base::ButtonElement {
                 .text_color(color(ColorRole::AttachmentRemoveInk))
         })
         .child(icon("close").size(px(dimension::COMPOSER_REMOVE_ICON)))
-}
-
-pub fn ghost_button() -> nsh_base::ButtonElement {
-    action_button().bg(AdaptiveColor::TRANSPARENT)
-}
-
-pub fn ghost_label_button(name: &str) -> nsh_base::ButtonElement {
-    label_action(name).bg(AdaptiveColor::TRANSPARENT)
 }
 
 pub fn round_icon_button() -> nsh_base::ButtonElement {

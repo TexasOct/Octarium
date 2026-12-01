@@ -16,6 +16,7 @@ octarium-domain.workspace = true
 octarium-i18n.workspace = true
 octarium-logging.workspace = true
 octarium-sync.workspace = true
+octarium-ui-component.workspace = true
 octarium-ui-text.workspace = true
 octarium-ui-surface.workspace = true
 octarium-ui-theme = { workspace = true, default-features = false }

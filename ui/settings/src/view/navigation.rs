@@ -1,7 +1,9 @@
 //! One retained Settings document, with a directory that reveals stable anchors.
-use nsh_core::{
-    element::{Composition, input},
-    prelude::*,
+use nsh_core::{element::Composition, prelude::*};
+use octarium_ui_component::{
+    button::{ButtonSize, ButtonTone, labeled_button},
+    input::{search_field_frame, search_inner_input},
+    row::section_heading,
 };
 use octarium_ui_theme::{
     design::{breakpoint, weight},
@@ -100,71 +102,38 @@ pub(super) fn sidebar(panel: SettingsPanel) -> impl IntoElement {
         .flex_1()
         .min_w(px(0.0))
         .min_h(px(0.0))
+        .child(section_heading(move || copy.text(T::SettingsTitle)))
         .child(
-            view()
-                .flex_row()
-                .items_center()
-                .h(px(dimension::PANE_HEADER))
-                .flex_none()
-                .pl(px(dimension::SIDEBAR_HEADING_INSET_LEFT))
-                .pr(px(dimension::SIDEBAR_HEADING_INSET_RIGHT))
-                .child(
-                    text(move || copy.text(T::SettingsTitle))
-                        .modern_type(typography::SIDEBAR_HEADING)
-                        .font_weight(weight::STRONG)
-                        .letter_spacing(px(typography::SIDEBAR_HEADING_TRACKING))
-                        .text_color(style::color(ColorRole::Quiet)),
-                ),
-        )
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(dimension::SETTINGS_SEARCH_GAP))
-                .mx(px(dimension::SETTINGS_SEARCH_MARGIN_X))
-                .mt(px(dimension::SETTINGS_SEARCH_MARGIN_TOP))
-                .mb(px(dimension::SETTINGS_SEARCH_MARGIN_BOTTOM))
-                .modern_search_field()
-                .style_when(compact, |s| {
-                    s.mx(px(space::LG)).min_h(px(dimension::MOBILE_TOUCH))
-                })
-                .bg(style::surface_tint())
-                .border_color(style::color(ColorRole::SoftBorder))
-                .focus_within(|s| s.border_color(style::selection_border()))
-                .child(
-                    style::icon("search")
-                        .w(px(dimension::ICON))
-                        .h(px(dimension::ICON))
-                        .text_color(style::color(ColorRole::Quiet)),
-                )
-                .child(
-                    input()
-                        .label(move || copy.text(T::SettingsSearchLabel))
-                        .placeholder(move || copy.text(T::SettingsSearch))
-                        .value(move || search.get())
-                        .on_change(move |value: &str| search.set(value.to_owned()))
-                        .on_submit(move |value: &str| {
-                            if !blocked.get()
-                                && !search_composing.get()
-                                && let Some(section) = first_search_result(copy, value)
-                            {
-                                document.jump(section);
-                                detail.set(true);
-                            }
-                        })
-                        .on_composition_change(move |event: &Composition| {
-                            search_composing.set(event.composing)
-                        })
-                        .disabled(move || {
-                            composing.get() || picker_open.get() || syntax_picker_open.get()
-                        })
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .p(px(0.0))
-                        .modern_type(typography::SETTINGS_SEARCH)
-                        .bg(transparent_black())
-                        .border(px(0.0)),
-                ),
+            search_field_frame(
+                None::<fn() -> bool>,
+                search_inner_input()
+                    .label(move || copy.text(T::SettingsSearchLabel))
+                    .placeholder(move || copy.text(T::SettingsSearch))
+                    .value(move || search.get())
+                    .on_change(move |value: &str| search.set(value.to_owned()))
+                    .on_submit(move |value: &str| {
+                        if !blocked.get()
+                            && !search_composing.get()
+                            && let Some(section) = first_search_result(copy, value)
+                        {
+                            document.jump(section);
+                            detail.set(true);
+                        }
+                    })
+                    .on_composition_change(move |event: &Composition| {
+                        search_composing.set(event.composing)
+                    })
+                    .disabled(move || {
+                        composing.get() || picker_open.get() || syntax_picker_open.get()
+                    }),
+            )
+            .gap(px(dimension::SETTINGS_SEARCH_GAP))
+            .mx(px(dimension::SETTINGS_SEARCH_MARGIN_X))
+            .mt(px(dimension::SETTINGS_SEARCH_MARGIN_TOP))
+            .mb(px(dimension::SETTINGS_SEARCH_MARGIN_BOTTOM))
+            .style_when(compact, |s| {
+                s.mx(px(space::LG)).min_h(px(dimension::MOBILE_TOUCH))
+            }),
         )
         .child(
             octarium_ui_theme::style::quiet_scroll()
@@ -205,24 +174,11 @@ pub(super) fn sidebar(panel: SettingsPanel) -> impl IntoElement {
                 .border_t(px(dimension::BORDER))
                 .border_color(style::color(ColorRole::SoftBorder))
                 .child(
-                    style::label_action("chevron-left")
+                    labeled_button(ButtonTone::Secondary, ButtonSize::Medium, "chevron-left")
                         .w_full()
-                        .justify_center()
-                        .h(px(30.0))
-                        .min_h(px(30.0))
                         .rounded(px(style::shape::INPUT))
-                        .bg(style::surface_tint())
-                        .border(px(dimension::BORDER))
-                        .border_color(style::surface_border())
-                        .text_color(style::color(ColorRole::Body))
-                        .hover(|s| {
-                            s.bg(style::hover_surface())
-                                .text_color(style::color(ColorRole::Text))
-                        })
-                        .active(|s| s.bg(style::raised_surface()))
                         .modern_type(typography::SIDEBAR_FOOTER)
                         .px(px(space::SM))
-                        .gap(px(6.0))
                         .accessibility_label(move || Some(copy.text(T::SettingsReturn).into()))
                         .disabled(move || blocked.get())
                         .on_press(move || {
@@ -435,20 +391,9 @@ fn category_heading(panel: &SettingsPanel, page: Page) -> impl IntoElement {
                 .min_w(px(0.0)),
         )
         .child(
-            style::label_action("undo-2")
-                .h(px(26.0))
+            labeled_button(ButtonTone::Ghost, ButtonSize::Compact, "undo-2")
                 .min_h(px(26.0))
-                .px(px(8.0))
-                .gap(px(5.0))
-                .rounded(px(style::shape::CONTROL))
-                .bg(AdaptiveColor::TRANSPARENT)
-                .border(px(dimension::BORDER))
-                .border_color(AdaptiveColor::TRANSPARENT)
                 .text_color(style::color(ColorRole::Quiet))
-                .hover(|s| {
-                    s.bg(style::hover_surface())
-                        .text_color(style::color(ColorRole::Text))
-                })
                 .disabled(move || blocked.get())
                 .accessibility_label(move || {
                     Some(
@@ -600,30 +545,18 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
                                 .min_w(px(dimension::CONTROL_HEIGHT * 3.0)),
                         )
                         .child(
-                            style::ghost_label_button("refresh-cw")
-                                .h(px(30.0))
-                                .min_h(px(30.0))
-                                .px(px(12.0))
-                                .gap(px(6.0))
-                                .rounded(px(style::shape::CONTROL))
-                                .bg(style::selection_surface())
-                                .border(px(dimension::BORDER))
-                                .border_color(style::selection_border())
-                                .text_color(style::color(ColorRole::Accent))
-                                .hover(|s| s.border_color(style::color(ColorRole::Accent)))
-                                .disabled_style(|s| {
-                                    s.bg(AdaptiveColor::TRANSPARENT)
-                                        .border_color(style::color(ColorRole::SoftBorder))
-                                        .text_color(style::color(ColorRole::Quiet))
-                                        .opacity(0.55)
-                                })
-                                .accessibility_label(move || {
-                                    Some(copy.text(T::SettingsRetrySave).into())
-                                })
-                                .style_when(move || !feedback.get().can_save(), |s| s.hidden())
-                                .disabled(move || blocked.get())
-                                .on_press(move || save.save())
-                                .child(text(move || copy.text(T::SettingsRetrySave))),
+                            labeled_button(
+                                ButtonTone::AccentSoft,
+                                ButtonSize::Medium,
+                                "refresh-cw",
+                            )
+                            .accessibility_label(move || {
+                                Some(copy.text(T::SettingsRetrySave).into())
+                            })
+                            .style_when(move || !feedback.get().can_save(), |s| s.hidden())
+                            .disabled(move || blocked.get())
+                            .on_press(move || save.save())
+                            .child(text(move || copy.text(T::SettingsRetrySave))),
                         ),
                 ),
         )

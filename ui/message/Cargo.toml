@@ -13,8 +13,9 @@ nsh-base                    = { workspace = true, features = ["highlight"] }
 nsh-core.workspace          = true
 octarium-api.workspace      = true
 octarium-domain.workspace   = true
-octarium-i18n.workspace     = true
-octarium-ui-text            = { workspace = true, default-features = false }
+octarium-i18n.workspace         = true
+octarium-ui-component.workspace = true
+octarium-ui-text                = { workspace = true, default-features = false }
 octarium-ui-theme.workspace = true
 serde.workspace             = true
 serde_json.workspace        = true

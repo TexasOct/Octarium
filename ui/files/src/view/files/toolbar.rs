@@ -116,15 +116,9 @@ pub(super) fn toolbar<M: FilesModel>(
                         )
                     })
                 };
-                view()
-                    .flex_row()
-                    .flex_none()
-                    .w_full()
-                    .items_center()
+                octarium_ui_component::row::pane_toolbar()
                     .py(px(space::SM))
                     .gap(px(space::XXS))
-                    .border_b(px(style::dimension::BORDER))
-                    .border_color(style::color(ColorRole::SoftBorder))
                     .child(
                         octarium_ui_theme::occlusion::menu()
                             .popup_style(|s| s.modern_menu_card())
@@ -155,73 +149,37 @@ pub(super) fn toolbar<M: FilesModel>(
                                 |field| *field as u8,
                                 move |field, _| {
                                     let field = field.get_untracked();
-                                    style::picker_option()
-                                        .role(Some(AccessibilityRole::MenuItemRadio))
-                                        .checked(move || Some(preferences().field == field))
-                                        .accessibility_label(move || {
-                                            Some(label(copy, field_id(field)).into())
-                                        })
-                                        .disabled(move || !available.get())
-                                        .indicator(
-                                            style::icon("check")
-                                                .w(px(style::dimension::MENU_ICON))
-                                                .h(px(style::dimension::MENU_ICON))
-                                                .text_color(style::color(ColorRole::Accent))
-                                                .opacity(move || {
-                                                    if preferences().field == field {
-                                                        1.0_f32
-                                                    } else {
-                                                        0.0_f32
-                                                    }
-                                                }),
-                                        )
-                                        .on_select(move || {
-                                            dispatch.with(|dispatch| {
-                                                dispatch(FilesAction::SetPreferences(
-                                                    Change::SortField(field),
-                                                ))
-                                            });
-                                        })
-                                        .child(
-                                            view()
-                                                .flex_row()
-                                                .flex_1()
-                                                .min_w(px(0.0))
-                                                .items_center()
-                                                .gap(px(space::SM))
-                                                .child(
-                                                    style::icon(match field {
-                                                        Field::Name => "file",
-                                                        Field::Type => "folder",
-                                                        Field::Modified => "clock",
-                                                    })
-                                                    .w(px(style::dimension::MENU_ICON))
-                                                    .h(px(style::dimension::MENU_ICON))
-                                                    .text_color(style::color(ColorRole::Quiet)),
-                                                )
-                                                .child(text(move || label(copy, field_id(field)))),
-                                        )
-                                },
-                            ))
-                            .child(
-                                style::picker_option()
-                                    .accessibility_label(move || {
-                                        Some(
-                                            label(copy, direction_id(preferences().direction))
-                                                .into(),
-                                        )
-                                    })
+                                    octarium_ui_component::menu::reactive_menu_radio_item(
+                                        Some(match field {
+                                            Field::Name => "file",
+                                            Field::Type => "folder",
+                                            Field::Modified => "clock",
+                                        }),
+                                        move || label(copy, field_id(field)),
+                                        move || preferences().field == field,
+                                    )
                                     .disabled(move || !available.get())
                                     .on_select(move || {
                                         dispatch.with(|dispatch| {
                                             dispatch(FilesAction::SetPreferences(
-                                                Change::ToggleDirection,
+                                                Change::SortField(field),
                                             ))
                                         });
                                     })
-                                    .child(text(move || {
-                                        label(copy, direction_id(preferences().direction))
-                                    })),
+                                },
+                            ))
+                            .child(
+                                octarium_ui_component::menu::reactive_menu_item(None, move || {
+                                    label(copy, direction_id(preferences().direction))
+                                })
+                                .disabled(move || !available.get())
+                                .on_select(move || {
+                                    dispatch.with(|dispatch| {
+                                        dispatch(FilesAction::SetPreferences(
+                                            Change::ToggleDirection,
+                                        ))
+                                    });
+                                }),
                             ),
                     )
                     .child(view().flex_1().min_w(px(0.0)))

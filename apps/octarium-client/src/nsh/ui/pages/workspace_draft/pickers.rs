@@ -197,17 +197,10 @@ impl Pickers {
             },
             inventory,
             move || {
-                view()
-                    .size(px(dimension::DETAIL_GAP))
-                    .rounded_full()
-                    .bg(move || {
-                        style::color(if model.with(|model| self.service(model).is_some()) {
-                            ColorRole::Success
-                        } else {
-                            ColorRole::Muted
-                        })
-                    })
-                    .into_element()
+                octarium_ui_component::badge::connection_dot(move || {
+                    model.with(|model| self.service(model).is_some())
+                })
+                .into_element()
             },
             PickerAction {
                 label: MessageId::NavigatorHostAdd,

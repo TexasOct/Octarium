@@ -343,13 +343,9 @@ fn operation(title: impl Fn() -> String + Clone + 'static, copy: Translations) -
                 )),
         )
         .child(
-            view()
+            octarium_ui_component::surface::code_box()
                 .flex_col()
-                .min_w(px(0.0))
-                .p(px(space::SM))
                 .rounded(px(style::shape::CONTROL))
-                .bg(style::color(ColorRole::Inset))
-                .border(px(dimension::BORDER))
                 .border_color(style::surface_border())
                 .child(when(move || expanded.get(), {
                     let title = title.clone();
@@ -396,34 +392,14 @@ fn fold_toggle(expanded: Signal<bool>, copy: Translations) -> impl IntoElement {
         )
     };
     // Keep the same button mounted across disclosure so keyboard focus stays put.
-    nsh_base::button()
-        .flex_row()
-        .items_center()
-        .min_h(px(dimension::CONTROL_HEIGHT))
-        .px(px(space::XS))
-        .gap(px(space::XS))
-        .rounded(px(style::shape::CONTROL))
-        .text_color(style::color(ColorRole::Muted))
-        .hover(|s| {
-            s.bg(style::hover_surface())
-                .text_color(style::color(ColorRole::Text))
-        })
-        .focus_visible(|s| {
-            s.outline(px(dimension::BORDER))
-                .outline_color(style::color(ColorRole::Focus))
-        })
-        .accessibility_label(move || Some(label().into()))
-        .on_press(move || expanded.update(|open| *open = !*open))
-        .child(
-            style::icon("chevron-down")
-                .size(px(dimension::COMPACT_ICON))
-                .accessibility_elements_hidden(true)
-                .style_when(
-                    move || expanded.get(),
-                    |s| s.rotate(nsh_core::geometry::Radians(std::f32::consts::PI)),
-                ),
-        )
-        .child(text(label).modern_type(typography::COMPOSER_PICKER))
+    octarium_ui_component::button::disclosure_toggle(
+        move || expanded.get(),
+        label,
+        move || expanded.update(|open| *open = !*open),
+    )
+    .min_h(px(dimension::CONTROL_HEIGHT))
+    .modern_type(typography::COMPOSER_PICKER)
+    .accessibility_label(move || Some(label().into()))
 }
 
 fn folds(title: &str) -> bool {
@@ -439,21 +415,19 @@ fn choice_button(
 ) -> impl IntoElement {
     // All responses are explicit peers; never style one as preselected.
     let accessible = label.clone();
-    style::label_action(icon)
-        .min_h(px(dimension::TOUCH_TARGET))
-        .max_w(percentage(1.0))
-        .min_w(px(0.0))
-        .px(px(space::MD))
-        .rounded(px(style::shape::COMPOSER_CONTROL))
-        .bg(style::surface_tint())
-        .border(px(dimension::BORDER))
-        .border_color(style::surface_border())
-        .text_color(style::color(ColorRole::Text))
-        .focus_visible(|s| s.border_color(style::color(ColorRole::Focus)))
-        .accessibility_label(move || Some(accessible().into()))
-        .disabled(disabled)
-        .on_press(press)
-        .child(text(label).min_w(px(0.0)).modern_type(typography::UI))
+    octarium_ui_component::button::labeled_button(
+        octarium_ui_component::button::ButtonTone::Secondary,
+        octarium_ui_component::button::ButtonSize::Touch,
+        icon,
+    )
+    .max_w(percentage(1.0))
+    .min_w(px(0.0))
+    .rounded(px(style::shape::COMPOSER_CONTROL))
+    .text_color(style::color(ColorRole::Text))
+    .accessibility_label(move || Some(accessible().into()))
+    .disabled(disabled)
+    .on_press(press)
+    .child(text(label).min_w(px(0.0)).modern_type(typography::UI))
 }
 
 #[test]

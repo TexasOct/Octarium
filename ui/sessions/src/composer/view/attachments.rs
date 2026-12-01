@@ -1,7 +1,7 @@
 //! Native acquisition and source-fenced pending attachment previews.
 use nsh_core::prelude::*;
 use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space, typography};
+use octarium_ui_theme::style::{self, ModernStyled, dimension, space, typography};
 
 use super::{Translations, tr};
 use crate::{
@@ -192,21 +192,13 @@ pub fn composer_attachment_tile(
         .w(px(dimension::COMPOSER_ATTACHMENT_TILE))
         .h(px(dimension::COMPOSER_ATTACHMENT_TILE))
         .test_id("composer-attachment-tile")
-        .tooltip(octarium_ui_theme::occlusion::TooltipContent(
-            text(move || metadata.get())
-                .modern_type(typography::SECONDARY)
-                .into_element(),
-        ))
+        .tooltip(octarium_ui_component::menu::tooltip(move || metadata.get()))
         .child(
-            nsh_base::button()
+            octarium_ui_component::button::tile_button(dimension::COMPOSER_ATTACHMENT_TILE)
                 .element_ref(&trigger)
                 .w_full()
                 .h_full()
-                .rounded(px(style::shape::MEDIA))
-                .overflow_hidden()
-                .border(px(dimension::BORDER))
                 .border_color(style::neutral(style::surface::PREVIEW_EDGE))
-                .bg(style::color(ColorRole::Inset))
                 .accessibility_label(move || Some(metadata.get().into()))
                 .on_press(move || open.set(true))
                 .child(dynamic(move || {
@@ -219,26 +211,31 @@ pub fn composer_attachment_tile(
                             .rounded(px(style::shape::MEDIA))
                             .into_element()
                     } else {
-                        let loading = matches!(attachment.content, AttachmentContent::Loading);
                         view()
                             .w_full()
                             .h_full()
                             .items_center()
                             .justify_center()
-                            .child(
-                                style::icon(match attachment.content {
-                                    AttachmentContent::Loading => "loader-circle",
-                                    AttachmentContent::Failed(_) => "triangle-alert",
-                                    AttachmentContent::Text(_) => "file-text",
-                                    AttachmentContent::Image(_) => "image",
-                                })
-                                .w(px(dimension::CONTROL_HEIGHT))
-                                .h(px(dimension::CONTROL_HEIGHT))
-                                .style_when(
-                                    move || loading && !reduce_motion(),
-                                    |s| s.animate_spin(),
-                                ),
-                            )
+                            .child(match attachment.content {
+                                AttachmentContent::Loading => {
+                                    octarium_ui_component::surface::spinner(
+                                        dimension::CONTROL_HEIGHT,
+                                    )
+                                    .into_element()
+                                }
+                                AttachmentContent::Failed(_) => style::icon("triangle-alert")
+                                    .w(px(dimension::CONTROL_HEIGHT))
+                                    .h(px(dimension::CONTROL_HEIGHT))
+                                    .into_element(),
+                                AttachmentContent::Text(_) => style::icon("file-text")
+                                    .w(px(dimension::CONTROL_HEIGHT))
+                                    .h(px(dimension::CONTROL_HEIGHT))
+                                    .into_element(),
+                                AttachmentContent::Image(_) => style::icon("image")
+                                    .w(px(dimension::CONTROL_HEIGHT))
+                                    .h(px(dimension::CONTROL_HEIGHT))
+                                    .into_element(),
+                            })
                             .into_element()
                     }
                 })),

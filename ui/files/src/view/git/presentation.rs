@@ -25,20 +25,12 @@ pub(super) fn status<M: FilesModel>(model: Signal<M>, copy: GitCopy) -> impl Int
                     .items_center()
                     .gap(px(space::XS))
                     .py(px(space::LG))
-                    .child(
-                        view()
-                            .flex_row()
-                            .items_center()
-                            .justify_center()
-                            .w(px(dimension::CONTROL_HEIGHT))
-                            .h(px(dimension::CONTROL_HEIGHT))
-                            .rounded(px(dimension::CONTROL_HEIGHT / 2.0))
-                            .bg(style::color(style::ColorRole::SuccessSurface))
-                            .child(
-                                style::icon("check")
-                                    .text_color(style::color(style::ColorRole::Success)),
-                            ),
-                    )
+                    .child(octarium_ui_component::badge::icon_circle(
+                        "check",
+                        octarium_ui_component::badge::BadgeTone::Success,
+                        dimension::CONTROL_HEIGHT,
+                        dimension::ICON,
+                    ))
                     .child(text(move || tr(copy, MessageId::GitClean)).modern_secondary())
             },
         ))
@@ -68,41 +60,11 @@ pub(super) fn status<M: FilesModel>(model: Signal<M>, copy: GitCopy) -> impl Int
                 .flex_col()
                 .min_w(px(0.0))
                 .style_when(move || paths.with(Vec::is_empty), |s| s.hidden())
-                .child(
-                    read_button()
-                        .h(px(dimension::CONTROL_HEIGHT))
-                        .flex_none()
-                        .accessibility_label(move || {
-                            Some(count(copy, group.title(), paths.with(Vec::len)).into())
-                        })
-                        .on_press(move || expanded.update(|open| *open = !*open))
-                        .child(
-                            view()
-                                .flex_row()
-                                .items_center()
-                                .w_full()
-                                .h_full()
-                                .min_w(px(0.0))
-                                .gap(px(space::XS))
-                                .child(dynamic(move || {
-                                    style::icon(if expanded.get() {
-                                        "chevron-down"
-                                    } else {
-                                        "chevron-right"
-                                    })
-                                    .w(px(dimension::COMPACT_ICON))
-                                    .h(px(dimension::COMPACT_ICON))
-                                    .text_color(style::color(style::ColorRole::Muted))
-                                }))
-                                .child(
-                                    text(move || count(copy, group.title(), paths.with(Vec::len)))
-                                        .modern_secondary()
-                                        .flex_1()
-                                        .min_w(px(0.0))
-                                        .truncate(),
-                                ),
-                        ),
-                )
+                .child(octarium_ui_component::row::collapsible_header(
+                    move || expanded.get(),
+                    move || count(copy, group.title(), paths.with(Vec::len)),
+                    move || expanded.update(|open| *open = !*open),
+                ))
                 .child(
                     virtual_list(
                         move || tree_rows.with(Vec::len),

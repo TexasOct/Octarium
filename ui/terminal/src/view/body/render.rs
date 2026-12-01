@@ -343,21 +343,24 @@ pub fn terminal_body(
                         })),
                 )
                 .child(
-                    style::label_action("square")
-                        .text_color(style::color(ColorRole::Danger))
-                        .accessibility_label({
-                            let copy = copy.clone();
-                            move || Some(copy(TerminalPageText::Close).into())
-                        })
-                        .disabled(move || !confirmable.get())
-                        .on_press({
-                            let confirm = actions.confirm_close.clone();
-                            move || confirm()
-                        })
-                        .child(text({
-                            let copy = copy.clone();
-                            move || copy(TerminalPageText::Close)
-                        })),
+                    octarium_ui_component::button::labeled_button(
+                        octarium_ui_component::button::ButtonTone::DangerSoft,
+                        octarium_ui_component::button::ButtonSize::Default,
+                        "square",
+                    )
+                    .accessibility_label({
+                        let copy = copy.clone();
+                        move || Some(copy(TerminalPageText::Close).into())
+                    })
+                    .disabled(move || !confirmable.get())
+                    .on_press({
+                        let confirm = actions.confirm_close.clone();
+                        move || confirm()
+                    })
+                    .child(text({
+                        let copy = copy.clone();
+                        move || copy(TerminalPageText::Close)
+                    })),
                 ),
         );
     let notify = use_context::<super::super::TerminalFeedback>();

@@ -3,9 +3,15 @@ use std::{io::Write, sync::Arc, time::Duration};
 
 use base64::Engine as _;
 use image::ImageEncoder as _;
-use nsh_base::{button, dialog, text_view::{Image as DocumentImage, ImageLength}, theme};
+use nsh_base::{
+    button, dialog,
+    text_view::{Image as DocumentImage, ImageLength},
+    theme,
+};
 use nsh_core::prelude::*;
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, shape, space, surface, typography};
+use octarium_ui_theme::style::{
+    self, ColorRole, ModernStyled, dimension, shape, space, surface, typography,
+};
 
 use super::{Decoded, DecoderPermit, ImageRequest, Resolution, decode_admitted, metadata};
 
@@ -325,7 +331,9 @@ pub fn mount_tab_image(
                 .child(dynamic(move || {
                     let body_label_name = Arc::clone(&body_label_name);
                     state.with(|result| match result {
-                        None => document_placeholder(&body_label_name, &labels.get().loading, false),
+                        None => {
+                            document_placeholder(&body_label_name, &labels.get().loading, false)
+                        }
                         Some(Err(error)) => document_placeholder(&body_label_name, error, true),
                         Some(Ok(raster)) => {
                             let lease = raster.clone();
@@ -343,10 +351,14 @@ pub fn mount_tab_image(
                                         .w_full()
                                         .h_full()
                                         .object_fit(ResizeMode::Contain)
-                                        .on_load(move |_: &nsh_core::Size<nsh_core::geometry::DevicePixels>| {
-                                            let _ = &lease;
-                                            status.set(NativeStatus::Ready);
-                                        })
+                                        .on_load(
+                                            move |_: &nsh_core::Size<
+                                                nsh_core::geometry::DevicePixels,
+                                            >| {
+                                                let _ = &lease;
+                                                status.set(NativeStatus::Ready);
+                                            },
+                                        )
                                         .on_error(move |error: &str| {
                                             status.set(NativeStatus::Failed(error.to_owned()))
                                         }),
@@ -433,10 +445,7 @@ pub fn mount_document_image(
         );
     }
 
-    let request_state = signal_with(
-        None::<Result<ImageRequest, String>>,
-        SignalEquals::Never,
-    );
+    let request_state = signal_with(None::<Result<ImageRequest, String>>, SignalEquals::Never);
     if let Some(host) = host {
         host.request_cached(&src, &alt, request_state);
     } else if let Some(result) = crate::markdown::decode_data_image_uri(&src, &alt) {
@@ -487,11 +496,7 @@ pub fn mount_document_image(
         .max_w(nsh_core::geometry::relative(1.0))
         .child(dynamic(move || {
             raster_state.with(|result| match result {
-                None => document_placeholder(
-                    &alt_for_view,
-                    &labels.get().loading,
-                    false,
-                ),
+                None => document_placeholder(&alt_for_view, &labels.get().loading, false),
                 Some(Err(error)) => {
                     // A failed load must not look like an unfinished one: the
                     // placeholder keeps the alt text but states the failure, and
@@ -730,15 +735,10 @@ fn transcript_tile_size(edge: f32, width: f32, raster_w: u32, raster_h: u32) -> 
 // Local image controls have one presentation owner, with semantic NSH button
 // behavior and theme-derived pointer, keyboard-focus and pressed feedback.
 fn action() -> nsh_base::ButtonElement {
-    button()
-        .p_2()
-        .border_1()
-        .border_color(move || theme().border)
-        .rounded(move || theme().radius)
-        .bg(move || theme().background)
-        .text_color(move || theme().foreground)
-        .hover(|style| style.bg(move || theme().accent))
-        .active(|style| style.opacity(0.7))
+    octarium_ui_component::button::button(
+        octarium_ui_component::button::ButtonTone::Secondary,
+        octarium_ui_component::button::ButtonSize::Default,
+    )
 }
 
 #[cfg(test)]

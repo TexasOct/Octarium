@@ -1077,14 +1077,7 @@ pub fn git_panel_localized<M: FilesModel>(
             }),
         )
         .child(
-            view()
-                .w_full()
-                .min_w(px(0.0))
-                .modern_inset()
-                .border(px(dimension::BORDER))
-                .border_color(style::color(style::ColorRole::SoftBorder))
-                .rounded(px(style::shape::CODE))
-                .p(px(space::SM))
+            octarium_ui_component::surface::code_box()
                 .style_when(
                     move || model.with(|m| m.git().diff.is_none()),
                     |s| s.hidden(),
@@ -1155,51 +1148,60 @@ pub fn git_panel_localized<M: FilesModel>(
                                     .items_center()
                                     .gap(px(space::XXS))
                                     .child(
-                                        style::icon_action("worktree")
-                                            .accessibility_label(branch_label)
-                                            // A linked worktree needs a commit to branch from.
-                                            .disabled(move || model.with(|m| m.git().unborn()))
-                                            .selected(move || {
-                                                worktree.get() == Some(SetupStep::Worktree)
-                                            })
-                                            .on_press(move || {
-                                                worktree.set(
-                                                    if worktree.get_untracked()
-                                                        == Some(SetupStep::Worktree)
-                                                    {
-                                                        None
-                                                    } else {
-                                                        Some(SetupStep::Worktree)
-                                                    },
-                                                );
-                                            }),
+                                        octarium_ui_component::button::toolbar_icon_button(
+                                            "worktree",
+                                            dimension::CONTROL_HEIGHT,
+                                        )
+                                        .accessibility_label(branch_label)
+                                        // A linked worktree needs a commit to branch from.
+                                        .disabled(move || model.with(|m| m.git().unborn()))
+                                        .selected(move || {
+                                            worktree.get() == Some(SetupStep::Worktree)
+                                        })
+                                        .on_press(move || {
+                                            worktree.set(
+                                                if worktree.get_untracked()
+                                                    == Some(SetupStep::Worktree)
+                                                {
+                                                    None
+                                                } else {
+                                                    Some(SetupStep::Worktree)
+                                                },
+                                            );
+                                        }),
                                     )
                                     .child(
-                                        style::icon_action("globe")
-                                            .accessibility_label(remote_label)
-                                            .selected(move || {
-                                                remote.get() == Some(SetupStep::Remote)
-                                            })
-                                            .on_press(move || {
-                                                remote.set(
-                                                    if remote.get_untracked()
-                                                        == Some(SetupStep::Remote)
-                                                    {
-                                                        None
-                                                    } else {
-                                                        Some(SetupStep::Remote)
-                                                    },
-                                                );
-                                            }),
+                                        octarium_ui_component::button::toolbar_icon_button(
+                                            "globe",
+                                            dimension::CONTROL_HEIGHT,
+                                        )
+                                        .accessibility_label(remote_label)
+                                        .selected(move || {
+                                            remote.get() == Some(SetupStep::Remote)
+                                        })
+                                        .on_press(move || {
+                                            remote.set(
+                                                if remote.get_untracked()
+                                                    == Some(SetupStep::Remote)
+                                                {
+                                                    None
+                                                } else {
+                                                    Some(SetupStep::Remote)
+                                                },
+                                            );
+                                        }),
                                     )
                             }
                         }))
                         .child(
-                            style::icon_action("refresh-cw")
-                                .accessibility_label(move || {
-                                    Some(tr(copy, MessageId::GitRefresh).into())
-                                })
-                                .disabled(move || disabled.get())
+                            octarium_ui_component::button::toolbar_icon_button(
+                                "refresh-cw",
+                                dimension::CONTROL_HEIGHT,
+                            )
+                            .accessibility_label(move || {
+                                Some(tr(copy, MessageId::GitRefresh).into())
+                            })
+                            .disabled(move || disabled.get())
                                 .on_press(move || {
                                     if disabled.get_untracked() {
                                         return;
@@ -1256,16 +1258,8 @@ pub fn git_panel_localized<M: FilesModel>(
                             .px(px(dimension::INSPECTOR_HEADER_INSET_X))
                             .pb(px(space::SM))
                             .child(
-                                view()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap(px(dimension::SEGMENTED_GROUP_GAP))
+                                octarium_ui_component::control::segmented_track()
                                     .w_full()
-                                    .p(px(style::space::XXS))
-                                    .rounded(px(style::shape::CONTROL))
-                                    .bg(style::color(style::ColorRole::Inset))
-                                    .border(px(dimension::BORDER))
-                                    .border_color(style::color(style::ColorRole::SoftBorder))
                                     .child(
                                         style::equal_segment("files")
                                             .selected(move || active_tab.get() == GitTab::Changes)
@@ -1497,16 +1491,13 @@ fn rail_segment(lower: bool) -> impl IntoElement {
 }
 
 fn read_button() -> nsh_base::ButtonElement {
-    nsh_base::button()
+    use octarium_ui_component::button::{ButtonSize, ButtonTone, button};
+
+    button(ButtonTone::Ghost, ButtonSize::Default)
         .w_full()
         .min_w(px(0.0))
-        .min_h(px(dimension::CONTROL_HEIGHT))
-        .px(px(space::SM))
-        .rounded(px(style::shape::CONTROL))
         .modern_type(style::typography::TAB)
         .text_color(style::color(style::ColorRole::Text))
-        .hover(|s| s.bg(style::color(style::ColorRole::Hover)))
-        .active(|s| s.bg(style::color(style::ColorRole::Raised)))
         .disabled_style(|s| s.text_color(style::color(style::ColorRole::Quiet)))
         .selected_style(|s| s.bg(style::color(style::ColorRole::Selection)))
 }

@@ -42,100 +42,73 @@ pub(super) fn panel<M: ComposerModel>(
         .mb(px(dimension::COMPLETION_BOTTOM))
         .child(preview(selection))
         .child(
-            view()
-                .modern_overlay_card()
-                .w_full()
-                .min_w_0()
-                .bg(style::color(ColorRole::Overlay))
-                .border_color(style::color(ColorRole::Border))
-                .rounded(px(style::shape::COMPLETION))
-                .shadow_md()
-                .child(
-                    octarium_ui_theme::style::quiet_scroll()
-                        .element_ref(&viewport)
-                        .w_full()
-                        .max_h(move || px(menu_height(available_height.get())))
-                        .child(
-                            view()
-                                .element_ref(&content)
-                                .flex_col()
-                                .items_start()
-                                .w_full()
-                                .min_w_0()
-                                .p(px(space::XS))
-                                .child(each(
-                                    move || {
-                                        rows.completion_rows()
-                                            .into_iter()
-                                            .enumerate()
-                                            .collect::<Vec<_>>()
-                                    },
-                                    |(index, intent)| (*index, intent.command.clone()),
-                                    move |item, _| {
-                                        // Menu claims change on each arrow. Keep the row owner,
-                                        // but read its CURRENT claim for every action/reveal.
-                                        let intent = computed(move || item.get().1);
-                                        let accept = state.clone();
-                                        let selected = state.clone();
-                                        let gate = state.clone();
-                                        let accessibility = state.clone();
-                                        let row = element_ref();
-                                        reveal_selected(
-                                            state.clone(),
-                                            intent,
-                                            viewport,
-                                            content,
-                                            row,
-                                        );
-                                        option(intent)
-                                            .role(nsh_core::AccessibilityRole::Button)
-                                            .element_ref(&row)
-                                            .accessibility_state(move || {
-                                                nsh_core::AccessibilityState {
-                                                    selected: accessibility
-                                                        .completion_selected(&intent.get()),
-                                                    ..nsh_core::AccessibilityState::default()
-                                                }
-                                            })
-                                            .disabled(move || gate.completion_accept_disabled())
-                                            .label(move || {
-                                                let intent = intent.get();
-                                                format!(
-                                                    "/{} {}",
-                                                    intent.command, intent.description
-                                                )
-                                            })
-                                            .on_press(move || {
-                                                accept.accept_completion(&intent.get())
-                                            })
-                                            .bg(move || {
-                                                if selected.completion_selected(&intent.get()) {
-                                                    style::color(ColorRole::Hover).into()
-                                                } else {
-                                                    AdaptiveColor::TRANSPARENT
-                                                }
-                                            })
-                                    },
-                                )),
-                        ),
-                ),
+            octarium_ui_component::menu::overlay_card().w_full().child(
+                octarium_ui_theme::style::quiet_scroll()
+                    .element_ref(&viewport)
+                    .w_full()
+                    .max_h(move || px(menu_height(available_height.get())))
+                    .child(
+                        view()
+                            .element_ref(&content)
+                            .flex_col()
+                            .items_start()
+                            .w_full()
+                            .min_w_0()
+                            .p(px(space::XS))
+                            .child(each(
+                                move || {
+                                    rows.completion_rows()
+                                        .into_iter()
+                                        .enumerate()
+                                        .collect::<Vec<_>>()
+                                },
+                                |(index, intent)| (*index, intent.command.clone()),
+                                move |item, _| {
+                                    // Menu claims change on each arrow. Keep the row owner,
+                                    // but read its CURRENT claim for every action/reveal.
+                                    let intent = computed(move || item.get().1);
+                                    let accept = state.clone();
+                                    let selected = state.clone();
+                                    let gate = state.clone();
+                                    let accessibility = state.clone();
+                                    let row = element_ref();
+                                    reveal_selected(state.clone(), intent, viewport, content, row);
+                                    option(intent)
+                                        .role(nsh_core::AccessibilityRole::Button)
+                                        .element_ref(&row)
+                                        .accessibility_state(move || nsh_core::AccessibilityState {
+                                            selected: accessibility
+                                                .completion_selected(&intent.get()),
+                                            ..nsh_core::AccessibilityState::default()
+                                        })
+                                        .disabled(move || gate.completion_accept_disabled())
+                                        .label(move || {
+                                            let intent = intent.get();
+                                            format!("/{} {}", intent.command, intent.description)
+                                        })
+                                        .on_press(move || accept.accept_completion(&intent.get()))
+                                        .bg(move || {
+                                            if selected.completion_selected(&intent.get()) {
+                                                style::color(ColorRole::Hover).into()
+                                            } else {
+                                                AdaptiveColor::TRANSPARENT
+                                            }
+                                        })
+                                },
+                            )),
+                    ),
+            ),
         )
 }
 
 fn preview(selection: Memo<Option<Intent>>) -> View {
-    view()
-        .modern_overlay_card()
+    octarium_ui_component::menu::overlay_card()
         .flex_col()
         .items_start()
         .w_full()
-        .min_w_0()
         .px(px(dimension::COMPLETION_OPTION_INSET))
         .py(px(space::SM))
         .gap(px(space::XS))
-        .bg(style::color(ColorRole::Overlay))
-        .border_color(style::color(ColorRole::Border))
-        .rounded(px(style::shape::COMPLETION))
-        .shadow_md()
         .style_when(move || selection.get().is_none(), |s| s.hidden())
         .child(
             text(move || {

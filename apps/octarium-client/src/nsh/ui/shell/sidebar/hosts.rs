@@ -412,11 +412,9 @@ fn profile_list(
                                     .any(|row| row.id.as_ref() == Some(&profile) && row.connected)
                             })
                         });
-                        view()
-                            .flex_col()
-                            .gap(px(space::SM))
-                            .p(px(space::MD))
+                        octarium_ui_component::surface::item_card()
                             .rounded(px(shape::MEDIA))
+                            .border(px(0.0))
                             .bg(style::neutral(style::surface::BADGE))
                             .child(
                                 view()
@@ -433,18 +431,9 @@ fn profile_list(
                                             .flex_row()
                                             .items_center()
                                             .gap(px(dimension::DETAIL_GAP))
-                                            .child(
-                                                view()
-                                                    .size(px(dimension::DETAIL_GAP))
-                                                    .rounded_full()
-                                                    .bg(move || {
-                                                        style::color(if online.get() {
-                                                            ColorRole::Success
-                                                        } else {
-                                                            ColorRole::Muted
-                                                        })
-                                                    }),
-                                            )
+                                            .child(octarium_ui_component::badge::connection_dot(
+                                                move || online.get(),
+                                            ))
                                             .child(
                                                 text(move || {
                                                     copy.with(|i| {

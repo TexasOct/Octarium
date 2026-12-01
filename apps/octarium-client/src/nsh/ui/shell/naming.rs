@@ -468,160 +468,116 @@ pub(crate) fn file_mutation_dialogs(
             else {
                 return view().into_element();
             };
-                    use octarium_ui_surface::dialog;
-                    use octarium_ui_theme::style::{self, dimension};
+            use octarium_ui_theme::style;
 
-                    let tr = move |id| copy.with(|i| i.borrow_mut().tr(id, &[]));
-                    let title_id = if is_directory {
-                        MessageId::FileResourceDeleteFolderTitle
-                    } else {
-                        MessageId::FileResourceDeleteTitle
-                    };
-                    let confirm_id = if is_directory {
-                        MessageId::FileResourceDeleteFolderConfirm
-                    } else {
-                        MessageId::FileResourceDeleteConfirm
-                    };
-                    let cancel_ref = element_ref();
-                    let focused = std::cell::Cell::new(false);
-                    let guarded = state.clone();
-                    let dismiss_state = state.clone();
-                    let cancel_state = state.clone();
-                    let confirm_state = state.clone();
-                    let escape_state = state.clone();
-                    let escape_token = token.clone();
-                    effect(move || {
-                        if !pending.get() {
-                            let escape_state = escape_state.clone();
-                            let escape_token = escape_token.clone();
-                            on_key_with(
-                                "escape",
-                                KeyOptions {
-                                    when: nsh_core::keymap::When::Always,
-                                    repeat: false,
-                                    pass_through: false,
-                                    ..Default::default()
-                                },
-                                move |_| {
-                                    if escape_state.file_mutation_is_current(&escape_token)
-                                        && !pending.get_untracked()
-                                    {
-                                        escape_state.dismiss_file_mutation();
-                                    }
-                                },
-                            );
-                        }
-                    });
-
-                    dialog::overlay(55)
-                        .test_id("file-delete-dialog")
-                        .label(move || SharedString::from(tr(title_id)))
-                        .child(when(|| true, octarium_ui_theme::occlusion::modal))
-                        .child(dialog::backdrop().on_press(move || {
-                            if guarded.file_mutation_is_current(&token) && !pending.get_untracked() {
-                                dismiss_state.dismiss_file_mutation();
+            let tr = move |id| copy.with(|i| i.borrow_mut().tr(id, &[]));
+            let title_id = if is_directory {
+                MessageId::FileResourceDeleteFolderTitle
+            } else {
+                MessageId::FileResourceDeleteTitle
+            };
+            let confirm_id = if is_directory {
+                MessageId::FileResourceDeleteFolderConfirm
+            } else {
+                MessageId::FileResourceDeleteConfirm
+            };
+            let guarded = state.clone();
+            let dismiss_state = state.clone();
+            let confirm_state = state.clone();
+            let escape_state = state.clone();
+            let escape_token = token.clone();
+            effect(move || {
+                if !pending.get() {
+                    let escape_state = escape_state.clone();
+                    let escape_token = escape_token.clone();
+                    on_key_with(
+                        "escape",
+                        KeyOptions {
+                            when: nsh_core::keymap::When::Always,
+                            repeat: false,
+                            pass_through: false,
+                            ..Default::default()
+                        },
+                        move |_| {
+                            if escape_state.file_mutation_is_current(&escape_token)
+                                && !pending.get_untracked()
+                            {
+                                escape_state.dismiss_file_mutation();
                             }
-                        }))
-                        .child(
-                            dialog::card(460.0)
-                                .p(px(dimension::DIALOG_INSET))
-                                .gap(px(style::space::MD))
-                                .on_layout({
-                                    let cancel_ref = cancel_ref.clone();
-                                    move |_: &Bounds<Points>| {
-                                        if !focused.replace(true) {
-                                            cancel_ref.focus();
-                                        }
-                                    }
-                                })
-                                .child(dialog::heading("trash", move || tr(title_id)))
-                                .child(dialog::notice(
-                                    "alert-circle",
-                                    {
-                                        let entry_name = entry_name.clone();
-                                        move || {
-                                            copy.with(|i| {
-                                                i.borrow_mut().tr(
-                                                    confirm_id,
-                                                    &[(
-                                                        "name",
-                                                        octarium_i18n::message::UiValue::Text(
-                                                            entry_name.clone(),
-                                                        ),
-                                                    )],
-                                                )
-                                            })
-                                        }
-                                    },
-                                    ColorRole::Danger,
-                                ))
-                                .child(when(
-                                    move || pending.get() || error.get().is_some(),
-                                    move || {
-                                        text(move || {
-                                            if pending.get() {
-                                                tr(MessageId::FileResourceDeletePending)
-                                            } else if let Some(reason) = error.get() {
-                                                copy.with(|i| {
-                                                    i.borrow_mut().tr(
-                                                        MessageId::FileResourceDeleteFailed,
-                                                        &[(
-                                                            "reason",
-                                                            octarium_i18n::message::UiValue::Text(
-                                                                reason,
-                                                            ),
-                                                        )],
-                                                    )
-                                                })
-                                            } else {
-                                                String::new()
-                                            }
-                                        })
-                                        .text_color(style::color(if pending.get() {
-                                            ColorRole::Muted
-                                        } else {
-                                            ColorRole::Danger
-                                        }))
-                                    },
-                                ))
-                                .child(
-                                    dialog::actions()
-                                        .child(
-                                            dialog::text_action(|| dialog::Action::Neutral)
-                                                .element_ref(&cancel_ref)
-                                                .disabled(move || pending.get())
-                                                .accessibility_label(move || {
-                                                    Some(tr(MessageId::NavigatorCancel).into())
-                                                })
-                                                .on_press(move || {
-                                                    cancel_state.dismiss_file_mutation();
-                                                })
-                                                .child(text(move || tr(MessageId::NavigatorCancel))),
-                                        )
-                                        .child(
-                                            dialog::action("trash", dialog::Action::Danger)
-                                                .test_id("file-delete-confirm")
-                                                .disabled(move || pending.get())
-                                                .accessibility_label(move || {
-                                                    Some(
-                                                        tr(if pending.get() {
-                                                            MessageId::FileResourceDeletePending
-                                                        } else {
-                                                            MessageId::FileResourceDelete
-                                                        })
-                                                        .into(),
-                                                    )
-                                                })
-                                                .on_press(move || {
-                                                    confirm_state.confirm_file_delete();
-                                                })
-                                                .child(text(move || {
-                                                    tr(MessageId::FileResourceDelete)
-                                                })),
-                                        ),
-                                ),
-                        )
-                        .into_element()
+                        },
+                    );
+                }
+            });
+
+            let status_line = when(
+                move || pending.get() || error.get().is_some(),
+                move || {
+                    text(move || {
+                        if pending.get() {
+                            tr(MessageId::FileResourceDeletePending)
+                        } else if let Some(reason) = error.get() {
+                            copy.with(|i| {
+                                i.borrow_mut().tr(
+                                    MessageId::FileResourceDeleteFailed,
+                                    &[("reason", octarium_i18n::message::UiValue::Text(reason))],
+                                )
+                            })
+                        } else {
+                            String::new()
+                        }
+                    })
+                    .text_color(style::color(if pending.get() {
+                        ColorRole::Muted
+                    } else {
+                        ColorRole::Danger
+                    }))
+                },
+            )
+            .into_element();
+
+            let cancel_token = token.clone();
+            let on_cancel = Rc::new(move || {
+                if guarded.file_mutation_is_current(&cancel_token) && !pending.get_untracked() {
+                    dismiss_state.dismiss_file_mutation();
+                }
+            });
+            let cancel_ref_cb = on_cancel.clone();
+            octarium_ui_component::dialog::confirm_dialog(
+                55,
+                "file-delete-dialog",
+                "trash",
+                move || tr(title_id),
+                {
+                    let entry_name = entry_name.clone();
+                    move || {
+                        copy.with(|i| {
+                            i.borrow_mut().tr(
+                                confirm_id,
+                                &[(
+                                    "name",
+                                    octarium_i18n::message::UiValue::Text(entry_name.clone()),
+                                )],
+                            )
+                        })
+                    }
+                },
+                move || tr(MessageId::NavigatorCancel),
+                move || {
+                    tr(if pending.get() {
+                        MessageId::FileResourceDeletePending
+                    } else {
+                        MessageId::FileResourceDelete
+                    })
+                },
+                Some("file-delete-confirm"),
+                move || pending.get(),
+                Some(status_line),
+                move || cancel_ref_cb(),
+                move || {
+                    confirm_state.confirm_file_delete();
+                },
+            )
+            .into_element()
         },
     )
 }

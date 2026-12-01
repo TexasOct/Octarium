@@ -416,16 +416,12 @@ pub(crate) fn close(state: ViewState, copy: ReadSignal<Rc<RefCell<I18n>>>) -> im
                 .label(move || SharedString::from(title()))
                 .accessibility_description(move || SharedString::from(detail()))
                 .child(
-                    nsh_base::button()
-                        .test_id("global-close-dialog-backdrop")
-                        .element_ref(&scrim_region)
-                        .accessibility_label(move || {
-                            Some(copy.with(|i| i.borrow_mut().tr(MessageId::NoticeCancel, &[])).into())
-                        })
-                        .absolute()
-                        .inset_0()
-                        .bg(style::modal_scrim())
-                        .on_press(move || native_cancel()),
+                    octarium_ui_surface::window::overlay_scrim(
+                        move || copy.with(|i| i.borrow_mut().tr(MessageId::NoticeCancel, &[])),
+                        move || native_cancel(),
+                    )
+                    .test_id("global-close-dialog-backdrop")
+                    .element_ref(&scrim_region),
                 )
                 .child(
                     dialog::card(420.0)
@@ -585,14 +581,11 @@ pub(crate) fn close(state: ViewState, copy: ReadSignal<Rc<RefCell<I18n>>>) -> im
                                 .child(when(
                                     move || summary_items.with(|items| !items.is_empty()),
                                     move || {
-                                        view()
-                                            .flex_col()
+                                        octarium_ui_component::surface::item_card()
                                             .gap(px(6.0))
                                             .px(px(12.0))
                                             .py(px(10.0))
                                             .rounded(px(10.0))
-                                            .bg(style::surface_tint())
-                                            .border(px(dimension::BORDER))
                                             .border_color(style::surface_border())
                                             .children(summary_items.get().into_iter().map(
                                                 |item: ClosePromptItem| {

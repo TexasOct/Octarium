@@ -128,6 +128,7 @@ daemon 工作线程完成。UI 帧内不存在服务锁。
 | `octarium-agent-protocol` | 中性 agent 端口 |
 | `octarium-pi` / `octarium-codex` / `octarium-claude` / `octarium-acp` | 四个 agent 适配器 |
 | `octarium-ui-theme` | 主题、token、唯一 NSH 样式适配器 |
+| `octarium-ui-component` | 跨 crate 共享的通用 NSH UI 组件原语（按钮、输入、开关、菜单、徽章、弹窗、表面与行） |
 | `octarium-ui-surface` | 页面注册、Dock、菜单、通知 |
 | `octarium-ui-text` / `octarium-ui-syntax` | 富文本与语法高亮 |
 | `octarium-ui-message` | 消息投影与行 DTO |

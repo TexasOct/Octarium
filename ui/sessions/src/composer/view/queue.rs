@@ -295,11 +295,9 @@ fn action<M: ComposerModel>(
     let enabled = capture.clone();
     view()
         .flex_none()
-        .tooltip(octarium_ui_theme::occlusion::TooltipContent(
-            text(move || tr(copy, label, &[]))
-                .modern_type(typography::SECONDARY)
-                .into_element(),
-        ))
+        .tooltip(octarium_ui_component::menu::tooltip(move || {
+            tr(copy, label, &[])
+        }))
         .child(
             style::compact_icon_action(match action {
                 QueueItemAction::Edit => "pencil",

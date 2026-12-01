@@ -1,7 +1,7 @@
 //! Onboarding body for a workspace root that is not yet a usable repository.
 //! Actions here are the only place the Git pane writes; every one is a single
 //! explicit intent owned by the reader.
-use nsh_core::element::{SubmitBehavior, input};
+use nsh_core::element::SubmitBehavior;
 use octarium_api::git::{GitIdentity, GitInitRequest, GitMutation, GitWorktreeCheckout};
 use octarium_i18n::message::UiValue;
 use octarium_ui_theme::style::ColorRole;
@@ -280,9 +280,12 @@ fn card<M: FilesModel>(
                     ))
                     .child(text(move || tr(copy, MessageId::GitSetupLocalOnly)).modern_secondary())
                     .child(
-                        style::primary_action()
-                            .label(move || tr(copy, MessageId::GitSetupCreate))
-                            .disabled(move || model.with(|m| m.git().loading))
+                        octarium_ui_component::button::button(
+                            octarium_ui_component::button::ButtonTone::Primary,
+                            octarium_ui_component::button::ButtonSize::Default,
+                        )
+                        .accessibility_label(move || Some(tr(copy, MessageId::GitSetupCreate).into()))
+                        .disabled(move || model.with(|m| m.git().loading))
                             .on_press(move || {
                                 let branch = drafts.branch_or_default();
                                 if branch.is_empty() {
@@ -321,9 +324,14 @@ fn card<M: FilesModel>(
                     ))
                     .child(text(move || tr(copy, MessageId::GitSetupLocalOnly)).modern_secondary())
                     .child(
-                        style::primary_action()
-                            .label(move || tr(copy, MessageId::GitSetupSaveIdentity))
-                            .disabled(move || model.with(|m| m.git().loading))
+                        octarium_ui_component::button::button(
+                            octarium_ui_component::button::ButtonTone::Primary,
+                            octarium_ui_component::button::ButtonSize::Default,
+                        )
+                        .accessibility_label(move || {
+                            Some(tr(copy, MessageId::GitSetupSaveIdentity).into())
+                        })
+                        .disabled(move || model.with(|m| m.git().loading))
                             .on_press(move || {
                                 let Some(identity) = drafts.identity() else {
                                     return;
@@ -368,9 +376,14 @@ fn card<M: FilesModel>(
                         .modern_secondary(),
                     )
                     .child(
-                        style::primary_action()
-                            .label(move || tr(copy, MessageId::GitSetupCommitNow))
-                            .disabled(move || {
+                        octarium_ui_component::button::button(
+                            octarium_ui_component::button::ButtonTone::Primary,
+                            octarium_ui_component::button::ButtonSize::Default,
+                        )
+                        .accessibility_label(move || {
+                            Some(tr(copy, MessageId::GitSetupCommitNow).into())
+                        })
+                        .disabled(move || {
                                 model.with(|m| {
                                     m.git().loading
                                         || m.git()
@@ -422,9 +435,14 @@ fn card<M: FilesModel>(
                             .items_center()
                             .gap(px(space::SM))
                             .child(
-                                style::primary_action()
-                                    .label(move || tr(copy, MessageId::GitSetupWorktreeCreate))
-                                    .disabled({
+                                octarium_ui_component::button::button(
+                                    octarium_ui_component::button::ButtonTone::Primary,
+                                    octarium_ui_component::button::ButtonSize::Default,
+                                )
+                                .accessibility_label(move || {
+                                    Some(tr(copy, MessageId::GitSetupWorktreeCreate).into())
+                                })
+                                .disabled({
                                         let drafts = drafts.clone();
                                         move || {
                                             model.with(|m| m.git().loading)
@@ -458,9 +476,14 @@ fn card<M: FilesModel>(
                                     })),
                             )
                             .child(
-                                style::quiet_action()
-                                    .label(move || tr(copy, MessageId::GitSetupWorktreeLater))
-                                    .on_press(move || {
+                                octarium_ui_component::button::button(
+                                    octarium_ui_component::button::ButtonTone::Ghost,
+                                    octarium_ui_component::button::ButtonSize::Default,
+                                )
+                                .accessibility_label(move || {
+                                    Some(tr(copy, MessageId::GitSetupWorktreeLater).into())
+                                })
+                                .on_press(move || {
                                         // A form the toolbar opened closes by itself;
                                         // only the onboarding prompt records a dismissal.
                                         if requested.get_untracked().is_some() {
@@ -502,9 +525,14 @@ fn card<M: FilesModel>(
                         move || {
                             let open = open.clone();
                             let submit = submit.clone();
-                            style::primary_action()
-                                .label(move || tr(copy, MessageId::GitSetupWorktreeOpen))
-                                .on_press(move || {
+                            octarium_ui_component::button::button(
+                                octarium_ui_component::button::ButtonTone::Primary,
+                                octarium_ui_component::button::ButtonSize::Default,
+                            )
+                            .accessibility_label(move || {
+                                Some(tr(copy, MessageId::GitSetupWorktreeOpen).into())
+                            })
+                            .on_press(move || {
                                     let Some(path) = worktree_path(&model) else {
                                         return;
                                     };
@@ -556,9 +584,14 @@ fn card<M: FilesModel>(
                             .items_center()
                             .gap(px(space::SM))
                             .child(
-                                style::primary_action()
-                                    .label(move || tr(copy, MessageId::GitSetupRemoteAdd))
-                                    .disabled({
+                                octarium_ui_component::button::button(
+                                    octarium_ui_component::button::ButtonTone::Primary,
+                                    octarium_ui_component::button::ButtonSize::Default,
+                                )
+                                .accessibility_label(move || {
+                                    Some(tr(copy, MessageId::GitSetupRemoteAdd).into())
+                                })
+                                .disabled({
                                         let drafts = drafts.clone();
                                         move || {
                                             model.with(|m| m.git().loading)
@@ -582,9 +615,14 @@ fn card<M: FilesModel>(
                                     .child(text(move || tr(copy, MessageId::GitSetupRemoteAdd))),
                             )
                             .child(
-                                style::quiet_action()
-                                    .label(move || tr(copy, MessageId::GitSetupLater))
-                                    .on_press(move || {
+                                octarium_ui_component::button::button(
+                                    octarium_ui_component::button::ButtonTone::Ghost,
+                                    octarium_ui_component::button::ButtonSize::Default,
+                                )
+                                .accessibility_label(move || {
+                                    Some(tr(copy, MessageId::GitSetupLater).into())
+                                })
+                                .on_press(move || {
                                         if requested.get_untracked().is_some() {
                                             requested.set(None);
                                         } else {
@@ -613,9 +651,12 @@ fn card<M: FilesModel>(
             move || {
                 let submit = tool_submit.clone();
                 card_frame(copy).child(
-                    style::quiet_action()
-                        .label(move || tr(copy, MessageId::GitSetupRetry))
-                        .on_press(move || admit(&model, &submit, || GitAction::Probe))
+                    octarium_ui_component::button::button(
+                        octarium_ui_component::button::ButtonTone::Ghost,
+                        octarium_ui_component::button::ButtonSize::Default,
+                    )
+                    .accessibility_label(move || Some(tr(copy, MessageId::GitSetupRetry).into()))
+                    .on_press(move || admit(&model, &submit, || GitAction::Probe))
                         .child(text(move || tr(copy, MessageId::GitSetupRetry))),
                 )
             },
@@ -650,40 +691,19 @@ fn created_worktree<M: FilesModel>(model: &Signal<M>) -> String {
 }
 
 fn field(copy: GitCopy, label: MessageId, value: Signal<String>, focus: bool) -> View {
-    let yield_keyboard = use_context::<octarium_ui_theme::occlusion::KeyboardYield>();
-    view()
-        .flex_col()
-        .w_full()
-        .gap(px(space::XS))
-        .child(
-            text(move || tr(copy, label))
-                .modern_secondary()
-                .text_color(style::color(ColorRole::Muted)),
-        )
-        .child(
-            input()
+    use octarium_ui_component::input::{labeled_field, text_field, yield_keyboard_on_focus};
+
+    labeled_field(
+        move || tr(copy, label),
+        yield_keyboard_on_focus(
+            text_field()
                 .label(move || tr(copy, label))
                 .value(move || value.get())
                 .auto_focus(focus)
-                .on_focus(move || {
-                    if let Some(yield_keyboard) = &yield_keyboard {
-                        (yield_keyboard.0)();
-                    }
-                })
                 .submit_behavior(SubmitBehavior::Submit)
-                .on_change(move |text: &str| value.set(text.to_owned()))
-                .w_full()
-                .min_h(px(dimension::CONTROL_HEIGHT))
-                .px(px(space::SM))
-                .rounded(px(style::shape::CONTROL))
-                .modern_type(style::typography::UI)
-                .text_color(style::color(ColorRole::Text))
-                .bg(style::color(ColorRole::Inset))
-                .border(px(dimension::BORDER))
-                .border_color(style::color(ColorRole::InputBorder))
-                .hover(|s| s.border_color(style::color(ColorRole::Muted)))
-                .focus(|s| s.border_color(style::color(ColorRole::Accent))),
-        )
+                .on_change(move |text: &str| value.set(text.to_owned())),
+        ),
+    )
 }
 
 /// Raw backend detail stays collapsed: it is evidence, not the message.
@@ -715,9 +735,12 @@ fn details<M: FilesModel>(model: Signal<M>, copy: GitCopy, submit: Submit) -> im
             move || model.with(|m| matches!(m.git().presence, GitPresence::Failed)),
             move || {
                 let submit = submit.clone();
-                style::quiet_action()
-                    .label(move || tr(copy, MessageId::GitSetupRetry))
-                    .on_press(move || admit(&model, &submit, || GitAction::Probe))
+                octarium_ui_component::button::button(
+                    octarium_ui_component::button::ButtonTone::Ghost,
+                    octarium_ui_component::button::ButtonSize::Default,
+                )
+                .accessibility_label(move || Some(tr(copy, MessageId::GitSetupRetry).into()))
+                .on_press(move || admit(&model, &submit, || GitAction::Probe))
                     .child(text(move || tr(copy, MessageId::GitSetupRetry)))
             },
         ))

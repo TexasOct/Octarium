@@ -19,7 +19,7 @@ use octarium_ui_message::{
     rows::TranscriptRow,
     view::{Disclosures, Reading, RowStyle, TranscriptScrollAnchor, ViewCopy},
 };
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space};
+use octarium_ui_theme::style::{dimension, space};
 
 pub use self::state::admitted_source;
 use self::state::{retire_disclosures, set_follow};
@@ -1212,13 +1212,7 @@ fn transcript_inner<Feedback: IntoElement>(
                 .min_w(px(0.0))
                 .px(move || px(inset.get()))
                 .child(
-                    view()
-                        .flex_col()
-                        .w_full()
-                        .max_w(px(dimension::READING_MAX))
-                        .mx(auto())
-                        .min_w(px(0.0))
-                        .px(px(dimension::READING_INSET_X))
+                    octarium_ui_component::surface::reading_column()
                         .child(each(
                             move || bound.get().into_iter().collect::<Vec<_>>(),
                             |row| row.id,
@@ -1246,31 +1240,22 @@ fn transcript_inner<Feedback: IntoElement>(
             .w_full()
             .min_w(px(0.0))
             .px(move || px(inset.get()))
-            .child(
-                view()
-                    .flex_col()
-                    .w_full()
-                    .max_w(px(dimension::READING_MAX))
-                    .mx(auto())
-                    .min_w(px(0.0))
-                    .px(px(dimension::READING_INSET_X))
-                    .child(each(
-                        move || {
-                            copy.with(|i18n| {
-                                let mut i18n = i18n.borrow_mut();
-                                vec![(
-                                    i18n.tr(MessageId::SessionNoConversation, &[]),
-                                    i18n.tr(MessageId::ConversationEmptyDetail, &[]),
-                                )]
-                            })
-                        },
-                        |labels| labels.clone(),
-                        move |labels, _| {
-                            let (title, detail) = labels.get_untracked();
-                            style::empty_state("message-square", &title, &detail)
-                        },
-                    )),
-            ),
+            .child(octarium_ui_component::surface::reading_column().child(
+                octarium_ui_component::surface::empty_state(
+                    "message-square",
+                    move || {
+                        copy.with(|i18n| {
+                            i18n.borrow_mut().tr(MessageId::SessionNoConversation, &[])
+                        })
+                    },
+                    move || {
+                        copy.with(|i18n| {
+                            i18n.borrow_mut()
+                                .tr(MessageId::ConversationEmptyDetail, &[])
+                        })
+                    },
+                ),
+            )),
     )
     // The floating reading controls hang over the end of the stream. A list
     // footer is part of the list's own scroll extent, unlike parent padding,
@@ -1572,47 +1557,31 @@ pub fn jump_latest(
     let label = || MessageId::SessionJumpLatest;
     // The composer centers this circular action; the transcript's final
     // inset clears its floating hit region.
-    nsh_base::button()
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .flex_none()
-        .style_when(
-            move || !detached.get() && (reading.at_latest.get() || rows.get().is_empty()),
-            |s| s.hidden(),
-        )
-        .w(px(dimension::COMPOSER_ACTION))
-        .h(px(dimension::COMPOSER_ACTION))
-        .modern_popover()
-        .rounded_full()
-        .text_color(style::color(ColorRole::Accent))
-        .hover(|s| s.bg(style::color(ColorRole::Chrome)))
-        .active(|s| s.bg(style::color(ColorRole::Raised)))
-        .accessibility_label(move || {
-            Some(copy.with(|i18n| i18n.borrow_mut().tr(label(), &[])).into())
-        })
-        .on_press(move || {
-            let Some(source) = source.get_untracked() else {
-                return;
-            };
-            // Advance the local jump epoch before changing follow or
-            // scrolling: the restore and demand fences see the user's
-            // jump immediately, without waiting for the command round-trip.
-            (navigation.local_jump).update(|epoch| *epoch = epoch.wrapping_add(1));
-            set_follow(reading.intents, source, true);
-            if detached.get_untracked() {
-                (navigation.send)(Navigation::JumpLatest);
-            } else {
-                // An already connected transcript can follow without dropping pages.
-                (navigation.send)(Navigation::Follow(true));
-                reading.list_ref.scroll_to_end(false);
-            }
-        })
-        .child(
-            style::icon("arrow-down")
-                .w(px(dimension::COMPOSER_ACTION_ICON))
-                .h(px(dimension::COMPOSER_ACTION_ICON))
-                .text_color(style::color(ColorRole::Accent))
-                .accessibility_elements_hidden(true),
-        )
+    octarium_ui_component::button::icon_button(
+        octarium_ui_component::button::ButtonTone::ElevatedRound,
+        octarium_ui_component::button::ButtonSize::Dense,
+        "arrow-down",
+    )
+    .style_when(
+        move || !detached.get() && (reading.at_latest.get() || rows.get().is_empty()),
+        |s| s.hidden(),
+    )
+    .accessibility_label(move || Some(copy.with(|i18n| i18n.borrow_mut().tr(label(), &[])).into()))
+    .on_press(move || {
+        let Some(source) = source.get_untracked() else {
+            return;
+        };
+        // Advance the local jump epoch before changing follow or
+        // scrolling: the restore and demand fences see the user's
+        // jump immediately, without waiting for the command round-trip.
+        (navigation.local_jump).update(|epoch| *epoch = epoch.wrapping_add(1));
+        set_follow(reading.intents, source, true);
+        if detached.get_untracked() {
+            (navigation.send)(Navigation::JumpLatest);
+        } else {
+            // An already connected transcript can follow without dropping pages.
+            (navigation.send)(Navigation::Follow(true));
+            reading.list_ref.scroll_to_end(false);
+        }
+    })
 }

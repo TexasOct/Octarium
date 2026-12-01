@@ -5,9 +5,7 @@ use nsh_core::{
     TouchEvent, TouchPhase,
     element::{StyleRefinement, set_clipboard_image},
 };
-use octarium_ui_theme::style::{
-    self, ColorRole, ModernStyled, dimension, shape, space, typography,
-};
+use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space};
 
 use super::*;
 
@@ -440,7 +438,7 @@ fn build_overlay(
                                 }
                             },
                         ))
-                        .child(viewer_menu_separator())
+                        .child(octarium_ui_component::menu::menu_separator())
                         .child(viewer_menu_item(
                             "plus",
                             move || labels.get().zoom_in,
@@ -465,7 +463,7 @@ fn build_overlay(
                             move || ready.get(),
                             move || geometry.update(Geometry::initial),
                         ))
-                        .child(viewer_menu_separator())
+                        .child(octarium_ui_component::menu::menu_separator())
                         .child(viewer_menu_item(
                             "close",
                             move || labels.get().close,
@@ -481,58 +479,14 @@ fn viewer_menu_card(style: StyleRefinement) -> StyleRefinement {
     style.modern_menu_card()
 }
 
-fn viewer_menu_separator() -> impl IntoElement {
-    nsh_base::menu_separator()
-        .h(px(dimension::BORDER))
-        .my(px(space::XXS))
-        .bg(style::color(ColorRole::SoftBorder))
-}
-
 fn viewer_menu_item(
     icon_name: &'static str,
-    label: impl Fn() -> String + 'static,
+    label: impl Fn() -> String + Copy + 'static,
     enabled: impl Fn() -> bool + 'static,
     on_select: impl Fn() + 'static,
 ) -> impl IntoElement {
     let disabled = computed(move || !enabled());
-    nsh_base::menu_item()
-        .flex_row()
-        .items_center()
-        .flex_none()
-        .w_full()
-        .min_w(px(0.0))
-        .gap(px(space::XS))
-        .px(px(dimension::PICKER_OPTION_INSET_X))
-        .py(px(dimension::PICKER_OPTION_INSET_Y))
-        .rounded(px(shape::PICKER_OPTION))
-        .modern_type(typography::PICKER_OPTION)
-        .text_color(style::color(ColorRole::Body))
-        .outline(px(0.0))
-        .hover(|s| s.bg(style::color(ColorRole::Hover)))
-        .active(|s| s.bg(style::color(ColorRole::Raised)))
-        .focus(|s| {
-            s.bg(style::color(ColorRole::Raised))
-                .text_color(style::color(ColorRole::Text))
-        })
+    octarium_ui_component::menu::reactive_menu_item(Some(icon_name), label)
         .disabled(move || disabled.get())
-        .disabled_style(|s| {
-            s.opacity(octarium_ui_theme::design::state::DISABLED_OPACITY)
-                .bg(AdaptiveColor::TRANSPARENT)
-                .outline(px(0.0))
-        })
         .on_select(move || on_select())
-        .child(
-            style::icon(icon_name)
-                .flex_none()
-                .w(px(dimension::ICON))
-                .h(px(dimension::ICON))
-                .text_color(style::color(ColorRole::Muted)),
-        )
-        .child(
-            text(label)
-                .flex_1()
-                .min_w(px(0.0))
-                .modern_type(typography::PICKER_OPTION)
-                .truncate(),
-        )
 }

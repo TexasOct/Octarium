@@ -5,6 +5,7 @@
 
 const UI_CRATES: &[&str] = &[
     "octarium-ui-theme",
+    "octarium-ui-component",
     "octarium-ui-text",
     "octarium-ui-terminal",
     "octarium-ui-sessions",
