@@ -728,6 +728,11 @@ pub mod dimension {
     pub const GIT_INSPECTOR_IDEAL_MAX: f32 = 380.0;
     pub const GIT_INSPECTOR_SHARE: f32 = 0.26;
     pub const GIT_DETAIL_STACK_AT: f32 = 460.0;
+    /// Dense Git filtering fields sit between 24pt icon actions and pane tabs.
+    pub const GIT_FIELD_HEIGHT: f32 = 28.0;
+    pub const GIT_TOOLBAR_ICON: f32 = 14.0;
+    /// Keep at least this much room for the file identity before wrapping actions.
+    pub const GIT_PATCH_IDENTITY_MIN: f32 = 132.0;
     pub const GIT_FILES_RAIL_MIN: f32 = 144.0;
     pub const GIT_FILES_RAIL_MAX: f32 = 210.0;
     pub const GIT_FILES_STACK_HEIGHT: f32 = 128.0;

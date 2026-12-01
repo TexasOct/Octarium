@@ -508,7 +508,7 @@ fn tiled_graph_row_previews_then_opens_exact_commit() {
         target
     });
     let file = GitCommitFile {
-        path: GitPath::new(b"preview.rs").unwrap(),
+        path: GitPath::new(b"src/git/preview.rs").unwrap(),
         original_path: None,
         change: GitChange::Modified,
         old_mode: "100644".into(),
@@ -535,7 +535,7 @@ fn tiled_graph_row_previews_then_opens_exact_commit() {
             })
         })
     });
-    ui.press(ui.target("Modified · preview.rs"));
+    ui.press(ui.target("Modified · src/git/preview.rs"));
     INTENTS.with(|slot| {
         let mut intents = slot.borrow_mut();
         assert_eq!(intents.len(), 1);
@@ -570,6 +570,40 @@ fn tiled_graph_row_previews_then_opens_exact_commit() {
     let close = ui.core.measure(ui.target("Close commit preview")).unwrap();
     assert!(close.page.y.0 > summary.page.y.0);
     assert!(close.page.x.0 + close.frame.size.width.0 <= 361.0);
+
+    // Reflow the same mounted preview, with an accepted patch and all actions.
+    // At this width the path gets its own line; icon hit areas do not shrink.
+    ui.core
+        .set_viewport(Size::new(Points(280.0), Points(700.0)));
+    ui.commit();
+    let identity = ui.text_bounds("src/git/preview.rs");
+    let actions = [
+        "Copy file path",
+        "Ignore whitespace",
+        "Wrap lines",
+        "Toggle side-by-side diff",
+        "Open commit details",
+        "Close commit preview",
+    ]
+    .map(|label| {
+        ui.labels
+            .iter()
+            .filter(|(_, value)| value.as_str() == label)
+            .filter_map(|(id, _)| ui.core.measure(*id))
+            .find(|bounds| bounds.frame.size.width.0 > 0.0 && bounds.frame.size.height.0 > 0.0)
+            .unwrap_or_else(|| panic!("missing laid-out action {label}"))
+    });
+    assert!(
+        actions[0].page.y.0 >= identity.page.y.0 + identity.frame.size.height.0,
+        "identity {identity:?}, actions {actions:?}"
+    );
+    for action in actions {
+        assert!(action.frame.size.width.0 >= 24.0 && action.frame.size.height.0 >= 24.0);
+        assert!(action.page.x.0 >= 0.0 && action.page.x.0 + action.frame.size.width.0 <= 281.0);
+    }
+    for pair in actions.windows(2) {
+        assert!(pair[0].page.x.0 + pair[0].frame.size.width.0 <= pair[1].page.x.0);
+    }
     ui.press(ui.target("Close commit preview"));
     assert!(!ui.has("exact_preview_patch"));
     assert!(INTENTS.with(|slot| slot.borrow().is_empty()));
@@ -591,6 +625,98 @@ fn tiled_graph_row_previews_then_opens_exact_commit() {
         INTENTS.with(|slot| slot.borrow().is_empty()),
         "opening cached preview must not issue another read"
     );
+}
+
+#[test]
+fn graph_preserves_subject_space_and_observed_refs_at_the_table_breakpoint() {
+    let mut ui = Mounted::mount(true);
+    ui.update(|| {
+        let model = MODEL.with(|slot| slot.borrow().unwrap());
+        let scope = model.with_untracked(|m| m.git.scope.clone().unwrap());
+        TILE.with(|slot| {
+            slot.borrow().unwrap().set(Some(tiled::GitTile {
+                scope,
+                target: None,
+            }))
+        });
+    });
+    let filter = INTENTS.with(|slot| match slot.borrow_mut().pop().unwrap().action {
+        GitAction::Graph(query) => query.filter,
+        _ => panic!("expected graph query"),
+    });
+    let subject = "A long graph row that leaves room for the title while displaying branch labels";
+    ui.update(move || {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                let snapshot = m.git.snapshot.as_ref().unwrap();
+                let oid = snapshot.value.log[0].oid.clone();
+                let mut commit = snapshot.value.log[0].clone();
+                commit.subject = subject.into();
+                m.git.graph_filter = Some(filter);
+                m.git.graph = Some(Arc::new(GitObservation {
+                    workspace: snapshot.workspace.clone(),
+                    service: snapshot.service.clone(),
+                    repository: snapshot.repository.clone(),
+                    revision: 2,
+                    observed_at: snapshot.observed_at,
+                    value: GitGraphPage {
+                        branches: ["refs/heads/main", "refs/remotes/origin/main"]
+                            .map(|reference| GitBranch {
+                                reference: reference.into(),
+                                oid: oid.clone(),
+                                current: reference.starts_with("refs/heads/"),
+                                upstream: None,
+                                symbolic_target: None,
+                                remote: reference.starts_with("refs/remotes/"),
+                            })
+                            .into(),
+                        commits: vec![commit],
+                        next: None,
+                        topology: None,
+                    },
+                }));
+            })
+        });
+    });
+    for width in [620.0, 680.0, 740.0, 800.0] {
+        ui.core
+            .set_viewport(Size::new(Points(width), Points(700.0)));
+        ui.commit();
+        let heading = ui.text_bounds("Commit & refs");
+        let refs = ui.text_bounds("HEAD → main · origin/main");
+        let title = ui.text_bounds(subject);
+        let author_heading = ui.text_bounds("Author");
+        let author = ui.text_bounds("Ada Lovelace");
+        assert!((refs.page.x.0 - heading.page.x.0).abs() <= 1.0);
+        assert!((author.page.x.0 - author_heading.page.x.0).abs() <= 1.0);
+        assert!(title.page.x.0 + title.frame.size.width.0 <= author.page.x.0);
+        assert!(title.frame.size.width.0 >= 175.0, "{title:?} at {width}");
+    }
+    ui.core
+        .set_viewport(Size::new(Points(619.0), Points(700.0)));
+    ui.commit();
+    assert!(ui.text_bounds(subject).frame.size.width.0 > 250.0);
+    ui.update(|| {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                if let octarium_api::observe::resources::GitOverview::Repository {
+                    status, ..
+                } = Arc::make_mut(m.git.overview.as_mut().unwrap())
+                {
+                    status.head.branch = None;
+                }
+            })
+        })
+    });
+    assert!(
+        ui.text_bounds("HEAD · main · origin/main")
+            .frame
+            .size
+            .width
+            .0
+            > 0.0
+    );
+    assert!(INTENTS.with(|slot| slot.borrow().is_empty()));
 }
 
 #[test]

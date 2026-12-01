@@ -851,6 +851,7 @@ pub fn icon_action_with_hint(
 /// Compact toolbar command with a root-overlay hint on the entire target.
 pub fn toolbar_icon_action(
     name: &str,
+    icon_size: f32,
     hint: impl Fn() -> String + Clone + 'static,
 ) -> nsh_base::ButtonElement {
     let label = hint.clone();
@@ -869,7 +870,7 @@ pub fn toolbar_icon_action(
                     text(hint).modern_secondary().into_element(),
                     350.0,
                 ))
-                .child(icon(name).size(px(dimension::ICON))),
+                .child(icon(name).size(px(icon_size))),
         )
 }
 

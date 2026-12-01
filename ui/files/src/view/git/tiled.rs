@@ -12,7 +12,7 @@ use octarium_api::git::{
 use octarium_i18n::message::MessageId;
 use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space};
 
-use super::{FilesModel, GitCopy, Submit, commit_detail, head, read_button, tr};
+use super::{FilesModel, GitCopy, Submit, commit_detail, git_field_frame, head, read_button, tr};
 use crate::git::{
     graph::{LaneRow, compute_graph_layout},
     reader::{GitAction, GitIntent, GitScope},
@@ -29,7 +29,7 @@ pub type Open = Rc<dyn Fn(GitScope, Option<GitCommitTarget>)>;
 pub struct OpenGitTile(pub Open);
 
 pub fn icon_action(icon: &str, copy: GitCopy, label: MessageId) -> nsh_base::ButtonElement {
-    style::toolbar_icon_action(icon, move || tr(copy, label))
+    style::toolbar_icon_action(icon, dimension::GIT_TOOLBAR_ICON, move || tr(copy, label))
 }
 
 pub type WorktreeWorkspace =
@@ -405,6 +405,7 @@ pub fn pane<M: FilesModel>(
                 .px(px(space::SM))
                 .py(px(space::XS))
                 .min_w(px(0.0))
+                .justify_between()
                 .bg(style::color(ColorRole::Chrome))
                 .border_b(px(dimension::BORDER))
                 .border_color(style::color(ColorRole::SoftBorder))
@@ -415,7 +416,8 @@ pub fn pane<M: FilesModel>(
                         view()
                             .flex_row()
                             .justify_end()
-                            .flex_1()
+                            .flex_none()
+                            .max_w(relative(0.24))
                             .min_w(px(0.0))
                             .child(
                                 text(move || head::title(model, copy))
@@ -637,10 +639,36 @@ const ROW: f32 = 40.0;
 const LANE_STEP: f32 = 13.0;
 const LANES_INSET: f32 = 10.0;
 const GRAPH_TABLE_AT: f32 = 620.0;
-const AUTHOR_WIDTH: f32 = 84.0;
-const TIME_WIDTH: f32 = 82.0;
-const SHA_WIDTH: f32 = 66.0;
 const MAX_LANES: usize = 16;
+
+#[derive(Clone, Copy, PartialEq)]
+struct GraphColumns {
+    rail: f32,
+    step: f32,
+    author: f32,
+    time: f32,
+    sha: f32,
+}
+
+impl GraphColumns {
+    fn fit(width: f32, lanes: usize) -> Self {
+        let lanes = lanes.clamp(1, MAX_LANES) as f32;
+        let roomy = ((width - GRAPH_TABLE_AT) / 180.0).clamp(0.0, 1.0);
+        let ideal_rail = LANES_INSET + lanes * LANE_STEP;
+        let rail = if width >= GRAPH_TABLE_AT {
+            ideal_rail.clamp(60.0 + 28.0 * roomy, 106.0 + 54.0 * roomy)
+        } else {
+            ideal_rail.min((width * 0.28).max(LANES_INSET + LANE_STEP))
+        };
+        Self {
+            rail,
+            step: ((rail - LANES_INSET) / lanes).min(LANE_STEP),
+            author: 64.0 + 20.0 * roomy,
+            time: 64.0 + 18.0 * roomy,
+            sha: 62.0 + 4.0 * roomy,
+        }
+    }
+}
 
 type Read = Rc<dyn Fn(GitAction)>;
 
@@ -766,18 +794,39 @@ fn graph<M: FilesModel>(
     let branch_tips = computed(move || {
         model.with(|m| {
             let mut tips = std::collections::HashMap::<String, Vec<String>>::new();
+            let head = head::head_of(m.git());
+            let head_branch = head.and_then(|h| h.branch.as_deref());
+            let head_oid = head.and_then(|h| h.oid.as_ref());
+            if let Some(oid) = head_oid {
+                let label = tr(copy, MessageId::GitHeadTag);
+                tips.insert(
+                    oid.clone(),
+                    vec![
+                        head_branch
+                            .map_or_else(|| label.clone(), |branch| format!("{label} → {branch}")),
+                    ],
+                );
+            }
             if let Some(graph) = &m.git().graph {
                 for branch in &graph.value.branches {
+                    if Some(&branch.oid) == head_oid
+                        && branch.reference.strip_prefix("refs/heads/") == head_branch
+                        && head_branch.is_some()
+                    {
+                        continue;
+                    }
                     let labels = tips.entry(branch.oid.clone()).or_default();
                     if labels.len() < 3 {
                         labels.push(branch_name(&branch.reference));
                     }
                 }
             }
-            tips
+            tips.into_iter()
+                .map(|(oid, refs)| (oid, refs.join(" · ")))
+                .collect::<std::collections::HashMap<_, _>>()
         })
     });
-    let graph_width = computed(move || {
+    let columns = computed(move || {
         rows.with(|rows| {
             let lanes = rows
                 .iter()
@@ -787,12 +836,7 @@ fn graph<M: FilesModel>(
                 })
                 .max()
                 .unwrap_or(0);
-            let rails = (lanes.min(MAX_LANES - 1) + 1) as f32 * LANE_STEP + LANES_INSET;
-            if table.get() {
-                rails.clamp(88.0, 160.0)
-            } else {
-                rails.min((width.get() * 0.28).max(LANE_STEP + LANES_INSET))
-            }
+            GraphColumns::fit(width.get(), lanes.saturating_add(1))
         })
     });
     let can_page = computed(move || {
@@ -948,10 +992,10 @@ fn graph<M: FilesModel>(
                                             &row,
                                             target.commit.parents.len() > 1,
                                             head::is_head(model, &target.commit.oid),
-                                            graph_width.get(),
+                                            columns.get().step,
                                         )
                                     })
-                                    .w(move || px(graph_width.get()))
+                                    .w(move || px(columns.get().rail))
                                     .h(px(ROW))
                                     .flex_none()
                                     .overflow_hidden(),
@@ -964,10 +1008,10 @@ fn graph<M: FilesModel>(
                                         .items_center()
                                         .gap(px(space::SM))
                                         .style_when(move || !table.get(), |s| s.hidden())
-                                        .child(graph_subject(model, copy, entry, branch_tips))
+                                        .child(graph_subject(entry, branch_tips))
                                         .child(graph_cell(
                                             move || entry.get().1.commit.author,
-                                            AUTHOR_WIDTH,
+                                            move || columns.get().author,
                                         ))
                                         .child(
                                             graph_cell(
@@ -977,7 +1021,7 @@ fn graph<M: FilesModel>(
                                                         entry.get().1.commit.committed_at,
                                                     )
                                                 },
-                                                TIME_WIDTH,
+                                                move || columns.get().time,
                                             )
                                             .text_right(),
                                         )
@@ -987,7 +1031,7 @@ fn graph<M: FilesModel>(
                                                     head::short_oid(&entry.get().1.commit.oid)
                                                         .to_owned()
                                                 },
-                                                SHA_WIDTH,
+                                                move || columns.get().sha,
                                             )
                                             .text_right()
                                             .style_when(
@@ -1054,7 +1098,7 @@ fn graph<M: FilesModel>(
                                                     text(move || {
                                                         branch_tips.with(|tips| {
                                                             tips.get(&entry.get().1.commit.oid)
-                                                                .map(|refs| refs.join(" · "))
+                                                                .cloned()
                                                                 .unwrap_or_default()
                                                         })
                                                     })
@@ -1150,16 +1194,8 @@ fn graph<M: FilesModel>(
                             }
                         })
                         .trigger(
-                            view()
-                                .flex_row()
-                                .items_center()
-                                .w_full()
-                                .h(px(dimension::COMPACT_CONTROL_HEIGHT))
+                            git_field_frame(view().flex_row().items_center().w_full())
                                 .gap(px(space::XS))
-                                .px(px(space::XS))
-                                .modern_inset()
-                                .border(px(dimension::BORDER))
-                                .border_color(style::color(ColorRole::SoftBorder))
                                 .hover(|s| s.border_color(style::color(ColorRole::InputBorder)))
                                 .style_when(
                                     move || branch_open.get(),
@@ -1185,24 +1221,19 @@ fn graph<M: FilesModel>(
                                     })
                                     .flex_1()
                                     .min_w(px(0.0))
-                                    .modern_secondary()
                                     .truncate(),
                                 )
                                 .child(
                                     style::icon("chevron-down")
+                                        .size(px(dimension::COMPACT_ICON))
                                         .flex_none()
                                         .text_color(style::color(ColorRole::Muted)),
                                 ),
                         ),
                 )
                 .child(
-                    input()
-                        .h(px(dimension::COMPACT_CONTROL_HEIGHT))
-                        .modern_inset()
-                        .border(px(dimension::BORDER))
-                        .border_color(style::color(ColorRole::SoftBorder))
+                    git_field_frame(input())
                         .focus(|s| s.border_color(style::color(ColorRole::Focus)))
-                        .px(px(space::SM))
                         .label(move || tr(copy, MessageId::GitGraphSearch))
                         .placeholder(move || tr(copy, MessageId::GitGraphSearch))
                         .value(move || search.get())
@@ -1305,7 +1336,7 @@ fn graph<M: FilesModel>(
                         .element_ref(&graph_focus)
                         .child(when(
                             move || table.get(),
-                            move || graph_columns(graph_width, copy),
+                            move || graph_columns(columns, copy),
                         ))
                         .accessibility_description(move || {
                             SharedString::from(tr(copy, MessageId::GitTileGraph))
@@ -1383,16 +1414,16 @@ fn graph<M: FilesModel>(
         )
 }
 
-fn graph_cell(label: impl Fn() -> String + 'static, width: f32) -> Text {
+fn graph_cell(label: impl Fn() -> String + 'static, width: impl Fn() -> f32 + 'static) -> Text {
     text(label)
-        .w(px(width))
+        .w(move || px(width()))
         .flex_none()
         .truncate()
         .modern_secondary()
         .tabular_nums()
 }
 
-fn graph_columns(rails: Memo<f32>, copy: GitCopy) -> impl IntoElement {
+fn graph_columns(columns: Memo<GraphColumns>, copy: GitCopy) -> impl IntoElement {
     let label = move |id| move || tr(copy, id);
     view()
         .h(px(dimension::COMPACT_CONTROL_HEIGHT))
@@ -1403,7 +1434,9 @@ fn graph_columns(rails: Memo<f32>, copy: GitCopy) -> impl IntoElement {
         .gap(px(space::SM))
         .border_b(px(dimension::BORDER))
         .border_color(style::color(ColorRole::SoftBorder))
-        .child(graph_cell(label(MessageId::GitGraphLanes), 0.0).w(move || px(rails.get())))
+        .child(graph_cell(label(MessageId::GitGraphLanes), move || {
+            columns.get().rail
+        }))
         .child(
             text(label(MessageId::GitGraphSubject))
                 .modern_secondary()
@@ -1411,28 +1444,23 @@ fn graph_columns(rails: Memo<f32>, copy: GitCopy) -> impl IntoElement {
                 .min_w(px(0.0))
                 .truncate(),
         )
-        .child(graph_cell(label(MessageId::GitGraphAuthor), AUTHOR_WIDTH))
-        .child(graph_cell(label(MessageId::GitGraphTime), TIME_WIDTH).text_right())
-        .child(graph_cell(label(MessageId::GitGraphSha), SHA_WIDTH).text_right())
+        .child(graph_cell(label(MessageId::GitGraphAuthor), move || {
+            columns.get().author
+        }))
+        .child(graph_cell(label(MessageId::GitGraphTime), move || columns.get().time).text_right())
+        .child(graph_cell(label(MessageId::GitGraphSha), move || columns.get().sha).text_right())
 }
 
-fn graph_subject<M: FilesModel>(
-    model: Signal<M>,
-    copy: GitCopy,
+fn graph_subject(
     entry: ReadSignal<(Rc<LaneRow>, GitCommitTarget)>,
-    tips: Memo<std::collections::HashMap<String, Vec<String>>>,
+    tips: Memo<std::collections::HashMap<String, String>>,
 ) -> impl IntoElement {
-    let current = move || head::is_head(model, &entry.get().1.commit.oid);
     let refs = computed(move || {
-        let mut refs = tips.with(|tips| {
+        tips.with(|tips| {
             tips.get(&entry.get().1.commit.oid)
                 .cloned()
                 .unwrap_or_default()
-        });
-        if current() {
-            refs.insert(0, tr(copy, MessageId::GitHeadTag));
-        }
-        refs.join(" · ")
+        })
     });
     view()
         .flex_row()
@@ -1443,16 +1471,10 @@ fn graph_subject<M: FilesModel>(
         .child(when(
             move || refs.with(|refs| !refs.is_empty()),
             move || {
-                let role = move || {
-                    if current() {
-                        ColorRole::Accent
-                    } else {
-                        style::git_lane(entry.get().0.color)
-                    }
-                };
+                let role = move || style::git_lane(entry.get().0.color);
                 text(move || refs.get())
                     .min_w(px(0.0))
-                    .max_w(relative(0.44))
+                    .max_w(relative(0.38))
                     .truncate()
                     .modern_secondary()
                     .tabular_nums()
@@ -1462,13 +1484,7 @@ fn graph_subject<M: FilesModel>(
                     .bg(move || style::tint(role(), 0.10))
                     .border(px(dimension::BORDER))
                     .border_color(move || style::tint(role(), 0.32))
-                    .text_color(move || {
-                        style::color(if current() {
-                            ColorRole::Accent
-                        } else {
-                            ColorRole::Body
-                        })
-                    })
+                    .text_color(move || style::color(role()))
             },
         ))
         .child(
@@ -1624,11 +1640,8 @@ fn branch_name(full_ref: &str) -> String {
         .to_owned()
 }
 
-fn paint(row: &LaneRow, merge: bool, head: bool, width: f32) -> Painter {
-    let x = |lane: usize| {
-        (LANES_INSET + (lane.min(MAX_LANES - 1) as f32 + 0.5) * LANE_STEP)
-            .min((width - 6.0).max(0.0))
-    };
+fn paint(row: &LaneRow, merge: bool, head: bool, step: f32) -> Painter {
+    let x = |lane: usize| LANES_INSET + (lane.min(MAX_LANES - 1) as f32 + 0.5) * step;
     let center = ROW / 2.0;
     let ink = |index| {
         let color: AdaptiveColor = style::color(style::git_lane(index)).into();

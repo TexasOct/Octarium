@@ -37,9 +37,29 @@ fn count(copy: GitCopy, id: MessageId, value: usize) -> String {
     })
 }
 use octarium_ui_surface::{DrawerPage, Page, PageDescriptor, PageId};
-use octarium_ui_theme::style::{self, ModernStyled, dimension, space};
+use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space, typography};
 
 use super::FilesModel;
+
+fn git_field_height() -> impl Fn() -> f32 + Copy {
+    let type_role = style::ui_type(typography::TAB);
+    move || {
+        dimension::GIT_FIELD_HEIGHT
+            .max(type_role().line_height + (space::XS + dimension::BORDER) * 2.0)
+    }
+}
+
+fn git_field_frame<T: ModernStyled>(element: T) -> T {
+    let height = git_field_height();
+    element
+        .h(move || px(height()))
+        .modern_type(typography::TAB)
+        .text_color(style::color(ColorRole::Body))
+        .modern_inset()
+        .border(px(dimension::BORDER))
+        .border_color(style::color(ColorRole::SoftBorder))
+        .px(px(space::SM))
+}
 use crate::{
     git::{
         reader::{GitAction, GitIntent, GitLogPage, GitPresence, GitScope, GitView, LOG_PAGE},
@@ -1067,6 +1087,7 @@ pub fn git_panel_localized<M: FilesModel>(
                             move || {
                                 let tile = tile.clone();
                                 tiled::icon_action("git-branch", copy, MessageId::GitTileGraph)
+                                    .text_color(style::color(ColorRole::Accent))
                                     .on_press(move || {
                                         if let Some((open, scope)) = tile
                                             .as_ref()
@@ -1114,8 +1135,7 @@ pub fn git_panel_localized<M: FilesModel>(
                         let tab_list_ref = tab_list_ref.clone();
                         let back_list_ref = back_list_ref.clone();
                         view()
-                            .flex_row()
-                            .items_center()
+                            .flex_col()
                             .gap(px(space::XS))
                             .px(px(dimension::INSPECTOR_HEADER_INSET_X))
                             .pb(px(space::SM))
@@ -1209,47 +1229,55 @@ pub fn git_panel_localized<M: FilesModel>(
                                     move || {
                                         let back_submit = back_submit.clone();
                                         let back_list_ref = back_list_ref.clone();
-                                        style::compact_label_action("arrow-up")
-                                            .text_color(style::color(style::ColorRole::Accent))
-                                            .disabled(move || blocked.get())
-                                            .accessibility_label(move || {
-                                                Some(tr(copy, MessageId::GitBackToLatest).into())
-                                            })
-                                            .on_press(move || {
-                                                if blocked.get_untracked() {
-                                                    return;
-                                                }
-                                                scrolled.set(false);
-                                                want_older.set(false);
-                                                want_newer.set(false);
-                                                pending_scroll_top.set(true);
-                                                back_list_ref.scroll_to_offset(px(0.0), false);
-                                                let ready = model.with_untracked(|m| {
-                                                    let view = m.git();
-                                                    (!view.loading).then(|| {
-                                                        view.scope
-                                                            .clone()
-                                                            .map(|s| (s, view.generation))
-                                                    })
-                                                });
-                                                if let Some(Some((scope, generation))) = ready {
-                                                    pending_log_refresh.set(false);
-                                                    asked_older.set(None);
-                                                    asked_newer.set(None);
-                                                    let _ = back_submit(GitIntent {
-                                                        scope,
-                                                        generation,
-                                                        action: GitAction::Log(GitLogPage::Latest(
-                                                            LOG_PAGE,
-                                                        )),
+                                        view().flex_row().justify_end().child(
+                                            style::compact_label_action("arrow-up")
+                                                .modern_type(typography::TAB)
+                                                .text_color(style::color(ColorRole::Accent))
+                                                .disabled(move || blocked.get())
+                                                .accessibility_label(move || {
+                                                    Some(
+                                                        tr(copy, MessageId::GitBackToLatest).into(),
+                                                    )
+                                                })
+                                                .on_press(move || {
+                                                    if blocked.get_untracked() {
+                                                        return;
+                                                    }
+                                                    scrolled.set(false);
+                                                    want_older.set(false);
+                                                    want_newer.set(false);
+                                                    pending_scroll_top.set(true);
+                                                    back_list_ref.scroll_to_offset(px(0.0), false);
+                                                    let ready = model.with_untracked(|m| {
+                                                        let view = m.git();
+                                                        (!view.loading).then(|| {
+                                                            view.scope
+                                                                .clone()
+                                                                .map(|s| (s, view.generation))
+                                                        })
                                                     });
-                                                } else {
-                                                    pending_log_refresh.set(true);
-                                                }
-                                            })
-                                            .child(text(move || {
-                                                tr(copy, MessageId::GitBackToLatest)
-                                            }))
+                                                    if let Some(Some((scope, generation))) = ready {
+                                                        pending_log_refresh.set(false);
+                                                        asked_older.set(None);
+                                                        asked_newer.set(None);
+                                                        let _ = back_submit(GitIntent {
+                                                            scope,
+                                                            generation,
+                                                            action: GitAction::Log(
+                                                                GitLogPage::Latest(LOG_PAGE),
+                                                            ),
+                                                        });
+                                                    } else {
+                                                        pending_log_refresh.set(true);
+                                                    }
+                                                })
+                                                .child(
+                                                    text(move || {
+                                                        tr(copy, MessageId::GitBackToLatest)
+                                                    })
+                                                    .truncate(),
+                                                ),
+                                        )
                                     }
                                 },
                             ))
@@ -1645,11 +1673,12 @@ fn commit_detail<M: FilesModel>(
     };
     if maximized.is_some() {
         let body_width = signal(0.0_f32);
+        let field_height = git_field_height();
         let stacked = computed(move || body_width.get() < dimension::GIT_DETAIL_STACK_AT);
-        let filter = nsh_base::input()
+        let filter = git_field_frame(nsh_base::input())
+            .focus(|s| s.border_color(style::color(ColorRole::Focus)))
             .label(move || tr(copy, MessageId::GitFilterFiles))
             .placeholder(move || tr(copy, MessageId::GitFilterFiles))
-            .h(px(dimension::COMPACT_CONTROL_HEIGHT))
             .value(move || file_query.get())
             .on_change(move |query: &str| file_query.set(query.to_owned()))
             .flex_1()
@@ -1691,7 +1720,7 @@ fn commit_detail<M: FilesModel>(
                         |s| {
                             s.h(move || {
                                 let rows = commit_file_rows.with(|rows| rows.len().max(1));
-                                px((dimension::COMPACT_CONTROL_HEIGHT
+                                px((field_height()
                                     + (space::SM + dimension::BORDER) * 2.0
                                     + dimension::FILE_TREE_ROW_HEIGHT * rows as f32)
                                     .min(dimension::GIT_FILES_STACK_HEIGHT)
@@ -1719,15 +1748,20 @@ fn commit_detail<M: FilesModel>(
                                         |s| s.hidden(),
                                     )
                                     .child(
-                                        view().flex_row().items_center().child(filter).child(
-                                            tiled::icon_action(
-                                                "list",
-                                                copy,
-                                                MessageId::GitFlatFiles,
-                                            )
-                                            .selected(move || flat.get())
-                                            .on_press(move || flat.update(|v| *v = !*v)),
-                                        ),
+                                        view()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap(px(space::XS))
+                                            .child(filter)
+                                            .child(
+                                                tiled::icon_action(
+                                                    "list",
+                                                    copy,
+                                                    MessageId::GitFlatFiles,
+                                                )
+                                                .selected(move || flat.get())
+                                                .on_press(move || flat.update(|v| *v = !*v)),
+                                            ),
                                     )
                                     .child(tree),
                             ),

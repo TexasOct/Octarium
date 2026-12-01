@@ -10,7 +10,7 @@ use super::*;
 const SHORT_OID: usize = 8;
 
 /// The live overview wins; the last observation stands in until it arrives.
-fn head_of(view: &GitView) -> Option<&GitHead> {
+pub(super) fn head_of(view: &GitView) -> Option<&GitHead> {
     view.status()
         .map(|status| &status.head)
         .or_else(|| view.snapshot.as_ref().map(|s| &s.value.status.head))

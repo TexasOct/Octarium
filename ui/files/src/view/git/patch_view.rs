@@ -2,7 +2,7 @@
 use nsh_core::prelude::*;
 use octarium_api::git::{GitCommitFile, GitCommitTarget, GitDiffContent};
 use octarium_i18n::message::MessageId;
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, space};
+use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space, typography};
 
 use super::{FilesModel, GitCopy, Submit, presentation, read_button, tiled::icon_action, tr};
 use crate::git::{
@@ -92,12 +92,31 @@ pub(super) fn patch_parts<M: FilesModel>(
             && parsed.with(|p| p.as_ref().is_some_and(|p| !p.limited && !p.rows.is_empty()))
     });
     let has_patch = computed(move || input.with(Option::is_some));
-    let toolbar = view()
+    let toolbar_width = signal(0.0_f32);
+    let required_width = dimension::GIT_PATCH_IDENTITY_MIN
+        + (dimension::COMPACT_CONTROL_HEIGHT + space::XS)
+            * if preview {
+                7.0
+            } else if maximized.is_some() {
+                5.0
+            } else {
+                4.0
+            }
+        + if preview {
+            (space::SM + dimension::BORDER) * 2.0
+        } else {
+            0.0
+        };
+    let stacked = computed(move || has_patch.get() && toolbar_width.get() < required_width);
+    let identity_type = style::ui_type(typography::TAB);
+    let identity = view()
         .flex_row()
-        .flex_none()
-        .min_w(px(0.0))
         .items_center()
         .gap(px(space::XS))
+        .flex_1()
+        .min_w(px(0.0))
+        .min_h(move || px(dimension::COMPACT_CONTROL_HEIGHT.max(identity_type().line_height)))
+        .style_when(move || stacked.get(), |s| s.flex_none().w_full())
         .child(when(
             move || maximized.is_some(),
             move || {
@@ -118,7 +137,17 @@ pub(super) fn patch_parts<M: FilesModel>(
             .truncate()
             .min_w(px(0.0))
             .flex_1()
-            .modern_secondary(),
+            .modern_type(typography::TAB)
+            .text_color(style::color(ColorRole::Body)),
+        );
+    let actions = view()
+        .flex_row()
+        .items_center()
+        .flex_none()
+        .gap(px(space::XS))
+        .style_when(
+            move || stacked.get(),
+            |s| s.w_full().justify_end().flex_wrap(),
         )
         .child(
             view()
@@ -174,6 +203,17 @@ pub(super) fn patch_parts<M: FilesModel>(
                 ),
         )
         .children(attached.map(|header| header.actions));
+    let toolbar = view()
+        .test_id("git-patch-toolbar")
+        .flex_row()
+        .flex_none()
+        .items_center()
+        .min_w(px(0.0))
+        .gap(px(space::XS))
+        .on_layout(move |frame: &Bounds<Points>| toolbar_width.set(frame.size.width.0))
+        .style_when(move || stacked.get(), |s| s.flex_col())
+        .child(identity)
+        .child(actions);
     let body = view()
         .flex_col()
         .min_w(px(0.0))
