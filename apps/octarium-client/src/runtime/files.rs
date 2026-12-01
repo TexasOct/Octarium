@@ -11,6 +11,27 @@ impl Connection {
         self.editors.try_lock().ok()?.get(workspace).cloned()
     }
 
+    pub(crate) fn workspace_files(&self, workspace: &WorkspaceKey) -> Option<crate::RemoteFiles> {
+        let lane = self
+            .workspace_lanes
+            .try_lock()
+            .ok()?
+            .get(workspace)
+            .and_then(std::sync::Weak::upgrade)?;
+        (lane.invalidation().is_none()).then(|| lane.files())
+    }
+
+    pub(crate) async fn load_workspace_image(
+        &self,
+        workspace: &WorkspaceKey,
+        file: &octarium_domain::workspace::WorkspaceFileId,
+    ) -> Result<octarium_store::files::FileImage, octarium_store::files::FileOperationError> {
+        let files = self
+            .workspace_files(workspace)
+            .ok_or(octarium_store::files::FileOperationError::Denied)?;
+        files.load_image_async(file).await
+    }
+
     /// A busy registry is unavailable, not an empty authoritative observation.
     pub(crate) fn retained_editors(&self) -> Option<Vec<Editor>> {
         Some(self.editors.try_lock().ok()?.values().cloned().collect())

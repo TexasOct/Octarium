@@ -90,7 +90,7 @@ impl SourceFiles for RemoteWorkspace {
     }
 }
 
-fn path(file: &WorkspaceFileId) -> Result<WirePath, FileOperationError> {
+pub(super) fn path(file: &WorkspaceFileId) -> Result<WirePath, FileOperationError> {
     WirePath::from_path(file.as_path()).map_err(|_| FileOperationError::Denied)
 }
 fn fingerprint(value: WireFileValue) -> Result<FileFingerprint, FileOperationError> {
@@ -99,7 +99,7 @@ fn fingerprint(value: WireFileValue) -> Result<FileFingerprint, FileOperationErr
         _ => Err(unexpected()),
     }
 }
-fn unexpected() -> FileOperationError {
+pub(super) fn unexpected() -> FileOperationError {
     FileOperationError::ReadFailed("Unexpected daemon editor response".into())
 }
 fn call(
@@ -111,7 +111,7 @@ fn call(
         .map_err(|e| FileOperationError::ReadFailed(e.to_string()))?
         .map_err(failure)
 }
-fn failure(error: WireFileFailure) -> FileOperationError {
+pub(super) fn failure(error: WireFileFailure) -> FileOperationError {
     match error {
         WireFileFailure::Denied => FileOperationError::Denied,
         WireFileFailure::Missing => FileOperationError::Missing,

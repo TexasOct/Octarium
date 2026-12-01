@@ -127,3 +127,155 @@ fn persisted_file_identity_preserves_failures_and_rejects_foreign_replies() {
         assert_eq!(files.resolve_file(&file).unwrap_err(), expected);
     }
 }
+
+#[test]
+fn load_image_async_reassembles_chunks_verifies_digest_and_closes_handle() {
+    use std::sync::{Arc, Mutex};
+
+    use octarium_store::files::{FileOperationError, WorkspaceService};
+    use octarium_wire::files::WireFileFingerprint;
+
+    let workspace = workspace();
+    let dir = tempfile::tempdir().unwrap();
+    let assets_dir = dir.path().join("assets");
+    std::fs::create_dir_all(&assets_dir).unwrap();
+    let payload: Vec<u8> = (0..=255_u8).cycle().take(1024).collect();
+    std::fs::write(assets_dir.join("demo.png"), &payload).unwrap();
+    let file = WorkspaceFileId::new("assets/demo.png").unwrap();
+    let fingerprint = WorkspaceService::for_workspace(dir.path(), workspace.workspace.clone())
+        .unwrap()
+        .load_image(&workspace.workspace, &file)
+        .unwrap()
+        .fingerprint()
+        .clone();
+    let closed = Arc::new(Mutex::new(Vec::<u64>::new()));
+    let closed_hook = closed.clone();
+    let payload_for_peer = payload.clone();
+    let workspace_for_peer = workspace.clone();
+    let artifact = WireClientImport {
+        schema: WIRE_SCHEMA_VERSION,
+        backend: octarium_wire::ids::WireBackendId::from_api(&workspace.backend),
+        format: octarium_wire::registry::CLIENT_IMPORT_FORMAT.into(),
+        bytes: vec![],
+    };
+    let peer = ScriptedControl::with_files(
+        artifact,
+        serde_json::json!({"projects": [], "workspaces": [], "workspace_naming": {}}),
+        move |request| {
+            let outcome = match request.operation {
+                WireFileOperation::ImageOpen { path } => Ok(WireFileValue::Image {
+                    image: 42,
+                    path,
+                    fingerprint: WireFileFingerprint::from(&fingerprint),
+                    size: payload_for_peer.len() as u64,
+                }),
+                WireFileOperation::ImageRead { image, offset } => {
+                    assert_eq!(image, 42);
+                    let start = offset as usize;
+                    let end = (start + 300).min(payload_for_peer.len());
+                    Ok(WireFileValue::ImageChunk {
+                        image,
+                        offset,
+                        bytes: payload_for_peer[start..end].to_vec(),
+                    })
+                }
+                WireFileOperation::ImageClose { image } => {
+                    closed_hook.lock().unwrap().push(image);
+                    Ok(WireFileValue::Closed)
+                }
+                other => panic!("unexpected operation {other:?}"),
+            };
+            WireFileReply {
+                schema: WIRE_SCHEMA_VERSION,
+                workspace: (&workspace_for_peer).into(),
+                outcome,
+            }
+        },
+    );
+    let files = RemoteFiles::new(
+        peer.control.client().clone(),
+        workspace,
+        peer.control.bootstrap(),
+    );
+    let loaded = crate::async_runtime::block_on(files.load_image_async(&file)).unwrap();
+    assert_eq!(loaded.file_id(), &file);
+    assert_eq!(loaded.bytes().as_ref(), payload.as_slice());
+    assert_eq!(*closed.lock().unwrap(), vec![42]);
+
+    let bad_files = RemoteFiles::new(
+        peer.control.client().clone(),
+        WorkspaceKey {
+            backend: files.workspace().backend.clone(),
+            workspace: octarium_domain::workspace::WorkspaceId::new(),
+        },
+        peer.control.bootstrap(),
+    );
+    assert!(matches!(
+        crate::async_runtime::block_on(bad_files.load_image_async(&file)),
+        Err(FileOperationError::ReadFailed(_))
+    ));
+}
+
+#[test]
+fn load_image_async_rejects_digest_mismatch_and_closes_handle() {
+    use std::sync::{Arc, Mutex};
+
+    use octarium_store::files::{FileFingerprint, FileOperationError};
+    use octarium_wire::files::WireFileFingerprint;
+
+    let workspace = workspace();
+    let file = WorkspaceFileId::new("assets/bad.png").unwrap();
+    let payload = b"corrupted-bytes".to_vec();
+    let fingerprint = FileFingerprint {
+        size: payload.len() as u64,
+        modified_nanos: None,
+        identity: None,
+        content_digest: [9_u8; 32],
+    };
+    let closed = Arc::new(Mutex::new(Vec::<u64>::new()));
+    let closed_hook = closed.clone();
+    let workspace_for_peer = workspace.clone();
+    let artifact = WireClientImport {
+        schema: WIRE_SCHEMA_VERSION,
+        backend: octarium_wire::ids::WireBackendId::from_api(&workspace.backend),
+        format: octarium_wire::registry::CLIENT_IMPORT_FORMAT.into(),
+        bytes: vec![],
+    };
+    let peer = ScriptedControl::with_files(
+        artifact,
+        serde_json::json!({"projects": [], "workspaces": [], "workspace_naming": {}}),
+        move |request| {
+            let outcome = match request.operation {
+                WireFileOperation::ImageOpen { path } => Ok(WireFileValue::Image {
+                    image: 7,
+                    path,
+                    fingerprint: WireFileFingerprint::from(&fingerprint),
+                    size: payload.len() as u64,
+                }),
+                WireFileOperation::ImageRead { image, offset } => Ok(WireFileValue::ImageChunk {
+                    image,
+                    offset,
+                    bytes: payload.clone(),
+                }),
+                WireFileOperation::ImageClose { image } => {
+                    closed_hook.lock().unwrap().push(image);
+                    Ok(WireFileValue::Closed)
+                }
+                other => panic!("unexpected operation {other:?}"),
+            };
+            WireFileReply {
+                schema: WIRE_SCHEMA_VERSION,
+                workspace: (&workspace_for_peer).into(),
+                outcome,
+            }
+        },
+    );
+    let files = RemoteFiles::new(
+        peer.control.client().clone(),
+        workspace,
+        peer.control.bootstrap(),
+    );
+    let err = crate::async_runtime::block_on(files.load_image_async(&file)).unwrap_err();
+    assert!(matches!(err, FileOperationError::ChangedDuringOperation));
+    assert_eq!(*closed.lock().unwrap(), vec![7]);
+}
