@@ -216,6 +216,40 @@ pub fn unsaved_documents(view: &crate::editor::EditorView) -> usize {
         .count()
 }
 
+/// Facts the window publishes for a file's close consent.
+pub struct CloseHost {
+    pub label: Option<FileTabLabel>,
+    pub connected: bool,
+}
+
+/// This kind's close-consent implementation.
+pub struct CloseSource;
+impl octarium_ui_surface::window::close::CloseKindSource for CloseSource {
+    fn id(&self) -> &'static str {
+        "file"
+    }
+
+    fn close_kind(
+        &self,
+        identity: &dyn std::any::Any,
+        host: Option<&dyn std::any::Any>,
+    ) -> Option<CloseKind> {
+        let file = identity.downcast_ref::<WorkspaceFileId>()?;
+        let host = host?.downcast_ref::<CloseHost>()?;
+        Some(
+            FileTab {
+                file,
+                label: host.label.as_ref(),
+                connected: host.connected,
+                copy: None,
+                commit_rename: None,
+            }
+            .close_kind(),
+        )
+    }
+}
+pub const CLOSE_SOURCE: CloseSource = CloseSource;
+
 /// The confirmation copy for closing one file. A connected editor asks for a
 /// decision; an unsaved buffer of a disconnected lane asks to confirm.
 pub fn file_close_prompt(name: &str, connected: bool) -> ClosePrompt {

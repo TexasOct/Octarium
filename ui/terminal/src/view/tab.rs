@@ -205,6 +205,38 @@ impl octarium_ui_surface::window::close::CloseSummary for Summary {
 }
 pub const SUMMARY: Summary = Summary;
 
+/// Facts the window publishes for a terminal's close consent.
+pub struct CloseHost {
+    pub projection: Option<TabProjection>,
+}
+
+/// This kind's close-consent implementation.
+pub struct CloseSource;
+impl octarium_ui_surface::window::close::CloseKindSource for CloseSource {
+    fn id(&self) -> &'static str {
+        "terminal"
+    }
+
+    fn close_kind(
+        &self,
+        identity: &dyn std::any::Any,
+        host: Option<&dyn std::any::Any>,
+    ) -> Option<CloseKind> {
+        identity.downcast_ref::<u64>()?;
+        let host = host?.downcast_ref::<CloseHost>()?;
+        Some(
+            TerminalTab {
+                projection: host.projection.clone(),
+                agent_kind: None,
+                status: None,
+                copy: None,
+            }
+            .close_kind(),
+        )
+    }
+}
+pub const CLOSE_SOURCE: CloseSource = CloseSource;
+
 /// The confirmation copy for a terminal that may still be running.
 pub fn terminal_close_prompt(projection: Option<&TabProjection>) -> ClosePrompt {
     let name = projection.and_then(|projection| {

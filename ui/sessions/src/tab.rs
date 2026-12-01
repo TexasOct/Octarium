@@ -118,8 +118,13 @@ impl SessionTab<'_> {
     /// A session that may still be running asks before stopping; any other
     /// state closes directly.
     pub fn close_kind(&self) -> CloseKind {
-        if self.running() {
-            CloseKind::Confirm(session_close_prompt(&self.close_title()))
+        Self::close_kind_for(self.state.as_ref(), &self.close_title())
+    }
+
+    /// The same rule for a host that already holds the merged label.
+    pub fn close_kind_for(state: Option<&RuntimeState>, title: &str) -> CloseKind {
+        if state.is_some_and(RuntimeState::blocks_archive) {
+            CloseKind::Confirm(session_close_prompt(title))
         } else {
             CloseKind::Direct
         }
@@ -260,6 +265,32 @@ impl octarium_ui_surface::window::close::CloseSummary for Summary {
     }
 }
 pub const SUMMARY: Summary = Summary;
+
+/// Facts the window publishes for a session's close consent.
+pub struct CloseHost {
+    /// The merged label the tab already shows.
+    pub title: String,
+    pub state: Option<RuntimeState>,
+}
+
+/// This kind's close-consent implementation.
+pub struct CloseSource;
+impl octarium_ui_surface::window::close::CloseKindSource for CloseSource {
+    fn id(&self) -> &'static str {
+        "session"
+    }
+
+    fn close_kind(
+        &self,
+        identity: &dyn std::any::Any,
+        host: Option<&dyn std::any::Any>,
+    ) -> Option<CloseKind> {
+        identity.downcast_ref::<octarium_api::SessionKey>()?;
+        let host = host?.downcast_ref::<CloseHost>()?;
+        Some(SessionTab::close_kind_for(host.state.as_ref(), &host.title))
+    }
+}
+pub const CLOSE_SOURCE: CloseSource = CloseSource;
 
 /// Confirmation copy for stopping a running session.
 pub fn session_close_prompt(title: &str) -> ClosePrompt {

@@ -48,7 +48,7 @@ pub(crate) trait ClosePolicy {
     fn close_requirement(&self, state: &ViewState) -> CloseRequirement;
 }
 
-fn map_kind(kind: octarium_ui_surface::window::close::CloseKind) -> CloseRequirement {
+pub(super) fn map_kind(kind: octarium_ui_surface::window::close::CloseKind) -> CloseRequirement {
     use octarium_ui_surface::window::close::CloseKind;
     match kind {
         CloseKind::Direct => CloseRequirement::Direct,
@@ -57,84 +57,14 @@ fn map_kind(kind: octarium_ui_surface::window::close::CloseKind) -> CloseRequire
     }
 }
 
-fn file_label(state: &ViewState) -> Option<octarium_ui_files::view::editor::FileTabLabel> {
-    state
-        .model
-        .with_untracked(|model| model.selected.clone())
-        .and_then(|workspace| state.file_editor(&workspace))
-        .and_then(|editor| octarium_ui_files::view::editor::file_tab_label(&editor.view()))
-}
-
-/// The window supplies facts; the tab that owns the resource decides whether
-/// consent is needed and with which copy.
+/// Each registered kind owns consent; policy only routes the item.
 fn leaf_requirement(state: &ViewState, item: &PaneItem) -> CloseRequirement {
-    let copy = state.shell_copy();
-    match item {
-        PaneItem::Session(key) => {
-            let saved = state.saved_session_tab_labels.get_untracked();
-            let cached = saved
-                .as_ref()
-                .filter(|(workspace, _)| workspace == &key.workspace)
-                .and_then(|(_, labels)| labels.get(&key.session.0))
-                .cloned();
-            state.model.with_untracked(|model| {
-                let row = model.sessions.iter().find(|row| &row.key == key);
-                let tab = octarium_ui_sessions::tab::SessionTab {
-                    facts: model.session_tab_facts(key, cached.as_ref()),
-                    state: row.map(|row| row.state.clone()),
-                    status: None,
-                    copy,
-                    commit_rename: None,
-                };
-                map_kind(tab.close_kind())
-            })
-        }
-        PaneItem::File(file) => {
-            let label = file_label(state);
-            let tab = octarium_ui_files::view::files::FileTab {
-                file,
-                label: label.as_ref(),
-                connected: state.connection.is_some(),
-                copy,
-                commit_rename: None,
-            };
-            map_kind(tab.close_kind())
-        }
-        PaneItem::Terminal(request) => {
-            let projection = state
-                .terminal_projection
-                .with_untracked(|m| m.get(request).cloned());
-            let tab = octarium_ui_terminal::view::TerminalTab {
-                projection,
-                agent_kind: None,
-                status: None,
-                copy,
-            };
-            map_kind(tab.close_kind())
-        }
-    }
+    state.close_targets.requirement(state, item)
 }
 
 impl ClosePolicy for PaneItem {
     fn close_requirement(&self, state: &ViewState) -> CloseRequirement {
         leaf_requirement(state, self)
-    }
-}
-
-struct WindowSnapshots {
-    sessions: octarium_ui_sessions::tab::CloseSnapshot,
-    terminals: octarium_ui_terminal::view::CloseSnapshot,
-    files: octarium_ui_files::view::files::CloseSnapshot,
-}
-
-impl octarium_ui_surface::window::close::CloseSnapshots for WindowSnapshots {
-    fn snapshot(&self, kind: &'static str) -> Option<&dyn std::any::Any> {
-        match kind {
-            "session" => Some(&self.sessions),
-            "terminal" => Some(&self.terminals),
-            "file" => Some(&self.files),
-            _ => None,
-        }
     }
 }
 
@@ -173,43 +103,9 @@ pub(crate) fn assess_leaf_close(state: &ViewState, items: &[PaneItem]) -> CloseR
     if items.len() == 1 {
         return items[0].close_requirement(state);
     }
-    let mut running_sessions = 0usize;
-    let mut running_terminals = 0usize;
-    let mut dirty_files = 0usize;
-    for item in items {
-        match item {
-            PaneItem::Session(_)
-                if matches!(leaf_requirement(state, item), CloseRequirement::Confirm(_)) =>
-            {
-                running_sessions += 1
-            }
-            PaneItem::Terminal(_)
-                if matches!(leaf_requirement(state, item), CloseRequirement::Confirm(_)) =>
-            {
-                running_terminals += 1
-            }
-            PaneItem::File(file) => {
-                let label = file_label(state);
-                let tab = octarium_ui_files::view::files::FileTab {
-                    file,
-                    label: label.as_ref(),
-                    connected: false,
-                    copy: None,
-                    commit_rename: None,
-                };
-                if tab.needs_saving() {
-                    dirty_files += 1;
-                }
-            }
-            _ => {}
-        }
-    }
-    let summary = state.close_groups.rows_for(|id| match id {
-        "session" => running_sessions,
-        "terminal" => running_terminals,
-        "file" => dirty_files,
-        _ => 0,
-    });
+    let summary = state
+        .close_groups
+        .rows(&state.close_targets.snapshots(state, items));
     if summary.is_empty() {
         return CloseRequirement::Direct;
     }
@@ -235,78 +131,7 @@ pub(crate) struct WindowCloseCopy {
 /// Assesses a window-wide close without knowing which window action asked:
 /// the caller supplies the prompt copy, the tabs supply the live state.
 pub(crate) fn assess_window_close(state: &ViewState, copy: WindowCloseCopy) -> CloseRequirement {
-    let sessions = octarium_ui_sessions::tab::CloseSnapshot {
-        states: state
-            .model
-            .with_untracked(|model| model.sessions.iter().map(|row| row.state.clone()).collect()),
-    };
-    let controllers = state.connection.as_ref().and_then(|connection| {
-        connection.terminal_bindings().map(|bindings| {
-            bindings
-                .iter()
-                .map(|binding| octarium_ui_terminal::view::ControllerSnapshot {
-                    state: binding.controller.latest().map(|view| view.state),
-                    generation: binding.controller.generation(),
-                })
-                .collect::<Vec<_>>()
-        })
-    });
-    let terminals = match controllers {
-        Some(controllers) => octarium_ui_terminal::view::CloseSnapshot {
-            tabs: Vec::new(),
-            controllers,
-        },
-        None => octarium_ui_terminal::view::CloseSnapshot {
-            tabs: state.terminal_projection.with_untracked(|projection| {
-                projection
-                    .values()
-                    .map(|entry| entry.state.get_untracked())
-                    .collect()
-            }),
-            controllers: Vec::new(),
-        },
-    };
-    let documents = if let Some(editors) = state
-        .connection
-        .as_ref()
-        .and_then(|connection| connection.retained_editors())
-    {
-        editors
-            .iter()
-            .flat_map(|editor| {
-                let view = editor.view();
-                view.documents
-                    .iter()
-                    .map(|document| document.dirty)
-                    .collect::<Vec<_>>()
-            })
-            .collect()
-    } else {
-        #[cfg(test)]
-        {
-            state
-                .fixture_editors
-                .borrow()
-                .values()
-                .flat_map(|editor| {
-                    let view = editor.view();
-                    view.documents
-                        .iter()
-                        .map(|document| document.dirty)
-                        .collect::<Vec<_>>()
-                })
-                .collect()
-        }
-        #[cfg(not(test))]
-        {
-            Vec::new()
-        }
-    };
-    let snapshots = WindowSnapshots {
-        sessions,
-        terminals,
-        files: octarium_ui_files::view::files::CloseSnapshot { documents },
-    };
+    let snapshots = state.close_targets.window_snapshots(state);
 
     let pending_close = state.closes.with_untracked(|q| {
         q.requests

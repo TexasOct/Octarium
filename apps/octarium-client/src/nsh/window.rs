@@ -103,6 +103,9 @@ pub(crate) struct ViewState {
     pub(crate) model: Signal<Model>,
     /// Registered resource kinds for window close summaries.
     pub(crate) close_groups: Rc<octarium_ui_surface::window::close::CloseGroups>,
+    pub(crate) close_kind_sources:
+        Rc<octarium_ui_surface::window::close::CloseKindSources>,
+    pub(crate) close_targets: crate::nsh::window::closing::CloseTargets,
     /// Dock navigation observes workspace changes, not transcript publications.
     pub(crate) selected_workspace: Memo<Option<octarium_api::WorkspaceKey>>,
     pub(crate) page: Signal<Page>,

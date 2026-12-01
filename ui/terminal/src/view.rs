@@ -37,7 +37,8 @@ pub use body::{
 pub use octarium_ui_theme::brand::agent_icon;
 pub use page::{TerminalPageCopy, TerminalPageText, localize_terminal_page_text};
 pub use tab::{
-    CloseSnapshot, ControllerSnapshot, SUMMARY, Summary, TabProjection, TerminalTab,
+    CLOSE_SOURCE, CloseHost, CloseSnapshot, CloseSource, ControllerSnapshot, SUMMARY, Summary,
+    TabProjection, TerminalTab,
     TerminalTabLabel, agent_product_name, observe_terminal_tab_agent, terminal_close_prompt,
     terminal_tab_label,
 };

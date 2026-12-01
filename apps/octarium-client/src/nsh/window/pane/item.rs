@@ -13,4 +13,22 @@ impl PaneItem {
     pub(super) fn is_session(&self) -> bool {
         matches!(self, Self::Session(_))
     }
+
+    /// The registered kind id for this identity.
+    pub(crate) fn kind(&self) -> &'static str {
+        match self {
+            Self::Session(_) => "session",
+            Self::File(_) => "file",
+            Self::Terminal(_) => "terminal",
+        }
+    }
+
+    /// The kind-specific identity, opaque to registries.
+    pub(crate) fn identity(&self) -> &dyn std::any::Any {
+        match self {
+            Self::Session(key) => key,
+            Self::File(file) => file,
+            Self::Terminal(request) => request,
+        }
+    }
 }

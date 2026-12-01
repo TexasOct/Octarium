@@ -264,6 +264,43 @@ impl CloseKind {
     }
 }
 
+/// A registered kind's close consent, from its own identity and host facts.
+///
+/// Only the closing behavior is constrained here; a kind that cannot close
+/// simply does not register a source.
+pub trait CloseKindSource {
+    fn id(&self) -> &'static str;
+    fn close_kind(
+        &self,
+        identity: &dyn std::any::Any,
+        host: Option<&dyn std::any::Any>,
+    ) -> Option<CloseKind>;
+}
+
+/// The registered close-consent sources, keyed by identity id.
+#[derive(Default)]
+pub struct CloseKindSources {
+    sources: Vec<(&'static str, &'static dyn CloseKindSource)>,
+}
+
+impl CloseKindSources {
+    pub fn register(&mut self, source: &'static dyn CloseKindSource) {
+        self.sources.push((source.id(), source));
+    }
+
+    pub fn close_kind(
+        &self,
+        id: &'static str,
+        identity: &dyn std::any::Any,
+        host: Option<&dyn std::any::Any>,
+    ) -> Option<CloseKind> {
+        self.sources
+            .iter()
+            .find(|(key, _)| *key == id)
+            .and_then(|(_, source)| source.close_kind(identity, host))
+    }
+}
+
 /// One resource kind's row in a window-wide close summary.
 ///
 /// The host counts live instances; the kind owns its icon, wording and danger

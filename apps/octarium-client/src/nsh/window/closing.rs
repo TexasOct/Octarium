@@ -1,5 +1,7 @@
 //! Window-retained close operations, independent of the mounted pane body.
 pub(crate) mod policy;
+mod targets;
+pub(crate) use targets::CloseTargets;
 pub(crate) mod queue;
 
 use std::{cell::RefCell, rc::Rc};
