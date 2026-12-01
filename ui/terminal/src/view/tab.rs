@@ -34,6 +34,8 @@ pub struct TabProjection {
 pub struct TerminalTab {
     /// Owned so the Dock can project a tab without borrowing the observation map.
     pub projection: Option<TabProjection>,
+    /// The intent the host already knows, for tabs without an observation.
+    pub agent_kind: Option<octarium_api::terminal_agents::TerminalAgentKind>,
     /// The activity light, absent when the host only projects labels.
     pub status: Option<Memo<StatusLight>>,
     pub copy: ReadSignal<Rc<RefCell<I18n>>>,
@@ -41,16 +43,17 @@ pub struct TerminalTab {
 
 impl TerminalTab {
     fn label(&self) -> TerminalTabLabel {
-        let (state, intent, observed) =
-            self.projection
-                .as_ref()
-                .map_or((TerminalTabState::NotStarted, None, None), |projection| {
-                    (
-                        projection.state.get(),
-                        projection.agent_kind,
-                        projection.agent.get(),
-                    )
-                });
+        let (state, intent, observed) = self.projection.as_ref().map_or(
+            (TerminalTabState::NotStarted, None, None),
+            |projection| {
+                (
+                    projection.state.get(),
+                    projection.agent_kind,
+                    projection.agent.get(),
+                )
+            },
+        );
+        let intent = self.agent_kind.or(intent);
         let copy = self.copy;
         copy.with(|i18n| {
             terminal_tab_label(&mut i18n.borrow_mut(), state, intent, observed.as_deref())

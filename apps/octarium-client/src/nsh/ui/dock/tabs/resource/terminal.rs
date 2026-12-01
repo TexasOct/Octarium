@@ -9,6 +9,7 @@ impl DockTab for TerminalTab {
     fn project(self, cx: &Context<'_>) -> (Presentation, Menu) {
         let tab = octarium_ui_terminal::view::TerminalTab {
             projection: cx.terminals.with(|bindings| bindings.get(&self.0).cloned()),
+            agent_kind: None,
             status: None,
             copy: cx.copy,
         };

@@ -275,7 +275,32 @@ pub(crate) fn tabs(
                                                         select.select(row.get_untracked().item);
                                                     }
                                                 })
-                                                .child(marks::leading(row))
+                                                .child({
+                                                    let status = computed(move || row.with(|r| r.indicator.status));
+                                                    dynamic({
+                                                        let model = state.model;
+                                                        let terminals = state.terminal_projection;
+                                                        let saved = state.saved_session_tab_labels;
+                                                        move || {
+                                                            let item = row.with(|row| row.item.clone());
+                                                            model.with(|m| {
+                                                                let label = file_label.get();
+                                                                let saved = saved.get();
+                                                                dispatch::decoration(
+                                                                    &item,
+                                                                    &resource::Context {
+                                                                        copy,
+                                                                        model: m,
+                                                                        file_label: label.as_ref(),
+                                                                        saved_session_labels: saved.as_ref(),
+                                                                        terminals,
+                                                                    },
+                                                                    status,
+                                                                )
+                                                            })
+                                                        }
+                                                    })
+                                                })
                                                 .child(when(
                                                     move || row.get().presentation.dirty,
                                                     || {
@@ -568,7 +593,7 @@ fn tab_label(copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>, row: &TabRow) -
     label
 }
 mod commands;
-mod marks;
+mod dispatch;
 mod resource;
 #[cfg(test)]
 mod tests;

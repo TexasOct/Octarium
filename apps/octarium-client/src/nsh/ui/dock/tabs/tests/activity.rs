@@ -300,39 +300,42 @@ fn background_completion_is_unread_until_the_window_regains_focus() {
 
 #[component]
 fn MarksFixture() -> impl IntoElement {
-    let make = |terminal: bool, indicator: Indicator| {
-        let key = key("marks");
-        let agent = octarium_ui_theme::brand::agent_mark("pi");
-        let row = signal(TabRow {
-            item: if terminal {
-                PaneItem::Terminal(7)
-            } else {
-                PaneItem::Session(key.clone())
-            },
-            scope: MenuScope {
-                workspace: Some(key.workspace),
-                request: 1,
-                service: None,
-            },
-            presentation: resource::Presentation {
-                title: String::new(),
-                close_title: String::new(),
-                accessibility: String::new(),
-                mark: if terminal {
-                    resource::Mark::Terminal(agent)
-                } else {
-                    resource::Mark::Session(agent)
+    use octarium_api::terminal_agents::TerminalAgentKind;
+    use octarium_ui_surface::window::tab::Tab;
+    let copy = signal_with(
+        Rc::new(RefCell::new(I18n::new(
+            octarium_domain::settings::locale::SupportedLocale::EnUs,
+        ))),
+        SignalEquals::Never,
+    )
+    .read_only();
+    let make = move |terminal: bool, indicator: Indicator| {
+        let status = computed(move || indicator.status);
+        let tab = if terminal {
+            octarium_ui_terminal::view::TerminalTab {
+                projection: None,
+                agent_kind: Some(TerminalAgentKind::Pi),
+                status: Some(status),
+                copy,
+            }
+            .decoration()
+        } else {
+            octarium_ui_sessions::tab::SessionTab {
+                facts: octarium_ui_sessions::tab::SessionTabFacts {
+                    saved: Some(octarium_ui_sessions::tab::SavedLabel {
+                        title: "marks",
+                        agent: Some(TerminalAgentKind::Pi),
+                    }),
+                    ..Default::default()
                 },
-                dirty: false,
-            },
-            menu: if terminal {
-                resource::Menu::Terminal(7)
-            } else {
-                resource::Menu::Session(None)
-            },
-            indicator,
-        });
-        marks::leading(row.read_only())
+                state: None,
+                status: Some(status),
+                copy,
+                commit_rename: None,
+            }
+            .decoration()
+        };
+        view().child(tab)
     };
     let running = Indicator {
         status: StatusLight::Running,
@@ -367,6 +370,7 @@ fn MarksFixture() -> impl IntoElement {
             },
         )))
 }
+
 fn animation_count(app: &MenuHarness, label: &str) -> usize {
     app.styles
         .iter()
