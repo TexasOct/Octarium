@@ -346,7 +346,7 @@ impl ViewState {
         on_confirm: Rc<dyn Fn()>,
         on_cancel: Rc<dyn Fn()>,
     ) {
-        let requirement = policy::assess_window_close(self, kind);
+        let requirement = policy::assess_window_close(self, kind.copy());
         self.request_window_close_with(requirement, on_confirm, on_cancel);
     }
 

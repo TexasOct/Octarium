@@ -155,6 +155,33 @@ fn build_summary_items(
     items
 }
 
+impl WindowCloseKind {
+    pub(crate) fn copy(self) -> WindowCloseCopy {
+        let (title, detail, action) = match self {
+            Self::CloseWindow => (
+                MessageId::WindowConfirmCloseTitle,
+                MessageId::WindowConfirmCloseDetail,
+                MessageId::WindowConfirmCloseAction,
+            ),
+            Self::QuitApp => (
+                MessageId::WindowConfirmQuitTitle,
+                MessageId::WindowConfirmQuitDetail,
+                MessageId::WindowConfirmQuitAction,
+            ),
+            Self::QuitService => (
+                MessageId::WindowConfirmQuitServiceTitle,
+                MessageId::WindowConfirmQuitServiceDetail,
+                MessageId::WindowConfirmQuitServiceAction,
+            ),
+        };
+        WindowCloseCopy {
+            title: UiText::message(title),
+            detail: UiText::message(detail),
+            action: UiText::message(action),
+        }
+    }
+}
+
 /// Evaluates all tabs in a pane to decide whether closing the whole pane needs confirmation.
 pub(crate) fn assess_leaf_close(state: &ViewState, items: &[PaneItem]) -> CloseRequirement {
     if items.is_empty() {
@@ -210,8 +237,16 @@ pub(crate) fn assess_leaf_close(state: &ViewState, items: &[PaneItem]) -> CloseR
     )
 }
 
-/// Evaluates window-wide active runs and unsaved files before closing or quitting.
-pub(crate) fn assess_window_close(state: &ViewState, kind: WindowCloseKind) -> CloseRequirement {
+/// The copy for a window-scoped close, supplied by the caller.
+pub(crate) struct WindowCloseCopy {
+    pub(crate) title: UiText,
+    pub(crate) detail: UiText,
+    pub(crate) action: UiText,
+}
+
+/// Assesses a window-wide close without knowing which window action asked:
+/// the caller supplies the prompt copy, the tabs supply the live state.
+pub(crate) fn assess_window_close(state: &ViewState, copy: WindowCloseCopy) -> CloseRequirement {
     let running_sessions = state.model.with_untracked(|model| {
         let saved = state.saved_session_tab_labels.get_untracked();
         model
@@ -273,7 +308,7 @@ pub(crate) fn assess_window_close(state: &ViewState, kind: WindowCloseKind) -> C
         if let Some(editors) = connection.retained_editors() {
             dirty_files = editors
                 .iter()
-                .map(|editor| editor.view().documents.iter().filter(|d| d.dirty).count())
+                .map(|editor| octarium_ui_files::view::files::unsaved_documents(&editor.view()))
                 .sum();
         }
     } else {
@@ -283,7 +318,7 @@ pub(crate) fn assess_window_close(state: &ViewState, kind: WindowCloseKind) -> C
                 .fixture_editors
                 .borrow()
                 .values()
-                .map(|editor| editor.view().documents.iter().filter(|d| d.dirty).count())
+                .map(|editor| octarium_ui_files::view::files::unsaved_documents(&editor.view()))
                 .sum();
         }
     }
@@ -316,27 +351,9 @@ pub(crate) fn assess_window_close(state: &ViewState, kind: WindowCloseKind) -> C
         return CloseRequirement::Direct;
     }
 
-    let (title, detail, action) = match kind {
-        WindowCloseKind::CloseWindow => (
-            UiText::message(MessageId::WindowConfirmCloseTitle),
-            UiText::message(MessageId::WindowConfirmCloseDetail),
-            UiText::message(MessageId::WindowConfirmCloseAction),
-        ),
-        WindowCloseKind::QuitApp => (
-            UiText::message(MessageId::WindowConfirmQuitTitle),
-            UiText::message(MessageId::WindowConfirmQuitDetail),
-            UiText::message(MessageId::WindowConfirmQuitAction),
-        ),
-        WindowCloseKind::QuitService => (
-            UiText::message(MessageId::WindowConfirmQuitServiceTitle),
-            UiText::message(MessageId::WindowConfirmQuitServiceDetail),
-            UiText::message(MessageId::WindowConfirmQuitServiceAction),
-        ),
-    };
-
     CloseRequirement::Confirm(
-        ClosePrompt::new(title, detail)
-            .with_confirm_label(action)
+        ClosePrompt::new(copy.title, copy.detail)
+            .with_confirm_label(copy.action)
             .with_danger(true)
             .with_icon("triangle-alert")
             .with_items(items),

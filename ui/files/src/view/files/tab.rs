@@ -175,6 +175,15 @@ pub fn validate_entry_rename(current: &str, candidate: &str) -> Result<(), Renam
     Ok(())
 }
 
+/// How many retained documents of one editor snapshot have unsaved edits.
+/// Window prompts count this instead of testing documents themselves.
+pub fn unsaved_documents(view: &crate::editor::EditorView) -> usize {
+    view.documents
+        .iter()
+        .filter(|document| document.dirty)
+        .count()
+}
+
 /// The confirmation copy for closing one file. A connected editor asks for a
 /// decision; an unsaved buffer of a disconnected lane asks to confirm.
 pub fn file_close_prompt(name: &str, connected: bool) -> ClosePrompt {
