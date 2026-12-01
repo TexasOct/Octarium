@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-19T09:55:13Z",
-  "updated_at": "2026-12-01T17:35:21Z",
+  "updated_at": "2026-12-01T18:14:21Z",
   "files": {
     ".cargo/config.toml": {
       "role": "index",
@@ -1853,9 +1853,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "79e21db6ef35b04b3c4cb473cb29e86758fb1a010d6097ab44ea138ba79c673b",
-      "size": 552383,
-      "normalized_sha256": "79e21db6ef35b04b3c4cb473cb29e86758fb1a010d6097ab44ea138ba79c673b"
+      "sha256": "d3f9021f4bfac2c7d4ad710eba52391d2e45e735519c18bc1228eb21cecd8a9c",
+      "size": 552438,
+      "normalized_sha256": "d3f9021f4bfac2c7d4ad710eba52391d2e45e735519c18bc1228eb21cecd8a9c"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -43955,9 +43955,9 @@
     },
     "packaging/distribute.py": {
       "role": "index",
-      "sha256": "127e7d865e1e9f5cf17c2bd5042090631efcddcca46abe5d33d512e285044f52",
-      "size": 20761,
-      "normalized_sha256": "127e7d865e1e9f5cf17c2bd5042090631efcddcca46abe5d33d512e285044f52"
+      "sha256": "5df9d89bd72d8c41cad7b251597c23d58adb9a32b6645d2b70607e5399114eaa",
+      "size": 21103,
+      "normalized_sha256": "5df9d89bd72d8c41cad7b251597c23d58adb9a32b6645d2b70607e5399114eaa"
     },
     "packaging/ios-simulator.md": {
       "role": "index",
@@ -43997,9 +43997,9 @@
     },
     "packaging/test_distribute.py": {
       "role": "observe",
-      "sha256": "8097ee584423ef28cfcbea5fdee445a95dc09d2cb79f98d517980451e19b7f57",
-      "size": 21553,
-      "normalized_sha256": "8097ee584423ef28cfcbea5fdee445a95dc09d2cb79f98d517980451e19b7f57"
+      "sha256": "97aa735c2802194af57e5274bd9c85fe3262b2af3cb2484ffe251831754f2ea5",
+      "size": 23494,
+      "normalized_sha256": "97aa735c2802194af57e5274bd9c85fe3262b2af3cb2484ffe251831754f2ea5"
     },
     "rust-toolchain.toml": {
       "role": "index",

@@ -1499,7 +1499,7 @@ multi-host-workspace-preview.html[SU4L]: F:用移动端与桌面端夹具预览�
 style-optimization-preview.html[SU4L]: F:用对照夹具呈现移动端交互演练以及 Composer 同心圆角与元素去噪的样式优化方案 | R:code:docs/previews/README.md,code:DESIGN.md | A:- | S:这是对照提案；最终取值只由 ui/theme 决定，预览里的数字不是契约。
 
 ===/<repository>/packaging/===
-distribute.py[OV6L]: F:构建并核验锁定的桌面发布包，并向独立打包提供许可证清单收集 | R:code:docs/engineering.md,code:packaging/package_daemon.py | A:collect_notices,verify_layout | S:许可证收集可按显式 Rust target 过滤，清单不是精确 SBOM；签名前校验 .app 只含三个可执行文件；正式 macOS 发布检验发布者和公证。
+distribute.py[OV6L]: F:构建并核验锁定的桌面发布包，并向独立打包提供许可证清单收集 | R:code:docs/engineering.md,code:packaging/package_daemon.py | A:collect_notices,verify_layout | S:Linux AppImage 工具与运行时使用编号发布，下载按预期 SHA-256 隔离缓存，验证后才原子替换；许可证清单不是精确 SBOM；macOS 签名前核验三件套，正式发布检查发布者与公证。
 macos-release.md[OV5T]: F:记录 macOS 正式 DMG 的发布前置、内部代码与应用签名、安装件签名与公证检查，并界定交接证据 | R:code:packaging/distribute.py | A:verify_publisher | S:不管理代码签名私钥；模拟或命令行检查不证明带正式凭据的发布或离线安装。
 ios-simulator.md[SV5T]: F:记录 iOS 模拟器打包脚本的用法、产物元数据、模拟器 runner 与离线预览环境变量 | R:code:packaging/ios_sim_package.py,code:apps/octarium-client/ios/main.rs | A:- | S:runner 只链接客户端与 NSH 的 UIKit 运行时，target_os=ios 排除了 daemon-manager、daemon 与 supervisor；SDKROOT 必须指向 iphonesimulator，否则 UIKit 链接失败；默认启动进入样式预览而非拨号。
 ios_sim_package.py[OV6M]: F:构建 aarch64-apple-ios-sim 客户端 runner，组装并 ad-hoc 签名 Octarium.app，再启动模拟器完成安装、启动与截图 | R:code:packaging/ios-simulator.md,code:apps/octarium-client/ios/main.rs | A:build,info_plist,assemble,sign,launch,newest_crash | S:版本号用正则从 Cargo.toml 的 [workspace.package] 读取，因为系统 Python 可能低于 3.11 没有 tomllib；模拟器只需 ad-hoc 签名而非证书；启动后进程不在运行会打印最新 .ips 崩溃并非零退出。
