@@ -12,11 +12,11 @@ use octarium_domain::{
 };
 use serde::{Deserialize, Serialize};
 #[cfg(test)]
-use {super::super::draft_io::private_directory_with_sync, std::path::Path};
+use {super::super::base::draft_io::private_directory_with_sync, std::path::Path};
 
 mod worker;
 
-use super::super::draft_io::{lock_document, private_directory, sync_directory};
+use super::super::base::draft_io::{lock_document, private_directory, sync_directory};
 use crate::persistence::{DraftScope, hex_digest};
 
 const PAYLOAD_VERSION: u32 = 1;

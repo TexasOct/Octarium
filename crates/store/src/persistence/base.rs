@@ -1,16 +1,17 @@
 //! Base storage primitives: no business types, no operation state machines.
 //!
-//! Modules outside this file may use these directly, but nothing here may
-//! mention workspaces, sessions, files, drafts or UI layout. The eventual move
-//! is file-for-file into this directory; the re-exports keep call sites stable
-//! during that migration.
-pub(crate) mod kv;
+//! Nothing under `persistence::base` may mention workspaces, sessions, files,
+//! drafts, or UI layout.
 
-#[allow(unused_imports, reason = "facade: consumers arrive as files move in")]
-pub(crate) use super::draft_io::{
+pub(crate) mod draft_io;
+pub(crate) mod kv;
+mod private_blob;
+pub(crate) mod private_directory;
+
+#[allow(unused_imports, reason = "base facade used by store domains and tests")]
+pub(crate) use draft_io::{
     lock_document, private_directory, private_directory_with_sync, sync_directory,
     verify_private_directory,
 };
-pub use super::private_blob::PrivateBlobStore;
-#[allow(unused_imports, reason = "facade: consumers arrive as files move in")]
-pub(crate) use super::private_directory::Directory;
+pub use private_blob::PrivateBlobStore;
+pub(crate) use private_directory::Directory;

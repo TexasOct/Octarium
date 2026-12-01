@@ -16,7 +16,7 @@ use octarium_api::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::private_directory::Directory;
+use super::base::Directory;
 
 const VERSION: u32 = 1;
 const MAX_DOCUMENT_BYTES: u64 = 64 * 1024;
