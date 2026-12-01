@@ -747,7 +747,7 @@ pub fn settings_nav() -> nsh_base::ButtonElement {
 }
 /// Settings selectors use the shared menu with settings-specific field geometry.
 pub fn settings_select() -> nsh_base::SelectElement {
-    menu_select()
+    menu_select(dimension::SETTINGS_PICKER_POPUP)
         .w(px(dimension::SETTINGS_FONT_SELECT))
         .max_w(percentage(1.0))
         .min_w(px(0.0))
@@ -759,14 +759,14 @@ pub fn settings_select() -> nsh_base::SelectElement {
 }
 
 /// Shared select popup and option treatment; callers own the trigger and field geometry.
-pub fn menu_select() -> nsh_base::SelectElement {
+pub fn menu_select(popup_width: f32) -> nsh_base::SelectElement {
     crate::occlusion::animated_select()
         .align(Align::End)
         .placement(Placement::Bottom)
         .offset(px(space::XS))
-        .popup_style(|s| {
+        .popup_style(move |s| {
             s.modern_menu_card()
-                .w(px(dimension::SETTINGS_PICKER_POPUP))
+                .w(px(popup_width))
                 .max_w(percentage(0.9))
                 .p(px(space::SM))
                 .gap(px(space::SM))
@@ -788,7 +788,7 @@ pub fn menu_select() -> nsh_base::SelectElement {
                 .items_center()
                 .gap(px(space::SM))
                 .w_full()
-                .child(text(entry.title.clone()).flex_1().min_w(px(0.0)))
+                .child(text(entry.title.clone()).flex_1().min_w(px(0.0)).truncate())
                 .child(
                     view()
                         .flex_none()

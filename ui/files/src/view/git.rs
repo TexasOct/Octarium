@@ -60,6 +60,39 @@ fn git_field_frame<T: ModernStyled>(element: T) -> T {
         .border_color(style::color(ColorRole::SoftBorder))
         .px(px(space::SM))
 }
+
+fn git_field_icon(name: &str) -> Svg {
+    style::icon(name)
+        .size(px(dimension::COMPACT_ICON))
+        .flex_none()
+        .text_color(style::color(ColorRole::Muted))
+        .pointer_events(nsh_core::PointerEvents::None)
+}
+
+fn git_search_field(input: impl ModernStyled + IntoElement) -> View {
+    // The native input owns the full field, including the area under the SVG.
+    view()
+        .relative()
+        .min_w(px(0.0))
+        .child(
+            git_field_frame(input)
+                .w_full()
+                .pr(px(space::SM))
+                .pl(px(space::SM + dimension::COMPACT_ICON + space::XS)),
+        )
+        .child(
+            view()
+                .absolute()
+                .left(px(space::SM))
+                .top(px(0.0))
+                .bottom(px(0.0))
+                .flex_row()
+                .items_center()
+                .pointer_events(nsh_core::PointerEvents::None)
+                .child(git_field_icon("search")),
+        )
+}
+
 use crate::{
     git::{
         reader::{GitAction, GitIntent, GitLogPage, GitPresence, GitScope, GitView, LOG_PAGE},
@@ -1675,14 +1708,15 @@ fn commit_detail<M: FilesModel>(
         let body_width = signal(0.0_f32);
         let field_height = git_field_height();
         let stacked = computed(move || body_width.get() < dimension::GIT_DETAIL_STACK_AT);
-        let filter = git_field_frame(nsh_base::input())
-            .focus(|s| s.border_color(style::color(ColorRole::Focus)))
-            .label(move || tr(copy, MessageId::GitFilterFiles))
-            .placeholder(move || tr(copy, MessageId::GitFilterFiles))
-            .value(move || file_query.get())
-            .on_change(move |query: &str| file_query.set(query.to_owned()))
-            .flex_1()
-            .min_w(px(0.0));
+        let filter = git_search_field(
+            nsh_base::input()
+                .focus(|s| s.border_color(style::color(ColorRole::Focus)))
+                .label(move || tr(copy, MessageId::GitFilterFiles))
+                .placeholder(move || tr(copy, MessageId::GitFilterFiles))
+                .value(move || file_query.get())
+                .on_change(move |query: &str| file_query.set(query.to_owned())),
+        )
+        .flex_1();
         view()
             .flex_row()
             .flex_1()

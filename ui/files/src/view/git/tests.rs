@@ -446,7 +446,11 @@ fn tiled_graph_row_previews_then_opens_exact_commit() {
     });
     let tabs = ["Commit details", "Commit graph", "Branch ancestry"]
         .map(|label| ui.core.measure(ui.target(label)).expect("tab layout").frame);
-    assert!(tabs[0].size.width.0 > 0.0);
+    let total_span = tabs[2].origin.x.0 + tabs[2].size.width.0 - tabs[0].origin.x.0;
+    assert!(total_span <= dimension::GIT_VIEW_SELECTOR_WIDTH);
+    for tab in tabs {
+        assert!(tab.size.width.0 >= 100.0 && tab.size.height.0 >= 28.0);
+    }
     for pair in tabs.windows(2) {
         assert!((pair[0].size.width.0 - pair[1].size.width.0).abs() <= 1.0);
         assert!(pair[0].origin.x.0 < pair[1].origin.x.0);

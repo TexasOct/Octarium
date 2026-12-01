@@ -12,7 +12,10 @@ use octarium_api::git::{
 use octarium_i18n::message::MessageId;
 use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space};
 
-use super::{FilesModel, GitCopy, Submit, commit_detail, git_field_frame, head, read_button, tr};
+use super::{
+    FilesModel, GitCopy, Submit, commit_detail, git_field_frame, git_field_icon, git_search_field,
+    head, read_button, tr,
+};
 use crate::git::{
     graph::{LaneRow, compute_graph_layout},
     reader::{GitAction, GitIntent, GitScope},
@@ -254,58 +257,73 @@ pub fn pane<M: FilesModel>(
         ))
         .child(icon_action("close", copy, MessageId::GitTileClose).on_press(move || close()));
     let controls_for_topology = controls.open.clone();
-    let tabs = view()
-        .flex_row()
-        .items_center()
-        .gap(px(dimension::SEGMENTED_GROUP_GAP))
-        .min_w(px(0.0))
-        .max_w(px(436.0))
-        .flex_1()
-        .p(px(space::XS))
-        .modern_inset()
-        .border(px(dimension::BORDER))
-        .border_color(style::color(ColorRole::SoftBorder))
-        .child(
-            style::equal_segment("files")
-                .accessibility_label(move || Some(tr(copy, MessageId::GitTileCommit).into()))
-                .selected(move || detail.get())
-                .on_press({
-                    let open = controls.open.clone();
-                    move || {
-                        if let Some((scope, target)) = model
-                            .with_untracked(|m| m.git().scope.clone().zip(m.git().target.clone()))
-                        {
-                            open(scope, Some(target));
+    let tab_type = style::ui_type(style::typography::TAB);
+    let segment = |icon| {
+        style::equal_segment(icon)
+            .modern_type(style::typography::TAB)
+            .min_h(px(dimension::GIT_FIELD_HEIGHT))
+            .px(px(space::XS))
+            .py(px(space::XXS))
+            .gap(px(space::XS))
+    };
+    let tabs =
+        view()
+            .test_id("git-view-selector")
+            .flex_row()
+            .items_center()
+            .gap(px(dimension::SEGMENTED_GROUP_GAP))
+            .min_w(px(0.0))
+            .max_w(move || {
+                // Keep the same room for labels when the UI font is enlarged.
+                px(dimension::GIT_VIEW_SELECTOR_WIDTH
+                    * (tab_type().size / style::typography::TAB.size))
+            })
+            .flex_1()
+            .p(px(space::XXS))
+            .modern_inset()
+            .border(px(dimension::BORDER))
+            .border_color(style::color(ColorRole::SoftBorder))
+            .child(
+                segment("files")
+                    .accessibility_label(move || Some(tr(copy, MessageId::GitTileCommit).into()))
+                    .selected(move || detail.get())
+                    .on_press({
+                        let open = controls.open.clone();
+                        move || {
+                            if let Some((scope, target)) = model.with_untracked(|m| {
+                                m.git().scope.clone().zip(m.git().target.clone())
+                            }) {
+                                open(scope, Some(target));
+                            }
                         }
-                    }
-                })
-                .disabled(move || model.with(|m| m.git().target.is_none()))
-                .child(text(move || tr(copy, MessageId::GitTileCommit)).truncate()),
-        )
-        .child(
-            style::equal_segment("git-branch")
-                .accessibility_label(move || Some(tr(copy, MessageId::GitTileGraph).into()))
-                .selected(move || !detail.get() && !topology_open.get())
-                .on_press(move || {
-                    topology_open.set(false);
-                    if let Some(tile) = scoped.get_untracked() {
-                        show_graph(tile.scope, None)
-                    }
-                })
-                .child(text(move || tr(copy, MessageId::GitTileGraph)).truncate()),
-        )
-        .child(
-            style::equal_segment("worktree")
-                .accessibility_label(move || Some(tr(copy, MessageId::GitTopology).into()))
-                .selected(move || topology_open.get())
-                .on_press(move || {
-                    if let Some(tile) = scoped.get_untracked() {
-                        (controls_for_topology)(tile.scope, None);
-                        topology_open.set(true);
-                    }
-                })
-                .child(text(move || tr(copy, MessageId::GitTopology)).truncate()),
-        );
+                    })
+                    .disabled(move || model.with(|m| m.git().target.is_none()))
+                    .child(text(move || tr(copy, MessageId::GitTileCommit)).truncate()),
+            )
+            .child(
+                segment("git-branch")
+                    .accessibility_label(move || Some(tr(copy, MessageId::GitTileGraph).into()))
+                    .selected(move || !detail.get() && !topology_open.get())
+                    .on_press(move || {
+                        topology_open.set(false);
+                        if let Some(tile) = scoped.get_untracked() {
+                            show_graph(tile.scope, None)
+                        }
+                    })
+                    .child(text(move || tr(copy, MessageId::GitTileGraph)).truncate()),
+            )
+            .child(
+                segment("worktree")
+                    .accessibility_label(move || Some(tr(copy, MessageId::GitTopology).into()))
+                    .selected(move || topology_open.get())
+                    .on_press(move || {
+                        if let Some(tile) = scoped.get_untracked() {
+                            (controls_for_topology)(tile.scope, None);
+                            topology_open.set(true);
+                        }
+                    })
+                    .child(text(move || tr(copy, MessageId::GitTopology)).truncate()),
+            );
     let detail_header = detail_metadata(model, scoped, controls.open.clone(), copy);
     let detail_body = view()
         .flex_col()
@@ -403,7 +421,7 @@ pub fn pane<M: FilesModel>(
                 .flex_none()
                 .gap(px(space::SM))
                 .px(px(space::SM))
-                .py(px(space::XS))
+                .py(px(space::XXS))
                 .min_w(px(0.0))
                 .justify_between()
                 .bg(style::color(ColorRole::Chrome))
@@ -415,19 +433,22 @@ pub fn pane<M: FilesModel>(
                     move || {
                         view()
                             .flex_row()
-                            .justify_end()
+                            .items_center()
                             .flex_none()
                             .max_w(relative(0.24))
                             .min_w(px(0.0))
+                            .gap(px(space::XS))
+                            .modern_inset()
+                            .border(px(dimension::BORDER))
+                            .border_color(style::color(ColorRole::SoftBorder))
+                            .px(px(space::SM))
+                            .py(px(space::XXS))
+                            .child(git_field_icon("git-branch"))
                             .child(
                                 text(move || head::title(model, copy))
                                     .modern_secondary()
-                                    .truncate()
-                                    .modern_inset()
-                                    .border(px(dimension::BORDER))
-                                    .border_color(style::color(ColorRole::SoftBorder))
-                                    .px(px(space::SM))
-                                    .py(px(space::XS)),
+                                    .min_w(px(0.0))
+                                    .truncate(),
                             )
                     },
                 )),
@@ -1154,10 +1175,10 @@ fn graph<M: FilesModel>(
                 .border_b(px(dimension::BORDER))
                 .border_color(style::color(ColorRole::SoftBorder))
                 .child(
-                    style::menu_select()
+                    style::menu_select(dimension::GIT_GRAPH_FILTER_POPUP)
+                        .align(Align::Start)
                         .w(relative(0.35))
                         .max_w(px(dimension::GIT_GRAPH_FILTER_MAX))
-                        .style_when(move || table.get(), |s| s.max_w(px(184.0)))
                         .min_w(px(0.0))
                         .items(move || {
                             let mut items = vec![SelectItem::new(
@@ -1201,6 +1222,10 @@ fn graph<M: FilesModel>(
                                     move || branch_open.get(),
                                     |s| s.border_color(style::color(ColorRole::Focus)),
                                 )
+                                .child(when(
+                                    move || width.get() * 0.35 >= 132.0,
+                                    || git_field_icon("git-branch"),
+                                ))
                                 .child(
                                     text(move || {
                                         if let Some(reference) = branch.get() {
@@ -1223,39 +1248,38 @@ fn graph<M: FilesModel>(
                                     .min_w(px(0.0))
                                     .truncate(),
                                 )
-                                .child(
-                                    style::icon("chevron-down")
-                                        .size(px(dimension::COMPACT_ICON))
-                                        .flex_none()
-                                        .text_color(style::color(ColorRole::Muted)),
-                                ),
+                                .child(git_field_icon("chevron-down")),
                         ),
                 )
                 .child(
-                    git_field_frame(input())
-                        .focus(|s| s.border_color(style::color(ColorRole::Focus)))
-                        .label(move || tr(copy, MessageId::GitGraphSearch))
-                        .placeholder(move || tr(copy, MessageId::GitGraphSearch))
-                        .value(move || search.get())
-                        .on_focus(move || {
-                            if let Some(yield_keyboard) = &yield_keyboard {
-                                (yield_keyboard.0)();
-                            }
-                        })
-                        .on_change(move |value: &str| {
-                            let value = value[..value.floor_char_boundary(256)].to_owned();
-                            search.set(value.clone());
-                            let revision = search_revision.get_untracked().wrapping_add(1);
-                            search_revision.set(revision);
-                            set_timeout(Duration::from_millis(175), move || {
-                                if search_revision.try_get() == Some(revision) {
-                                    settled_search.try_set(value);
+                    git_search_field(
+                        input()
+                            .focus(|s| s.border_color(style::color(ColorRole::Focus)))
+                            .label(move || tr(copy, MessageId::GitGraphSearch))
+                            .placeholder(move || tr(copy, MessageId::GitGraphSearch))
+                            .value(move || search.get())
+                            .on_focus(move || {
+                                if let Some(yield_keyboard) = &yield_keyboard {
+                                    (yield_keyboard.0)();
                                 }
-                            });
-                        })
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .style_when(move || table.get(), |s| s.max_w(px(260.0))),
+                            })
+                            .on_change(move |value: &str| {
+                                let value = value[..value.floor_char_boundary(256)].to_owned();
+                                search.set(value.clone());
+                                let revision = search_revision.get_untracked().wrapping_add(1);
+                                search_revision.set(revision);
+                                set_timeout(Duration::from_millis(175), move || {
+                                    if search_revision.try_get() == Some(revision) {
+                                        settled_search.try_set(value);
+                                    }
+                                });
+                            }),
+                    )
+                    .flex_1()
+                    .style_when(
+                        move || table.get(),
+                        |s| s.max_w(px(dimension::GIT_GRAPH_SEARCH_MAX)),
+                    ),
                 )
                 .child(
                     view()
@@ -1268,7 +1292,7 @@ fn graph<M: FilesModel>(
                         .items_center()
                         .flex_none()
                         .gap(px(dimension::SEGMENTED_GROUP_GAP))
-                        .p(px(2.0))
+                        .p(px(space::XXS))
                         .modern_inset()
                         .border(px(dimension::BORDER))
                         .border_color(style::color(ColorRole::SoftBorder))
