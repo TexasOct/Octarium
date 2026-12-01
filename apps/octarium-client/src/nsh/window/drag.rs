@@ -210,47 +210,7 @@ impl ViewState {
     }
 
     pub(crate) fn observed_drag_resource(&self, item: &PaneItem) -> Option<ResourcePlacementId> {
-        self.model.with(|m| {
-            let workspace = m.selected.clone()?;
-            let identity = match item {
-                PaneItem::Session(key) => {
-                    if key.workspace != workspace {
-                        return None;
-                    }
-                    let row = m.sessions.iter().find(|row| &row.key == key)?;
-                    ResourceIdentity::Session {
-                        authority_request: m.request,
-                        key: key.clone(),
-                        service: m.service.clone(),
-                        incarnation: row.incarnation,
-                        generation: row.generation,
-                        revision: row.revision,
-                    }
-                }
-                PaneItem::File(file) => {
-                    let view = self.file_editor(&workspace)?.view();
-                    let scope = view.scope.as_ref()?;
-                    if scope.workspace != workspace
-                        || scope.request != m.request
-                        || m.files.scope.as_ref() != Some(scope)
-                    {
-                        return None;
-                    }
-                    let document = view.documents.iter().find(|d| &d.file == file)?;
-                    ResourceIdentity::File {
-                        file: file.clone(),
-                        incarnation: document.incarnation,
-                    }
-                }
-                PaneItem::Terminal(request) => ResourceIdentity::Terminal {
-                    binding_request: *request,
-                },
-            };
-            Some(ResourcePlacementId {
-                workspace,
-                identity,
-            })
-        })
+        super::kinds::drag::capture(self, item)
     }
 
     /// Called by pointer and keyboard paths. No split is published before all

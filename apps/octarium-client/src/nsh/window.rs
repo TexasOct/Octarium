@@ -13,6 +13,7 @@
 )]
 pub(crate) mod closing;
 pub(crate) mod drag;
+pub(crate) mod kinds;
 pub(crate) mod files;
 pub(in crate::nsh) mod first_send;
 pub(crate) mod focus;
