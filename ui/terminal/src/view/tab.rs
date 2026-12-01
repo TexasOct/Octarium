@@ -1,12 +1,148 @@
 //! Localized Dock labels and agent evidence for one exact terminal observation.
-use std::{sync::Arc, time::Duration};
+use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
 
 use nsh_core::prelude::*;
 use octarium_api::terminal_agents::{TerminalAgentKind, TerminalAgentSnapshot};
-use octarium_i18n::{I18n, message::MessageId};
+use octarium_i18n::{I18n, message::MessageId, message::UiText, message::UiValue};
+use octarium_ui_surface::{
+    dock::marks::status_glyph,
+    window::{
+        close::{CloseKind, ClosePrompt},
+        tab::Tab,
+    },
+};
+use octarium_ui_theme::{
+    brand,
+    style::{self, StatusLight, dimension},
+};
 
-use super::{TerminalPageText, TerminalTabState, localize_terminal_page_text};
+use super::{TerminalActions, TerminalPageText, TerminalTabState, localize_terminal_page_text};
 use crate::controller::TerminalController;
+
+/// What a tab needs from one retained terminal binding. The host builds it from
+/// the connection; the Dock reads it without owning the binding.
+#[derive(Clone)]
+pub struct TabProjection {
+    pub request: u64,
+    pub actions: TerminalActions,
+    pub state: Memo<TerminalTabState>,
+    pub agent_kind: Option<TerminalAgentKind>,
+    pub agent: Memo<Option<Arc<TerminalAgentSnapshot>>>,
+}
+
+/// One terminal tab's presentation and close policy.
+pub struct TerminalTab<'a> {
+    pub projection: Option<&'a TabProjection>,
+    pub status: Memo<StatusLight>,
+    pub copy: ReadSignal<Rc<RefCell<I18n>>>,
+}
+
+impl TerminalTab<'_> {
+    fn label(&self) -> TerminalTabLabel {
+        let (state, intent, observed) =
+            self.projection
+                .map_or((TerminalTabState::NotStarted, None, None), |projection| {
+                    (
+                        projection.state.get(),
+                        projection.agent_kind,
+                        projection.agent.get(),
+                    )
+                });
+        let copy = self.copy;
+        copy.with(|i18n| {
+            terminal_tab_label(&mut i18n.borrow_mut(), state, intent, observed.as_deref())
+        })
+    }
+
+    /// A terminal is asked about while a process may still be running; a
+    /// never-started or exited terminal closes directly.
+    pub fn close_kind(&self) -> CloseKind {
+        let state = self
+            .projection
+            .map_or(TerminalTabState::NotStarted, |projection| {
+                projection.state.get()
+            });
+        match state {
+            TerminalTabState::Starting | TerminalTabState::Running | TerminalTabState::Closing => {
+                CloseKind::Confirm(terminal_close_prompt(self.projection))
+            }
+            TerminalTabState::NotStarted | TerminalTabState::Exited | TerminalTabState::Failed => {
+                CloseKind::Direct
+            }
+        }
+    }
+}
+
+impl Tab for TerminalTab<'_> {
+    fn title(&self) -> String {
+        self.label().title
+    }
+
+    fn close_title(&self) -> String {
+        self.label().close_title
+    }
+
+    fn accessibility(&self) -> String {
+        self.label().accessibility
+    }
+
+    fn dirty(&self) -> bool {
+        false
+    }
+
+    /// The terminal glyph is its own light; an observed agent brand follows it.
+    fn decoration(&self) -> AnyElement {
+        let mark = self.label().agent.map(brand::adapted_mark);
+        view()
+            .flex_row()
+            .items_center()
+            .gap(px(dimension::TAB_MARK_GAP))
+            .child(status_glyph(self.status, "terminal"))
+            .child(when(
+                move || mark.is_some(),
+                move || match mark {
+                    Some(mark) => brand::mark_icon(mark).into_element(),
+                    None => style::icon("message-square").into_element(),
+                },
+            ))
+            .into_element()
+    }
+}
+
+/// The confirmation copy for a terminal that may still be running.
+pub fn terminal_close_prompt(projection: Option<&TabProjection>) -> ClosePrompt {
+    let name = projection.and_then(|projection| {
+        projection
+            .agent
+            .get()
+            .and_then(|snapshot| {
+                snapshot
+                    .session_name
+                    .clone()
+                    .filter(|name| !name.trim().is_empty())
+                    .or_else(|| Some(agent_product_name(snapshot.kind).to_owned()))
+            })
+            .or_else(|| {
+                projection
+                    .agent_kind
+                    .map(|kind| agent_product_name(kind).to_owned())
+            })
+    });
+    let title = match name {
+        Some(name) if !name.trim().is_empty() => {
+            UiText::message(MessageId::TerminalConfirmCloseNamedTitle)
+                .with_arg("title", UiValue::Text(name))
+        }
+        _ => UiText::message(MessageId::TerminalConfirmCloseTitle),
+    };
+    ClosePrompt::new(
+        title,
+        UiText::message(MessageId::TerminalConfirmCloseDetail),
+    )
+    .with_confirm_label(UiText::message(MessageId::TerminalCloseAction))
+    .with_danger(true)
+    .with_icon("terminal")
+}
 
 pub fn observe_terminal_tab_agent(
     controller: TerminalController,

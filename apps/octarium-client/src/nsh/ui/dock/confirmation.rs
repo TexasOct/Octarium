@@ -72,44 +72,7 @@ fn terminal_prompt(
     >,
     id: u64,
 ) -> ClosePrompt {
-    let title = projection.with(|p| {
-        let name = p.get(&id).and_then(|entry| {
-            entry
-                .agent
-                .get()
-                .and_then(|snapshot| {
-                    snapshot
-                        .session_name
-                        .clone()
-                        .filter(|name| !name.trim().is_empty())
-                        .or_else(|| {
-                            Some(
-                                octarium_ui_terminal::view::agent_product_name(snapshot.kind)
-                                    .to_owned(),
-                            )
-                        })
-                })
-                .or_else(|| {
-                    entry
-                        .agent_kind
-                        .map(|kind| octarium_ui_terminal::view::agent_product_name(kind).to_owned())
-                })
-        });
-        match name {
-            Some(name) if !name.trim().is_empty() => {
-                UiText::message(MessageId::TerminalConfirmCloseNamedTitle)
-                    .with_arg("title", UiValue::Text(name))
-            }
-            _ => UiText::message(MessageId::TerminalConfirmCloseTitle),
-        }
-    });
-    ClosePrompt::new(
-        title,
-        UiText::message(MessageId::TerminalConfirmCloseDetail),
-    )
-    .with_confirm_label(UiText::message(MessageId::TerminalCloseAction))
-    .with_danger(true)
-    .with_icon("terminal")
+    projection.with(|entries| octarium_ui_terminal::view::terminal_close_prompt(entries.get(&id)))
 }
 
 /// One foreground decision per window. Silent closes stay offscreen unless
