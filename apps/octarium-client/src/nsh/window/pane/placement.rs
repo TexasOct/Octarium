@@ -82,10 +82,10 @@ impl ResourcePlacementId {
 }
 impl CanonicalHost {
     pub(crate) fn contains_item(self, item: &PaneItem) -> bool {
-        matches!(
-            (self, item),
-            (Self::Editor, PaneItem::File(_)) | (Self::Terminal, PaneItem::Terminal(_))
-        )
+        match (self, item.kind()) {
+            (Self::Editor, "file") | (Self::Terminal, "terminal") => true,
+            _ => false,
+        }
     }
     pub(crate) fn contains_resource(self, identity: &ResourceIdentity) -> bool {
         matches!(

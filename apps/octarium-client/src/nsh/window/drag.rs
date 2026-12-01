@@ -129,10 +129,7 @@ impl ViewState {
                     .then_some((item, resource))
             })
             .collect::<Vec<_>>();
-        let file_authority = if observed
-            .iter()
-            .any(|(item, _)| matches!(item, PaneItem::File(_)))
-        {
+        let file_authority = if observed.iter().any(|(item, _)| item.kind() == "file") {
             let editor = self.file_editor(&workspace)?;
             let scope = editor.view().scope?;
             Some((editor, scope))
@@ -440,11 +437,9 @@ impl ViewState {
         let origin = self.for_leaf(capture.source.0);
         let destination = self.for_leaf(next.0);
         batch(|| {
-            let removed_session = origin
-                .selected
-                .get_untracked()
-                .as_ref()
-                .is_some_and(|key| item == &PaneItem::Session(key.clone()));
+            let removed_session = origin.selected.get_untracked().as_ref().is_some_and(|key| {
+                item.resource_key() == PaneItem::Session(key.clone()).resource_key()
+            });
             if moved_selection {
                 if let Some(PaneItem::Session(key)) = &source_fallback {
                     origin.selected.set(Some(key.clone()));
@@ -479,7 +474,7 @@ impl ViewState {
                 .update(|revision| *revision += 1);
             self.placements.set(placements);
             self.topology.set(topology);
-            if matches!(item, PaneItem::Terminal(_)) {
+            if item.kind() == "terminal" {
                 // An explicit move/split activates the terminal. Finish before
                 // this batch flushes: removing the source tab can dispose the
                 // running drag listener's owner, invalidating new Pane memos.
