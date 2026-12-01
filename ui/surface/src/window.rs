@@ -1,6 +1,10 @@
-//! Visibility and sizing for retained window pages.
+//! Visibility and sizing for retained window pages, and window-scoped
+//! orchestration contracts.
 use nsh_core::prelude::*;
 use octarium_ui_theme::style;
+
+pub mod close;
+pub mod rename;
 
 /// In-window backdrop for a retained overlay; its owner handles focus and dismissal.
 pub fn overlay_scrim(
