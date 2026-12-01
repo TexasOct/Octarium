@@ -12,14 +12,16 @@ use octarium_ui_settings::preferences::{Preferences, Update};
 
 use super::*;
 
-fn store(path: &std::path::Path) -> octarium_store::persistence::ClientPreferenceStore {
-    octarium_store::persistence::ClientPreferenceStore::remote(
-        path,
-        BackendId::parse("close-custody").unwrap(),
-        None,
-        || Ok(RegistrySnapshot::default()),
+fn store(path: &std::path::Path) -> crate::preferences::ClientPreferencePort {
+    crate::preferences::ClientPreferencePort(
+        octarium_store::persistence::ClientPreferenceStore::remote(
+            path,
+            BackendId::parse("close-custody").unwrap(),
+            None,
+            || Ok(RegistrySnapshot::default()),
+        )
+        .unwrap(),
     )
-    .unwrap()
 }
 fn until(mut ready: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -85,7 +87,10 @@ fn actor(worker: &mut Worker) {
 
 #[test]
 fn bootstrap_preference_failure_is_projected_without_replacing_tree_error() {
-    let preferences = Preferences::start(|| Err("preference bootstrap refused".into())).unwrap();
+    let preferences = Preferences::start(|| {
+        Err::<crate::preferences::ClientPreferencePort, _>("preference bootstrap refused".into())
+    })
+    .unwrap();
     let local = preferences.local_state();
     until(|| matches!(preferences.take(), Some(Update::Error(_))));
     let mut worker = session::closing::tests::worker();

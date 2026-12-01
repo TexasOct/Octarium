@@ -1,10 +1,9 @@
 //! Background preference hydration and persistence. Frontend selection lives in
 //! [`crate::selection`]; the worker exchanges bounded values, never signals.
 //!
-//! The worker opens nothing itself: the client injects the opener of the real
-//! `ClientPreferenceStore` (profile, namespace, import and remote registry are
-//! its bootstrap), and this worker wraps that store in the one
-//! `ClientPreferenceCoordinator`, the only physical preference writer.
+//! The worker opens nothing itself: the client injects an opener yielding a
+//! [`PreferenceStorePort`] implementation, and this worker drives preference
+//! hydration, coalesced writes, explicit category flushes, and shutdown.
 
 use std::{
     collections::VecDeque,
@@ -24,9 +23,12 @@ use octarium_domain::settings::{
     fonts::FontPreferences, material::MaterialPreferences, shortcuts::ShortcutPatch,
     syntax::SyntaxThemePatch,
 };
-use octarium_store::persistence::{
-    ClientFlushReceipt, ClientPreferenceCoordinator, ClientPreferenceStore, ClientPreferences,
-    PersistenceEvent,
+
+mod port;
+pub use port::{
+    FinalizeOutcome, LoadedPreferences, LocalNavigation, PreferenceAppearance,
+    PreferenceCoordinatorPort, PreferenceFinalizationPort, PreferenceFlushReceiptPort,
+    PreferenceStorePort, WriterEvent,
 };
 
 use crate::SettingsPreferences;
@@ -119,7 +121,7 @@ enum Command {
     Save {
         category: Category,
         submission: u64,
-        preferences: ClientPreferences,
+        preferences: PreferenceAppearance,
     },
     SaveMaterials {
         submission: u64,
@@ -149,9 +151,9 @@ struct RetryOpen {
     wake: Arc<Notify>,
 }
 
-enum StoreOpener {
-    Once(Option<Box<dyn FnOnce() -> Result<ClientPreferenceStore, String> + Send>>),
-    Retry(Option<Box<dyn FnMut() -> Result<ClientPreferenceStore, String> + Send>>),
+enum StoreOpener<B> {
+    Once(Option<Box<dyn FnOnce() -> Result<B, String> + Send>>),
+    Retry(Option<Box<dyn FnMut() -> Result<B, String> + Send>>),
 }
 
 /// Non-consuming hydration and layout admission on the existing sole writer.
@@ -165,19 +167,19 @@ pub struct LocalStateHandle {
 
 #[derive(Default)]
 struct LocalState {
-    document: Option<octarium_store::persistence::ClientStateV4>,
+    navigation: Option<LocalNavigation>,
     pending_revision: Option<u64>,
     file_tree: Option<octarium_domain::settings::file_tree::FileTreePreferences>,
     error: Option<String>,
 }
 
 impl LocalStateHandle {
-    /// Initial hydration snapshot, not evidence of subsequent save durability.
-    pub fn document(&self) -> Option<octarium_store::persistence::ClientStateV4> {
+    /// Initial navigation snapshot, not evidence of subsequent save durability.
+    pub fn navigation(&self) -> Option<LocalNavigation> {
         self.state
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .document
+            .navigation
             .clone()
     }
 
@@ -207,11 +209,11 @@ impl LocalStateHandle {
 
     /// Save workspace selection without replacing the user's ordering.
     pub fn save_active_workspace(&self, key: octarium_api::WorkspaceKey) -> Result<(), String> {
-        let document = self.document().ok_or("local state is not hydrated")?;
-        if !document
-            .backends
+        let navigation = self.navigation().ok_or("local state is not hydrated")?;
+        if !navigation
+            .available_backends
             .iter()
-            .any(|backend| backend.backend_id == key.backend)
+            .any(|backend_id| *backend_id == key.backend)
         {
             return Err("workspace backend is unavailable".into());
         }
@@ -239,7 +241,7 @@ impl LocalStateHandle {
             .state
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .document
+            .navigation
             .is_some()
         {
             return;
@@ -336,8 +338,8 @@ impl Preferences {
     /// Start the worker. `open` runs off the async scheduler (connecting, import
     /// and registry validation can block) and yields the store the coordinator
     /// writes; its failure is a surface [`Update::Error`], not a category result.
-    pub fn start(
-        open: impl FnOnce() -> Result<ClientPreferenceStore, String> + Send + 'static,
+    pub fn start<B: PreferenceStorePort>(
+        open: impl FnOnce() -> Result<B, String> + Send + 'static,
     ) -> Result<Self, String> {
         Self::start_inner(
             standalone_runtime()?,
@@ -349,18 +351,18 @@ impl Preferences {
     /// Read all client-global preferences on the worker before opening any
     /// daemon connection. The caller must apply `LocalLoaded` and explicitly
     /// activate the online phase once its local consumers have settled.
-    pub fn start_with_local(
+    pub fn start_with_local<B: PreferenceStorePort>(
         load: impl FnOnce() -> Result<SettingsPreferences, String> + Send + 'static,
-        open: impl FnOnce() -> Result<ClientPreferenceStore, String> + Send + 'static,
+        open: impl FnOnce() -> Result<B, String> + Send + 'static,
     ) -> Result<Self, String> {
         Self::start_with_local_on(standalone_runtime()?, load, open)
     }
 
     /// Use the host's shared background runtime (with timers enabled).
-    pub fn start_with_local_on(
+    pub fn start_with_local_on<B: PreferenceStorePort>(
         runtime: &Handle,
         load: impl FnOnce() -> Result<SettingsPreferences, String> + Send + 'static,
-        open: impl FnOnce() -> Result<ClientPreferenceStore, String> + Send + 'static,
+        open: impl FnOnce() -> Result<B, String> + Send + 'static,
     ) -> Result<Self, String> {
         Self::start_inner(
             runtime,
@@ -371,10 +373,10 @@ impl Preferences {
 
     /// Use the host's shared background runtime and allow explicit reopen
     /// retries via [`LocalStateHandle::retry_open`] after a bootstrap failure.
-    pub fn start_with_local_retry_on(
+    pub fn start_with_local_retry_on<B: PreferenceStorePort>(
         runtime: &Handle,
         load: impl FnOnce() -> Result<SettingsPreferences, String> + Send + 'static,
-        open: impl FnMut() -> Result<ClientPreferenceStore, String> + Send + 'static,
+        open: impl FnMut() -> Result<B, String> + Send + 'static,
     ) -> Result<Self, String> {
         Self::start_inner(
             runtime,
@@ -389,10 +391,10 @@ impl Preferences {
         self.shutdown.wake.notify_one();
     }
 
-    fn start_inner(
+    fn start_inner<B: PreferenceStorePort>(
         runtime: &Handle,
         load: Option<Box<dyn FnOnce() -> Result<SettingsPreferences, String> + Send>>,
-        mut opener: StoreOpener,
+        mut opener: StoreOpener<B>,
     ) -> Result<Self, String> {
         let activated = Arc::new(AtomicBool::new(load.is_none()));
         let activation = activated.clone();
@@ -498,7 +500,7 @@ impl Preferences {
                     }
                 }
                 let mut recovered = false;
-                let (store, backend, document) = loop {
+                let (store, loaded) = loop {
                     if let Some(retry) = &retry_state {
                         retry.pending.store(false, Ordering::Release);
                     }
@@ -508,11 +510,8 @@ impl Preferences {
                             blocking
                                 .spawn_blocking(move || {
                                     let store = open()?;
-                                    let backend =
-                                        store.backend_id().map_err(|error| error.to_string())?;
-                                    let document =
-                                        store.load_document().map_err(|error| error.to_string())?;
-                                    Ok((store, backend, document))
+                                    let loaded = store.load()?;
+                                    Ok((store, loaded))
                                 })
                                 .await
                                 .unwrap_or_else(|error| Err(error.to_string()))
@@ -523,13 +522,8 @@ impl Preferences {
                                 .spawn_blocking(move || {
                                     let result = (|| {
                                         let store = open()?;
-                                        let backend = store
-                                            .backend_id()
-                                            .map_err(|error| error.to_string())?;
-                                        let document = store
-                                            .load_document()
-                                            .map_err(|error| error.to_string())?;
-                                        Ok((store, backend, document))
+                                        let loaded = store.load()?;
+                                        Ok((store, loaded))
                                     })();
                                     (open, result)
                                 })
@@ -570,21 +564,14 @@ impl Preferences {
                 };
                 completion.result =
                     Err("Client preference task stopped without a persistence receipt".into());
+                let backend = loaded.backend;
                 {
                     let mut local = local_output.lock().unwrap_or_else(|p| p.into_inner());
-                    local.file_tree = Some(document.file_tree);
-                    local.document = Some(document.clone());
+                    local.file_tree = Some(loaded.file_tree);
+                    local.navigation = Some(loaded.navigation);
                     local.error = None;
                 }
-                let snapshot = SettingsPreferences {
-                    appearance: document.appearance,
-                    theme_preset: document.theme_preset,
-                    locale_override: document.locale_override,
-                    fonts: document.fonts,
-                    shortcuts: document.shortcuts,
-                    materials: document.materials,
-                    syntax: document.syntax_themes,
-                };
+                let snapshot = loaded.settings;
                 publish(if recovered {
                     Update::Recovered(snapshot)
                 } else {
@@ -596,7 +583,7 @@ impl Preferences {
                 {
                     wake.notified().await;
                 }
-                let mut writer = ClientPreferenceCoordinator::new_on(store, &blocking);
+                let mut writer = store.into_coordinator(&blocking);
                 let mut writer_wake = writer.subscribe_wake();
                 // Separate category evidence survives coordinator coalescing. A persisted
                 // revision covers every earlier patch of its own category still in that
@@ -605,7 +592,11 @@ impl Preferences {
                     [None; Category::ALL.len()];
                 // Each explicit Flush keeps its own receipt, bounded so a UI fault
                 // cannot grow this queue without limit.
-                let mut flushes: VecDeque<(Category, u64, ClientFlushReceipt)> = VecDeque::new();
+                let mut flushes: VecDeque<(
+                    Category,
+                    u64,
+                    <B::Coordinator as PreferenceCoordinatorPort>::FlushReceipt,
+                )> = VecDeque::new();
                 let mut local_pending = false;
                 loop {
                     if stopped.load(Ordering::Acquire) {
@@ -646,7 +637,7 @@ impl Preferences {
                             category,
                             submission,
                             preferences,
-                        }) => match writer.schedule(preferences) {
+                        }) => match writer.schedule_preferences(preferences) {
                             Ok(revision) => {
                                 pending[category.index()] = Some((revision, submission))
                             }
@@ -747,8 +738,8 @@ impl Preferences {
                     while let Some(event) = writer.try_recv() {
                         let revision = event.revision();
                         let result = match event {
-                            PersistenceEvent::Persisted { .. } => Ok(()),
-                            PersistenceEvent::Failed { error, .. } => Err(error),
+                            WriterEvent::Persisted { .. } => Ok(()),
+                            WriterEvent::Failed { error, .. } => Err(error),
                         };
                         {
                             let mut local = local_output.lock().unwrap_or_else(|p| p.into_inner());
@@ -820,9 +811,11 @@ impl Preferences {
                         wake.borrow_and_update();
                     }
                     completion.result = match finalization.poll() {
-                        Some(octarium_store::persistence::ClientPreferenceFinalizeOutcome::Persisted { .. }) => Ok(()),
-                        Some(octarium_store::persistence::ClientPreferenceFinalizeOutcome::Failed { error }) => Err(error),
-                        Some(octarium_store::persistence::ClientPreferenceFinalizeOutcome::TimedOut) => Err("Client preference shutdown timed out".into()),
+                        Some(FinalizeOutcome::Persisted) => Ok(()),
+                        Some(FinalizeOutcome::Failed { error }) => Err(error),
+                        Some(FinalizeOutcome::TimedOut) => {
+                            Err("Client preference shutdown timed out".into())
+                        }
                         None => completion.result.clone(),
                     };
                     if !finalization.retirement_complete() {
@@ -900,11 +893,11 @@ impl Preferences {
             .try_send(Command::Save {
                 category,
                 submission,
-                preferences: ClientPreferences::new(
-                    value.appearance,
-                    value.theme_preset,
-                    value.locale_override.clone(),
-                ),
+                preferences: PreferenceAppearance {
+                    appearance: value.appearance,
+                    theme_preset: value.theme_preset,
+                    locale_override: value.locale_override.clone(),
+                },
             })
             .map_err(|e| e.to_string())
     }

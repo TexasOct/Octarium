@@ -3,6 +3,7 @@ use std::sync::atomic::AtomicUsize;
 use octarium_domain::settings::file_tree::{
     FileTreePreferences, FileTreeSortDirection as Direction, FileTreeSortField as Field,
 };
+use octarium_store::persistence::ClientPreferenceStore;
 
 use super::*;
 
@@ -92,7 +93,7 @@ fn backend_identity_failure_reaches_nonconsuming_file_tree_hydration() {
             .contains("captured backend unavailable")
     );
     assert!(local.file_tree().is_none());
-    assert!(local.document().is_none());
+    assert!(local.navigation().is_none());
     assert!(local.save_file_tree(choice()).is_err());
 }
 
@@ -193,7 +194,7 @@ fn retryable_opener_recovers_file_tree_and_clears_surface_error_on_retry() {
     assert!(selection.loaded);
     assert!(selection.surface_error().is_none());
     assert_eq!(local.file_tree(), Some(choice()));
-    assert!(local.document().is_some());
+    assert!(local.navigation().is_some());
     assert!(local.error().is_none());
 
     // Subsequent retries after hydration are no-ops.
@@ -214,7 +215,7 @@ fn retryable_opener_shutdown_preserves_bootstrap_error_without_blocking() {
     let worker = Preferences::start_with_local_retry_on(
         runtime.handle(),
         || Ok(SettingsPreferences::default()),
-        || Err("bootstrap unavailable".into()),
+        || Err::<ClientPreferenceStore, _>("bootstrap unavailable".into()),
     )
     .unwrap();
     assert!(matches!(next(&worker), Update::LocalLoaded(Ok(_))));

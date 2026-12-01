@@ -452,7 +452,7 @@ impl Worker {
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
                 .clone()
-            && local.document().is_none()
+            && local.navigation().is_none()
         {
             local.retry_open();
         }

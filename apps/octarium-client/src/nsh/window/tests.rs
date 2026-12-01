@@ -30,7 +30,9 @@ fn SessionRoundTrip() -> impl IntoElement {
     let state = ViewState::fixture(Connection::start_isolated(socket, client).unwrap());
     // Keep the production topology owner installed even when hydration fails.
     let preferences = octarium_ui_settings::preferences::Preferences::start(|| {
-        Err("test: layout preferences unavailable".into())
+        Err::<crate::preferences::ClientPreferencePort, _>(
+            "test: layout preferences unavailable".into(),
+        )
     })
     .unwrap();
     state.install_local_topology(Some(preferences.local_state()), store);
