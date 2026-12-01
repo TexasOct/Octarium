@@ -499,10 +499,8 @@ impl ViewState {
         layout.closed_session_tab_ids = self.closed_tabs.with_untracked(|closed| {
             let mut ids: Vec<_> = closed
                 .iter()
-                .filter_map(|(key, item)| match item {
-                    PaneItem::Session(session) if key == workspace => Some(session.session.clone()),
-                    _ => None,
-                })
+                .filter(|(key, _)| key == workspace)
+                .filter_map(|(_, item)| item.as_session().map(|session| session.session.clone()))
                 .collect();
             ids.sort_by(|a, b| a.0.cmp(&b.0));
             ids.dedup();
@@ -642,12 +640,12 @@ impl ViewState {
                         if destination.items.contains(&item) {
                             return Err("duplicate saved desktop tab".into());
                         }
-                        if let PaneItem::Terminal(request) = &item {
+                        if let Some(request) = item.as_terminal() {
                             placements.resources.insert(
                                 ResourcePlacementId {
                                     workspace: workspace.clone(),
                                     identity: ResourceIdentity::Terminal {
-                                        binding_request: *request,
+                                        binding_request: request,
                                     },
                                 },
                                 LeafId(*id as usize),
@@ -688,13 +686,7 @@ impl ViewState {
             if &resource.workspace != workspace {
                 return true;
             }
-            let item = match &resource.identity {
-                ResourceIdentity::Session { key, .. } => PaneItem::Session(key.clone()),
-                ResourceIdentity::File { file, .. } => PaneItem::File(file.clone()),
-                ResourceIdentity::Terminal { binding_request } => {
-                    PaneItem::Terminal(*binding_request)
-                }
-            };
+            let item = super::kinds::pane::item(&resource.identity);
             if let Some(((_, owner), _)) = destinations
                 .iter()
                 .find(|((key, _), tabs)| key == workspace && tabs.items.contains(&item))
@@ -726,7 +718,7 @@ impl ViewState {
                 closed.extend(layout.closed_session_tab_ids.iter().map(|session| {
                     (
                         workspace.clone(),
-                        PaneItem::Session(SessionKey {
+                        PaneItem::session(SessionKey {
                             workspace: workspace.clone(),
                             session: session.clone(),
                         }),
