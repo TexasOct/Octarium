@@ -1,7 +1,7 @@
 //! Close confirmation policy, state assessment, and prompt injection for tabs, panes, and windows.
 use std::rc::Rc;
 
-use octarium_i18n::message::{MessageId, UiText, UiValue};
+use octarium_i18n::message::{MessageId, UiText};
 
 use super::queue::ClosePhase;
 use crate::nsh::window::{ViewState, pane::item::PaneItem};
@@ -127,32 +127,19 @@ fn build_summary_items(
     running_terminals: usize,
     dirty_files: usize,
 ) -> Vec<ClosePromptItem> {
-    let mut items = Vec::new();
-    if running_sessions > 0 {
-        items.push(ClosePromptItem {
-            icon: "message-square",
-            label: UiText::message(MessageId::WorkspaceCloseCountSessions)
-                .with_arg("count", UiValue::Unsigned(running_sessions as u64)),
-            danger: true,
-        });
-    }
-    if running_terminals > 0 {
-        items.push(ClosePromptItem {
-            icon: "terminal",
-            label: UiText::message(MessageId::WorkspaceCloseCountTerminals)
-                .with_arg("count", UiValue::Unsigned(running_terminals as u64)),
-            danger: true,
-        });
-    }
-    if dirty_files > 0 {
-        items.push(ClosePromptItem {
-            icon: "file-text",
-            label: UiText::message(MessageId::WorkspaceCloseCountFiles)
-                .with_arg("count", UiValue::Unsigned(dirty_files as u64)),
-            danger: false,
-        });
-    }
-    items
+    use octarium_ui_surface::window::close::CloseSummary;
+
+    [
+        (
+            &octarium_ui_sessions::tab::SUMMARY as &dyn CloseSummary,
+            running_sessions,
+        ),
+        (&octarium_ui_terminal::view::SUMMARY, running_terminals),
+        (&octarium_ui_files::view::files::SUMMARY, dirty_files),
+    ]
+    .into_iter()
+    .filter_map(|(group, count)| group.row(count))
+    .collect()
 }
 
 impl WindowCloseKind {

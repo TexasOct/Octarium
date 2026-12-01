@@ -226,6 +226,20 @@ pub fn validate_session_title(name: &str) -> Result<(), RenameError> {
     Ok(())
 }
 
+/// This kind's row in a window close summary.
+pub struct Summary;
+impl octarium_ui_surface::window::close::CloseSummary for Summary {
+    fn row(&self, count: usize) -> Option<octarium_ui_surface::window::close::ClosePromptItem> {
+        (count > 0).then(|| octarium_ui_surface::window::close::ClosePromptItem {
+            icon: "message-square",
+            label: UiText::message(MessageId::WorkspaceCloseCountSessions)
+                .with_arg("count", UiValue::Unsigned(count as u64)),
+            danger: true,
+        })
+    }
+}
+pub const SUMMARY: Summary = Summary;
+
 /// Confirmation copy for stopping a running session.
 pub fn session_close_prompt(title: &str) -> ClosePrompt {
     ClosePrompt::new(

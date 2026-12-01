@@ -264,6 +264,14 @@ impl CloseKind {
     }
 }
 
+/// One resource kind's row in a window-wide close summary.
+///
+/// The host counts live instances; the kind owns its icon, wording and danger
+/// flag, so adding a kind does not touch close policy.
+pub trait CloseSummary {
+    fn row(&self, count: usize) -> Option<ClosePromptItem>;
+}
+
 /// Settlement order within one close sequence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum CloseOrder {

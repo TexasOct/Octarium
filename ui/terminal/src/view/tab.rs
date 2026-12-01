@@ -152,6 +152,20 @@ impl Tab for TerminalTab {
     }
 }
 
+/// This kind's row in a window close summary.
+pub struct Summary;
+impl octarium_ui_surface::window::close::CloseSummary for Summary {
+    fn row(&self, count: usize) -> Option<octarium_ui_surface::window::close::ClosePromptItem> {
+        (count > 0).then(|| octarium_ui_surface::window::close::ClosePromptItem {
+            icon: "terminal",
+            label: UiText::message(MessageId::WorkspaceCloseCountTerminals)
+                .with_arg("count", UiValue::Unsigned(count as u64)),
+            danger: true,
+        })
+    }
+}
+pub const SUMMARY: Summary = Summary;
+
 /// The confirmation copy for a terminal that may still be running.
 pub fn terminal_close_prompt(projection: Option<&TabProjection>) -> ClosePrompt {
     let name = projection.and_then(|projection| {

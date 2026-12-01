@@ -175,6 +175,20 @@ pub fn validate_entry_rename(current: &str, candidate: &str) -> Result<(), Renam
     Ok(())
 }
 
+/// This kind's row in a window close summary.
+pub struct Summary;
+impl octarium_ui_surface::window::close::CloseSummary for Summary {
+    fn row(&self, count: usize) -> Option<octarium_ui_surface::window::close::ClosePromptItem> {
+        (count > 0).then(|| octarium_ui_surface::window::close::ClosePromptItem {
+            icon: "file-text",
+            label: UiText::message(MessageId::WorkspaceCloseCountFiles)
+                .with_arg("count", UiValue::Unsigned(count as u64)),
+            danger: false,
+        })
+    }
+}
+pub const SUMMARY: Summary = Summary;
+
 /// How many retained documents of one editor snapshot have unsaved edits.
 /// Window prompts count this instead of testing documents themselves.
 pub fn unsaved_documents(view: &crate::editor::EditorView) -> usize {
