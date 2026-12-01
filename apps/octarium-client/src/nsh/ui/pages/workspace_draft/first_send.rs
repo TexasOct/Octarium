@@ -1,8 +1,5 @@
 //! Submit the existing composer into a new workspace and its first ordinary session.
-use octarium_api::{
-    commands::{InitialModel, SessionInitialState, ThinkingChoice},
-    workspace::drafts::WorkspaceDraftAgent,
-};
+use octarium_api::commands::SessionInitialState;
 use octarium_i18n::message::UiText;
 use octarium_sync::PoisonExt;
 use octarium_ui_theme::{design::FeedbackLevel, occlusion::Occlusion};
@@ -49,70 +46,19 @@ pub(super) fn confirmed_target(
     discovery: &Discovery,
     images: bool,
 ) -> Option<SessionInitialState> {
-    let (Some((request, service, project, selected_agent)), Discovery::Ready(settings)) =
-        (confirmed, discovery)
-    else {
+    let Discovery::Ready(settings) = discovery else {
         return None;
     };
-    let WorkspaceDraftAgent::Session { agent } = &target.agent else {
-        return None;
-    };
-    if *request != scope.0
-        || service != &scope.1
-        || target.backend != service.backend
-        || &target.project != project
-        || selected_agent.as_ref() != Some(agent)
-        || &settings.selected_agent != agent
-        || !settings
-            .agents
-            .iter()
-            .any(|option| &option.key == agent && option.available)
-    {
-        return None;
-    }
-    let thinking = target.settings.thinking.clone().map(ThinkingChoice);
-    let model = match &target.settings.model {
-        Some(model) => {
-            let option = settings.settings.models.iter().find(|option| {
-                option.identity.provider == model.provider
-                    && option.identity.id == model.id
-                    && (!images || option.supports_image_input)
-                    && thinking
-                        .as_ref()
-                        .is_none_or(|value| option.levels.contains(value))
-            })?;
-            Some(InitialModel {
-                identity: option.identity.clone(),
-                name: option.name.clone(),
-                reasoning: option.reasoning,
-            })
-        }
-        None if !images && thinking.is_none() => None,
-        None => return None,
-    };
-    Some(SessionInitialState {
-        agent: Some(agent.clone()),
-        model,
-        thinking,
-        name: None,
-    })
+    octarium_ui_sessions::draft::confirmed_session_initial_state(
+        target,
+        (scope.0, &scope.1),
+        confirmed,
+        Some(settings.as_ref()),
+        images,
+    )
 }
 
-/// Both resources start with this title. Leave room for a project-local suffix.
-pub(in crate::nsh) fn initial_title(text: &str) -> String {
-    let mut title = octarium_domain::session::catalog::display_title(text)
-        .split(|c: char| c.is_whitespace() || c.is_control())
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
-    title.truncate(title.floor_char_boundary(232));
-    let title = title.trim_end();
-    if title.is_empty() {
-        "Untitled session".into()
-    } else {
-        title.into()
-    }
-}
+pub(in crate::nsh) use octarium_ui_sessions::draft::initial_title;
 
 #[cfg(test)]
 mod tests;

@@ -1,8 +1,8 @@
 //! Adapt the project settings catalog to choices owned by the local draft.
 
 use octarium_api::{
-    commands::{ModelChoice, SettingsIntent, ThinkingChoice},
-    snapshots::{SettingAction, SettingChoice, SettingsSnapshot},
+    commands::SettingsIntent,
+    snapshots::{SettingAction, SettingChoice},
 };
 
 use super::*;
@@ -90,13 +90,7 @@ pub(super) fn agent_choices(
         .collect()
 }
 
-fn model_identity(model: &WorkspaceDraftModel) -> ModelChoice {
-    ModelChoice::new(&model.provider, &model.id)
-}
-
-fn selected_model(target: Option<&WorkspaceDraftTarget>) -> Option<ModelChoice> {
-    target?.settings.model.as_ref().map(model_identity)
-}
+pub(super) use octarium_ui_sessions::draft::{selected_model, thinking_levels};
 
 pub(super) fn model_value(
     discovery: &Discovery,
@@ -147,21 +141,6 @@ pub(super) fn model_choices(
         .collect()
 }
 
-pub(super) fn thinking_levels<'a>(
-    settings: &'a SettingsSnapshot,
-    target: Option<&WorkspaceDraftTarget>,
-) -> &'a [ThinkingChoice] {
-    let Some(model) = selected_model(target) else {
-        return &[];
-    };
-    settings
-        .model_option(&model)
-        .filter(|option| {
-            option.reasoning || option.levels.as_slice() != [ThinkingChoice("off".into())]
-        })
-        .map_or(&[], |model| model.levels.as_slice())
-}
-
 pub(super) fn thinking_choices(
     discovery: Signal<Discovery>,
     state: &ChoiceState,
@@ -173,11 +152,6 @@ pub(super) fn thinking_choices(
     let selected = target
         .as_ref()
         .and_then(|target| target.settings.thinking.as_deref());
-    // ACP levels are opaque product values; the selected model's own reasoning
-    // declaration is what makes them pickable, not a canonical level name.
-    let reasoning = selected_model(target.as_ref())
-        .and_then(|model| settings.settings.model_option(&model))
-        .is_some_and(|option| option.reasoning);
     thinking_levels(&settings.settings, target.as_ref())
         .iter()
         .map(|level| {
@@ -186,7 +160,11 @@ pub(super) fn thinking_choices(
                 level.display_label(),
                 SettingAction::Settings(SettingsIntent::Thinking(level.clone())),
             );
-            choice.enabled = reasoning || level.known_label().is_some();
+            choice.enabled = octarium_ui_sessions::draft::thinking_enabled(
+                &settings.settings,
+                target.as_ref(),
+                level,
+            );
             choice.selected = selected == Some(level.0.as_str());
             let value = level.0.clone();
             let select = apply(state, discovery, settings.clone(), move |target| {
