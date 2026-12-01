@@ -235,3 +235,121 @@ impl<C: CloseScope> CloseQueue<C> {
         true
     }
 }
+
+/// What closing one resource means before the user has been asked.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CloseKind {
+    /// Close without asking and without an operation to run.
+    Direct,
+    /// Ask first; the prompt copy belongs to the feature crate.
+    Confirm(ClosePrompt),
+    /// Ask with a save/discard/keep decision owned by the resource.
+    Decide(ClosePrompt),
+}
+
+impl CloseKind {
+    /// Files are asked about before processes are stopped.
+    pub fn order(&self) -> CloseOrder {
+        match self {
+            Self::Direct | Self::Confirm(_) => CloseOrder::Process,
+            Self::Decide(_) => CloseOrder::Decision,
+        }
+    }
+
+    pub fn prompt(&self) -> Option<&ClosePrompt> {
+        match self {
+            Self::Direct => None,
+            Self::Confirm(prompt) | Self::Decide(prompt) => Some(prompt),
+        }
+    }
+}
+
+/// Settlement order within one close sequence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum CloseOrder {
+    /// Unsaved-file decisions run first.
+    Decision,
+    /// Sessions and terminal processes stop after them.
+    Process,
+}
+
+/// The user's answer to a [`CloseKind::Decide`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CloseDecision {
+    Save,
+    Discard,
+    KeepOpen,
+}
+
+/// Where one running close is, polled by the host without re-encoding it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CloseProgress {
+    Pending,
+    Closed,
+    Cancelled,
+    Failed { error: String, unknown: bool },
+}
+
+/// One resource's close operation, owned across frames by the host.
+///
+/// Object safe: the host erases it once into [`CloseHandle`].
+pub trait CloseJob: 'static {
+    fn poll(&self) -> CloseProgress;
+    fn decide(&self, decision: CloseDecision) -> Result<(), String>;
+}
+
+/// The host's handle to an admitted close operation.
+pub struct CloseHandle(Box<dyn CloseJob>);
+
+impl CloseHandle {
+    pub fn new(job: impl CloseJob) -> Self {
+        Self(Box::new(job))
+    }
+
+    pub fn poll(&self) -> CloseProgress {
+        self.0.poll()
+    }
+
+    pub fn decide(&self, decision: CloseDecision) -> Result<(), String> {
+        self.0.decide(decision)
+    }
+}
+
+impl std::fmt::Debug for CloseHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CloseHandle")
+    }
+}
+
+/// One closeable window resource: a tab, or a window-scoped target.
+///
+/// The crate owns whether consent is needed, the copy, and how the close runs;
+/// the host owns admission, ordering and settlement.
+pub trait Closeable {
+    fn close_kind(&self) -> CloseKind;
+    /// `None` when there is nothing to execute (never started, already closed);
+    /// the host then settles the capture without an operation.
+    fn start(&self) -> Option<CloseHandle>;
+}
+
+/// The single erasure point for a closeable value. `into_kind_and_job`
+/// consumes it, so a borrowed target never outlives one admission.
+pub struct CloseTarget<'a>(Option<Box<dyn Closeable + 'a>>);
+
+impl<'a> CloseTarget<'a> {
+    pub fn new(target: impl Closeable + 'a) -> Self {
+        Self(Some(Box::new(target)))
+    }
+
+    /// The kind and the operation, once per target.
+    pub fn into_kind_and_job(mut self) -> Option<(CloseKind, Option<CloseHandle>)> {
+        let target = self.0.take()?;
+        let kind = target.close_kind();
+        Some((kind, target.start()))
+    }
+}
+
+const _: () = {
+    #[allow(dead_code, reason = "compile-time object-safety assertion")]
+    fn assert_object_safe(_: &dyn Closeable, _: &dyn CloseJob) {}
+};

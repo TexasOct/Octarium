@@ -118,3 +118,29 @@ fn terminal_tab_label_keeps_intent_separate_from_observed_status() {
         );
     }
 }
+
+#[test]
+fn a_terminal_without_a_binding_asks_with_the_generic_copy() {
+    let prompt = terminal_close_prompt(None);
+    let mut copy = I18n::new(SupportedLocale::EnUs);
+    assert_eq!(
+        copy.render(&prompt.title),
+        copy.tr(MessageId::TerminalConfirmCloseTitle, &[])
+    );
+    assert_eq!(
+        copy.render(&prompt.confirm_label),
+        copy.tr(MessageId::TerminalCloseAction, &[])
+    );
+    assert_eq!(prompt.icon, "terminal");
+    assert!(prompt.danger);
+}
+
+#[test]
+fn a_localized_close_prompt_never_falls_back_to_an_empty_title() {
+    for locale in [SupportedLocale::EnUs, SupportedLocale::ZhCn] {
+        let mut copy = I18n::new(locale);
+        let prompt = terminal_close_prompt(None);
+        assert!(!copy.render(&prompt.title).trim().is_empty());
+        assert!(!copy.render(&prompt.detail).trim().is_empty());
+    }
+}

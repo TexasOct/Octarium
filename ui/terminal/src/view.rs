@@ -37,7 +37,8 @@ pub use body::{
 pub use octarium_ui_theme::brand::agent_icon;
 pub use page::{TerminalPageCopy, TerminalPageText, localize_terminal_page_text};
 pub use tab::{
-    TerminalTabLabel, agent_product_name, observe_terminal_tab_agent, terminal_tab_label,
+    TabProjection, TerminalTab, TerminalTabLabel, agent_product_name, observe_terminal_tab_agent,
+    terminal_close_prompt, terminal_tab_label,
 };
 /// Host-owned notification delivery for lifecycle and non-actionable failures.
 #[derive(Clone)]
