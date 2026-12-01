@@ -6,7 +6,7 @@
 AGENTS.md[SG5S]: F:规定文档导航、模块声明、开发验证节奏、NSH 边界和 AOCI 工作流 | R:code:docs/README.md,code:docs/engineering.md,code:DESIGN.md | A:- | S:生产模块用同名文件和普通 mod 声明，路径属性留给测试。
 Cargo.toml[FV7S]: F:声明工作区成员、共享依赖与构建档位，并把全部 nsh crate 固定到同一个 Git 修订 | R:code:rust-toolchain.toml,code:.cargo/config.toml,code:Cargo.lock,code:apps/octarium-client/Cargo.toml,code:apps/octarium-client/ios/Cargo.toml,code:agents/acp/Cargo.toml | A:profile.dist,profile.release,default-members,nsh-core | S:nsh 各 crate 共用 TexasOct/nsh 的同一 rev 5ac4ff0c，升级须整组同步；默认构建只有 client、daemon、supervisor 三个成员，iOS 运行器是只服务 ios 目标、不进默认成员的独立包；dist 用 -O3+fat LTO，实测三件套体积 +19%、构建 +69%。
 DESIGN.md[SU5S]: F:定义桌面界面的设计方向、样式归属、组件约定与验收方式 | R:code:apps/octarium-client/src/nsh/README.md,code:ui/theme/src/design.rs,code:docs/previews/README.md | A:- | S:材质强度控制外壳底色而非系统模糊半径；AppKit 用较低覆盖率补偿原生染色，阅读画布独立维持对比度；原生观感需人工验收。
-README.md[SG5T]: F:提供 Octarium 的构建运行、工作区导航、主机注册、验证、打包与正式发布入口 | R:code:Cargo.toml,code:docs/README.md,code:docs/engineering.md | A:cargo run --bin octarium,cargo rel,cargo ship,python3 packaging/distribute.py | S:客户端二进制名为 octarium；新增或编辑主机走左侧边栏顶部的 host 选择器 Manage hosts，删除注册只改本客户端，不停止 daemon 也不删数据；菜单栏在连接服务期间提供入口，关闭窗口只选择隐藏或退出客户端，本地服务继续运行；开发构建与内部工件不能替代正式签名发布。
+README.md[SG5T]: F:提供 Octarium 的构建运行、主机管理、验证、打包与正式发布入口 | R:code:Cargo.toml,code:docs/README.md,code:docs/engineering.md,code:packaging/daemon/README.md | A:cargo run --bin octarium,cargo rel,cargo ship,python3 packaging/distribute.py | S:桌面客户端仅支持 macOS，独立 daemon 另有 Linux 和容器工件；删除主机注册只改本客户端，不停 daemon 或删数据；退出客户端不停止本机服务。
 rustfmt.toml[FV3T]: F:配置 Rust 格式化的版次、列宽、换行、导入分组及 nightly 注释和文档代码规则。 | R:- | A:- | S:统一使用 Unix 换行。
 rustqual.toml[FQ4S]: F:配置 Rust 质量回归检查的复杂度、嵌套、重复与测试尺度，并按维度保留门禁阈值。 | R:- | A:- | S:只为测试文件放宽体量；总分仅作为趋势。
 taplo.toml[FV3T]: F:限制 TOML 格式化范围并设置列宽、缩进、键顺序、数组尾逗号与末尾换行。 | R:- | A:- | S:排除构建输出和归档；空行保留键分组。
@@ -22,6 +22,7 @@ nextest.toml[FQ4T]: F:设置 nextest 测试进程并发、超时与最大并发�
 desktop-artifacts.yml[OV5T]: F:构建、冒烟验证并上传 macOS arm64 与 Linux x64 的内部桌面工件 | R:code:packaging/distribute.py,code:rust-toolchain.toml | A:package | S:冒烟取仓库工具链的 Rust 与 agents/pi 的 Node 测试；不走正式签名发布。
 macos-formal-release.yml[OV6S]: F:验证发布标签与源码，构建签名公证的 macOS DMG 并创建发布草稿 | R:code:.github/workflows/macos_release.py,code:rust-toolchain.toml,code:packaging/distribute.py | A:validate,sign,draft | S:不得回退到未签名产物；创建草稿前再次核验源码和标签，已有发布不被覆盖。
 macos_release.py[XV5M]: F:为正式 macOS 发布提供源码身份、临时签名凭据、候选工件校验与清理命令 | R:code:.github/workflows/macos-formal-release.yml | A:source,credentials,candidate,cleanup | S:凭据相关命令或输出不得回显到 CI 日志
+daemon-artifacts.yml[OV6S]: F:在 Linux 和 macOS 的两种 CPU 原生运行器构建与上传独立 daemon 工件 | R:code:packaging/package_daemon.py,code:packaging/smoke_daemon.py,code:packaging/smoke_daemon_image.sh | A:- | S:PR 和手动执行均只读；Linux 主机压缩包和镜像复用一次编译的可执行文件；先验证解包产物，再上传，不推送镜像或发布 Release。
 
 ===/<repository>/apps/octarium-client/===
 .gitignore[FV2T]: F:忽略客户端目录中的本地 NSH 运行资产 | R:- | A:- | S:-
@@ -440,16 +441,17 @@ tests.rs[TR4T]: F:验证后端替换、失败隔离及本地托管启动无需�
 
 ===/<repository>/apps/octarium-daemon/===
 Cargo.toml[FV5T]: F:声明 daemon 可执行文件及其对后端、协议、agent 适配与终端的依赖 | R:code:apps/octarium-daemon/src/main.rs,code:apps/octarium-daemon/src/agents.rs,code:Cargo.toml | A:octarium-daemon | S:daemon 同时依赖 Pi、Codex、Claude 与 ACP 四个适配器；rust-pty 与 vte 只在这里引入，notify 在 service 与 store 也有；alacritty_terminal 与 test-support 仅作 dev 依赖。
-README.md[SU5T]: F:导航 daemon 的启动、IPC 准入、后端适配、agent 产品与安全监听入口 | R:code:apps/octarium-daemon/src/main.rs,code:apps/octarium-daemon/src/agents.rs,code:docs/architecture/runtime.md | A:- | S:单实例由存储锁决定，第二个 daemon 直接退出；安全监听是 IPv4 loopback 上的 mTLS，仅已认证的 Unix 通道能开关它或登记客户端，旧式 TCP 仅开发用且不能与之共存；原生 agent hook 复用本可执行文件但在任何启动工作前返回；客户端断开不停止运行中的会话。
+README.md[SU5T]: F:导航 daemon 的启动、就绪探针、IPC、后端与 agent 入口 | R:code:apps/octarium-daemon/src/main.rs,code:apps/octarium-daemon/src/health.rs,code:docs/architecture/runtime.md,code:packaging/daemon/README.md | A:- | S:单实例由存储锁决定；已认证 Unix 通道掌握可选回环 mTLS 的设置和注册；客户端断开不停止运行中的会话。
 
 ===/<repository>/apps/octarium-daemon/src/===
 agents.rs[AB6S]: F:在执行会话的进程里一次性选定内建 agent 注册表，并构造共享运行时依赖与默认 agent | R:code:apps/octarium-daemon/src/agents/products.rs,code:crates/host/src/backend_host/runtime_dependencies.rs | A:dependencies_on,registry,dependencies | S:客户端不组合这张表，只能从后端学到的产品里选；夹具模式整表换成单一夹具产品并把默认 agent 换成夹具；registry 与 dependencies 只在测试构建存在，生产只用 dependencies_on，默认 agent 是 Pi。
 backend.rs[AB5T]: F:组织 daemon 后端组合、数据所有者及文件、Git 和 PTY 执行服务 | R:code:apps/octarium-daemon/src/backend/host.rs,code:apps/octarium-daemon/src/backend/state.rs | A:- | S:-
 ipc.rs[IN5T]: F:组织 daemon 认证、控制、请求分派、观察流、PTY 和 Unix 就绪传输 | R:code:apps/octarium-daemon/src/ipc/control.rs,code:apps/octarium-daemon/src/ipc/unix.rs | A:- | S:-
 logging.rs[RO5L]: F:管理全局 daemon 日志并将通信和服务事件映射为有界字段 | R:code:apps/octarium-daemon/src/logging/subscription.rs | A:LoggingGuard | S:不落原始错误、路径、凭据或帧正文；写超时可记录已写及总字节数。
-main.rs[EN6L]: F:引导日志、存储锁与后端宿主，并按监听种类发布 Unix、回环 TLS 与远端通道 | R:code:apps/octarium-daemon/src/ipc/control/serve.rs,code:apps/octarium-daemon/src/ipc/unix.rs,code:apps/octarium-daemon/src/local_tls.rs | A:main,serve | S:先锁存储并打开后端，再发布监听；二进制同时承载原生 agent hook 与 shell 助手，二者在创建日志和锁之前退出；Unix 连接上限 256、回环 TLS 32，远端 TCP 仍是免认证占位。
+main.rs[EN6L]: F:引导日志、存储锁与后端宿主，管理 Unix、回环 TLS 和开发 TCP 监听及有界退出 | R:code:apps/octarium-daemon/src/health.rs,code:apps/octarium-daemon/src/ipc/control/serve.rs,code:apps/octarium-daemon/src/ipc/unix.rs,code:apps/octarium-daemon/src/local_tls.rs | A:main,serve | S:先锁存储并打开后端，再发布监听；原生 hook、shell 助手和 health 都先于日志与后端初始化；unix-only 拒绝显式 TCP、忽略远程环境变量并关闭回环 TLS；开发 TCP 不认证。
 metadata.rs[RN5T]: F:提供进程启动时的主机名展示信息 | R:code:apps/octarium-daemon/src/main.rs | A:- | S:不把主机名作为 backend 身份；截断或失败不发布前缀
 local_tls.rs[IS6M]: F:持有可选的本机回环 TLS 监听及其激活期信任，并经认证 Unix 通道处理开关与登记 | R:code:apps/octarium-daemon/src/main.rs,code:crates/transport/src/loopback_tls.rs,code:crates/wire/src/local_tls.rs | A:Control,Service,Peer,settings,enroll | S:私钥不落盘，开关只持久化 0600 marker，服务端身份每次激活重新生成；端口由内核在 127.0.0.1:0 选定且无明文回退；关闭时先停监听但磁盘错误仍上报；accept 失败只退避 1s，不撤销已激活 peer。
+health.rs[EN5T]: F:用本地 token 完成认证握手，供独立部署检查 Unix 端点就绪 | R:code:crates/bootstrap/src/local.rs,code:crates/transport/src/session.rs | A:run | S:只接收绝对 socket 路径；Ready 回复限时两秒，不启动后台或发送业务请求。
 
 ===/<repository>/apps/octarium-daemon/src/agents/===
 fixture.rs[TQ4L]: F:为隔离端到端测试提供确定性的 agent 注册和执行夹具 | R:code:apps/octarium-daemon/src/agents.rs | A:requested,registration | S:只在显式启用测试 fixture 的进程中注册
@@ -1182,7 +1184,7 @@ text.rs[KD5S]: F:验证可编辑文本及保存负载的编码、行数和字节
 mutate.rs[PD5M]: F:在已验证的父目录句柄内改名和递归删除工作区条目，绝不覆盖既有目标，也不越过工作区根解析父级。 | R:code:crates/store/src/files/service.rs,code:crates/store/src/files/service/mutate/tests.rs | A:rename_entry,delete_entry,valid_entry_name | S:名字须非空、非 . 或 ..、不超过 255 字节且不含控制字符与斜杠；改名靠 macOS RENAME_EXCL / Linux RENAME_NOREPLACE 保证不覆盖，其它平台先查目标存在；新旧同名直接返回新身份而不触碰文件系统；条目路径只接受全为 Normal 组件的相对路径，绝对路径或含 .. 一律 Denied。
 
 ===/<repository>/crates/store/src/files/service/image/===
-tests.rs[TQ4S]: F:验证图像读取的原始字节与范围限制、符号链接父目录下的绝对路径解析、图像扩展名分类及文件资源的只读状态和过期结果处理。 | R:code:crates/store/src/files/service/image.rs | A:- | S:图像资源无编辑基线，可直接关闭；请求拼写保持未解析，父目录经符号链接时仍按根身份取图，缺失文件报 Missing 而不是 Denied。
+tests.rs[TB4S]: F:验证图像读取字节和大小限制、扩展名分类、根路径解析与文件资源只读状态 | R:code:crates/store/src/files/service/image.rs | A:- | S:绝对路径可经根的符号链接父目录解析，但打开前替换叶子为链接必须拒绝；缺失文件报 Missing；图像资源无编辑基线。
 
 ===/<repository>/crates/store/src/files/service/live_create/===
 tests.rs[TQ5L]: F:验证文件创建效果、同步和回执失败边界 | R:- | A:- | S:写回执失败可留下真实目录项，但检查返回未知且不能再执行。
@@ -1469,7 +1471,7 @@ tests.rs[TN5L]: F:验证会话窗口裁剪、回执重定位、输入队列与�
 
 ===/<repository>/docs/===
 README.md[SW5T]: F:为项目文档区分规范、代码地图、活动计划和历史归档，说明各类文档的阅读顺序与维护责任 | R:code:docs/architecture/README.md,code:docs/business/README.md,code:docs/engineering.md | A:- | S:文档导航检查不代替运行验收。
-engineering.md[SQ5S]: F:定义模块与目录规则、增量内环、全量门禁、结构性质量、构建 profile、打包、跨进程契约清单、测试策略与文档维护 | R:code:docs/architecture/README.md,code:rustqual.toml,code:docs/README.md | A:- | S:模块名等于文件名，`#[path]` 只留给测试模块；rustqual 门禁只报回归；应用日志只能经 Logger::emit 与静态 EventSpec 产生；锁 poison 后的策略是恢复；dist 把优化提到 -O3 并去符号；打包在签名前校验 .app 只含三个可执行文件，拒收额外原生库与 framework；iOS 外壳是独立 attach-only 包，不含 daemon。
+engineering.md[SQ5S]: F:定义模块规则、增量内环、全量门禁、构建 profile、打包与跨进程变更检查 | R:code:docs/architecture/README.md,code:rustqual.toml,code:docs/README.md,code:packaging/daemon/README.md | A:- | S:模块名等于文件名，#[path] 只留给测试模块；rustqual 只报回归；应用日志经 Logger::emit 与静态 EventSpec；桌面包签名前核验原生三件套，iOS 和独立 daemon 都不并入该工件。
 
 ===/<repository>/docs/previews/===
 README.md[SW5T]: F:导航 Modern 视觉参考与各重设计提案，说明静态加载、查询参数和模拟程度 | R:code:docs/previews/modern.html,code:DESIGN.md | A:- | S:浏览器演示不证明产品接线，也不构成原生交互或视觉验收。
@@ -1497,10 +1499,13 @@ multi-host-workspace-preview.html[SU4L]: F:用移动端与桌面端夹具预览�
 style-optimization-preview.html[SU4L]: F:用对照夹具呈现移动端交互演练以及 Composer 同心圆角与元素去噪的样式优化方案 | R:code:docs/previews/README.md,code:DESIGN.md | A:- | S:这是对照提案；最终取值只由 ui/theme 决定，预览里的数字不是契约。
 
 ===/<repository>/packaging/===
-distribute.py[OV6L]: F:从锁定的 Cargo dist 产物构建及核验桌面发布包 | R:code:docs/engineering.md | A:verify_layout | S:拒绝夹带运行时、凭据、会话或越界链接；签名前校验 .app 只含三个可执行文件，其它可执行位或原生载荷后缀一律拒收；正式 macOS 发布要求发布者核验与公证。
+distribute.py[OV6L]: F:构建并核验锁定的桌面发布包，并向独立打包提供许可证清单收集 | R:code:docs/engineering.md,code:packaging/package_daemon.py | A:collect_notices,verify_layout | S:许可证收集可按显式 Rust target 过滤，清单不是精确 SBOM；签名前校验 .app 只含三个可执行文件；正式 macOS 发布检验发布者和公证。
 macos-release.md[OV5T]: F:记录 macOS 正式 DMG 的发布前置、内部代码与应用签名、安装件签名与公证检查，并界定交接证据 | R:code:packaging/distribute.py | A:verify_publisher | S:不管理代码签名私钥；模拟或命令行检查不证明带正式凭据的发布或离线安装。
 ios-simulator.md[SV5T]: F:记录 iOS 模拟器打包脚本的用法、产物元数据、模拟器 runner 与离线预览环境变量 | R:code:packaging/ios_sim_package.py,code:apps/octarium-client/ios/main.rs | A:- | S:runner 只链接客户端与 NSH 的 UIKit 运行时，target_os=ios 排除了 daemon-manager、daemon 与 supervisor；SDKROOT 必须指向 iphonesimulator，否则 UIKit 链接失败；默认启动进入样式预览而非拨号。
 ios_sim_package.py[OV6M]: F:构建 aarch64-apple-ios-sim 客户端 runner，组装并 ad-hoc 签名 Octarium.app，再启动模拟器完成安装、启动与截图 | R:code:packaging/ios-simulator.md,code:apps/octarium-client/ios/main.rs | A:build,info_plist,assemble,sign,launch,newest_crash | S:版本号用正则从 Cargo.toml 的 [workspace.package] 读取，因为系统 Python 可能低于 3.11 没有 tomllib；模拟器只需 ad-hoc 签名而非证书；启动后进程不在运行会打印最新 .ips 崩溃并非零退出。
+package_daemon.py[OV6T]: F:构建原生 daemon、生成 Host 压缩包、配置和来源信息，并为 Linux 暂存同一二进制的镜像上下文 | R:code:packaging/distribute.py,code:packaging/daemon/Dockerfile,code:.github/workflows/daemon-artifacts.yml | A:build,main | S:从 Cargo 消息取报告的可执行路径，核验 OS/架构和实际文件类型；不依赖某个 target 目录布局。
+smoke_daemon.py[TQ4T]: F:用实际发布二进制验证认证就绪、SIGTERM 和 socket 清理 | R:code:apps/octarium-daemon/src/health.rs,code:.github/workflows/daemon-artifacts.yml | A:main | S:用短临时私有路径隔离数据；特意传入无效开发 TCP 环境值，验证独立模式不读取它。
+smoke_daemon_image.sh[TV5T]: F:构建并导入镜像归档，验证镜像架构、二进制、Compose 握手和重建 | R:code:packaging/package_daemon.py,code:packaging/daemon/compose.yaml | A:- | S:导入归档后比较镜像二进制摘要；用宿主机探针验证共享 socket，重建后核对原存储激活记录。
 
 ===/<repository>/scripts/===
 process_sampler.md[SO4T]: F:说明如何对显式 PID 进行只读进程采样，解读输出、退出状态及便携测试边界。 | R:code:scripts/process_sampler.py | A:--pid,--duration,--interval | S:不发现或管理进程，不读应用内容；退出成功不是全量覆盖。
@@ -2653,7 +2658,7 @@ tests.rs[TQ4M]: F:验证 UTF-8、ANSI 控制隔离和主题缓存复用 | R:code
 tests.rs[TQ4T]: F:验证文档身份、共享准备缓存与大文本原文 | R:code:ui/text/src/document.rs | A:- | S:-
 
 ===/<repository>/ui/text/src/image/===
-native.rs[AU6L]: F:把获准的定向像素编码为原生所有者作用域内的有界静态图 | R:code:ui/text/src/image/native/viewer.rs,code:ui/text/src/image.rs | A:NativeRaster,BoundedPng,encode,mount,mount_viewer | S:原生视图只接收新编码、已准入且已定向的图，不接收原始解码缓冲；会话缩略图按 MEDIA 圆角与封面裁剪，尺寸扣掉两倍边框；预览按 Contain 保持比例；原生 PNG 传输另有 80 MiB 上限，与 32 MiB 源字节准入相互独立；加载失败占位符仍带 alt 或文件名并附失败标签，原始原因只进悬停提示，避免看起来像尚未加载完成。
+native.rs[AU6L]: F:把获准的定向像素编码为原生作用域内的有界静态图，挂载缩略图、文档图和预览 | R:code:ui/text/src/image/native/viewer.rs,code:ui/text/src/image.rs | A:NativeRaster,BoundedPng,encode,mount,mount_document_image,mount_viewer | S:原生视图只接收新编码、已准入且已定向的图；缩略图按 MEDIA 圆角和封面裁剪，预览按 Contain 保持比例；原生 PNG 传输的 80 MiB 上限独立于 32 MiB 源字节准入；文档图失败占位符保留 alt 或文件名并附本地化不可用标签，原始原因只留在提示。
 tests.rs[TQ5S]: F:验证图片解码、尺寸和额度边界 | R:code:ui/text/src/image.rs | A:- | S:覆盖首帧、JPEG 方向和共享额度回收
 
 ===/<repository>/ui/text/src/image/native/===
@@ -2812,7 +2817,7 @@ attachment_import.rs[AU5S]: F:把文件选择与剪贴板附件导入本地草�
 ===/<repository>/docs/architecture/===
 README.md[SG5S]: F:总览三个可执行文件、crate 分层、边界规则与一次请求的完整路径，并提供 crate 速查 | R:code:docs/architecture/runtime.md,code:docs/architecture/persistence.md,code:docs/engineering.md | A:- | S:执行能力只存在于 daemon 的依赖图，客户端生产依赖不含执行 crate；依赖只能自上而下，改动后须按本页表格核对 Cargo.toml。
 persistence.md[SP5S]: F:说明持久状态目录布局与所有权判定、split store 的 generation 发布、各文档写入者、身份语义、注册表版本迁移、恢复与日志保留 | R:code:crates/store/src/persistence/split_store/coordinator.rs,code:crates/store/src/persistence/split_store/activation.rs,code:crates/paths/src/lib.rs | A:- | S:新文档写进 generations 目录，只有 activation-v1.json 原子替换；daemon 与客户端各写自身文档；generation 名单段≤128 字节；backend_id 不匹配即拒绝 hydrate，无自动修复；管理路径祖先限本人或 root 拥有、组/他人不可写，部署锁为永不 unlink 的 flock inode；注册表只写 v6，旧版只读升级，更高版本不打开。
-runtime.md[SR5S]: F:描述一次启动、连接、工作区获取、关闭与恢复的进程拓扑和端点规则 | R:code:docs/architecture/README.md,code:docs/business/sessions.md | A:- | S:获取工作区得到的是一组绑定 service、session 与 generation 的租约；socket 陈旧时由 supervisor 重新拉起 daemon；远程链路仍是可运行的传输切片；可选本机 TLS 监听只有默认关闭的开关，地址、端口与凭据都不可配；信任按激活期生成，Unix lane 是信任根，TLS 拨号失败无回退；TLS 连接以证书而非 token 准入。
+runtime.md[SR5S]: F:描述进程启动、连接、工作区获取、关闭恢复和独立 daemon 的生命周期所有者 | R:code:docs/architecture/README.md,code:docs/business/sessions.md,code:packaging/daemon/README.md | A:- | S:独立模式由外部托管，客户端只连接；工作区租约绑定 service、session 与 generation；可选 TLS 的地址、端口和凭据不可配，信任按激活期生成，Unix lane 是信任根，TLS 拨号失败无回退。
 
 ===/<repository>/docs/business/===
 README.md[SB5T]: F:给出领域词汇、生命周期地图与业务文档索引，并列出跨文档通用规则 | R:code:docs/business/agents.md,code:docs/business/sessions.md,code:docs/business/workspaces.md | A:- | S:daemon 是权威，客户端只保留投影与草稿；任何当前状态都以后端快照加事件为准。
@@ -2912,4 +2917,14 @@ tests.rs[TS4T]: F:验证本机回环 TLS 只接纳双方互信的证书身份，
 
 ===/<repository>/ui/terminal/src/view/emulator/===
 replay.rs[TQ5S]: F:以整块与逐字节两种读法重放字节，核对渲染边界的网格行与光标 | R:code:ui/terminal/src/view/emulator.rs | A:- | S:每个场景都跑整块与逐字节两种切分，覆盖被切断的 UTF-8 与转义序列；不打开窗口，也不经过 PTY。
+
+===/<repository>/packaging/daemon/===
+Dockerfile[OV5T]: F:将原生 Linux daemon 和许可证放进非 root Ubuntu 运行镜像，并提供认证就绪探针 | R:code:packaging/package_daemon.py,code:packaging/daemon/compose.yaml | A:- | S:不在镜像内编译 Rust；入口强制 unix-only；同镜像的探针用 /run/octarium/daemon.sock。
+README.md[SV5T]: F:指导安装独立 Host 和容器工件、配置执行身份与目录、检查就绪和备份升级 | R:code:.github/workflows/daemon-artifacts.yml,code:packaging/daemon/compose.yaml,code:packaging/daemon/octarium-daemon.service,code:packaging/daemon/dev.octarium.daemon.plist | A:- | S:跨 VM 不支持共享 Unix socket；Compose 插值和 daemon 环境分开；自定义 UID 使用 SSH 时须在镜像中有 passwd 条目。
+compose.env.example[FC3T]: F:提供 Compose 插值所需的镜像、运行 UID/GID 与目录参数 | R:code:packaging/daemon/compose.yaml | A:- | S:镜像标签由打包时填入，不是容器内环境。
+compose.yaml[OV5T]: F:用非 root 身份运行独立镜像并绑定状态、socket 与工作区目录 | R:code:packaging/daemon/Dockerfile,code:packaging/daemon/compose.env.example,code:packaging/daemon/container.env.example | A:- | S:绑定目录须预先创建；不映射端口；init 转发信号，停止宽限 30 秒。
+container.env.example[FC3T]: F:给出容器内的可选会话目录及 Node/Pi 路径配置 | R:code:packaging/daemon/compose.yaml | A:- | S:填写容器命名空间所见的绝对路径。
+daemon.env.example[FC3T]: F:给出 systemd 用户服务的可选数据、日志、历史与 agent 路径覆盖项 | R:code:packaging/daemon/octarium-daemon.service | A:- | S:使用绝对路径，不能依赖 shell 变量展开。
+dev.octarium.daemon.plist[OV5T]: F:声明 macOS 用户 LaunchAgent，设置 daemon 启动参数、数据和工具路径 | R:code:packaging/daemon/README.md,code:apps/octarium-daemon/src/main.rs | A:- | S:不依赖桌面 app 或 shell 展开，安装前替换占位绝对路径；异常退出后有限速重启。
+octarium-daemon.service[OV5T]: F:声明 Linux 用户服务、私有运行目录、环境覆盖和停止策略 | R:code:packaging/daemon/daemon.env.example,code:apps/octarium-daemon/src/main.rs | A:- | S:由用户管理器创建 runtime 目录；先向主进程发停止信号，让它排空，超时才强制清理。
 
