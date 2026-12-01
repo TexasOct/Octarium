@@ -8,9 +8,13 @@
 mod drawer;
 pub(crate) mod icons;
 pub use drawer::{FILES_DRAWER, FilesDrawerPage};
+mod media;
 mod resources;
+pub use media::{mime_for_image_path, resolve_image_file_id};
 pub use octarium_api::files::operations::FileCreateKind;
 pub use resources::{Delete, Rename, ResourceMutators, ResourceTarget};
+mod tab;
+pub use tab::{CommitRename, FileTab, file_close_prompt};
 mod toolbar;
 
 use std::rc::Rc;
@@ -222,16 +226,22 @@ fn contents<M: FilesModel>(
                                 let rename_key = item.key.clone();
                                 let rename_probe = inline_rename.clone();
                                 let is_renaming = computed(move || {
-                                    rename_probe
-                                        .as_ref()
-                                        .is_some_and(|rename| (rename.active)(&rename_scope, &rename_key))
+                                    rename_probe.as_ref().is_some_and(|rename| {
+                                        (rename.active)(&rename_scope, &rename_key)
+                                    })
                                 });
                                 let rename_slot = inline_rename.clone().map(|rename| {
                                     let slot_scope = scope.clone();
                                     let slot_key = item.key.clone();
                                     when(
                                         move || is_renaming.get(),
-                                        move || (rename.slot)(slot_scope.clone(), slot_key.clone(), row.get().2),
+                                        move || {
+                                            (rename.slot)(
+                                                slot_scope.clone(),
+                                                slot_key.clone(),
+                                                row.get().2,
+                                            )
+                                        },
                                     )
                                 });
                                 let input = inline.as_ref().and_then(|inline| {

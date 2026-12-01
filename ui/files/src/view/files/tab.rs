@@ -1,0 +1,176 @@
+//! One workspace file as a Dock tab: labels, icon, close and rename policy.
+//!
+//! The feature owns the copy and the rules; the host owns admission, close
+//! custody and the rename dialog.
+use std::{cell::RefCell, rc::Rc};
+
+use nsh_core::prelude::*;
+use octarium_domain::workspace::WorkspaceFileId;
+use octarium_i18n::message::{MessageId, UiText, UiValue};
+use octarium_store::files::valid_entry_name;
+use octarium_ui_surface::window::{
+    close::{CloseKind, ClosePrompt, Closeable},
+    rename::{Renamable, RenameError, RenameLabel},
+    tab::Tab,
+};
+use octarium_ui_theme::style::dimension;
+
+use super::icons::file_source;
+use crate::view::editor::FileTabLabel;
+
+pub type Copy = ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>;
+/// The crate's own commit, injected by the host: it already owns the exact
+/// workspace lane and the tree mutation receipt.
+pub type CommitRename = Rc<dyn Fn(&str) -> Result<(), UiText>>;
+
+/// One retained file tab. `label` is the active editor's presentation, absent
+/// for files that are not the active document.
+pub struct FileTab<'a> {
+    pub file: &'a WorkspaceFileId,
+    pub label: Option<&'a FileTabLabel>,
+    /// The workspace lane is connected: closing asks for a save decision.
+    pub connected: bool,
+    pub copy: Copy,
+    /// Injected rename commit; `None` when this tab cannot rename.
+    pub commit_rename: Option<CommitRename>,
+}
+
+impl FileTab<'_> {
+    pub fn entry_name(&self) -> String {
+        let path = self.file.as_path();
+        path.file_name()
+            .unwrap_or(path.as_os_str())
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    fn title(&self) -> String {
+        self.label
+            .map_or_else(|| self.entry_name(), |label| label.name.clone())
+    }
+
+    fn qualified(&self) -> String {
+        match self.label {
+            Some(label) if !label.directory.is_empty() => {
+                format!("{} · {}", self.title(), label.directory)
+            }
+            _ => self.title(),
+        }
+    }
+
+    fn dirty(&self) -> bool {
+        self.label.is_some_and(|label| label.dirty)
+    }
+
+    /// Ask for a save decision on a connected lane; otherwise only an unsaved
+    /// buffer needs consent, and a clean file closes directly.
+    pub fn close_kind(&self) -> CloseKind {
+        let prompt = file_close_prompt(&self.entry_name(), self.connected);
+        if self.connected {
+            CloseKind::Decide(prompt)
+        } else if self.dirty() {
+            CloseKind::Confirm(prompt)
+        } else {
+            CloseKind::Direct
+        }
+    }
+}
+
+impl Tab for FileTab<'_> {
+    fn title(&self) -> String {
+        Self::title(self)
+    }
+
+    fn close_title(&self) -> String {
+        self.title()
+    }
+
+    fn accessibility(&self) -> String {
+        let (message, argument) = if self.dirty() {
+            (MessageId::FileTabDirty, "name")
+        } else {
+            (MessageId::ShellSelectFile, "title")
+        };
+        let qualified = self.qualified();
+        self.copy.with(|i18n| {
+            i18n.borrow_mut()
+                .tr(message, &[(argument, UiValue::Text(qualified))])
+        })
+    }
+
+    fn dirty(&self) -> bool {
+        Self::dirty(self)
+    }
+
+    /// The Files tree's own artwork, at the tree's size.
+    fn decoration(&self) -> AnyElement {
+        let name = self.entry_name();
+        nsh_core::element::svg(move || file_source(&name))
+            .size(px(dimension::FILE_TREE_ICON))
+            .flex_none()
+            .into_element()
+    }
+}
+
+impl Closeable for FileTab<'_> {
+    fn close_kind(&self) -> CloseKind {
+        Self::close_kind(self)
+    }
+
+    /// Execution stays with the host's editor actor; the tab owns only policy.
+    fn start(&self) -> Option<octarium_ui_surface::window::close::CloseHandle> {
+        None
+    }
+}
+
+impl Renamable for FileTab<'_> {
+    fn label(&self) -> RenameLabel {
+        RenameLabel {
+            field: UiText::message(MessageId::FileResourceRename),
+            confirm: UiText::message(MessageId::NavigatorSave),
+        }
+    }
+
+    fn validate(&self, candidate: &str) -> Result<(), RenameError> {
+        if candidate.is_empty() {
+            return Err(RenameError::Empty);
+        }
+        if !valid_entry_name(candidate) {
+            return Err(if candidate.len() > 255 {
+                RenameError::TooLong
+            } else {
+                RenameError::Invalid
+            });
+        }
+        if candidate == self.entry_name() {
+            return Err(RenameError::Duplicate);
+        }
+        Ok(())
+    }
+
+    fn commit(&self, candidate: &str) -> Result<(), UiText> {
+        match &self.commit_rename {
+            Some(commit) => commit(candidate),
+            None => Err(UiText::message(MessageId::FileResourceRenameUnavailable)),
+        }
+    }
+}
+
+/// The confirmation copy for closing one file. A connected editor asks for a
+/// decision; an unsaved buffer of a disconnected lane asks to confirm.
+pub fn file_close_prompt(name: &str, connected: bool) -> ClosePrompt {
+    let title = if connected {
+        UiText::message(MessageId::WorkspaceCloseTabNamed)
+            .with_arg("title", UiValue::Text(name.to_owned()))
+    } else {
+        UiText::message(MessageId::FileConfirmCloseTitle)
+            .with_arg("title", UiValue::Text(name.to_owned()))
+    };
+    ClosePrompt::new(title, UiText::message(MessageId::FileConfirmCloseDetail))
+        .with_confirm_label(UiText::message(MessageId::FileClose))
+        .with_danger(false)
+        .with_icon("file-text")
+}
+
+#[cfg(test)]
+mod tests;

@@ -167,7 +167,7 @@ pub trait Resizable { fn limits(&self) -> ResizeLimits; fn apply(&self, size: f3
 | --- | --- | --- |
 | S1 | surface 新增 `window::{close,rename,resize,tab}`；`CloseQueue<C>` 泛型化迁入；`CloseTarget`/`CloseJob` 擦除点与对象安全断言；client `Operation` 枚举改为 `Job.active: Option<CloseJob>` | `cargo ck -p octarium-ui-surface -p octarium-client`；`cargo nextest run -p octarium-ui-surface --lib`；client `nsh::ui::dock`、`nsh::window::closing` 行为零变化 |
 | S2 | `TabProjection` 迁入 `ui/terminal`；实现 `Tab` / `Closeable`；client 删除终端关闭分支与 `terminal_prompt` | `cargo ck -p octarium-ui-terminal`；`cargo nextest run -p octarium-ui-terminal --lib` |
-| S3 | `ui/files` 实现 `Tab` / `Closeable`（`Decide` 路径）与 `Renamable`（复用文件树改名链路）；`mime_for_image_path`、`resolve_image_file_id` 下移；create 表单驱动迁入 | `cargo ck -p octarium-ui-files`；`cargo nextest run -p octarium-ui-files --lib` |
+| S3 | `ui/files` 实现 `Tab` / `Closeable`（`Decide` 路径）与 `Renamable`（复用文件树改名链路）；`mime_for_image_path`、`resolve_image_file_id` 下移 | `cargo ck -p octarium-ui-files`；`cargo nextest run -p octarium-ui-files --lib` |
 | S4 | `ui/sessions` 实现 `Tab` / `Closeable` / `Renamable`；`session_tab_label` 合并逻辑迁入；client 删除 session 关闭分支与 `rename.rs` 的校验 | `cargo ck -p octarium-ui-sessions`；`cargo nextest run -p octarium-ui-sessions --lib`；`nsh::ui::shell::naming` |
 | S5 | 删除 `closing/policy.rs`、`closing/queue.rs`、`tabs/resource.rs`、`tabs/marks.rs`、`Menu`、`Presentation`；`TabRef` 单点分派；`commands.rs` 身份从 `PaneItem` + model 推导 | `cargo nextest run -p octarium-client --lib nsh::ui::dock`、`nsh::app`、`nsh::window` |
 | S6 | create / rename / mutate 表单驱动迁入 `ui/files`，保持 I6；补右键链路回归 | `cargo nextest run -p octarium-client --lib nsh::ui::shell::naming` |

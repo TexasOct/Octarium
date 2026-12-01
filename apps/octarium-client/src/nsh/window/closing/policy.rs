@@ -215,20 +215,10 @@ impl ClosePolicy for WorkspaceFileId {
         if !actor_owns_decision && !file_needs_saving(state, self) {
             return CloseRequirement::Direct;
         }
-        // A connected editor decides whether to offer Save / Discard / Keep
-        // open. Its title must work for failed clean closes too.
-        let title = if actor_owns_decision {
-            MessageId::WorkspaceCloseTabNamed
-        } else {
-            MessageId::FileConfirmCloseTitle
-        };
-        let prompt = ClosePrompt::new(
-            UiText::message(title).with_arg("title", UiValue::Text(file_name(self))),
-            UiText::message(MessageId::FileConfirmCloseDetail),
-        )
-        .with_confirm_label(UiText::message(MessageId::FileClose))
-        .with_danger(false)
-        .with_icon("file-text");
+        let prompt = octarium_ui_files::view::files::file_close_prompt(
+            &file_name(self),
+            actor_owns_decision,
+        );
         if actor_owns_decision {
             CloseRequirement::DirectWithPrompt(prompt)
         } else {
