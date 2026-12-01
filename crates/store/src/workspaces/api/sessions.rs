@@ -364,6 +364,7 @@ impl WorkspaceRegistryAdapter {
                     .ok_or(BackendStateError::MissingWorkspace)?
                     .project_id
                     .clone();
+                candidate.require_active_project(&project)?;
                 // Missing legacy owners must be frozen before changing any
                 // inherited project preference, never rebound to today's choice.
                 for session in candidate
@@ -449,7 +450,15 @@ impl WorkspaceRegistryAdapter {
         &self,
         workspace: &WorkspaceId,
         id: &SessionId,
-    ) -> Result<Option<(u64, crate::persistence::SessionBinding, ProjectId)>, BackendError> {
+    ) -> Result<
+        Option<(
+            u64,
+            crate::persistence::SessionBinding,
+            ProjectId,
+            std::path::PathBuf,
+        )>,
+        BackendError,
+    > {
         let state = self.committed_state()?;
         // Admitted bindings already enforce membership, owner and workspace
         // consistency. Also require a nonzero epoch to fence remove/re-add.
@@ -457,13 +466,18 @@ impl WorkspaceRegistryAdapter {
             if &binding.workspace_id != workspace || state.archived_workspaces.contains(workspace) {
                 return None;
             }
-            let project = &state.workspaces.get(workspace)?.project_id;
+            let workspace_def = state.workspaces.get(workspace)?;
             let epoch = state
                 .session_epochs
                 .get(id)
                 .copied()
                 .filter(|epoch| *epoch != 0)?;
-            Some((epoch, binding.clone(), project.clone()))
+            Some((
+                epoch,
+                binding.clone(),
+                workspace_def.project_id.clone(),
+                workspace_def.root().to_path_buf(),
+            ))
         }))
     }
 
@@ -690,7 +704,7 @@ impl WorkspaceRegistryAdapter {
                         {
                             return Err(BackendStateError::ConflictingSessionBinding);
                         }
-                        candidate.assign_session(workspace, proposed.clone())?;
+                        candidate.retain_native_session_member(workspace, proposed.clone())?;
                         candidate
                             .session_agents
                             .insert(proposed.clone(), agent.as_str().to_owned());

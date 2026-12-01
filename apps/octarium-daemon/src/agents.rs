@@ -149,4 +149,25 @@ mod tests {
     fn the_daemon_runtime_builds_from_its_registry() {
         let _dependencies = dependencies();
     }
+
+    #[test]
+    fn antigravity_exposes_host_enforced_turbo_auto_approve_mode() {
+        let registry = registry();
+        let key = AgentKey::new(products::agy::KEY);
+        let registration = registry.registration(&key).expect("registered agy");
+        assert!(
+            registration
+                .profile
+                .capabilities()
+                .supports(octarium_agent_protocol::Capability::AutoApproveMode)
+        );
+        let auto = registration
+            .profile
+            .auto_approve_mode()
+            .expect("agy auto-approve mode");
+        assert_eq!(auto.value, "turbo");
+        assert_eq!(auto.label, "Turbo");
+        assert_eq!(auto.companion_mode.as_deref(), Some("auto"));
+        assert_eq!(auto.restricted_modes, vec!["plan"]);
+    }
 }

@@ -28,7 +28,7 @@ fn captured_directory_expands_never_collapses_and_lexical_symlink_paths_copy() {
     assert_eq!(effects.borrow()[0].key, target.key);
     model.files.tree.as_mut().unwrap().children[0].is_symlink = false;
     assert_eq!(
-        reason(Some(&target), Action::Open, &model),
+        reason(Some(&target), Action::Open, &model, false),
         Some(MessageId::FileResourceStale)
     );
 }
@@ -55,7 +55,7 @@ fn exact_target_fences_connection_request_workspace_scope_visibility_and_ime() {
         mutate(&mut stale);
         for action in [Action::Open, Action::Absolute, Action::Relative] {
             assert_eq!(
-                reason(Some(&target), action, &stale),
+                reason(Some(&target), action, &stale, false),
                 Some(MessageId::FileResourceStale)
             );
             let submit: Submit = Rc::new(|_| panic!("stale intent"));
@@ -80,7 +80,7 @@ fn root_relative_dot_and_absolute_requires_typed_root_not_display_name() {
     assert_eq!(path_text(&target, Action::Relative, &model).unwrap(), ".");
     model.files.tree.as_mut().unwrap().name = "/misleading/display".into();
     assert_eq!(
-        reason(Some(&target), Action::Absolute, &model),
+        reason(Some(&target), Action::Absolute, &model, false),
         Some(MessageId::FileResourceRootUnavailable)
     );
     model.files.workspace_root = Some("/typed/root".into());
@@ -101,7 +101,7 @@ fn non_utf8_absolute_root_refuses_without_replacement_encoding() {
         &model.files.tree.as_ref().unwrap().children[0],
     );
     assert_eq!(
-        reason(Some(&target), Action::Absolute, &model),
+        reason(Some(&target), Action::Absolute, &model, false),
         Some(MessageId::FileResourcePathEncoding)
     );
     assert_eq!(path_text(&target, Action::Relative, &model).unwrap(), "src");
@@ -150,10 +150,26 @@ fn inventory_labels_and_precise_unsupported_reasons_exist_in_every_locale() {
         for action in Action::ALL {
             assert!(!copy.tr(action.label(), &[]).is_empty());
         }
-        for action in [Action::Rename, Action::Copy, Action::Paste] {
-            let id = reason(None, action, &model).unwrap();
+        for action in [Action::Rename, Action::Delete, Action::Copy, Action::Paste] {
+            let id = reason(None, action, &model, false).unwrap();
             let text = copy.tr(id, &[]);
             assert!(!text.is_empty() && text != id.key());
         }
+    }
+}
+
+#[test]
+fn rename_and_delete_require_mutators_and_non_root_targets() {
+    let model = model();
+    let scope = model.files.scope.clone().unwrap();
+    let root = model.files.tree.as_ref().unwrap();
+    let root_target = ResourceTarget::new(scope.clone(), root);
+    let child_target = ResourceTarget::new(scope, &root.children[0]);
+    for action in [Action::Rename, Action::Delete] {
+        assert_eq!(
+            reason(Some(&root_target), action, &model, true),
+            Some(MessageId::FileResourceStale)
+        );
+        assert_eq!(reason(Some(&child_target), action, &model, true), None);
     }
 }

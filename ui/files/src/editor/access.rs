@@ -8,8 +8,8 @@ use octarium_api::identity::FileKey;
 use octarium_domain::workspace::WorkspaceFileId;
 use octarium_store::{
     files::{
-        EditableText, FileFingerprint, FileLoadRequest, FileOperationError, FileSaveRequest,
-        FileStatRequest,
+        EditableText, FileFingerprint, FileImage, FileLoadRequest, FileOperationError,
+        FileSaveRequest, FileStatRequest, is_image_path,
     },
     persistence::{FileDraft, FilesClientPersistence},
 };
@@ -23,6 +23,7 @@ pub(super) enum Operation {
         key: FileKey,
         drafts: Arc<dyn FilesClientPersistence>,
     },
+    LoadImage(FileLoadRequest),
     Reload(FileLoadRequest),
     Save(FileSaveRequest),
     Stat(FileStatRequest),
@@ -32,6 +33,7 @@ pub(super) enum Reply {
     Resolved(WorkspaceFileId),
     Restored(u64, FileDraft),
     Loaded(u64, Result<EditableText, FileOperationError>),
+    ImageLoaded(u64, Result<FileImage, FileOperationError>),
     Saved(u64, Result<FileFingerprint, FileOperationError>),
     Stat(u64, Result<FileFingerprint, FileOperationError>),
 }
@@ -41,9 +43,12 @@ impl Operation {
         let error = FileOperationError::ReadFailed(message);
         match self {
             Self::Resolve(_) => None,
-            Self::Load { request, .. } | Self::Reload(request) => {
-                Some(Reply::Loaded(request.generation, Err(error)))
+            Self::Load { request, .. } => Some(Reply::Loaded(request.generation, Err(error))),
+            Self::LoadImage(request) => Some(Reply::ImageLoaded(request.generation, Err(error))),
+            Self::Reload(request) if is_image_path(request.file_id.as_path()) => {
+                Some(Reply::ImageLoaded(request.generation, Err(error)))
             }
+            Self::Reload(request) => Some(Reply::Loaded(request.generation, Err(error))),
             Self::Save(request) => Some(Reply::Saved(request.generation, Err(error))),
             Self::Stat(request) => Some(Reply::Stat(request.generation, Err(error))),
         }
@@ -74,6 +79,16 @@ pub(super) fn execute(source: Arc<dyn SourceFiles>) -> super::Execute {
             Ok(Reply::Loaded(
                 request.generation,
                 source.load(&request.file_id),
+            ))
+        }
+        Operation::LoadImage(request) => Ok(Reply::ImageLoaded(
+            request.generation,
+            source.load_image(&request.file_id),
+        )),
+        Operation::Reload(request) if is_image_path(request.file_id.as_path()) => {
+            Ok(Reply::ImageLoaded(
+                request.generation,
+                source.load_image(&request.file_id),
             ))
         }
         Operation::Reload(request) => Ok(Reply::Loaded(

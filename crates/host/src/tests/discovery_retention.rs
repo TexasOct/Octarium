@@ -23,8 +23,18 @@ fn retry<T>(mut operation: impl FnMut() -> Result<T, BackendError>) -> T {
 }
 
 #[test]
-fn large_discovery_is_read_only_stable_and_retains_only_the_selected_native() {
+fn archived_project_discovery_is_read_only_and_retains_only_the_selected_native() {
     let f = fixture();
+    let (definition, _) = f.registry.registered(&f.workspace.workspace).unwrap();
+    let version = f.registry.snapshot().version.unwrap();
+    f.registry
+        .set_project_archived(
+            &definition.project_id,
+            &version.generation,
+            version.revision,
+            true,
+        )
+        .unwrap();
     let trace = Arc::new(Trace::default());
     let mut agents = AgentRegistry::new();
     for key in ["first", "second"] {
@@ -108,6 +118,7 @@ fn large_discovery_is_read_only_stable_and_retains_only_the_selected_native() {
         persisted.workspaces[&f.workspace.workspace].session_ids,
         vec![selected.session.clone()]
     );
+    assert!(persisted.archived_projects.contains(&definition.project_id));
     assert_eq!(persisted.session_bindings.len(), 1);
     let binding = &persisted.session_bindings[&selected.session];
     assert_eq!(binding.agent.as_str(), "second");
@@ -378,6 +389,7 @@ fn exact_retention_rejects_alias_changed_locator_and_foreign_owner_before_commit
     let foreign = WorkspaceDefinition {
         id: WorkspaceId::new(),
         project_id: f.project.clone(),
+        checkout: None,
         name: "Foreign".into(),
         session_ids: vec![],
     };

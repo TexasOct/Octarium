@@ -242,6 +242,7 @@ fn register_project_with_workspace(
     let definition = WorkspaceDefinition {
         id: WorkspaceId::new(),
         project_id: project.id,
+        checkout: None,
         name: "Default".into(),
         session_ids: vec![],
     };
@@ -270,6 +271,7 @@ fn captured_registry_batch_second_member_aba_and_new_member_delete_nothing() {
         let second = WorkspaceDefinition {
             id: WorkspaceId::parse("batch-second").unwrap(),
             project_id: first.project_id.clone(),
+            checkout: None,
             name: "Second".into(),
             session_ids: vec![],
         };
@@ -335,6 +337,7 @@ fn captured_registry_batch_client_success_one_revision_receipt_and_recreation() 
         .register_workspace(WorkspaceDefinition {
             id: WorkspaceId::parse("batch-second").unwrap(),
             project_id: first.project_id.clone(),
+            checkout: None,
             name: "Second".into(),
             session_ids: vec![],
         })
@@ -634,6 +637,7 @@ fn registry_mutations_and_flush_retain_client_added_session_membership() {
         .register_workspace(WorkspaceDefinition {
             id: WorkspaceId::parse("new-workset").unwrap(),
             project_id: definition.project_id,
+            checkout: None,
             name: "Second".into(),
             session_ids: vec![],
         })
@@ -716,6 +720,7 @@ fn workspace_archive_survives_reopen_and_restores_the_same_membership() {
         .register_workspace(WorkspaceDefinition {
             id: workspace.clone(),
             project_id: project.id,
+            checkout: None,
             name: "Saved".into(),
             session_ids: vec![],
         })
@@ -769,6 +774,99 @@ fn workspace_archive_survives_reopen_and_restores_the_same_membership() {
 }
 
 #[test]
+fn project_archive_survives_reopen_and_preserves_workspaces_and_sessions() {
+    use octarium_agent_protocol::{AgentKey, NativeSessionIdentity, NativeSessionRef};
+
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("project");
+    fs::create_dir_all(&root).unwrap();
+    let (adapter, paths) = open(dir.path(), "gen-one");
+    let WorkspaceDefinition {
+        project_id: project,
+        id: workspace,
+        ..
+    } = register_project_with_workspace(&adapter, root, "Project", None);
+    let session = SessionId::new("sess-project");
+    adapter.assign_session(&workspace, session.clone()).unwrap();
+    let before = adapter.snapshot();
+    let version = before.version.as_ref().unwrap();
+    let epoch = adapter.session_membership_epoch(&session).unwrap();
+    adapter
+        .set_project_archived(&project, &version.generation, version.revision, true)
+        .unwrap();
+    drop(adapter);
+
+    let adapter = WorkspaceRegistryAdapter::open_published(paths, "gen-one", backend_id()).unwrap();
+    let archived = adapter.snapshot();
+    assert!(archived.archived_projects.contains(&project));
+    assert_eq!(archived.projects, before.projects);
+    assert_eq!(archived.workspaces, before.workspaces);
+    assert_eq!(adapter.session_membership_epoch(&session).unwrap(), epoch);
+    assert_eq!(
+        adapter
+            .set_project_archived(&project, &version.generation, version.revision, false)
+            .unwrap_err()
+            .code,
+        octarium_api::ErrorCode::StaleRevision
+    );
+    assert_eq!(
+        adapter
+            .allocate_placeholder_workspace(&project)
+            .unwrap_err()
+            .code,
+        octarium_api::ErrorCode::Rejected
+    );
+    assert_eq!(
+        adapter
+            .require_active_workspace_project(&workspace, project.as_path())
+            .unwrap_err()
+            .code,
+        octarium_api::ErrorCode::Rejected
+    );
+    let discovered = SessionId::new("retained-native");
+    assert_eq!(
+        adapter
+            .bind_session_launch(&workspace, discovered.clone(), Some("pi"), "pi")
+            .unwrap_err()
+            .code,
+        octarium_api::ErrorCode::Rejected
+    );
+    let native = NativeSessionIdentity::new(
+        SessionId::new("native-id"),
+        NativeSessionRef::file(dir.path().join("native.jsonl")),
+    );
+    assert_eq!(
+        adapter
+            .admit_native_sessions(
+                &workspace,
+                vec![(discovered.clone(), AgentKey::new("pi"), native.clone())]
+            )
+            .unwrap(),
+        vec![discovered.clone()]
+    );
+    assert_eq!(adapter.session_binding(&discovered).unwrap().native, native);
+    let retained = adapter.snapshot();
+    let version = retained.version.as_ref().unwrap();
+    adapter
+        .set_project_archived(&project, &version.generation, version.revision, false)
+        .unwrap();
+    let restored = adapter.snapshot();
+    assert!(restored.archived_projects.is_empty());
+    assert_eq!(restored.projects, before.projects);
+    assert_eq!(restored.workspaces, retained.workspaces);
+    adapter
+        .require_active_workspace_project(&workspace, project.as_path())
+        .unwrap();
+    assert_eq!(
+        adapter
+            .require_active_workspace_project(&workspace, &dir.path().join("another-project"))
+            .unwrap_err()
+            .code,
+        octarium_api::ErrorCode::StaleService
+    );
+}
+
+#[test]
 fn workspace_registration_and_session_assignment_are_scoped() {
     let dir = tempdir().unwrap();
     let project_root = dir.path().join("project");
@@ -786,6 +884,7 @@ fn workspace_registration_and_session_assignment_are_scoped() {
         .register_workspace(WorkspaceDefinition {
             id: workspace.clone(),
             project_id: project.id.clone(),
+            checkout: None,
             name: "Main".into(),
             session_ids: vec![],
         })
@@ -829,6 +928,7 @@ fn cloned_registry_scopes_share_committed_records_and_rejected_mutations() {
     let definition = WorkspaceDefinition {
         id: id.clone(),
         project_id: project.id,
+        checkout: None,
         name: "Second scope".into(),
         session_ids: vec![],
     };
@@ -893,6 +993,7 @@ fn concurrent_registry_scopes_keep_both_original_mutation_results() {
             .register_workspace(WorkspaceDefinition {
                 id: WorkspaceId::new(),
                 project_id: project.id.clone(),
+                checkout: None,
                 name: "Default".into(),
                 session_ids: vec![],
             })

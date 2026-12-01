@@ -155,6 +155,7 @@ fn receipt_fixture() -> (ViewState, CreatedSession, SessionKey) {
             title: "workspace".into(),
             naming: None,
             project: "project".into(),
+            checkout: None,
             project_id: project.clone(),
         }];
         m.sessions = vec![s, row(destination.clone())];

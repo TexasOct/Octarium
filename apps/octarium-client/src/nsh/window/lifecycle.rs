@@ -54,7 +54,13 @@ impl ViewState {
         if crate::nsh::offline_preview() {
             return Self::without_worker(local_ready);
         }
-        Self::with_connection(|| Connection::start(crate::nsh::ui::profile(), local_ready))
+        #[cfg(target_os = "macos")]
+        let startup_profile = crate::nsh::STARTUP_PROFILE.get().cloned();
+        #[cfg(not(target_os = "macos"))]
+        let startup_profile = None;
+        Self::with_connection(|| {
+            Connection::start(crate::nsh::ui::profile(), startup_profile, local_ready)
+        })
     }
 
     /// The mobile client's style preview: the shell, sidebar, pages and
@@ -160,6 +166,8 @@ impl ViewState {
             naming_fields: rename::Fields::new(),
             file_naming: signal_with(None, SignalEquals::Never),
             file_naming_fields: files::create::Fields::new(),
+            file_mutation: signal_with(None, SignalEquals::Never),
+            file_mutation_fields: files::mutate::Fields::new(),
             closes: signal(CloseQueue::default()),
             close_jobs: Default::default(),
             close_decisions: signal(Vec::new()),

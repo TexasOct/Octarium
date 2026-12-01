@@ -468,3 +468,114 @@ fn localized_status_prioritizes_in_flight_and_decision_states() {
     document.editable = false;
     assert_eq!(status_key(&document, false), MessageId::FileSourceReadOnly);
 }
+
+#[test]
+fn image_document_mounts_image_tab_surface_instead_of_text_editor() {
+    use std::sync::{Arc, atomic::AtomicU64};
+
+    use octarium_domain::workspace::{WorkspaceFileId, WorkspaceId};
+    use octarium_store::files::{
+        EditableText, FileFingerprint, FileImage, FileOperationError, WorkspaceService,
+    };
+
+    struct PngSource {
+        dir: std::path::PathBuf,
+        workspace: WorkspaceId,
+        file: WorkspaceFileId,
+    }
+    impl Drop for PngSource {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+    impl crate::editor::source::SourceFiles for PngSource {
+        fn resolve(&self, _file: WorkspaceFileId) -> Result<WorkspaceFileId, String> {
+            Ok(self.file.clone())
+        }
+        fn load(&self, _file: &WorkspaceFileId) -> Result<EditableText, FileOperationError> {
+            Err(FileOperationError::Binary)
+        }
+        fn load_image(&self, _file: &WorkspaceFileId) -> Result<FileImage, FileOperationError> {
+            let service =
+                WorkspaceService::for_workspace(&self.dir, self.workspace.clone()).unwrap();
+            service.load_image(&self.workspace, &self.file)
+        }
+        fn save(
+            &self,
+            _request: octarium_store::files::FileSaveRequest,
+        ) -> Result<FileFingerprint, FileOperationError> {
+            Err(FileOperationError::Denied)
+        }
+        fn stat(&self, _file: &WorkspaceFileId) -> Result<FileFingerprint, FileOperationError> {
+            Err(FileOperationError::Denied)
+        }
+    }
+
+    let scope = crate::editor::tests::scope();
+    let dir = std::env::temp_dir().join(format!(
+        "octarium-ui-files-view-img-{}",
+        scope.workspace.workspace
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = WorkspaceFileId::new("diagram.png").unwrap();
+    std::fs::write(dir.join(file.as_path()), b"png-fixture-bytes").unwrap();
+
+    let editor = Editor::start(
+        scope.clone(),
+        Arc::new(PngSource {
+            dir,
+            workspace: scope.workspace.workspace.clone(),
+            file: file.clone(),
+        }),
+        Arc::new(crate::editor::tests::Drafts::default()),
+        Arc::new(AtomicU64::new(1)),
+    )
+    .unwrap();
+    editor.open(scope, file).unwrap();
+    let _view = crate::editor::tests::wait(&editor, |view| {
+        view.documents
+            .first()
+            .is_some_and(|row| row.loaded && row.image.is_some())
+    });
+
+    EDITOR.with(|slot| *slot.borrow_mut() = Some(editor));
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(900.0), Points(600.0)),
+    );
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    core.set_task_runtime(rt.handle().clone());
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<BodyFixture>(|| ()));
+    let mut layout = MountedLayout::default();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        rt.block_on(async { tokio::task::yield_now().await });
+        core.run_component_tasks();
+        layout.collect(&mut core);
+        if layout
+            .labels
+            .values()
+            .any(|label| label.contains("diagram.png"))
+        {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "image tab did not mount");
+        std::thread::sleep(std::time::Duration::from_millis(4));
+    }
+    assert!(
+        !layout.text.values().any(|text| text.contains("UTF-8")),
+        "image tab must not display UTF-8 text editor footer: {:?}",
+        layout.text
+    );
+    assert!(
+        layout.text.values().any(|text| text.contains("image/png")),
+        "image tab mode bar should display image MIME: {:?}",
+        layout.text
+    );
+    EDITOR.with(|slot| *slot.borrow_mut() = None);
+}

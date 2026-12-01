@@ -44,6 +44,7 @@ observe.git_overview                    （概览观察通道）
 | `AddRemote { name, url }` | 只配置 URL；不 fetch、不验证可达性、不覆盖已有 remote |
 | `SetIdentity { identity }` | 只写仓库级 author 身份；不碰全局，不覆盖该作用域已设置的值 |
 | `CreateBranch` / `SwitchBranch` | 分支创建与切换 |
+| `AddManagedWorktree { base }` | 只表达意图：控制器自己拒绝它，daemon 分配私有目录后改写成 `AddWorktree`（新建 `octarium/<name>` 分支） |
 | `AddWorktree` / `MoveWorktree` / `RemoveWorktree` | 工作树管理 |
 | `LockWorktree` / `UnlockWorktree` | 工作树锁与原因 |
 

@@ -35,6 +35,7 @@ fn captured_session_override_reaches_actual_host_discovery() {
         crate::domain::workspace::WorkspaceDefinition {
             id: workspace.clone(),
             project_id: project,
+            checkout: None,
             name: "Config".into(),
             session_ids: vec![],
         },

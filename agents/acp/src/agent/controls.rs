@@ -1,16 +1,21 @@
 //! Canonical session configuration. ACP IDs and category interpretation never
 //! escape this module; all projections are derived from one full snapshot.
 use octarium_agent_protocol::{
-    AvailableModel, ModelIdentity, SessionSettingsFacts, ThinkingLevel,
+    AutoApproveMode, AvailableModel, ModelIdentity, SessionSettingsFacts, ThinkingLevel,
     response::{AgentCommand, CommandInventory},
 };
 use octarium_domain::session::settings::{SessionOption, SessionOptionChange, SessionOptionChoice};
 
 use crate::protocol::schema::v1 as acp;
 
+const SYNTHETIC_MODE_OPTION_ID: &str = "octarium:mode";
+const SYNTHETIC_DEFAULT_MODE_VALUE: &str = "default";
+
 pub(super) struct Controls {
     /// Model and command provenance of the product this session belongs to.
     provider: String,
+    auto_approve: Option<AutoApproveMode>,
+    auto_approve_active: bool,
     response: Option<acp::NewSessionResponse>,
     // Notifications may precede session/new. Install its baseline first, then
     // replay the latest accepted same-session snapshot; never lose early facts.
@@ -22,15 +27,30 @@ pub(super) struct Controls {
     revision: u64,
 }
 
+#[derive(Clone, Debug)]
+pub(super) enum RemoteModeChange {
+    Configuration(acp::SessionConfigId, acp::SessionConfigOptionValue),
+    Mode(acp::SessionModeId),
+}
+
 pub(super) enum OptionChange {
     Configuration(acp::SessionConfigId, acp::SessionConfigOptionValue),
     Mode(acp::SessionModeId),
+    EnterAutoApprove {
+        remote: Option<RemoteModeChange>,
+    },
+    ExitAutoApprove {
+        remote: Option<RemoteModeChange>,
+        already_at_remote: bool,
+    },
 }
 
 impl Controls {
     pub(super) fn new(provider: impl Into<String>) -> Self {
         Self {
             provider: provider.into(),
+            auto_approve: None,
+            auto_approve_active: false,
             response: None,
             // Notifications may precede session/new. Install its baseline first,
             // then replay the latest accepted same-session snapshot.
@@ -40,6 +60,65 @@ impl Controls {
             commands: CommandInventory::default(),
             command_error: None,
             revision: 0,
+        }
+    }
+
+    pub(super) fn with_auto_approve(mut self, mode: Option<AutoApproveMode>) -> Self {
+        self.auto_approve = mode;
+        self
+    }
+
+    pub(super) fn auto_approve_active(&self) -> bool {
+        self.auto_approve_active
+    }
+
+    pub(super) fn set_auto_approve(&mut self, active: bool) {
+        if self.auto_approve_active != active {
+            self.auto_approve_active = active;
+            self.advance();
+        }
+    }
+
+    fn remote_mode_value(&self) -> Option<String> {
+        let response = self.response.as_ref()?;
+        if response.config_options.is_some() {
+            self.select(acp::SessionConfigOptionCategory::Mode)
+                .map(|select| select.current_value.to_string())
+        } else {
+            response
+                .modes
+                .as_ref()
+                .map(|modes| modes.current_mode_id.to_string())
+        }
+    }
+
+    fn has_native_mode_choice(&self, value: &str) -> bool {
+        let Some(response) = self.response.as_ref() else {
+            return false;
+        };
+        if response.config_options.is_some() {
+            self.select(acp::SessionConfigOptionCategory::Mode)
+                .is_some_and(|select| {
+                    Self::choices(select)
+                        .into_iter()
+                        .any(|choice| choice.value.0.as_ref() == value)
+                })
+        } else {
+            response.modes.as_ref().is_some_and(|modes| {
+                modes
+                    .available_modes
+                    .iter()
+                    .any(|mode| mode.id.0.as_ref() == value)
+            })
+        }
+    }
+
+    fn sync_native_auto_approve(&mut self) {
+        if let Some(auto) = &self.auto_approve
+            && self.has_native_mode_choice(&auto.value)
+        {
+            self.auto_approve_active =
+                self.remote_mode_value().as_deref() == Some(auto.value.as_str());
         }
     }
 
@@ -55,6 +134,7 @@ impl Controls {
         if let Some(mode) = self.early_mode.take() {
             self.mode_changed(mode);
         }
+        self.sync_native_auto_approve();
     }
 
     pub(super) fn update(&mut self, update: &acp::SessionUpdate) {
@@ -127,6 +207,7 @@ impl Controls {
     }
 
     pub(super) fn replace(&mut self, options: Vec<acp::SessionConfigOption>) {
+        let previous_mode = self.remote_mode_value();
         if let Some(response) = &mut self.response {
             if response.config_options.as_ref() == Some(&options) {
                 return;
@@ -137,6 +218,16 @@ impl Controls {
                 return;
             }
             self.early = Some(options);
+        }
+        if self.response.is_some() {
+            let next_mode = self.remote_mode_value();
+            if let Some(auto) = &self.auto_approve {
+                if self.has_native_mode_choice(&auto.value) {
+                    self.auto_approve_active = next_mode.as_deref() == Some(auto.value.as_str());
+                } else if previous_mode != next_mode {
+                    self.auto_approve_active = false;
+                }
+            }
         }
         self.advance();
     }
@@ -303,8 +394,61 @@ impl Controls {
                 return;
             }
             modes.current_mode_id = mode;
+            if let Some(auto) = &self.auto_approve {
+                if self.has_native_mode_choice(&auto.value) {
+                    self.auto_approve_active =
+                        self.remote_mode_value().as_deref() == Some(auto.value.as_str());
+                } else {
+                    self.auto_approve_active = false;
+                }
+            }
             self.advance();
         }
+    }
+
+    fn append_auto_approve_choice(&self, mut option: SessionOption) -> SessionOption {
+        let Some(auto) = &self.auto_approve else {
+            return option;
+        };
+        if !option
+            .choices
+            .iter()
+            .any(|choice| choice.value == auto.value)
+        {
+            option.choices.push(
+                SessionOptionChoice::new(auto.value.clone(), auto.label.clone())
+                    .with_details(auto.description.clone(), None),
+            );
+        }
+        if self.auto_approve_active {
+            option.current = auto.value.clone();
+        }
+        option
+    }
+
+    fn synthetic_mode_option(&self) -> Option<SessionOption> {
+        let auto = self.auto_approve.as_ref()?;
+        let current = if self.auto_approve_active {
+            auto.value.clone()
+        } else {
+            SYNTHETIC_DEFAULT_MODE_VALUE.to_owned()
+        };
+        let mut choices = vec![
+            SessionOptionChoice::new(SYNTHETIC_DEFAULT_MODE_VALUE, "Default").with_details(
+                Some("Ask before running sensitive operations.".into()),
+                None,
+            ),
+        ];
+        if auto.value != SYNTHETIC_DEFAULT_MODE_VALUE {
+            choices.push(
+                SessionOptionChoice::new(auto.value.clone(), auto.label.clone())
+                    .with_details(auto.description.clone(), None),
+            );
+        }
+        Some(
+            SessionOption::new(SYNTHETIC_MODE_OPTION_ID, "Mode", current, choices)
+                .with_details(None, Some("mode".into())),
+        )
     }
 
     pub(super) fn options(&self) -> Vec<SessionOption> {
@@ -316,26 +460,26 @@ impl Controls {
                 .modes
                 .as_ref()
                 .map(|modes| {
-                    vec![
-                        SessionOption::new(
-                            "mode",
-                            "Mode",
-                            modes.current_mode_id.to_string(),
-                            modes
-                                .available_modes
-                                .iter()
-                                .map(|mode| {
-                                    SessionOptionChoice::new(mode.id.to_string(), mode.name.clone())
-                                        .with_details(mode.description.clone(), None)
-                                })
-                                .collect(),
-                        )
-                        .with_details(None, Some("mode".into())),
-                    ]
+                    let option = SessionOption::new(
+                        "mode",
+                        "Mode",
+                        modes.current_mode_id.to_string(),
+                        modes
+                            .available_modes
+                            .iter()
+                            .map(|mode| {
+                                SessionOptionChoice::new(mode.id.to_string(), mode.name.clone())
+                                    .with_details(mode.description.clone(), None)
+                            })
+                            .collect(),
+                    )
+                    .with_details(None, Some("mode".into()));
+                    vec![self.append_auto_approve_choice(option)]
                 })
-                .unwrap_or_default();
+                .unwrap_or_else(|| self.synthetic_mode_option().into_iter().collect());
         };
-        options
+        let primary_mode = self.select(acp::SessionConfigOptionCategory::Mode);
+        let mut projected_options: Vec<SessionOption> = options
             .iter()
             .filter_map(|option| {
                 // Only the selected primary select belongs to the common toolbar.
@@ -354,6 +498,11 @@ impl Controls {
                     return None;
                 }
                 let id = format!("config:{}", option.id);
+                let is_primary_mode = matches!(
+                    &option.kind,
+                    acp::SessionConfigKind::Select(select)
+                        if primary_mode.is_some_and(|primary| std::ptr::eq(primary, select))
+                );
                 let projected = match &option.kind {
                     acp::SessionConfigKind::Select(select) => {
                         let choices = Self::presentation(select);
@@ -375,9 +524,74 @@ impl Controls {
                         .as_str()
                         .map(str::to_owned)
                 });
-                Some(projected.with_details(option.description.clone(), category))
+                let projected = projected.with_details(option.description.clone(), category);
+                Some(if is_primary_mode {
+                    self.append_auto_approve_choice(projected)
+                } else {
+                    projected
+                })
             })
-            .collect()
+            .collect();
+        if primary_mode.is_none()
+            && let Some(synthetic) = self.synthetic_mode_option()
+        {
+            projected_options.push(synthetic);
+        }
+        projected_options
+    }
+
+    fn pick_companion<'a>(
+        auto: &'a AutoApproveMode,
+        available: impl IntoIterator<Item = &'a str> + Clone,
+    ) -> Option<&'a str> {
+        if let Some(companion) = auto.companion_mode.as_deref()
+            && available
+                .clone()
+                .into_iter()
+                .any(|value| value == companion)
+        {
+            return Some(companion);
+        }
+        available
+            .into_iter()
+            .find(|value| *value != auto.value && !auto.is_restricted(value))
+    }
+
+    fn mode_transition<'a>(
+        &'a self,
+        value: &str,
+        available: impl IntoIterator<Item = &'a str> + Clone,
+        build: impl Fn(&str) -> RemoteModeChange,
+    ) -> Option<OptionChange> {
+        if let Some(auto) = &self.auto_approve
+            && !self.has_native_mode_choice(&auto.value)
+        {
+            if value == auto.value {
+                let remote = if self
+                    .remote_mode_value()
+                    .as_deref()
+                    .is_some_and(|current| auto.is_restricted(current))
+                {
+                    let companion = Self::pick_companion(auto, available)?;
+                    Some(build(companion))
+                } else {
+                    None
+                };
+                return Some(OptionChange::EnterAutoApprove { remote });
+            }
+            if self.auto_approve_active {
+                let already_at_remote = self.remote_mode_value().as_deref() == Some(value);
+                let remote = (!already_at_remote).then(|| build(value));
+                return Some(OptionChange::ExitAutoApprove {
+                    remote,
+                    already_at_remote,
+                });
+            }
+        }
+        Some(match build(value) {
+            RemoteModeChange::Configuration(id, value) => OptionChange::Configuration(id, value),
+            RemoteModeChange::Mode(mode) => OptionChange::Mode(mode),
+        })
     }
 
     pub(super) fn option_change(&self, change: &SessionOptionChange) -> Option<OptionChange> {
@@ -388,10 +602,24 @@ impl Controls {
         {
             return None;
         }
+        if change.id == SYNTHETIC_MODE_OPTION_ID {
+            let auto = self.auto_approve.as_ref()?;
+            return Some(if change.value == auto.value {
+                OptionChange::EnterAutoApprove { remote: None }
+            } else {
+                OptionChange::ExitAutoApprove {
+                    remote: None,
+                    already_at_remote: true,
+                }
+            });
+        }
         if change.id == "mode" {
-            return Some(OptionChange::Mode(acp::SessionModeId::new(
-                change.value.clone(),
-            )));
+            let modes = self.response.as_ref()?.modes.as_ref()?;
+            return self.mode_transition(
+                &change.value,
+                modes.available_modes.iter().map(|mode| mode.id.0.as_ref()),
+                |value| RemoteModeChange::Mode(acp::SessionModeId::new(value.to_owned())),
+            );
         }
         let id = change.id.strip_prefix("config:")?;
         let option = self
@@ -401,6 +629,26 @@ impl Controls {
             .as_ref()?
             .iter()
             .find(|option| option.id.0.as_ref() == id)?;
+        if let acp::SessionConfigKind::Select(select) = &option.kind
+            && self
+                .select(acp::SessionConfigOptionCategory::Mode)
+                .is_some_and(|primary| std::ptr::eq(primary, select))
+        {
+            return self.mode_transition(
+                &change.value,
+                Self::choices(select)
+                    .into_iter()
+                    .map(|choice| choice.value.0.as_ref()),
+                |value| {
+                    RemoteModeChange::Configuration(
+                        option.id.clone(),
+                        acp::SessionConfigOptionValue::value_id(acp::SessionConfigValueId::new(
+                            value.to_owned(),
+                        )),
+                    )
+                },
+            );
+        }
         let value = match &option.kind {
             acp::SessionConfigKind::Boolean(_) => {
                 acp::SessionConfigOptionValue::boolean(change.value.parse().ok()?)

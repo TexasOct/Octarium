@@ -21,7 +21,7 @@ use octarium_wire::{
     },
 };
 
-mod managed_worktree;
+pub(super) mod managed_worktree;
 pub(crate) mod overview;
 
 const MAX_JOBS: usize = 256;
@@ -302,7 +302,7 @@ impl GitService {
         }
         if controller.is_none() {
             *controller = Some(
-                GitController::open(workspace, &root, options(), &cancel)
+                GitController::open(workspace.clone(), &root, options(), &cancel)
                     .map_err(|e| WireBackendError::from(&e))?,
             );
         }
@@ -324,6 +324,16 @@ impl GitService {
                 let mutation = mutation
                     .try_into()
                     .and_then(|mutation| {
+                        if matches!(
+                            &mutation,
+                            octarium_api::git::GitMutation::AddManagedWorktree { .. }
+                                | octarium_api::git::GitMutation::AddWorktree { .. }
+                        ) {
+                            daemon
+                                .member_registry()
+                                .require_active_workspace_project(&workspace.workspace, &root)
+                                .map_err(|error| WireBackendError::from(&error))?;
+                        }
                         let (mutation, path) =
                             managed_worktree::resolve(daemon, controller, mutation)?;
                         let mut receipt = controller
@@ -381,7 +391,7 @@ impl GitService {
 /// Opening, probing, mutation and refresh are separate bounded calls. Their
 /// combined ceiling must remain below the client's 30 s request deadline,
 /// including initial controller discovery.
-fn options() -> GitOptions {
+pub(super) fn options() -> GitOptions {
     GitOptions {
         timeout: Duration::from_secs(8),
         ..GitOptions::default()
@@ -439,7 +449,7 @@ pub fn answer(
                     origin,
                     workspace,
                     handle.identity(),
-                    definition.project_id.as_path().to_path_buf(),
+                    definition.root().to_path_buf(),
                 )?;
                 serde_json::to_value(WireGitJob {
                     schema: WIRE_SCHEMA_VERSION,

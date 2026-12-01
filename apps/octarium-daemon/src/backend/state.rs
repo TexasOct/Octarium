@@ -40,6 +40,7 @@ use super::{
 use crate::ipc::control::ledger::Ledger;
 
 mod archive;
+mod checkout;
 mod provisioning;
 mod removal;
 #[cfg(test)]
@@ -56,6 +57,7 @@ const PENDING_CANCEL_TTL: Duration = Duration::from_secs(30);
 
 /// The single owner of backend execution for this process.
 pub struct DaemonState {
+    pub(crate) local_tls: Option<crate::local_tls::Control>,
     info: BackendInfo,
     service: ServiceId,
     capabilities: WireCapabilities,
@@ -176,6 +178,7 @@ impl DaemonState {
             owner.backend_id().clone(),
         );
         Self {
+            local_tls: None,
             info,
             service,
             capabilities,
@@ -456,7 +459,7 @@ impl DaemonState {
     /// Registry mutation belongs to the process that owns the store, so the
     /// daemon writes it here instead of asking a workspace backend that does
     /// not exist yet.
-    pub(super) fn data_root(&self) -> std::path::PathBuf {
+    pub(crate) fn data_root(&self) -> std::path::PathBuf {
         self.owner.lock_or_recover().paths().root().to_path_buf()
     }
 
@@ -534,7 +537,7 @@ impl DaemonState {
             .iter()
             .find(|workspace| {
                 snapshot.projects.iter().any(|project| {
-                    project.id == workspace.project_id && project.id.as_path() == normalized
+                    project.id == workspace.project_id && workspace.root() == normalized
                 })
             })
             .map(octarium_wire::catalog::WireWorkspaceDefinition::from)
@@ -567,7 +570,7 @@ impl DaemonState {
                         .workspaces
                         .iter()
                         .find(|definition| definition.id == workspace.workspace)
-                        .map(|definition| definition.project_id.as_path().to_path_buf())
+                        .map(|definition| definition.root().to_path_buf())
                         .ok_or_else(|| {
                             WireBackendError::new(WireErrorCode::NotFound, "workspace disappeared")
                         });
@@ -716,7 +719,14 @@ impl DaemonState {
                         name,
                     })
             }
-            Command::RegisterWorkspace { definition } => registry.register_workspace(definition),
+            Command::RegisterWorkspace { definition } => {
+                if definition.checkout.is_some() {
+                    return Err(WireBackendError::invalid(
+                        "Only the daemon can assign a workspace checkout",
+                    ));
+                }
+                registry.register_workspace(definition)
+            }
             Command::UpdateWorkspace { definition } => registry.update_workspace(definition),
             Command::RenameWorkspace {
                 workspace,

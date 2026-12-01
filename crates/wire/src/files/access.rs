@@ -36,6 +36,13 @@ pub enum WireFileOperation {
     List {
         path: Option<WirePath>,
     },
+    Rename {
+        path: WirePath,
+        new_name: String,
+    },
+    Delete {
+        path: WirePath,
+    },
     ImageOpen {
         path: WirePath,
     },
@@ -80,6 +87,10 @@ pub enum WireFileValue {
     Directory {
         entries: Vec<WireFileNode>,
     },
+    Renamed {
+        path: WirePath,
+    },
+    Deleted,
     Image {
         image: u64,
         path: WirePath,

@@ -32,6 +32,7 @@ pub(crate) enum Command {
         request: String,
         decision: octarium_domain::session::permission::PermissionDecision,
     },
+    ApprovePendingPermissions,
 }
 
 #[derive(Clone)]
@@ -44,6 +45,7 @@ pub(crate) struct Shared {
     pub wake: Arc<Mutex<Option<EventWake>>>,
     pub fatal: async_channel::Sender<String>,
     pub failed: Arc<AtomicBool>,
+    pub auto_approve: Arc<AtomicBool>,
     pub physical_exit: Arc<Mutex<Option<Option<i32>>>>,
     pub permission_terminal: Arc<Mutex<Vec<Queued>>>,
     pub permission_slots: Arc<AtomicUsize>,
@@ -333,6 +335,17 @@ pub(crate) async fn run(
                         RequestPermissionOutcome::Cancelled,
                     ));
                 }
+                if permission_events.auto_approve.load(Ordering::Acquire)
+                    && !permission_events.failed.load(Ordering::Acquire)
+                    && let Some(option_id) =
+                        crate::permissions::Permissions::auto_approve_option(&request)
+                {
+                    return responder.respond(RequestPermissionResponse::new(
+                        RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(
+                            option_id,
+                        )),
+                    ));
+                }
                 let Some(crate::permissions::Registered {
                     request,
                     cancellation,
@@ -561,6 +574,9 @@ pub(crate) async fn run(
                     } => {
                         let accepted = permissions.settle(&request, decision, &shared)?;
                         shared.emit(Event::PermissionDecisionFinished { id, accepted }, 0)?;
+                    }
+                    Command::ApprovePendingPermissions => {
+                        permissions.approve_all_pending(&shared);
                     }
                 }
                 // Request publication is synchronous; let SDK I/O and response

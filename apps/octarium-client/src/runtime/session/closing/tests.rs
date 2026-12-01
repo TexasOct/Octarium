@@ -107,7 +107,7 @@ pub(in crate::runtime) fn worker() -> Worker {
         session_renames: Default::default(),
         closing_sessions: Vec::new(),
         close_workspaces: HashMap::new(),
-        workspace_lanes: HashMap::new(),
+        workspace_lanes: Arc::default(),
         session: SessionHandle::default(),
         draft_factory: None,
         viewport_cache: Default::default(),
@@ -391,6 +391,7 @@ impl Harness {
             projects: mpsc::sync_channel(1).0,
             creations: mpsc::sync_channel(1).0,
             editors: worker.editors.clone(),
+            workspace_lanes: worker.workspace_lanes.clone(),
         };
         Self { connection, worker }
     }
@@ -432,6 +433,7 @@ impl Harness {
                 projects: mpsc::sync_channel(1).0,
                 creations: mpsc::sync_channel(1).0,
                 editors: Arc::default(),
+                workspace_lanes: Arc::default(),
             },
         )
     }

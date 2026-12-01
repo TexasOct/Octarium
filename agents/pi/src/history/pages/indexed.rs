@@ -295,8 +295,9 @@ impl SavedHistoryIndex {
         };
         let result = self.decode_range(start..self.records.len());
         self.validate_source()?;
+        let (entries, _) = result?;
         Ok(HistoryBatch {
-            entries: result?,
+            entries,
             leaf_id: self.records.last().map(|record| record.id.to_string()),
             usage: None,
             hooks: Vec::new(),
@@ -307,8 +308,9 @@ impl SavedHistoryIndex {
     fn decode_range(
         &mut self,
         range: std::ops::Range<usize>,
-    ) -> Result<Vec<SessionEntry>, PageError> {
+    ) -> Result<(Vec<SessionEntry>, HistoryPageContinuity), PageError> {
         let mut entries = Vec::with_capacity(range.len());
+        let mut certified = Vec::with_capacity(range.len());
         let mut line = Vec::new();
         let mut position = None;
         for record in &self.records[range] {
@@ -319,9 +321,11 @@ impl SavedHistoryIndex {
             self.reader.file.read_exact(&mut line)?;
             position = Some(record.end);
             let raw = serde_json::from_slice(&line).map_err(|_| PageError::InvalidRecord)?;
-            entries.push(decode_session_entry(raw));
+            let (entry, is_certified) = decode_certified_entry(raw)?;
+            certified.push(is_certified);
+            entries.push(entry);
         }
-        Ok(entries)
+        Ok((entries, HistoryPageContinuity::from_mask(&certified)))
     }
 
     fn read_records(
@@ -330,8 +334,10 @@ impl SavedHistoryIndex {
         limits: HistoryPageLimits,
     ) -> Result<HistoryPage, PageError> {
         let (start, bytes) = self.window_start(end, limits)?;
+        let (entries, continuity) = self.decode_range(start..end)?;
         Ok(HistoryPage {
-            entries: self.decode_range(start..end)?,
+            entries,
+            continuity: Some(continuity),
             next_older: (start > 0).then(|| OlderCursor {
                 owner: self.reader.owner.clone(),
                 before: self.records[start].start,

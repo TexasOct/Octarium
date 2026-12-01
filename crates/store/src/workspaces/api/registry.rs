@@ -75,6 +75,31 @@ impl WorkspaceRegistryAdapter {
         })
     }
 
+    pub fn host_name(&self) -> Option<String> {
+        self.state.lock_or_recover().state.host_name.clone()
+    }
+
+    pub fn set_host_name(
+        &self,
+        generation: &str,
+        revision: u64,
+        name: String,
+    ) -> Result<(), BackendError> {
+        self.mutate(|state| state.set_host_name(generation, revision, name))
+    }
+
+    pub fn set_project_archived(
+        &self,
+        id: &ProjectId,
+        expected_generation: &str,
+        expected_revision: u64,
+        archived: bool,
+    ) -> Result<(), BackendError> {
+        self.mutate(|state| {
+            state.set_project_archived(id, expected_generation, expected_revision, archived)
+        })
+    }
+
     pub fn remove_project(&self, project: &ProjectId) -> Result<CommandResult, BackendError> {
         self.mutate(|state| {
             state.remove_project(project)?;

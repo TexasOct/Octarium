@@ -108,13 +108,15 @@ fn entry(id: &str, parent: Option<&str>) -> SessionEntry {
         json!({"id": id}),
     );
     message.source_entry_id = Some(id.into());
+    let mut meta = EntryMeta::new(
+        Some(id.into()),
+        parent.map(str::to_owned),
+        None,
+        json!({"id": id}),
+    );
+    meta.canonical_kind = octarium_domain::session::history::CanonicalEntryKind::Message;
     SessionEntry {
-        meta: EntryMeta::new(
-            Some(id.into()),
-            parent.map(str::to_owned),
-            None,
-            json!({"id": id}),
-        ),
+        meta,
         kind: SessionEntryKind::Message(message),
     }
 }
@@ -134,6 +136,7 @@ fn page(
         view: view.into(),
         entries,
         next_older: next_older.map(str::to_owned),
+        continuity: None,
         source_bytes: 11,
         scanned_bytes: 22,
     }
@@ -2062,7 +2065,7 @@ fn a_reconnected_service_repaints_the_live_window_instead_of_parking() {
 }
 
 #[test]
-fn a_sliding_publication_appends_instead_of_detaching_the_reader() {
+fn a_sliding_publication_without_overlap_reports_gap_until_overlap_returns() {
     let (service, key) = identity();
     let mut pager = HistoryPager::default();
     let mut lane = super::super::PagedSession::new(key.clone(), service.clone(), 1, 7);
@@ -2092,20 +2095,370 @@ fn a_sliding_publication_appends_instead_of_detaching_the_reader() {
     tail.conversation.history_entries = vec![three.meta];
     tail.conversation.leaf_id = Some("three".into());
     let (rows, _) = pager.project(&key, &service, &tail).unwrap();
-    assert_eq!(rows.len(), 3, "one two three");
+    assert_eq!(rows.len(), 3, "retained and latest items remain readable");
+    assert_eq!(pager.sessions[&key].join, HistoryJoin::Invalid);
+    assert_eq!(pager.sessions[&key].entries.len(), 2);
 
-    // The next publication only carries two and three: the retained tail is
-    // still its ancestor, so both messages already on screen stay, plus four.
-    let mut next = tail.clone();
+    // A subsequent suffix can move on even while the retained boundary is
+    // unchanged. An absent overlap must not turn into a healthy join.
     let four = entry("four", Some("three"));
-    let SessionEntryKind::Message(message) = four.kind else {
+    let SessionEntryKind::Message(message) = &four.kind else {
         unreachable!();
     };
-    next.conversation.timeline = vec![octarium_domain::TimelineItem::HistoryMessage(message)];
-    next.conversation.history_entries = vec![four.meta];
+    let mut next = tail.clone();
+    next.transcript.sources += 1;
+    next.reading_window.as_mut().unwrap().timeline_start += 1;
+    next.conversation.timeline = vec![octarium_domain::TimelineItem::HistoryMessage(
+        message.clone(),
+    )];
+    next.conversation.history_entries = vec![four.meta.clone()];
     next.conversation.leaf_id = Some("four".into());
+    pager.project(&key, &service, &next).unwrap();
+    assert_eq!(pager.sessions[&key].join, HistoryJoin::Invalid);
+
+    // A stream-only publication carries no committed overlap. It must not
+    // clear the gap, even for adapters whose live stream has no history IDs.
+    let mut streaming_only = next.clone();
+    streaming_only.transcript.sources += 1;
+    streaming_only.conversation.timeline.clear();
+    streaming_only.conversation.history_entries.clear();
+    pager.project(&key, &service, &streaming_only).unwrap();
+    assert_eq!(pager.sessions[&key].join, HistoryJoin::Invalid);
+    assert_eq!(pager.sessions[&key].entries.len(), 2);
+
+    // A publication that includes the retained boundary can heal the gap.
+    let proof = [entry("two", Some("one")), entry("three", Some("two")), four];
+    next.transcript.sources = streaming_only.transcript.sources + 1;
+    next.conversation.timeline = proof
+        .iter()
+        .map(|entry| {
+            let SessionEntryKind::Message(message) = &entry.kind else {
+                unreachable!()
+            };
+            octarium_domain::TimelineItem::HistoryMessage(message.clone())
+        })
+        .collect();
+    next.conversation.history_entries = proof.iter().map(|entry| entry.meta.clone()).collect();
     let (rows, _) = pager.project(&key, &service, &next).unwrap();
-    assert_eq!(rows.len(), 3, "the verified window is not shrunk");
+    assert_eq!(
+        pager.sessions[&key].join,
+        HistoryJoin::Joined { missing: false }
+    );
+    let actual: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            let rendered = format!("{row:?}");
+            ["one", "two", "three", "four"]
+                .into_iter()
+                .find(|id| rendered.contains(&format!("SECRET-body-{id}")))
+                .expect("rendered fixture body")
+        })
+        .collect();
+    assert_eq!(actual, ["one", "two", "three", "four"]);
+}
+
+#[test]
+fn a_pending_history_message_cannot_advance_the_confirmed_tail() {
+    for compact in [false, true] {
+        let (service, key) = identity();
+        let mut pager = HistoryPager::default();
+        let mut snapshot = paging_snapshot(&key);
+        let records = [
+            entry("one", None),
+            entry("two", Some("one")),
+            entry("three", Some("two")),
+        ];
+        for record in &records {
+            let SessionEntryKind::Message(message) = &record.kind else {
+                unreachable!();
+            };
+            snapshot
+                .conversation
+                .timeline
+                .push(octarium_domain::TimelineItem::HistoryMessage(
+                    message.clone(),
+                ));
+            snapshot
+                .conversation
+                .history_entries
+                .push(record.meta.clone());
+        }
+        snapshot.conversation.leaf_id = Some("three".into());
+        snapshot
+            .conversation
+            .pending_history_updates
+            .push(records[1].clone());
+        let observed = if compact {
+            snapshot.windowed(3)
+        } else {
+            snapshot.clone()
+        };
+        let (rows, _) = pager.project(&key, &service, &observed).unwrap();
+        assert!(
+            format!("{rows:?}").contains("SECRET-body-two"),
+            "live display remains available"
+        );
+        let confirmed = || ["one", "two", "three"];
+        let ids = |pager: &HistoryPager| {
+            pager.sessions[&key]
+                .entries
+                .iter()
+                .map(|record| record.meta.id.clone().unwrap())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&pager), ["one"]);
+        snapshot.conversation.pending_history_updates.clear();
+        snapshot.transcript.sources += 1;
+        pager.project(&key, &service, &snapshot).unwrap();
+        assert_eq!(ids(&pager), confirmed());
+    }
+}
+
+#[test]
+fn a_coalesced_long_transcript_never_reports_the_two_visible_ranges_as_continuous() {
+    let (service, key) = identity();
+    let mut pager = HistoryPager::default();
+    let entries: Vec<_> = (0..=360)
+        .map(|index| {
+            let id = format!("msg-{index:03}");
+            let parent = (index > 0).then(|| format!("msg-{:03}", index - 1));
+            entry(&id, parent.as_deref())
+        })
+        .collect();
+    let snapshot = |end: usize| {
+        let mut snapshot = paging_snapshot(&key);
+        snapshot.transcript.sources = end as u64 + 1;
+        for entry in &entries[..=end] {
+            let SessionEntryKind::Message(message) = &entry.kind else {
+                unreachable!();
+            };
+            snapshot
+                .conversation
+                .timeline
+                .push(octarium_domain::TimelineItem::HistoryMessage(
+                    message.clone(),
+                ));
+            snapshot
+                .conversation
+                .history_entries
+                .push(entry.meta.clone());
+        }
+        snapshot.conversation.leaf_id = entries[end].meta.id.clone();
+        snapshot.windowed(120)
+    };
+    pager.project(&key, &service, &snapshot(119)).unwrap();
+    pager.project(&key, &service, &snapshot(239)).unwrap();
+    for end in 240..360 {
+        pager.project(&key, &service, &snapshot(end)).unwrap();
+    }
+    let (rows, _) = pager.project(&key, &service, &snapshot(360)).unwrap();
+    assert_eq!(pager.sessions[&key].join, HistoryJoin::Invalid);
+    assert_eq!(pager.sessions[&key].entries.len(), 120);
+    let rendered = format!("{rows:?}");
+    for id in ["000", "119", "241", "360"] {
+        assert!(rendered.contains(&format!("SECRET-body-msg-{id}")));
+    }
+    assert!(!rendered.contains("SECRET-body-msg-120"));
+}
+
+#[test]
+fn detached_history_recovers_the_exact_missing_ids_only_from_one_verified_view() {
+    use octarium_domain::session::history::{CanonicalEntryKind, HistoryPageContinuity};
+
+    for (certified, fault) in [
+        (true, ""),
+        (true, "uncertified sidechain"),
+        (true, "changed view"),
+        (true, "retry after append"),
+        (true, "watermark advanced"),
+        (true, "watermark branched"),
+        (true, "source reset"),
+        (true, "stale generation"),
+        (true, "missing link"),
+        (true, "duplicate"),
+        (true, "scan budget"),
+        (true, "uncertified link"),
+        (false, "uncertified page"),
+    ] {
+        let succeeds = matches!(
+            fault,
+            "" | "retry after append" | "uncertified sidechain" | "watermark advanced"
+        );
+        let (service, key) = identity();
+        let backend = TestBackend::start(&service);
+        let handle: BackendHandle = backend.clone();
+        let mut pager = HistoryPager::default();
+        let ticks = install_clock(&mut pager);
+        let mut records: Vec<_> = (0..=361)
+            .map(|n| {
+                let id = format!("msg-{n:03}");
+                let parent = (n > 0).then(|| format!("msg-{:03}", n - 1));
+                let mut record = entry(&id, parent.as_deref());
+                record.meta.canonical_kind = CanonicalEntryKind::Message;
+                record
+            })
+            .collect();
+        // A record which must be followed for proof but must not add a row.
+        records[150].kind = SessionEntryKind::Usage;
+        records[150].meta.canonical_kind = CanonicalEntryKind::Other;
+        let snapshot = |end: usize| {
+            let mut snapshot = paging_snapshot(&key);
+            snapshot.transcript.sources = end as u64 + 1;
+            for record in &records[..=end] {
+                if let SessionEntryKind::Message(message) = &record.kind {
+                    snapshot.conversation.timeline.push(
+                        octarium_domain::TimelineItem::HistoryMessage(message.clone()),
+                    );
+                }
+                snapshot
+                    .conversation
+                    .history_entries
+                    .push(record.meta.clone());
+            }
+            snapshot.conversation.leaf_id = records[end].meta.id.clone();
+            snapshot.read_state.latest = Some(octarium_api::MessageKey {
+                session: key.clone(),
+                source_epoch: 1,
+                native_session: key.session.clone(),
+                entry_id: format!("msg-{end:03}"),
+            });
+            snapshot.windowed(120)
+        };
+        pager.project(&key, &service, &snapshot(119)).unwrap();
+        let mut detail = snapshot(360);
+        pager.project(&key, &service, &detail).unwrap();
+        assert_eq!(pager.join(&key), Some(HistoryJoin::Invalid));
+        let details = HashMap::from([(key.clone(), Arc::new(detail.clone()))]);
+        let respond = |query_check: &dyn Fn(&Query) -> bool, min, max, cursor, view| {
+            let admitted = backend.receiver.lock().unwrap().try_recv().unwrap();
+            assert!(query_check(&admitted.payload), "{:?}", admitted.payload);
+            let mut result = page(&key, &service, 1, view, records[min..=max].to_vec(), cursor);
+            let mut mask = vec![true; result.entries.len()];
+            if min == 119 {
+                match fault {
+                    "missing link" => {
+                        result.entries.remove(10);
+                        mask.pop();
+                    }
+                    "duplicate" => {
+                        result.entries.insert(10, result.entries[10].clone());
+                        mask.push(true);
+                    }
+                    "scan budget" => {
+                        result.scanned_bytes = 65 * 1024 * 1024;
+                    }
+                    "uncertified link" => {
+                        mask[10] = false;
+                    }
+                    "uncertified sidechain" => {
+                        let sidechain = entry("sidechain-only", Some("msg-120"));
+                        result.entries.insert(10, sidechain);
+                        mask.insert(10, false);
+                    }
+                    _ => {}
+                }
+            }
+            result.continuity = certified.then(|| HistoryPageContinuity::from_mask(&mask));
+            assert!(admitted.completion.begin_execution().unwrap());
+            admitted
+                .completion
+                .complete(Ok(QueryResult::SessionHistoryPage(Arc::new(result))))
+                .unwrap();
+        };
+        pager.advance_retries(1, 1, Some(&handle), &details);
+        respond(
+            &|query| matches!(query, Query::SessionHistoryAround { target } if target.entry_id == "msg-360"),
+            240,
+            360,
+            Some("older"),
+            "view-a",
+        );
+        assert!(!pager.poll_current(&key, 1));
+        assert_eq!(
+            pager.sessions[&key].entries.len(),
+            120,
+            "unverified pages must not be installed"
+        );
+        pager.advance_retries(1, 1, Some(&handle), &details);
+        if fault == "retry after append" {
+            backend.answer(Err(BackendError::new(
+                ErrorCode::HistoryResetRequired,
+                "source grew after the first page",
+            )));
+            assert!(!pager.poll_current(&key, 1));
+            pager.advance_retries(1, 1, Some(&handle), &details);
+            assert!(backend.receiver.lock().unwrap().try_recv().is_err());
+            ticks.store(150, Ordering::SeqCst);
+            pager.advance_retries(1, 1, Some(&handle), &details);
+            respond(
+                &|query| matches!(query, Query::SessionHistoryAround { target } if target.entry_id == "msg-360"),
+                119,
+                360,
+                None,
+                "fresh-view",
+            );
+            assert!(pager.poll_current(&key, 1));
+        } else if certified {
+            respond(
+                &|query| matches!(query, Query::SessionHistoryPage { before: Some(cursor), .. } if cursor == "older"),
+                119,
+                239,
+                None,
+                if fault == "changed view" {
+                    "view-b"
+                } else {
+                    "view-a"
+                },
+            );
+            let generation = if fault == "stale generation" { 2 } else { 1 };
+            assert_eq!(
+                pager.poll_current(&key, generation),
+                succeeds || matches!(fault, "source reset" | "watermark branched"),
+                "{fault}"
+            );
+        } else {
+            assert!(backend.receiver.lock().unwrap().try_recv().is_err());
+        }
+        if fault == "source reset" {
+            // A read verified against the old source must not be installed
+            // even when the replacement has exactly the same visible IDs.
+            detail.read_state.latest.as_mut().unwrap().source_epoch += 1;
+        }
+        let end = if matches!(fault, "watermark advanced" | "watermark branched") {
+            detail = snapshot(361);
+            if fault == "watermark branched" {
+                detail
+                    .conversation
+                    .history_entries
+                    .last_mut()
+                    .unwrap()
+                    .parent_id = Some("other-branch".into());
+            }
+            361
+        } else {
+            360
+        };
+        let (rows, _) = pager.project(&key, &service, &detail).unwrap();
+        if succeeds {
+            let ids: Vec<_> = pager.sessions[&key]
+                .entries
+                .iter()
+                .map(|record| record.meta.id.as_deref().unwrap())
+                .collect();
+            assert_eq!(
+                ids,
+                (0..=end).map(|n| format!("msg-{n:03}")).collect::<Vec<_>>()
+            );
+            assert!(matches!(pager.join(&key), Some(HistoryJoin::Joined { .. })));
+            let rendered = format!("{rows:?}");
+            assert!(rendered.contains("SECRET-body-msg-120"));
+            assert!(rendered.contains("SECRET-body-msg-240"));
+            assert!(!rendered.contains("SECRET-body-msg-150"));
+        } else {
+            assert_eq!(pager.join(&key), Some(HistoryJoin::Invalid));
+            assert_eq!(pager.sessions[&key].entries.len(), 120);
+        }
+    }
 }
 
 #[test]

@@ -37,6 +37,7 @@ fn typed_control_decodes_registry_identity_and_registration() {
     let definition = octarium_domain::workspace::WorkspaceDefinition {
         id: octarium_domain::workspace::WorkspaceId::new(),
         project_id: project.id,
+        checkout: None,
         name: "First workspace".into(),
         session_ids: vec![],
     };

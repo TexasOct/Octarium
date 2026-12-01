@@ -26,6 +26,33 @@ fn image_read_is_bounded_scoped_and_preserves_binary_bytes() {
         MAX_IMAGE_BYTES + 1
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn image_read_resolves_absolute_path_through_symlinked_parent() {
+    let root = tempfile::tempdir().unwrap();
+    let real = tempfile::tempdir().unwrap();
+    fs::write(real.path().join("shot.png"), [0u8, 255, 1, 0]).unwrap();
+    let link_holder = tempfile::tempdir().unwrap();
+    let link = link_holder.path().join("shots");
+    std::os::unix::fs::symlink(real.path(), &link).unwrap();
+
+    let service = WorkspaceService::new(root.path()).unwrap();
+    let workspace = service.workspace_id().unwrap();
+    // The requested spelling stays unresolved, exactly like a Markdown image
+    // source under macOS `/tmp`, which is a symlink to `/private/tmp`.
+    let file = WorkspaceFileId::from_absolute_path(link.join("shot.png")).unwrap();
+    let image = service.load_image(&workspace, &file).unwrap();
+    assert_eq!(&*image.bytes(), &[0u8, 255, 1, 0]);
+    assert_eq!(image.file_id(), &file);
+
+    let missing = WorkspaceFileId::from_absolute_path(link.join("absent.png")).unwrap();
+    assert!(matches!(
+        service.load_image(&workspace, &missing),
+        Err(FileOperationError::Missing)
+    ));
+}
+
 #[cfg(unix)]
 #[test]
 fn image_read_rejects_symlink_substitution_before_open() {

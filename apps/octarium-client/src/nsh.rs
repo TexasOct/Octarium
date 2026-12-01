@@ -30,6 +30,9 @@ pub(crate) fn register_components(_components: &nsh_platform_ios::Components) {}
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 static PROFILE: std::sync::OnceLock<crate::management::LocalProfile> = std::sync::OnceLock::new();
 
+#[cfg(target_os = "macos")]
+static STARTUP_PROFILE: std::sync::OnceLock<crate::daemon::ProfileId> = std::sync::OnceLock::new();
+
 /// The endpoint this client renders. A desktop client manages the bundled
 /// daemon; a mobile client has none and only ever attaches.
 #[cfg(target_os = "macos")]
@@ -146,7 +149,10 @@ pub fn run() -> std::process::ExitCode {
         }
         Ok(launch::Launch::Daemons(command)) => return launch::daemons::run(command),
         Ok(launch::Launch::Registered(id)) => match launch::registered_profile(&id) {
-            Ok(profile) => (None, Some(profile)),
+            Ok(profile) => {
+                assert!(STARTUP_PROFILE.set(id).is_ok());
+                (None, Some(profile))
+            }
             Err(error) => {
                 eprintln!("{error}");
                 return std::process::ExitCode::FAILURE;

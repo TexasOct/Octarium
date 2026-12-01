@@ -2,12 +2,78 @@
 use octarium_api::{Query, QueryResult};
 use octarium_wire::{
     catalog::WireRegistryVersion,
-    registry::{WireSetWorkspaceArchived, WireWorkspaceArchives},
+    registry::{
+        WireSetHostName, WireSetProjectArchived, WireSetWorkspaceArchived, WireWorkspaceArchives,
+    },
 };
 
 use super::*;
 
 impl DaemonState {
+    pub fn host_name(&self) -> Option<String> {
+        self.member_registry().host_name()
+    }
+
+    pub fn set_host_name(&self, request: WireSetHostName) -> Result<(), WireBackendError> {
+        self.check_host_service(request.schema, &request.service)?;
+        self.member_registry()
+            .set_host_name(
+                &request.version.generation,
+                request.version.revision,
+                request.name,
+            )
+            .map_err(|error| WireBackendError::from(&error))
+    }
+
+    pub(crate) fn check_host_service(
+        &self,
+        schema: u32,
+        service: &octarium_wire::ids::WireServiceId,
+    ) -> Result<(), WireBackendError> {
+        if !octarium_wire::schema_is_supported(schema) {
+            return Err(WireBackendError::unsupported(
+                "unsupported host management schema",
+            ));
+        }
+        let service = service.to_api()?;
+        if service.backend != self.service.backend {
+            return Err(WireBackendError::new(
+                WireErrorCode::WrongBackend,
+                "settings belong to another host",
+            ));
+        }
+        if service != self.service {
+            return Err(WireBackendError::new(
+                WireErrorCode::StaleService,
+                "host connection changed",
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn set_project_archived(
+        &self,
+        request: WireSetProjectArchived,
+    ) -> Result<(), WireBackendError> {
+        self.check_host_service(request.schema, &request.service)?;
+        let project =
+            octarium_domain::workspace::ProjectId::from_persisted_path(request.project.as_path())
+                .map_err(|_| WireBackendError::invalid("invalid project identity"))?;
+        // Serialize with admitted workspace commands and managed checkout creation.
+        let _admission = self
+            .workspace_admission
+            .try_write()
+            .map_err(|_| workspace_fenced())?;
+        self.member_registry()
+            .set_project_archived(
+                &project,
+                &request.version.generation,
+                request.version.revision,
+                request.archived,
+            )
+            .map_err(|error| WireBackendError::from(&error))
+    }
+
     pub fn workspace_archives(&self) -> WireWorkspaceArchives {
         let registry = self.owner.lock_or_recover().registry();
         let (generation, revision, mut rows) = registry.archived_workspaces();
@@ -86,7 +152,11 @@ impl DaemonState {
                     "Workspace not found",
                 ));
             }
-            self.drain_workspace_for_archive(origin, &workspace)?;
+            self.drain_workspace_for_archive(
+                origin,
+                &workspace,
+                Instant::now() + RETIREMENT_TIMEOUT,
+            )?;
         }
         registry
             .set_workspace_archived(
@@ -98,10 +168,11 @@ impl DaemonState {
             .map_err(|e| WireBackendError::from(&e))
     }
 
-    fn drain_workspace_for_archive(
+    pub(super) fn drain_workspace_for_archive(
         &self,
         origin: u64,
         workspace: &WorkspaceKey,
+        deadline: Instant,
     ) -> Result<(), WireBackendError> {
         if self
             .tickets
@@ -132,7 +203,6 @@ impl DaemonState {
                 None
             }
         };
-        let deadline = Instant::now() + RETIREMENT_TIMEOUT;
         if let Some((token, handle)) = slot {
             let pending = handle
                 .query(Query::CheckWorkspaceArchive)

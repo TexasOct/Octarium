@@ -16,6 +16,9 @@ pub struct ProjectMetadata {
 pub struct WorkspaceDefinition {
     pub id: WorkspaceId,
     pub project_id: ProjectId,
+    /// Daemon-managed checkout, independent of the owning project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<std::path::PathBuf>,
     pub name: String,
     pub session_ids: Vec<SessionId>,
 }
@@ -58,6 +61,12 @@ impl WorkspaceNaming {
 }
 
 impl WorkspaceDefinition {
+    pub fn root(&self) -> &std::path::Path {
+        self.checkout
+            .as_deref()
+            .unwrap_or_else(|| self.project_id.as_path())
+    }
+
     /// Session ownership is a registry value, independent of open tabs.
     pub fn owns_session(&self, id: &SessionId) -> bool {
         self.session_ids.contains(id)

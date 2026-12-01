@@ -13,7 +13,7 @@ use nsh_core::{
 use octarium_i18n::{I18n, message::MessageId};
 use octarium_ui_text::{
     TextDocument, image,
-    markdown::FileOpenHost,
+    markdown::{FileOpenHost, ImageSourceHost},
     native::{self, ReadingKind},
 };
 use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space, typography};
@@ -1196,6 +1196,7 @@ fn section_body(
     );
     let kind = computed(move || section.with(|section| section.kind.clone()));
     let file_host = use_context::<FileOpenHost>();
+    let image_host = use_context::<ImageSourceHost>();
     let prose =
         computed(move || section.with(|section| section.presentation == SectionPresentation::Body));
     let stream_fade = (row.with_untracked(|row| row.presentation == RowPresentation::Assistant))
@@ -1231,6 +1232,7 @@ fn section_body(
         computed(move || payload.get()),
         computed(move || payload.get() && wrap.get()),
         file_host,
+        image_host,
         prose,
         stream_fade,
         copy,
@@ -1540,6 +1542,7 @@ fn reading_with_code_actions(
     payload: Memo<bool>,
     wrap: Memo<bool>,
     file_host: Option<FileOpenHost>,
+    image_host: Option<ImageSourceHost>,
     prose: Memo<bool>,
     stream_fade: Option<(Memo<bool>, bool)>,
     copy: ViewCopy,
@@ -1591,16 +1594,32 @@ fn reading_with_code_actions(
     })
     .otherwise(move || {
         use nsh_base::text_view::{
-            Block, CodeBlock, Document, TextViewCodeAction, TextViewCodeActionEvent,
+            Block, CodeBlock, Document, Image as DocumentImage, TextViewCodeAction,
+            TextViewCodeActionEvent, TextViewImageContext,
         };
+        use nsh_core::element::InContext;
+
+        #[derive(Clone)]
+        struct ActiveImage(u64, octarium_ui_text::image::ImageRequest);
+        impl PartialEq for ActiveImage {
+            fn eq(&self, other: &Self) -> bool {
+                self.0 == other.0
+            }
+        }
 
         let file_host = file_host.clone();
+        let render_image_host = image_host.clone();
+        let press_image_host = image_host.clone();
+        let render_key = rich_key.clone();
+        let viewer_key = rich_key.clone();
+        let active_image = signal_with(None::<ActiveImage>, SignalEquals::Never);
+        let next_image_seq = std::cell::Cell::new(0_u64);
         let stream_fade = stream_fade.map(|(streaming, allow_initial)| {
             (stream_fade::StreamFade::new(), streaming, allow_initial)
         });
         // Code participants never parse their source as Markdown, even for
         // the initial builder value. The live property below owns the document.
-        octarium_ui_text::markdown::prepare("".into())
+        let text = octarium_ui_text::markdown::prepare("".into())
             .render(&rich_key, file_host.clone())
             .document(move || {
                 let kind = kind.get();
@@ -1655,7 +1674,52 @@ fn reading_with_code_actions(
                     drop(nsh_core::element::set_clipboard(event.code.code.clone()));
                 }
             })
-            .styles(move || reading::styles_in_context(compact.get()))
+            .render_image(
+                move |InContext(image_node, _): &InContext<DocumentImage, TextViewImageContext>| {
+                    image::mount_document_image(
+                        format!("{render_key}-doc-img-{}", image_node.src),
+                        image_node,
+                        render_image_host.as_ref(),
+                        move || media::image_labels(copy),
+                    )
+                },
+            )
+            .on_image_press(move |pressed: &DocumentImage| {
+                let request = press_image_host
+                    .as_ref()
+                    .and_then(|host| host.cached_request(&pressed.src, &pressed.alt))
+                    .or_else(|| {
+                        octarium_ui_text::markdown::decode_data_image_uri(
+                            &pressed.src,
+                            &pressed.alt,
+                        )
+                        .and_then(Result::ok)
+                    });
+                if let Some(request) = request {
+                    let seq = next_image_seq.get().wrapping_add(1);
+                    next_image_seq.set(seq);
+                    active_image.set(Some(ActiveImage(seq, request)));
+                }
+            })
+            .styles(move || reading::styles_in_context(compact.get()));
+        view()
+            .flex_col()
+            .w_full()
+            .min_w(px(0.0))
+            .child(text)
+            .child(each(
+                move || active_image.get().into_iter().collect::<Vec<_>>(),
+                |item| item.0,
+                move |item, _| {
+                    let ActiveImage(seq, request) = item.get_untracked();
+                    image::mount_viewer(
+                        format!("{viewer_key}-inline-image-{seq}"),
+                        request,
+                        move || media::image_labels(copy),
+                        move || active_image.set(None),
+                    )
+                },
+            ))
     })
     .into_element()
 }

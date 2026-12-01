@@ -2,4 +2,5 @@
 pub(crate) mod connector;
 mod daemon;
 mod local;
+mod local_tls;
 pub use daemon::LocalDaemon;

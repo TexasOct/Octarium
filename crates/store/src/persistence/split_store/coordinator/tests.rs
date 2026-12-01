@@ -227,6 +227,7 @@ fn captured_removal_snapshot_attempt(fail: bool) -> Option<()> {
             .register_workspace(octarium_domain::workspace::WorkspaceDefinition {
                 id: workspace.clone(),
                 project_id: registry.snapshot().projects[0].id.clone(),
+                checkout: None,
                 name: "Default".into(),
                 session_ids: vec![],
             })

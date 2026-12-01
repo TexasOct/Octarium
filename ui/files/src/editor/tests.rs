@@ -14,7 +14,7 @@ use octarium_store::{
 };
 
 #[derive(Default)]
-pub(super) struct Drafts(Mutex<HashMap<FileKey, FileDraft>>);
+pub(crate) struct Drafts(Mutex<HashMap<FileKey, FileDraft>>);
 impl FilesClientPersistence for Drafts {
     fn load_workspace(
         &self,
@@ -118,6 +118,10 @@ fn execute_for(file: WorkspaceFileId) -> Execute {
         Operation::Reload(request) => Ok(Reply::Loaded(
             request.generation,
             Ok(loaded(request.file_id)),
+        )),
+        Operation::LoadImage(request) => Ok(Reply::ImageLoaded(
+            request.generation,
+            Err(FileOperationError::Binary),
         )),
         Operation::Save(request) => Ok(Reply::Saved(request.generation, Ok(fingerprint(2)))),
         Operation::Stat(request) => Ok(Reply::Stat(request.generation, Ok(fingerprint(1)))),
@@ -439,4 +443,103 @@ fn a_reopened_tab_rejects_actions_captured_for_its_retired_incarnation() {
     action(&editor, &scope, &original, EditorAction::Close);
     thread::sleep(Duration::from_millis(40));
     assert_eq!(editor.view().documents[0].incarnation, reopened.incarnation);
+}
+
+#[test]
+fn opening_an_image_file_loads_readonly_image_document_and_reloads_on_stat_change() {
+    use octarium_store::files::{EditableText, FileImage, WorkspaceService};
+
+    struct ImageSource {
+        dir: std::path::PathBuf,
+        workspace: WorkspaceId,
+        file: WorkspaceFileId,
+        version: AtomicU64,
+    }
+    impl ImageSource {
+        fn write_payload(&self, bytes: &[u8]) {
+            let full = self.dir.join(self.file.as_path());
+            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+            std::fs::write(full, bytes).unwrap();
+        }
+    }
+    impl Drop for ImageSource {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+    impl SourceFiles for ImageSource {
+        fn resolve(&self, _file: WorkspaceFileId) -> Result<WorkspaceFileId, String> {
+            Ok(self.file.clone())
+        }
+        fn load(&self, _file: &WorkspaceFileId) -> Result<EditableText, FileOperationError> {
+            Err(FileOperationError::Binary)
+        }
+        fn load_image(&self, _file: &WorkspaceFileId) -> Result<FileImage, FileOperationError> {
+            let v = self.version.load(Ordering::SeqCst);
+            self.write_payload(if v == 1 {
+                b"initial-png-payload"
+            } else {
+                b"updated-png-payload"
+            });
+            let service = WorkspaceService::for_workspace(&self.dir, self.workspace.clone()).unwrap();
+            service.load_image(&self.workspace, &self.file)
+        }
+        fn save(
+            &self,
+            _request: octarium_store::files::FileSaveRequest,
+        ) -> Result<FileFingerprint, FileOperationError> {
+            Err(FileOperationError::Denied)
+        }
+        fn stat(&self, _file: &WorkspaceFileId) -> Result<FileFingerprint, FileOperationError> {
+            let v = self.version.load(Ordering::SeqCst);
+            self.write_payload(if v == 1 {
+                b"initial-png-payload"
+            } else {
+                b"updated-png-payload"
+            });
+            let service = WorkspaceService::for_workspace(&self.dir, self.workspace.clone()).unwrap();
+            service.stat_file(&self.workspace, &self.file)
+        }
+    }
+
+    let scope = scope();
+    let dir = std::env::temp_dir().join(format!("octarium-ui-files-img-{}", scope.workspace.workspace));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = WorkspaceFileId::new("assets/demo.png").unwrap();
+    let source = Arc::new(ImageSource {
+        dir,
+        workspace: scope.workspace.workspace.clone(),
+        file: file.clone(),
+        version: AtomicU64::new(1),
+    });
+    let editor = Editor::start(
+        scope.clone(),
+        source.clone(),
+        Arc::new(Drafts::default()),
+        Arc::new(AtomicU64::new(1)),
+    )
+    .unwrap();
+    editor.open(scope.clone(), file).unwrap();
+    let opened = wait(&editor, |view| {
+        view.documents.first().is_some_and(|row| row.loaded)
+    })
+    .documents[0]
+        .clone();
+    assert!(!opened.editable);
+    assert!(!opened.dirty);
+    assert!(opened.error.is_none());
+    assert_eq!(opened.image.as_ref().unwrap().0.bytes().as_ref(), b"initial-png-payload");
+
+    source.version.store(2, Ordering::SeqCst);
+    action(&editor, &scope, &opened, EditorAction::CheckDisk);
+    let reloaded = wait(&editor, |view| {
+        view.documents
+            .first()
+            .and_then(|row| row.image.as_ref())
+            .is_some_and(|img| img.0.bytes().as_ref() == b"updated-png-payload")
+    })
+    .documents[0]
+        .clone();
+    assert_eq!(reloaded.revision, opened.revision + 1);
 }

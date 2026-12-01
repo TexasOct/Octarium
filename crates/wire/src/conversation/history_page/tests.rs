@@ -18,6 +18,7 @@ fn page() -> WireSessionHistoryPage {
         view: "opaque-view".into(),
         entries: Vec::new(),
         next_older: Some("opaque-older".into()),
+        continuity: None,
         source_bytes: 12,
         scanned_bytes: 4096,
     };
@@ -38,6 +39,47 @@ fn page_result_roundtrips_service_and_continuation_fences() {
     assert_eq!(api.source_bytes, 12);
     assert_eq!(api.scanned_bytes, 4096);
     assert_eq!(WireSessionHistoryPage::from(&api), wire);
+}
+
+#[test]
+fn continuity_is_optional_bounded_and_preserved_on_both_encoding_paths() {
+    let legacy = serde_json::to_value(page()).unwrap();
+    assert!(legacy.get("continuity").is_none());
+    let mut api = SessionHistoryPage::try_from(
+        serde_json::from_value::<WireSessionHistoryPage>(legacy).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(api.continuity, None);
+    api.entries
+        .push(octarium_domain::session::history::SessionEntry {
+            meta: octarium_domain::session::history::EntryMeta::without_raw(
+                Some("e0".into()),
+                None,
+                None,
+            ),
+            kind: octarium_domain::session::history::SessionEntryKind::Usage,
+        });
+    api.continuity = Some(HistoryPageContinuity {
+        certified_entries: vec![0],
+    });
+    let owned = serde_json::to_value(WireSessionHistoryPage::from(&api)).unwrap();
+    let borrowed = serde_json::to_value(BorrowedSessionHistoryPage::from(&api)).unwrap();
+    assert_eq!(owned, borrowed);
+    let decoded = serde_json::from_value::<WireSessionHistoryPage>(borrowed).unwrap();
+    assert_eq!(
+        SessionHistoryPage::try_from(decoded).unwrap().continuity,
+        api.continuity
+    );
+    for invalid in [vec![1], vec![0, 0], vec![1, 0]] {
+        let mut bad = WireSessionHistoryPage::from(&api);
+        bad.continuity = Some(HistoryPageContinuity {
+            certified_entries: invalid.clone(),
+        });
+        assert!(
+            SessionHistoryPage::try_from(bad).is_err(),
+            "accepted {invalid:?}"
+        );
+    }
 }
 
 #[test]

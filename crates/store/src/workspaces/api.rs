@@ -251,6 +251,8 @@ impl WorkspaceRegistryAdapter {
                 revision: state.state.revision,
             }),
             projects: state.state.projects.values().cloned().collect(),
+            archived_projects: state.state.archived_projects.clone(),
+            host_name: state.state.host_name.clone(),
             workspaces: state
                 .state
                 .workspaces
@@ -297,6 +299,8 @@ impl WorkspaceRegistryAdapter {
                     revision: state.state.revision,
                 }),
                 projects: state.state.projects.values().cloned().collect(),
+                archived_projects: state.state.archived_projects.clone(),
+                host_name: state.state.host_name.clone(),
                 workspaces: state
                     .state
                     .workspaces
@@ -357,7 +361,10 @@ impl WorkspaceRegistryAdapter {
     }
 
     /// Resolve the root for a history read without taking the writer lock.
-    pub fn committed_project(&self, id: &WorkspaceId) -> Result<Option<ProjectId>, BackendError> {
+    pub fn committed_workspace_root(
+        &self,
+        id: &WorkspaceId,
+    ) -> Result<Option<std::path::PathBuf>, BackendError> {
         let state = self.committed_state()?;
         if state.archived_workspaces.contains(id) {
             return Ok(None);
@@ -365,7 +372,30 @@ impl WorkspaceRegistryAdapter {
         Ok(state
             .workspaces
             .get(id)
-            .map(|workspace| workspace.project_id.clone()))
+            .map(|workspace| workspace.root().to_path_buf()))
+    }
+
+    /// Admit new checkouts only for the same project the Git job reserved.
+    pub fn require_active_workspace_project(
+        &self,
+        id: &WorkspaceId,
+        reserved_root: &std::path::Path,
+    ) -> Result<(), BackendError> {
+        let state = self.committed_state()?;
+        let workspace = state
+            .workspaces
+            .get(id)
+            .filter(|_| !state.archived_workspaces.contains(id))
+            .ok_or_else(|| backend_state_error(BackendStateError::MissingWorkspace))?;
+        if workspace.project_id.as_path() != reserved_root {
+            return Err(BackendError::new(
+                ErrorCode::StaleService,
+                "workspace project changed; acquire a new Git reservation",
+            ));
+        }
+        state
+            .require_active_project(&workspace.project_id)
+            .map_err(backend_state_error)
     }
 
     pub fn registered(&self, id: &WorkspaceId) -> Option<(WorkspaceDefinition, ProjectMetadata)> {
@@ -536,12 +566,14 @@ fn backend_state_error(error: BackendStateError) -> BackendError {
         | BackendStateError::DuplicateSessionOwner
         | BackendStateError::ConflictingSessionBinding
         | BackendStateError::NameMutationRequiresCas
-        | BackendStateError::ProjectHasWorkspaces => ErrorCode::Rejected,
+        | BackendStateError::ProjectHasWorkspaces
+        | BackendStateError::ProjectArchived => ErrorCode::Rejected,
         BackendStateError::SessionReadCursorMismatch => ErrorCode::Conflict,
         BackendStateError::InvalidProvisioning
         | BackendStateError::InvalidSessionBinding
         | BackendStateError::InvalidSessionReadCursor
         | BackendStateError::InvalidSessionId
+        | BackendStateError::InvalidHostName
         | BackendStateError::InvalidProject
         | BackendStateError::InvalidWorkspace
         | BackendStateError::InvalidWorkspaceNaming

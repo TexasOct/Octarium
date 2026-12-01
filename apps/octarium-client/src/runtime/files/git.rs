@@ -243,7 +243,7 @@ impl Worker {
                 if !is_local {
                     return None;
                 }
-                let path = row.project_id.as_path();
+                let path = row.root();
                 path.is_dir().then(|| (row.key.clone(), path.to_path_buf()))
             })
             .collect();

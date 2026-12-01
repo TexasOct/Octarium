@@ -1,5 +1,7 @@
 use std::thread;
 
+mod local_tls;
+
 use octarium_wire::{catalog::WireWorkspaceDefinition, ids::WirePath};
 
 use super::*;
@@ -310,6 +312,7 @@ fn multi_daemon_pool_keeps_host_projects_separate_and_isolates_failures() {
         .register_workspace(WireWorkspaceDefinition {
             id: "shared-workspace".into(),
             project: WirePath::from_path(&canonical_project).unwrap(),
+            checkout: None,
             name: "Workspace A".into(),
             sessions: vec![],
         })
@@ -321,6 +324,7 @@ fn multi_daemon_pool_keeps_host_projects_separate_and_isolates_failures() {
         .register_workspace(WireWorkspaceDefinition {
             id: "shared-workspace".into(),
             project: WirePath::from_path(&canonical_project).unwrap(),
+            checkout: None,
             name: "Workspace B".into(),
             sessions: vec![],
         })
@@ -351,11 +355,13 @@ fn multi_daemon_pool_keeps_host_projects_separate_and_isolates_failures() {
 
     let connection = Connection::start_isolated(socket_a, client_dir).unwrap();
     let initial = wait_snapshot(&connection, |model| {
-        model.connected && model.daemons.len() == 2
+        model.connected && model.daemons.len() == 3
     });
     assert!(initial.link_health.is_some());
-    assert!(initial.daemons[0].primary && initial.daemons[0].connected);
-    assert!(!initial.daemons[1].primary && !initial.daemons[1].connected);
+    assert_eq!(initial.daemons[0].key, snapshot::LOCAL_DAEMON_ROW);
+    assert!(initial.daemons[0].service.is_none() && initial.daemons[0].projects.is_empty());
+    assert!(initial.daemons[1].primary && initial.daemons[1].connected);
+    assert!(!initial.daemons[2].primary && !initial.daemons[2].connected);
 
     let reply = connection.connect_daemon(remote_id.clone()).unwrap();
     reply
@@ -364,7 +370,11 @@ fn multi_daemon_pool_keeps_host_projects_separate_and_isolates_failures() {
         .unwrap();
 
     let both = wait_snapshot(&connection, |model| {
-        model.daemons.len() == 2 && model.daemons.iter().all(|d| d.connected)
+        [&ws_a, &ws_b].iter().all(|key| {
+            model
+                .daemon_for_backend(&key.backend)
+                .is_some_and(|row| row.connected)
+        })
     });
     // Both daemons registered the exact same local directory path, yet their
     // projects remain separate host-scoped resources.
@@ -383,11 +393,11 @@ fn multi_daemon_pool_keeps_host_projects_separate_and_isolates_failures() {
 
     // Neither workspace needs to be selected for either daemon's feed to go live.
     let background = wait_snapshot(&connection, |model| {
-        model
-            .daemons
-            .iter()
-            .all(|d| d.member_feed == MemberFeedState::Live)
-            && model.member_activity.contains_key(&ws_a)
+        [&ws_a, &ws_b].iter().all(|key| {
+            model
+                .daemon_for_backend(&key.backend)
+                .is_some_and(|row| row.member_feed == MemberFeedState::Live)
+        }) && model.member_activity.contains_key(&ws_a)
             && model.member_activity.contains_key(&ws_b)
     });
     assert!(background.selected.is_none());
@@ -491,11 +501,11 @@ fn multi_daemon_pool_keeps_host_projects_separate_and_isolates_failures() {
         .unwrap();
     connection.reload_daemons().unwrap();
     wait_snapshot(&connection, |model| {
-        model
-            .daemons
-            .iter()
-            .all(|d| d.connected && d.member_feed == MemberFeedState::Live)
-            && model.status == Status::Observing
+        [&ws_a, &ws_b].iter().all(|key| {
+            model
+                .daemon_for_backend(&key.backend)
+                .is_some_and(|row| row.connected && row.member_feed == MemberFeedState::Live)
+        }) && model.status == Status::Observing
             && model.selected.as_ref() == Some(&ws_b)
             && model
                 .service
@@ -542,7 +552,10 @@ fn multi_daemon_pool_keeps_host_projects_separate_and_isolates_failures() {
         .unwrap()
         .unwrap();
     let after_remove = wait_snapshot(&connection, |model| {
-        model.daemons.len() == 1
+        model
+            .daemons
+            .iter()
+            .all(|row| row.id.as_ref() != Some(&remote_id))
             && model.selected.as_ref() == Some(&ws_b)
             && model.status == Status::ObservationUnavailable
             && model.service.is_none()
@@ -622,6 +635,87 @@ fn host_profile_crud_works_offline_and_refuses_stale_edits() {
         .unwrap();
     assert!(removed.profiles.is_empty());
     assert_eq!(ProfileStore::new(client).unwrap().load().unwrap(), removed);
+    connection.stop();
+}
+
+#[test]
+fn removing_startup_profile_detaches_without_stopping_daemon_or_claiming_local() {
+    let program = std::env::var_os("OCTARIUM_TEST_DAEMON")
+        .expect("run through scripts/test_client_daemon.py -- <test command>");
+    let directory = tempfile::Builder::new()
+        .prefix("startup-profile-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let socket = directory.path().join("d.sock");
+    let _daemon = DaemonGuard(Some(
+        LocalDaemon::start(
+            program,
+            &socket,
+            directory.path().join("data"),
+            None,
+            "startup-profile-test",
+            "test",
+        )
+        .unwrap(),
+    ));
+    let control = _daemon.0.as_ref().unwrap().control();
+    let service = control.daemon_service_id().unwrap();
+    let client = directory.path().join("client");
+    let store = ProfileStore::new(client.clone()).unwrap();
+    let startup = ProfileId::parse("startup-host").unwrap();
+    let catalog = store
+        .edit(
+            0,
+            ProfileEdit::Add {
+                id: startup.clone(),
+                configuration: ProfileDraft {
+                    label: "Startup host".into(),
+                    endpoint: ProfileEndpoint::Unix { socket },
+                },
+            },
+        )
+        .unwrap();
+    store
+        .validate_dial(catalog.get(&startup).unwrap(), &service.backend)
+        .unwrap();
+    let connection = Connection::start_with_profile(
+        store.local_profile(&startup).unwrap(),
+        client,
+        Some(startup.clone()),
+        std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+    )
+    .unwrap();
+    let online = wait_snapshot(&connection, |model| {
+        model.daemons.iter().any(|row| {
+            row.id.as_ref() == Some(&startup)
+                && row.service.as_ref() == Some(&service)
+                && row.connected
+        })
+    });
+    let local = &online.daemons[0];
+    assert_eq!(local.key, snapshot::LOCAL_DAEMON_ROW);
+    assert!(!local.primary && !local.connected && local.service.is_none());
+    assert!(local.registry_version.is_none() && local.projects.is_empty());
+    let catalog = connection
+        .load_daemon_profiles()
+        .unwrap()
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap()
+        .unwrap();
+    assert!(catalog.get(&startup).is_some());
+    let catalog = connection
+        .edit_daemon_profiles(catalog.revision, ProfileChange::Remove(startup.clone()))
+        .unwrap()
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap()
+        .unwrap();
+    assert!(catalog.get(&startup).is_none());
+    let detached = wait_snapshot(&connection, |model| {
+        model.daemons.len() == 1 && model.daemons[0].key == snapshot::LOCAL_DAEMON_ROW
+    });
+    assert!(detached.daemons[0].id.is_none() && !detached.daemons[0].connected);
+    assert!(detached.registry_service.is_none());
+    assert!(control.registry_snapshot_at(&service).is_ok());
     connection.stop();
 }
 
@@ -745,6 +839,7 @@ fn remote_url_daemon_connects_over_tcp_and_serves_workspace_without_auth() {
         .register_workspace(WireWorkspaceDefinition {
             id: "ws-remote".into(),
             project: WirePath::from_path(&canonical_b).unwrap(),
+            checkout: None,
             name: "Remote Workspace".into(),
             sessions: vec![],
         })
@@ -771,9 +866,44 @@ fn remote_url_daemon_connects_over_tcp_and_serves_workspace_without_auth() {
         .unwrap();
 
     let connected = wait_snapshot(&connection, |model| {
-        model.daemons.len() == 2 && model.daemons.iter().all(|d| d.connected)
+        model
+            .daemon_for_backend(&ws_b.backend)
+            .is_some_and(|row| row.connected)
     });
     let row_b = connected.daemon_for_backend(&ws_b.backend).unwrap();
+    let service = row_b.service.as_ref().unwrap();
+    let version = row_b.registry_version.as_ref().unwrap();
+    let project = &row_b.projects[0].id;
+    let tcp = ClientControl::connect_remote(
+        "127.0.0.1",
+        port,
+        Some(service.backend.as_str().to_owned()),
+        "host-test",
+        "test",
+    )
+    .unwrap();
+    let lane = tcp.registry_client_at(service).unwrap();
+    assert!(matches!(
+        tcp.local_tls_settings(service, Some(true)),
+        Err(crate::RemoteError::Operation(error)) if error.code == octarium_api::ErrorCode::Rejected
+    ));
+    assert!(matches!(
+        control_b.local_tls_settings(service, None),
+        Err(crate::RemoteError::Operation(error)) if error.code == octarium_api::ErrorCode::Unsupported
+    ));
+    assert!(
+        lane.set_host_name(service, version.clone(), "Forbidden".into())
+            .unwrap_err()
+            .contains("requires an authenticated local connection")
+    );
+    assert!(
+        lane.set_project_archived(service, project, version.clone(), true)
+            .unwrap_err()
+            .contains("requires an authenticated local connection")
+    );
+    let unchanged = control_b.registry_snapshot().unwrap();
+    assert_eq!(unchanged.version.as_ref(), Some(version));
+    assert!(unchanged.host_name.is_none() && unchanged.archived_projects.is_empty());
     assert_eq!(
         row_b.endpoint,
         snapshot::DaemonEndpointSummary::Remote {

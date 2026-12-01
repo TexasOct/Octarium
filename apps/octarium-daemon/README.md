@@ -24,8 +24,10 @@ PTY over the protocol.
 ## Boundaries
 
 - Single instance per store: the store lock decides. A second daemon exits.
-- Local Unix sockets require the owner-only token; remote listeners currently use
-  `RemoteNoAuth` and exist for development only.
+- Local Unix sockets require the owner-only token. The optional secure listener
+  uses mutual TLS on IPv4 loopback; only the authenticated Unix lane can change
+  the setting or enroll a client. Explicit legacy TCP is development-only and
+  cannot coexist with this optional listener.
 - Native agent hooks reuse this executable and return before any startup work.
 - The daemon owns execution authority; it never reads client documents and never
   replays an admitted request.
@@ -39,6 +41,17 @@ Persistence: [持久化与身份](../../docs/architecture/persistence.md).
 ```sh
 octarium-daemon [--listen <socket path | tcp://host:port>] [--listen-remote <host:port>]
 ```
+
+## Secure listener
+
+In **Manage hosts → Local → View host**, turn on **Secure listener**. It is off
+by default. Changes take effect without restarting the daemon; turning it off
+closes the TLS listener and its lanes, not the Unix connection or running tasks.
+Octarium picks a free loopback port and generates fresh TLS credentials on each
+activation. Only the on/off choice is stored. The desktop app's normal connection
+still uses Unix; local integrations can use `ClientControl::connect_local_tls`
+with the private socket to enroll and connect without handling certificates or
+ports. This switch does not enable access from other devices.
 
 ## Verify
 

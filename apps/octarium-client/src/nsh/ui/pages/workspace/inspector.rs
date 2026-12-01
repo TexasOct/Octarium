@@ -229,6 +229,11 @@ fn inspector_contents(
     register_files(&mut pages, state.clone(), copy);
     register_subagents(&mut pages, state.clone(), copy);
     register_git(&mut pages, state.clone(), layout.clone(), copy);
+    let image_state = state.clone();
+    let image_model = state.model;
+    provide_context(image_state.image_source_host_dynamic(move || {
+        image_model.with_untracked(|model| model.selected.clone())
+    }));
 
     use octarium_ui_theme::style::ModernStyled;
     inspector::inspector_frame(state, layout, open, blocked, slide, copy)
@@ -354,7 +359,9 @@ fn register_files(
     });
     let open = state.files_open_callback();
     let create = state.files_create_callback();
+    let mutate = state.files_mutate_callbacks();
     let inline = crate::nsh::ui::shell::naming::inline_file_create(state.clone(), copy);
+    let inline_rename = crate::nsh::ui::shell::naming::inline_file_rename(state.clone(), copy);
     pages
         .register_drawer(move || FilesDrawerPage {
             model: state.model,
@@ -362,6 +369,8 @@ fn register_files(
             open: open.clone(),
             create: create.clone(),
             inline: inline.clone(),
+            inline_rename: Some(inline_rename.clone()),
+            mutate: Some(mutate.clone()),
             visible: computed(|| true),
             copy,
         })

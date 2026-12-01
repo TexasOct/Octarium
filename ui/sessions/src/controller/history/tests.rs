@@ -61,6 +61,7 @@ fn page(
         view: "view".into(),
         entries,
         next_older: next_older.map(str::to_owned),
+        continuity: None,
         source_bytes: 0,
         scanned_bytes: 0,
     }
@@ -357,6 +358,90 @@ fn new_session_first_message_with_omitted_headers_or_markers_has_no_earlier_hist
     ];
     pager.project(&key, &service, &rooted).unwrap();
     assert!(!pager.view(&key).unwrap().has_older);
+
+    // Case 3: First committed message after a leading live message or marker
+    // when non-timeline entries sit in omitted_entries.
+    let mut live_head = crate::controller::drafts::composer::test_snapshot(&key);
+    live_head.reading_window = Some(octarium_api::snapshots::ReadingWindow {
+        timeline_start: 0,
+        omitted_entries: 2,
+    });
+    let live_user = NormalizedMessage::new(
+        MessageRole::User,
+        vec![ContentBlock::Text("hello".into())],
+        json!({}),
+    );
+    let committed_reply = entry("assistant-1", Some("user-1"));
+    let SessionEntryKind::Message(reply_msg) = committed_reply.kind else {
+        unreachable!();
+    };
+    live_head.conversation.timeline = vec![
+        octarium_domain::TimelineItem::Message(live_user),
+        octarium_domain::TimelineItem::HistoryMessage(reply_msg),
+    ];
+    live_head.conversation.history_entries = vec![committed_reply.meta];
+    pager.project(&key, &service, &live_head).unwrap();
+    assert!(!pager.view(&key).unwrap().has_older);
+
+    // Case 4: Leading root model marker followed by a live message and a
+    // committed reply whose intermediate parent is live.
+    let mut marker_head = crate::controller::drafts::composer::test_snapshot(&key);
+    marker_head.reading_window = Some(octarium_api::snapshots::ReadingWindow {
+        timeline_start: 0,
+        omitted_entries: 1,
+    });
+    let live_user_after_marker = NormalizedMessage::new(
+        MessageRole::User,
+        vec![ContentBlock::Text("hello".into())],
+        json!({}),
+    );
+    let reply_after_marker = entry("assistant-2", Some("user-2"));
+    let SessionEntryKind::Message(reply_msg_2) = reply_after_marker.kind else {
+        unreachable!();
+    };
+    marker_head.conversation.timeline = vec![
+        octarium_domain::TimelineItem::Marker(octarium_domain::TimelineMarker {
+            id: "model-root:model".into(),
+            kind: octarium_domain::MarkerKind::ModelChange,
+            title: "Model changed".into(),
+            detail: None,
+            state: None,
+            raw: None,
+            source: octarium_domain::TimelineSource::History,
+        }),
+        octarium_domain::TimelineItem::Message(live_user_after_marker),
+        octarium_domain::TimelineItem::HistoryMessage(reply_msg_2),
+    ];
+    marker_head.conversation.history_entries = vec![
+        EntryMeta::new(Some("model-root".into()), None, None, json!({})),
+        reply_after_marker.meta,
+    ];
+    pager.project(&key, &service, &marker_head).unwrap();
+    assert!(!pager.view(&key).unwrap().has_older);
+}
+
+#[test]
+fn strict_tail_anchored_at_first_retained_entry_accepts_empty_eof_page() {
+    let (service, key) = identity();
+    let mut lane = lane(&key, &service);
+    lane.entries = vec![entry("first", Some("hidden-predecessor"))];
+    lane.tail_available = true;
+    lane.tail_anchor = Some("first".into());
+
+    lane.install_older_page(
+        page(&key, &service, 1, Vec::new(), None),
+        true,
+        true,
+        &[],
+        |_| None,
+    )
+    .expect("empty strict page before first entry confirms EOF");
+
+    assert_eq!(ids(&lane), ["first"]);
+    assert_eq!(lane.pages, 1);
+    assert_eq!(lane.next_older, None);
+    assert!(!lane.stale);
+    assert!(!lane.has_older());
 }
 
 #[test]

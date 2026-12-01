@@ -542,3 +542,74 @@ fn window_and_full_snapshot_preserve_service_read_state() {
     assert_eq!(view.read_state, source.read_state);
     assert_eq!(view.conversation.timeline.len(), 1);
 }
+
+#[test]
+fn unclipped_window_preserves_non_timeline_ancestry_metadata_without_raw() {
+    let mut source = snapshot();
+    let TimelineItem::Message(user_msg) = message("user-1", "hello".into()) else {
+        unreachable!()
+    };
+    let mut user_meta = EntryMeta::new(
+        Some("user-1".into()),
+        Some("custom-1".into()),
+        None,
+        serde_json::json!({"id": "user-1"}),
+    );
+    user_meta.canonical_kind = CanonicalEntryKind::Message;
+    let mut custom_meta = EntryMeta::new(
+        Some("custom-1".into()),
+        Some("model-1".into()),
+        None,
+        serde_json::json!({"type": "custom", "id": "custom-1"}),
+    );
+    custom_meta.canonical_kind = CanonicalEntryKind::Other;
+    let mut model_meta = EntryMeta::new(
+        Some("model-1".into()),
+        None,
+        None,
+        serde_json::json!({"type": "model_change", "id": "model-1"}),
+    );
+    model_meta.canonical_kind = CanonicalEntryKind::Other;
+
+    source.conversation.timeline = vec![TimelineItem::HistoryMessage(user_msg)];
+    source.conversation.history_entries = vec![
+        model_meta,
+        custom_meta,
+        user_meta,
+        EntryMeta::without_raw(Some("unrelated".into()), None, None),
+    ];
+    source.conversation.hidden_history_entries =
+        vec![serde_json::json!({"type": "session"}).into()].into();
+
+    let view: SessionSnapshot = WireSessionSnapshot::windowed(&source, 300)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    assert_eq!(view.reading_window.unwrap().timeline_start, 0);
+    assert_eq!(view.reading_window.unwrap().omitted_entries, 2);
+    let ids: Vec<_> = view
+        .conversation
+        .history_entries
+        .iter()
+        .filter_map(|meta| meta.id.as_deref())
+        .collect();
+    assert_eq!(ids, ["model-1", "custom-1", "user-1"]);
+    assert_eq!(
+        view.conversation.history_entries[0].canonical_kind,
+        CanonicalEntryKind::Unknown
+    );
+    assert_eq!(
+        view.conversation.history_entries[1].canonical_kind,
+        CanonicalEntryKind::Unknown
+    );
+    assert_eq!(
+        view.conversation.history_entries[2].canonical_kind,
+        CanonicalEntryKind::Message
+    );
+    assert!(
+        view.conversation
+            .history_entries
+            .iter()
+            .all(|meta| meta.raw.value().is_null())
+    );
+}

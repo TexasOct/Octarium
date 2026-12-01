@@ -399,6 +399,8 @@ fn store(path: &std::path::Path) -> ClientPreferenceStore {
         || {
             Ok(RegistrySnapshot {
                 version: None,
+                archived_projects: Default::default(),
+                host_name: None,
                 projects: vec![],
                 workspaces: vec![],
                 workspace_naming: Default::default(),

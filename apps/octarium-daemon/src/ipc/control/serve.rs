@@ -37,7 +37,7 @@ pub(crate) async fn serve(
     reader: UnixHalf,
     output: UnixHalf,
     cancel: Box<dyn Transport>,
-    session: Session,
+    (session, can_manage_host): (Session, bool),
     state: Arc<DaemonState>,
     tasks: IpcTasks,
     mut stop: watch::Receiver<bool>,
@@ -52,6 +52,7 @@ pub(crate) async fn serve(
     let routing = Routing {
         origin,
         session,
+        can_manage_host,
         tasks: tasks.clone(),
         writer: writer.clone(),
     };
@@ -120,6 +121,7 @@ impl Drop for Origin {
 struct Routing {
     origin: Arc<Origin>,
     session: Session,
+    can_manage_host: bool,
     tasks: IpcTasks,
     writer: Writer,
 }
@@ -254,6 +256,24 @@ impl Routing {
             }
         };
         if let Some(request) = request.filter(|_| !immediate.is_closed()) {
+            if !self.can_manage_host
+                && matches!(
+                    request.name.as_str(),
+                    octarium_wire::registry::OPERATION_SET_PROJECT_ARCHIVED
+                        | octarium_wire::registry::OPERATION_SET_HOST_NAME
+                        | octarium_wire::local_tls::OPERATION_LOCAL_TLS_SETTINGS
+                        | octarium_wire::local_tls::OPERATION_LOCAL_TLS_ENROLL
+                )
+            {
+                immediate.send_failed(
+                    request.id,
+                    WireBackendError::new(
+                        WireErrorCode::Rejected,
+                        "this action requires an authenticated local connection",
+                    ),
+                );
+                return Ok(None);
+            }
             upload::discard_cancelled_upload(&request, chunks);
             if matches!(
                 request.name.as_str(),

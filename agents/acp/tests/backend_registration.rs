@@ -257,6 +257,7 @@ fn with_workspace(
         WorkspaceDefinition {
             id: workspace.clone(),
             project_id: project,
+            checkout: None,
             name: "ACP".into(),
             session_ids: vec![],
         },

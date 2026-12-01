@@ -113,6 +113,7 @@ impl Connection {
 impl Observation {
     pub(super) fn subscribe(workspace: impl Into<Arc<RemoteWorkspace>>) -> Result<Self, Failure> {
         let workspace = workspace.into();
+        let daemon_service = workspace.daemon_service_id()?;
         let backend = workspace.backend();
         let service = backend.identity();
         let sessions =
@@ -124,6 +125,7 @@ impl Observation {
             backend,
             sessions,
             service,
+            daemon_service,
             published_cursor: None,
             details: Default::default(),
             pending_hints: HashSet::new(),
@@ -427,12 +429,11 @@ impl Worker {
         self.model.error = None;
         self.model.status = Status::OpeningWorkspace;
         self.publish();
-        self.workspace_lanes
-            .retain(|_, lane| lane.strong_count() > 0);
-        let retained = self
-            .workspace_lanes
-            .get(&key)
-            .and_then(std::sync::Weak::upgrade);
+        let retained = {
+            let mut lanes = self.workspace_lanes.lock_or_recover();
+            lanes.retain(|_, lane| lane.strong_count() > 0);
+            lanes.get(&key).and_then(std::sync::Weak::upgrade)
+        };
         self.retain_content = retain;
         self.retire_close_workspace(&key);
         if self.daemons.owns_backend(&key.backend) {
@@ -503,16 +504,13 @@ impl Worker {
                 });
         }
         let started = Instant::now();
-        if let Some(lane) = retained
+        // A provisioned selection must validate its parent against the registry,
+        // not against a retained lane’s checkout directory.
+        if expected.is_none()
+            && let Some(lane) = retained
             && lane.invalidation().is_none()
             && lane.daemon_service_id()? == expected_daemon
         {
-            if expected
-                .as_ref()
-                .is_some_and(|expected| expected.project.as_path() != lane.workspace_root())
-            {
-                return Err("Workspace destination project changed".into());
-            }
             return self.finish_workspace_acquired(request, key, expected_daemon, hints, lane);
         }
 
@@ -686,6 +684,7 @@ impl Worker {
         // control-lane bootstrap identity.
         let mut observation = Observation::subscribe(remote)?;
         self.workspace_lanes
+            .lock_or_recover()
             .insert(key.clone(), Arc::downgrade(&observation.workspace));
         self.close_workspaces.insert(
             request,
@@ -816,6 +815,8 @@ impl Worker {
         }
         // Re-admit navigation only after acquisition validated this control
         // bootstrap against the workspace transport, never its observation epoch.
+        self.daemons
+            .project_registry_for(&expected_daemon, &mut self.model);
         self.model.registry_service = Some(expected_daemon.clone());
         self.model.registry_request = Some(request);
         self.model.connected = true;
@@ -955,9 +956,9 @@ impl Worker {
         let registry = control
             .registry_snapshot_at(service)
             .map_err(|error| error.to_string())?;
-        self.daemons
-            .update_registry_for(&service.backend, &registry);
-        if self.model.registry_service.as_ref() == Some(service) {
+        if self.daemons.update_registry_for(service, &registry)
+            && self.model.registry_service.as_ref() == Some(service)
+        {
             self.model.registry(&service.backend, &registry);
         }
         self.model.error = None;

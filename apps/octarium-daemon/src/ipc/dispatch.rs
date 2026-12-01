@@ -83,6 +83,9 @@ pub(crate) fn answer(state: &DaemonState, origin: u64, request: &OperationReques
         | octarium_wire::pty::OPERATION_PTY_CLOSE => pty::answer(state, origin, request),
         OPERATION_REGISTRY_REGISTER_PROJECT => registry::register_project(state, request),
         OPERATION_REGISTRY_REGISTER_WORKSPACE => registry::register_workspace(state, request),
+        octarium_wire::catalog::OPERATION_REGISTRY_PROJECT_BRANCHES => {
+            registry::project_branches(state, request)
+        }
         OPERATION_REGISTRY_SNAPSHOT => registry::registry_snapshot(state, request),
         octarium_wire::registry::OPERATION_REGISTRY_AUTHORITY => {
             registry::registry_authority(state, request)
@@ -90,8 +93,21 @@ pub(crate) fn answer(state: &DaemonState, origin: u64, request: &OperationReques
         octarium_wire::registry::OPERATION_WORKSPACE_ARCHIVES => {
             registry::workspace_archives(state, request)
         }
+        octarium_wire::registry::OPERATION_REMOVE_PROJECT => {
+            registry::remove_project(state, origin, request)
+        }
         octarium_wire::registry::OPERATION_SET_WORKSPACE_ARCHIVED => {
             registry::set_workspace_archived(state, origin, request)
+        }
+        octarium_wire::registry::OPERATION_SET_PROJECT_ARCHIVED => {
+            registry::set_project_archived(state, request)
+        }
+        octarium_wire::registry::OPERATION_SET_HOST_NAME => registry::set_host_name(state, request),
+        octarium_wire::local_tls::OPERATION_LOCAL_TLS_SETTINGS => {
+            crate::local_tls::settings(state, request)
+        }
+        octarium_wire::local_tls::OPERATION_LOCAL_TLS_ENROLL => {
+            crate::local_tls::enroll(state, request)
         }
         octarium_wire::registry::OPERATION_REGISTRY_REMOVE => {
             registry::remove_registry(state, request)

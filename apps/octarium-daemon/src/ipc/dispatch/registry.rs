@@ -57,8 +57,20 @@ pub(super) fn register_workspace(state: &DaemonState, request: &OperationRequest
             format!("wire schema {} is not served", payload.schema),
         ));
     }
-    match state.register_workspace(&payload.definition) {
+    match state.register_workspace_with_checkout(&payload.definition, payload.worktree_base) {
         Ok(registered) => completed(&registered),
+        Err(error) => failed(error),
+    }
+}
+
+pub(super) fn project_branches(state: &DaemonState, request: &OperationRequest) -> Outcome {
+    let path: octarium_wire::ids::WirePath = match serde_json::from_value(request.arguments.clone())
+    {
+        Ok(path) => path,
+        Err(error) => return failed(WireBackendError::invalid(error.to_string())),
+    };
+    match state.project_branches(path.as_path()) {
+        Ok(branches) => completed(&branches),
         Err(error) => failed(error),
     }
 }
@@ -79,6 +91,40 @@ pub(super) fn set_workspace_archived(
 ) -> Outcome {
     match serde_json::from_value(request.arguments.clone()) {
         Ok(payload) => match state.set_workspace_archived(origin, payload) {
+            Ok(()) => completed(&()),
+            Err(error) => failed(error),
+        },
+        Err(error) => failed(WireBackendError::invalid(error.to_string())),
+    }
+}
+
+pub(super) fn set_host_name(state: &DaemonState, request: &OperationRequest) -> Outcome {
+    match serde_json::from_value(request.arguments.clone()) {
+        Ok(payload) => match state.set_host_name(payload) {
+            Ok(()) => completed(&()),
+            Err(error) => failed(error),
+        },
+        Err(_) => failed(WireBackendError::invalid("invalid host name request")),
+    }
+}
+
+pub(super) fn set_project_archived(state: &DaemonState, request: &OperationRequest) -> Outcome {
+    match serde_json::from_value(request.arguments.clone()) {
+        Ok(payload) => match state.set_project_archived(payload) {
+            Ok(()) => completed(&()),
+            Err(error) => failed(error),
+        },
+        Err(_) => failed(WireBackendError::invalid("invalid project archive request")),
+    }
+}
+
+pub(super) fn remove_project(
+    state: &DaemonState,
+    origin: u64,
+    request: &OperationRequest,
+) -> Outcome {
+    match serde_json::from_value(request.arguments.clone()) {
+        Ok(payload) => match state.remove_project_and_workspaces(origin, payload) {
             Ok(()) => completed(&()),
             Err(error) => failed(error),
         },

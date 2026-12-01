@@ -213,6 +213,7 @@ fn visible_tiles_park_readings_without_releasing_sessions() {
         .register_workspace(WireWorkspaceDefinition {
             id: "tiles".into(),
             project: WirePath::from_path(&root).unwrap(),
+            checkout: None,
             name: "Tiles".into(),
             sessions: vec![],
         })
@@ -443,6 +444,7 @@ fn probe_realistic_large_split_workspace_timings() {
         .register_workspace(WireWorkspaceDefinition {
             id: "ws-main".into(),
             project: WirePath::from_path(&root).unwrap(),
+            checkout: None,
             name: "RealProbe".into(),
             sessions: vec![],
         })
@@ -454,6 +456,7 @@ fn probe_realistic_large_split_workspace_timings() {
         .register_workspace(WireWorkspaceDefinition {
             id: "ws-other".into(),
             project: WirePath::from_path(&root).unwrap(),
+            checkout: None,
             name: "OtherWs".into(),
             sessions: vec![],
         })
@@ -681,6 +684,7 @@ fn cold_restore_split_panes(message_count: usize, message_bytes: usize, check_wa
         .register_workspace(WireWorkspaceDefinition {
             id: "multi-split".into(),
             project: WirePath::from_path(&root).unwrap(),
+            checkout: None,
             name: "MultiSplit".into(),
             sessions: vec![],
         })
@@ -694,6 +698,7 @@ fn cold_restore_split_panes(message_count: usize, message_bytes: usize, check_wa
             .register_workspace(WireWorkspaceDefinition {
                 id: "neighbor".into(),
                 project: WirePath::from_path(&root).unwrap(),
+                checkout: None,
                 name: "Neighbor".into(),
                 sessions: vec![],
             })

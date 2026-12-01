@@ -487,6 +487,7 @@ fn daemon_new_workspace_composer_creates_and_sends_in_the_first_session() {
         .register_workspace(octarium_wire::catalog::WireWorkspaceDefinition {
             id: "terminal-parking".into(),
             project: octarium_wire::ids::WirePath::from_path(&root).unwrap(),
+            checkout: None,
             name: "Terminal parking".into(),
             sessions: vec![],
         })

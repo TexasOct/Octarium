@@ -171,6 +171,7 @@ fn stale_snapshot_cannot_resurrect_or_overwrite_a_new_membership_incarnation() {
         let workspace = octarium_domain::workspace::WorkspaceDefinition {
             id: octarium_domain::workspace::WorkspaceId::new(),
             project_id: project.id,
+            checkout: None,
             name: "Workspace".into(),
             session_ids: vec![],
         };

@@ -51,6 +51,7 @@ pub(crate) fn fixture_with_dependencies(
             definition: WorkspaceDefinition {
                 id: WorkspaceId::parse("preselection-workspace").unwrap(),
                 project_id: project.id,
+                checkout: None,
                 name: "Original".into(),
                 session_ids: vec![],
             },
@@ -185,6 +186,71 @@ fn preselection_workspace_rename_refuses_foreign_backend_before_local_id_lookup(
     assert_eq!(after.workspaces, before.workspaces);
     assert_eq!(after.workspace_naming, before.workspace_naming);
     assert!(state.workspaces.lock().unwrap().is_empty());
+}
+
+#[test]
+fn host_settings_and_project_archive_require_exact_service_and_version() {
+    use octarium_wire::{
+        catalog::WireRegistryVersion,
+        ids::WirePath,
+        registry::{WireSetHostName, WireSetProjectArchived},
+    };
+
+    let (_dir, state, _) = fixture();
+    let snapshot = state.registry_snapshot().unwrap().to_api().unwrap();
+    let project = snapshot.projects[0].id.clone();
+    let version = snapshot.version.clone().unwrap();
+    let wire_version = |version: &octarium_api::snapshots::RegistryVersion| WireRegistryVersion {
+        generation: version.generation.clone(),
+        revision: version.revision,
+    };
+    let rename = |service: &ServiceId| {
+        state.set_host_name(WireSetHostName {
+            schema: WIRE_SCHEMA_VERSION,
+            service: service.into(),
+            version: wire_version(&version),
+            name: " Octarium node ".into(),
+        })
+    };
+    let archive = |service: &ServiceId, version, archived| {
+        state.set_project_archived(WireSetProjectArchived {
+            schema: WIRE_SCHEMA_VERSION,
+            service: service.into(),
+            project: WirePath::from_path(project.as_path()).unwrap(),
+            version: wire_version(version),
+            archived,
+        })
+    };
+    let mut stale = state.service.clone();
+    stale.epoch = if stale.epoch == 1 { 2 } else { 1 };
+    assert_eq!(
+        rename(&stale).unwrap_err().code,
+        WireErrorCode::StaleService
+    );
+    assert_eq!(
+        archive(&stale, &version, true).unwrap_err().code,
+        WireErrorCode::StaleService
+    );
+    let unchanged = state.registry_snapshot().unwrap().to_api().unwrap();
+    assert_eq!(unchanged.version, snapshot.version);
+    assert_eq!(unchanged.host_name, snapshot.host_name);
+    assert_eq!(unchanged.archived_projects, snapshot.archived_projects);
+    rename(&state.service).unwrap();
+    assert_eq!(
+        archive(&state.service, &version, true).unwrap_err().code,
+        WireErrorCode::StaleRevision
+    );
+    let renamed = state.registry_snapshot().unwrap().to_api().unwrap();
+    assert_eq!(renamed.host_name.as_deref(), Some("Octarium node"));
+    assert_eq!(renamed.projects, snapshot.projects);
+    archive(&state.service, renamed.version.as_ref().unwrap(), true).unwrap();
+    let archived = state.registry_snapshot().unwrap().to_api().unwrap();
+    assert!(archived.archived_projects.contains(&project));
+    assert_eq!(archived.workspaces, snapshot.workspaces);
+    archive(&state.service, archived.version.as_ref().unwrap(), false).unwrap();
+    let restored = state.registry_snapshot().unwrap().to_api().unwrap();
+    assert!(restored.archived_projects.is_empty());
+    assert_eq!(restored.workspaces, snapshot.workspaces);
 }
 
 #[test]

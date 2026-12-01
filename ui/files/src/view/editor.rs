@@ -364,7 +364,10 @@ fn loaded_document_surface(
     catalog: Signal<Option<CatalogSnapshot>>,
     copy: ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
     presentation: Presentation,
-) -> impl IntoElement {
+) -> AnyElement {
+    if row.with_untracked(|document| document.image.is_some()) {
+        return image_document_surface(row, owner, snapshot, custody, copy, presentation);
+    }
     let Presentation {
         surface,
         focus,
@@ -901,6 +904,236 @@ fn loaded_document_surface(
                     .modern_secondary(),
                 )
         }))
+        .into_element()
+}
+
+fn image_document_surface(
+    row: ReadSignal<DocumentView>,
+    owner: Signal<Option<Editor>>,
+    snapshot: Signal<EditorView>,
+    custody: CompositionPin,
+    copy: ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
+    presentation: Presentation,
+) -> AnyElement {
+    let surface = presentation.surface;
+    let modern = !matches!(surface, Surface::Legacy);
+    let composing = custody.signal;
+    let preview_open = signal(false);
+    let preview_kind = signal(PreviewKind::Plain);
+    let preview_available = computed(|| false);
+    let showing_preview = computed(|| false);
+    let detected = computed(|| None);
+    let current = move || match surface {
+        Surface::Independent(binding, _) => binding.with(|host| host.is_active()),
+        _ => snapshot.with(|view| {
+            view.active.as_ref() == Some(&row.get().file)
+                && view
+                    .scope
+                    .as_ref()
+                    .is_some_and(|scope| scope.workspace == row.get().workspace)
+        }),
+    };
+    let button = move |label: UiText, intent| {
+        let accessible_label = label.clone();
+        let action = dispatch(owner, snapshot, composing, copy, surface);
+        style::label_action(match intent {
+            EditorAction::Close => "close",
+            EditorAction::CheckDisk | EditorAction::RetryLoad => "refresh-cw",
+            _ => "image",
+        })
+        .accessibility_label(move || {
+            Some(
+                copy.with(|i18n| i18n.borrow_mut().render(&accessible_label))
+                    .into(),
+            )
+        })
+        .on_press(move || action(row.get_untracked(), intent))
+        .disabled(move || composing.get() || !current())
+        .child(text(move || {
+            copy.with(|i18n| i18n.borrow_mut().render(&label))
+        }))
+    };
+    let icon = move |label: UiText, intent| {
+        let accessible_label = label;
+        let action = dispatch(owner, snapshot, composing, copy, surface);
+        style::icon_action(match intent {
+            EditorAction::Close => "close",
+            EditorAction::CheckDisk | EditorAction::RetryLoad => "refresh-cw",
+            _ => "image",
+        })
+        .accessibility_label(move || {
+            Some(
+                copy.with(|i18n| i18n.borrow_mut().render(&accessible_label))
+                    .into(),
+            )
+        })
+        .on_press(move || action(row.get_untracked(), intent))
+        .disabled(move || composing.get() || !current())
+    };
+    let image_labels = move || {
+        copy.with(|i18n| {
+            let mut i18n = i18n.borrow_mut();
+            octarium_ui_text::image::ImageLabels {
+                open: i18n.tr(MessageId::SessionImageOpen, &[]),
+                preview: i18n.tr(MessageId::SessionImagePreview, &[]),
+                copy: i18n.tr(MessageId::SessionImageCopy, &[]),
+                close: i18n.tr(MessageId::SessionImageClose, &[]),
+                loading: i18n.tr(MessageId::SessionImageLoading, &[]),
+                unavailable: i18n.tr(MessageId::SessionImageReadFailed, &[]),
+                zoom_in: i18n.tr(MessageId::SessionImageZoomIn, &[]),
+                zoom_out: i18n.tr(MessageId::SessionImageZoomOut, &[]),
+                fit: i18n.tr(MessageId::SessionImageFit, &[]),
+                actual_size: i18n.tr(MessageId::SessionImageActualSize, &[]),
+                controls_hint: i18n.tr(MessageId::SessionImageControlsHint, &[]),
+            }
+        })
+    };
+
+    view()
+        .flex_col()
+        .flex_1()
+        .min_w(px(0.0))
+        .min_h(px(0.0))
+        .gap(px(if modern { 0.0 } else { space::XS }))
+        .children((!modern).then(|| {
+            view()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap(px(space::SM))
+                .border_b(px(dimension::BORDER))
+                .border_color(style::color(ColorRole::SoftBorder))
+                .pb(px(space::SM))
+                .child(
+                    view()
+                        .flex_row()
+                        .flex_wrap()
+                        .items_center()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .gap(px(space::XS))
+                        .child(style::icon("image"))
+                        .child(
+                            text(move || {
+                                row.get()
+                                    .file
+                                    .as_path()
+                                    .file_name()
+                                    .unwrap_or_default()
+                                    .to_string_lossy()
+                                    .into_owned()
+                            })
+                            .modern_type(typography::UI)
+                            .text_color(style::color(ColorRole::Text)),
+                        ),
+                )
+                .child(
+                    button(
+                        UiText::message(MessageId::FileCheckDisk),
+                        EditorAction::CheckDisk,
+                    )
+                    .disabled(move || composing.get() || row.get().saving || !current()),
+                )
+                .child(
+                    button(UiText::message(MessageId::FileClose), EditorAction::Close)
+                        .disabled(move || composing.get() || !current()),
+                )
+        }))
+        .children(modern.then(|| {
+            body::mode_bar(
+                body::Mode {
+                    row,
+                    composing,
+                    showing_preview,
+                    preview_available,
+                    preview_open,
+                    preview_kind,
+                    detected,
+                    copy,
+                },
+                current,
+                icon,
+            )
+        }))
+        .child(when(
+            move || row.get().deleted,
+            move || {
+                view()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(space::SM))
+                    .p(px(space::SM))
+                    .child(
+                        text(move || {
+                            copy.with(|i18n| {
+                                i18n.borrow_mut().tr(MessageId::FileOpenMissing, &[])
+                            })
+                        })
+                        .modern_secondary(),
+                    )
+            },
+        ))
+        .child(
+            each(
+                move || {
+                    row.with(|document| {
+                        document.image.clone().map(|image| {
+                            (
+                                document.workspace.clone(),
+                                document.file.clone(),
+                                document.incarnation,
+                                document.revision,
+                                image,
+                            )
+                        })
+                        .into_iter()
+                        .collect::<Vec<_>>()
+                    })
+                },
+                |(workspace, file, incarnation, revision, _)| {
+                    (workspace.clone(), file.clone(), *incarnation, *revision)
+                },
+                move |entry, _| {
+                    let (_, file, incarnation, revision, image) = entry.get_untracked();
+                    let path = file.as_path();
+                    let label = path
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or_else(|| path.to_str().unwrap_or("image"));
+                    let mime = image_mime_for_path(path);
+                    let request = octarium_ui_text::image::ImageRequest::new(
+                        image.0.bytes(),
+                        mime,
+                        label,
+                    );
+                    octarium_ui_text::image::mount_tab_image(
+                        format!("file-image-{}-{incarnation}-{revision}", file.as_path().display()),
+                        request,
+                        image_labels,
+                    )
+                },
+            ),
+        )
+        .into_element()
+}
+
+pub(super) fn image_mime_for_path(path: &Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        Some("bmp") => "image/bmp",
+        Some("tif" | "tiff") => "image/tiff",
+        _ => "application/octet-stream",
+    }
 }
 
 /// Project the actor's flags into typed copy; the actor's English status string

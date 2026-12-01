@@ -105,8 +105,8 @@ impl BackendOwner {
                 env!("CARGO_PKG_VERSION"),
             )?,
         };
-        let registry = control.registry_snapshot()?;
         let service = control.daemon_service_id()?;
+        let registry = control.registry_snapshot_at(&service)?;
         // Install only after validating both catalog and daemon identity. No
         // half-initialized connection becomes a registry/mutation authority.
         self.control = Some(control);

@@ -6,7 +6,9 @@
 //! or UI thread. Draft recovery is not here: the editor consults the existing
 //! `FilesClientPersistence` before it asks for source text.
 use octarium_domain::workspace::WorkspaceFileId;
-use octarium_store::files::{EditableText, FileFingerprint, FileOperationError, FileSaveRequest};
+use octarium_store::files::{
+    EditableText, FileFingerprint, FileImage, FileOperationError, FileSaveRequest,
+};
 
 pub trait SourceFiles: Send + Sync {
     /// The canonical identity this workspace names `file` by. Canonical alias
@@ -15,6 +17,10 @@ pub trait SourceFiles: Send + Sync {
     /// The current source text and its fingerprint; the returned `file_id` is
     /// the canonical path the workspace read.
     fn load(&self, file: &WorkspaceFileId) -> Result<EditableText, FileOperationError>;
+    /// The encoded raster payload and fingerprint for a read-only image file.
+    fn load_image(&self, _file: &WorkspaceFileId) -> Result<FileImage, FileOperationError> {
+        Err(FileOperationError::Binary)
+    }
     /// Write against the request's save target (expected fingerprint or a
     /// confirmed recreate) and return the new fingerprint.
     fn save(&self, request: FileSaveRequest) -> Result<FileFingerprint, FileOperationError>;

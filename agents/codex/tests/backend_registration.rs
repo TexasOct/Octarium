@@ -64,6 +64,7 @@ fn assert_backend_first_send(mode: &str) {
         WorkspaceDefinition {
             id: workspace.clone(),
             project_id: project,
+            checkout: None,
             name: "Codex".into(),
             session_ids: vec![],
         },

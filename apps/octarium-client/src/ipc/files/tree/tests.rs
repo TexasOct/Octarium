@@ -41,6 +41,7 @@ impl Fixture {
             .register_workspace(WireWorkspaceDefinition {
                 id: name.into(),
                 project: WirePath::from_path(&self.root).unwrap(),
+                checkout: None,
                 name: name.into(),
                 sessions: vec![],
             })
@@ -106,6 +107,7 @@ fn fixture() -> Fixture {
         .register_workspace(WireWorkspaceDefinition {
             id: "files-stream-test".into(),
             project: WirePath::from_path(&root).unwrap(),
+            checkout: None,
             name: "Files stream".into(),
             sessions: vec![],
         })

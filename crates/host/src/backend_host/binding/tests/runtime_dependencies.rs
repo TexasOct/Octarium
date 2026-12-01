@@ -176,6 +176,7 @@ fn fixture() -> Fixture {
             WorkspaceDefinition {
                 id: id.clone(),
                 project_id: project,
+                checkout: None,
                 name: format!("Workspace {index}"),
                 session_ids: vec![],
             },

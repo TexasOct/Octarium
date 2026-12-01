@@ -22,7 +22,8 @@ use octarium_protocol::{
 };
 use octarium_sync::PoisonExt;
 use octarium_transport::{
-    DuplexTransport, FrameLane, HandshakeError, Transport, TransportError, connect_with, send_frame,
+    DuplexTransport, FrameLane, HandshakeError, Transport, TransportError,
+    connect_with_reply_timeout, send_frame,
 };
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
@@ -381,17 +382,34 @@ impl RemoteClient {
     /// Run the application protocol over native, independently owned I/O.
     /// No socket cloning or transport-specific addressing is required here.
     pub fn connect_lane(
-        mut lane: FrameLane,
+        lane: FrameLane,
         hello: &Hello,
         output_connector: Option<Arc<dyn octarium_transport::OutputConnector>>,
     ) -> Result<(Arc<Self>, WireBootstrap), RemoteError> {
-        let session = match connect_with(&mut lane, hello) {
+        Self::connect_lane_at(lane, hello, output_connector, None)
+    }
+
+    pub(super) fn connect_lane_at(
+        mut lane: FrameLane,
+        hello: &Hello,
+        output_connector: Option<Arc<dyn octarium_transport::OutputConnector>>,
+        expected: Option<&octarium_api::ServiceId>,
+    ) -> Result<(Arc<Self>, WireBootstrap), RemoteError> {
+        let reply_timeout = expected.map(|_| Duration::from_secs(5));
+        let session = match connect_with_reply_timeout(&mut lane, hello, reply_timeout) {
             Ok((session, _)) => session,
             Err(error) => {
                 let _ = lane.shutdown();
                 return Err(error.into());
             }
         };
+        if expected.is_some_and(|service| {
+            session.server.backend_id != service.backend.as_str()
+                || session.server.epoch.0 != service.epoch
+        }) {
+            let _ = lane.shutdown();
+            return Err(tls_service_changed());
+        }
         let FrameLane {
             reader,
             writer,
@@ -430,6 +448,11 @@ impl RemoteClient {
             let bootstrap: WireBootstrap =
                 client.call(OPERATION_BOOTSTRAP, serde_json::json!({}))?;
             bootstrap.check_schema()?;
+            if let Some(expected) = expected
+                && &bootstrap.service.to_api()? != expected
+            {
+                return Err(tls_service_changed());
+            }
             Ok::<_, RemoteError>(bootstrap)
         })();
         match bootstrap {
@@ -1085,6 +1108,13 @@ impl Drop for RemoteClient {
             .revoke_all("daemon connection owner dropped");
         let _ = self.cancel.lock_or_recover().shutdown();
     }
+}
+
+fn tls_service_changed() -> RemoteError {
+    RemoteError::Operation(BackendError::new(
+        ErrorCode::StaleService,
+        "secure connection belongs to a different daemon service",
+    ))
 }
 
 fn request_frames(

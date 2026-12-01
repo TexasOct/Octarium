@@ -670,13 +670,9 @@ impl ClientPreferenceStore {
             if definition.project_id != patch.project_id {
                 return Err(ClientStateError::WorkspaceKeyMismatch.into());
             }
-            let project = backend
-                .projects
-                .get(&definition.project_id)
-                .ok_or(ClientStateError::FileLanguageWithoutWorkspace)?;
             if self.remote.is_none() {
                 let service = crate::files::WorkspaceService::for_workspace(
-                    project.id.as_path(),
+                    definition.root(),
                     patch.workspace_id.clone(),
                 )
                 .map_err(|error| ClientPreferenceError::Encoding(error.to_string()))?;
@@ -895,11 +891,7 @@ fn validate_file_root(
         .workspaces
         .get(workspace)
         .ok_or(ClientStateError::FileLanguageWithoutWorkspace)?;
-    let project = backend
-        .projects
-        .get(&definition.project_id)
-        .ok_or(ClientStateError::FileLanguageWithoutWorkspace)?;
-    if project.id.as_path() != service.root() || service.workspace_id().as_ref() != Ok(workspace) {
+    if definition.root() != service.root() || service.workspace_id().as_ref() != Ok(workspace) {
         return Err(ClientStateError::WorkspaceKeyMismatch.into());
     }
     Ok(())

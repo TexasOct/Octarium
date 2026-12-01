@@ -39,6 +39,7 @@ fn count_bounded_history_page_roundtrips_in_fragments() {
             kind: SessionEntryKind::Usage,
         }],
         next_older: Some("opaque-older".into()),
+        continuity: None,
         source_bytes: 1_540_000,
         scanned_bytes: 1_550_000,
     };

@@ -142,6 +142,9 @@ impl Catalog {
     pub(super) fn product_key(&self) -> &'static str {
         self.product.key()
     }
+    pub(super) fn auto_approve_mode(&self) -> Option<AutoApproveMode> {
+        self.product.auto_approve_mode()
+    }
     pub(super) fn process_config(&self) -> Result<AcpAgentConfig, AgentCatalogError> {
         if let Some(detail) = &self.process_error {
             return Err(invalid(detail));

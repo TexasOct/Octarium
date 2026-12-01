@@ -386,6 +386,7 @@ fn preflight_authority_mutation_is_revalidated_before_commit() {
                 .register_workspace(octarium_domain::workspace::WorkspaceDefinition {
                     id: self.workspace.clone(),
                     project_id: self.project.clone(),
+                    checkout: None,
                     name: "policy mutation".into(),
                     session_ids: vec![self.session.clone()],
                 })

@@ -15,25 +15,12 @@ struct Capture {
 fn source(model: &Model, project: Option<(BackendId, ProjectId)>, visit: u64) -> Option<Capture> {
     let (backend, project) = project?;
     let service = model.draft_service(&backend)?;
-    let host = model
-        .daemons
-        .iter()
-        .find(|host| host.connected && host.service.as_ref() == Some(service))?;
-    let workspaces = if model.matches_registry(model.request, service) {
-        &model.workspaces
-    } else {
-        &host.workspaces
-    };
-    let workspace = workspaces
-        .iter()
-        .find(|row| row.project_id == project && row.key.backend == backend)?;
     Some(Capture {
         visit,
         source: git::Source {
             request: model.request,
             service: service.clone(),
             project,
-            workspace: workspace.key.clone(),
         },
     })
 }

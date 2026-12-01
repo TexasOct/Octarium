@@ -356,6 +356,10 @@ impl ViewState {
                         || model.selected.is_none()
                         || model.service.is_none()
                         || model.creating.is_some()
+                        || model
+                            .selected
+                            .as_ref()
+                            .is_some_and(|workspace| model.workspace_project_archived(workspace))
                 })
         })
     }

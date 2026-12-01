@@ -399,3 +399,81 @@ fn wake_runs_only_after_the_event_is_drainable() {
     // Obligation 2: an empty poll means nothing was pending.
     assert_eq!(host.poll().len(), 0);
 }
+
+#[test]
+fn auto_approve_selection_prefers_allow_once_and_refuses_reject_only() {
+    use octarium_domain::session::permission::{
+        PermissionOption, PermissionOptionKind, PermissionRequest,
+    };
+
+    let with_both = PermissionRequest::new(
+        "p-1".into(),
+        "bash".into(),
+        "Run command".into(),
+        vec![
+            PermissionOption::new(
+                "always".into(),
+                "Allow always".into(),
+                PermissionOptionKind::AllowAlways,
+            ),
+            PermissionOption::new(
+                "once".into(),
+                "Allow once".into(),
+                PermissionOptionKind::AllowOnce,
+            ),
+            PermissionOption::new(
+                "deny".into(),
+                "Deny".into(),
+                PermissionOptionKind::RejectOnce,
+            ),
+        ],
+    );
+    assert_eq!(
+        select_auto_approve_option(&with_both).map(|o| o.id.as_str()),
+        Some("once")
+    );
+
+    let always_only = PermissionRequest::new(
+        "p-2".into(),
+        "bash".into(),
+        "Run command".into(),
+        vec![
+            PermissionOption::new(
+                "deny".into(),
+                "Deny".into(),
+                PermissionOptionKind::RejectOnce,
+            ),
+            PermissionOption::new(
+                "always".into(),
+                "Allow always".into(),
+                PermissionOptionKind::AllowAlways,
+            ),
+        ],
+    );
+    assert_eq!(
+        select_auto_approve_option(&always_only).map(|o| o.id.as_str()),
+        Some("always")
+    );
+
+    let reject_only = PermissionRequest::new(
+        "p-3".into(),
+        "bash".into(),
+        "Run command".into(),
+        vec![
+            PermissionOption::new(
+                "deny".into(),
+                "Deny".into(),
+                PermissionOptionKind::RejectOnce,
+            ),
+            PermissionOption::new(
+                "never".into(),
+                "Reject always".into(),
+                PermissionOptionKind::RejectAlways,
+            ),
+        ],
+    );
+    assert!(select_auto_approve_option(&reject_only).is_none());
+
+    let profile = FakeProfile;
+    assert!(profile.auto_approve_mode().is_none());
+}

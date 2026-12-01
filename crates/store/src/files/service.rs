@@ -18,11 +18,13 @@ use sha2::{Digest, Sha256};
 mod atomic_write;
 mod edit;
 mod image;
+mod mutate;
 mod read;
 mod snapshot;
 mod text;
 
 pub use image::{FileImage, MAX_IMAGE_BYTES, is_image_path};
+pub use mutate::valid_entry_name;
 #[cfg(unix)]
 use snapshot::same_file;
 pub use text::encode_line_endings;
@@ -305,8 +307,12 @@ impl WorkspaceService {
         }
         let parent = path.parent().ok_or(WorkspaceError::Denied)?;
         let name = path.file_name().ok_or(WorkspaceError::Denied)?;
-        fs::metadata(parent).map_err(map_io_error)?;
-        let service = Self::for_workspace(parent, self.workspace_id.clone())
+        // Callers pass the requested absolute path verbatim, which may run
+        // through symlinked ancestors (`/tmp` and `/var` on macOS). Resolve the
+        // parent first so the root-identity check below compares two canonical
+        // paths instead of rejecting every link-mediated directory.
+        let parent = parent.canonicalize().map_err(map_io_error)?;
+        let service = Self::for_workspace(&parent, self.workspace_id.clone())
             .map_err(|error| WorkspaceError::Unreadable(error.to_string()))?;
         if service.root() != parent {
             return Err(WorkspaceError::Denied);

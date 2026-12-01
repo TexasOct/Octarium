@@ -65,9 +65,11 @@ impl BackendStateV3 {
             if !candidate.projects.contains_key(project) {
                 return Err(BackendStateError::InvalidProject);
             }
+            candidate.require_active_project(project)?;
             let definition = WorkspaceDefinition {
                 id: WorkspaceId::new(),
                 project_id: project.clone(),
+                checkout: None,
                 name: candidate
                     .available_name(project, None, "New workspace")
                     .unwrap(),

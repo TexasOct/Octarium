@@ -23,6 +23,8 @@ pub use create::{
     CapturedFileDirectory, FileCreateOriginal, FileCreateOutcome, PreparedFileCreate,
 };
 
+mod image;
+mod mutate;
 mod source;
 mod tree;
 
@@ -109,14 +111,37 @@ impl RemoteFiles {
         &self,
         operation: WireFileOperation,
     ) -> Result<Result<WireFileValue, WireFileFailure>, RemoteError> {
-        let request = WireFileAccess {
-            schema: WIRE_SCHEMA_VERSION,
-            workspace: WireWorkspaceKey::from(&self.workspace),
-            operation,
-        };
+        let request = self.access_request(operation);
         let reply: WireFileReply = self
             .client
             .call(OPERATION_FILE_ACCESS, serde_json::to_value(&request)?)?;
+        self.validate_reply(reply)
+    }
+
+    pub(crate) async fn execute_async(
+        &self,
+        operation: WireFileOperation,
+    ) -> Result<Result<WireFileValue, WireFileFailure>, RemoteError> {
+        let request = self.access_request(operation);
+        let reply: WireFileReply = self
+            .client
+            .call_async(OPERATION_FILE_ACCESS, serde_json::to_value(&request)?)
+            .await?;
+        self.validate_reply(reply)
+    }
+
+    fn access_request(&self, operation: WireFileOperation) -> WireFileAccess {
+        WireFileAccess {
+            schema: WIRE_SCHEMA_VERSION,
+            workspace: WireWorkspaceKey::from(&self.workspace),
+            operation,
+        }
+    }
+
+    fn validate_reply(
+        &self,
+        reply: WireFileReply,
+    ) -> Result<Result<WireFileValue, WireFileFailure>, RemoteError> {
         if !octarium_wire::schema_is_supported(reply.schema)
             || reply
                 .workspace

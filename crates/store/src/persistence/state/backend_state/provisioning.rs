@@ -288,6 +288,7 @@ impl BackendStateV4 {
         self.mutate(|candidate| {
             let original = &record.original;
             let project = &original.intent.target.project;
+            candidate.require_active_project(project)?;
             let name = candidate
                 .available_name(project, None, "New workspace")
                 .ok_or(BackendStateError::InvalidWorkspace)?;
@@ -296,6 +297,7 @@ impl BackendStateV4 {
                 WorkspaceDefinition {
                     id: original.workspace.clone(),
                     project_id: project.clone(),
+                    checkout: None,
                     name,
                     session_ids: vec![original.session.clone()],
                 },

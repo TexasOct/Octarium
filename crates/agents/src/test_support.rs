@@ -395,6 +395,7 @@ pub fn fixture() -> Fixture {
     let definition = WorkspaceDefinition {
         id: WorkspaceId::new(),
         project_id: project.id.clone(),
+        checkout: None,
         name: "Workspace".into(),
         session_ids: vec![],
     };

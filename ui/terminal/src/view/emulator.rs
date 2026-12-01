@@ -372,6 +372,21 @@ impl TerminalEmulator for AlacrittyEmulator {
             crate::clear::primary(&mut self.term);
             return;
         }
+        // Flush an expired synchronized update before advancing, or an active
+        // one when `TerminalApi::reset` (`ESC c`) resets the emulator.
+        if bytes == b"\x1bc" {
+            if self.parser.sync_timeout().sync_timeout().is_some() {
+                self.parser.stop_sync(&mut self.term);
+            }
+            self.osc = OscScan::default();
+        } else if self
+            .parser
+            .sync_timeout()
+            .sync_timeout()
+            .is_some_and(|deadline| deadline <= Instant::now())
+        {
+            self.parser.stop_sync(&mut self.term);
+        }
         // Sniff the same bytes for desktop notifications, then parse normally.
         let mut shown = Vec::new();
         self.osc.feed(bytes, |payload| {
@@ -401,9 +416,19 @@ impl TerminalEmulator for AlacrittyEmulator {
     }
 
     fn resize(&mut self, size: NshSize) {
+        // NSH reports one cell for a collapsed viewport. Keep parsing at the
+        // last usable size instead of discarding cells from the active screen.
+        if size.rows < 2 || size.cols < 2 {
+            return;
+        }
+        // Commit any pre-resize synchronized frame against the grid geometry
+        // it was formatted for before reflowing to the new dimensions.
+        if self.parser.sync_timeout().sync_timeout().is_some() {
+            self.parser.stop_sync(&mut self.term);
+        }
         let dimensions = TerminalSize {
-            rows: size.rows.max(2),
-            columns: size.cols.max(2),
+            rows: size.rows,
+            columns: size.cols,
             cell_width: 8,
             cell_height: 18,
         };
@@ -452,8 +477,13 @@ impl TerminalEmulator for AlacrittyEmulator {
                 current = next;
             }
             if flags.contains(Flags::HIDDEN) {
-                // Hidden text still occupies its column.
-                text.push(' ');
+                // NSH measures the run's text. Replace a wide glyph and its
+                // skipped spacer with two blanks to preserve the grid width.
+                text.push_str(if flags.contains(Flags::WIDE_CHAR) {
+                    "  "
+                } else {
+                    " "
+                });
                 continue;
             }
             text.push(cell.c);
@@ -524,6 +554,9 @@ impl std::fmt::Debug for AlacrittyEmulator {
             .finish()
     }
 }
+
+#[cfg(test)]
+mod replay;
 
 #[cfg(test)]
 mod tests {

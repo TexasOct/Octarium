@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use octarium_domain::session::{
-    history::{HistoryBatch, SessionEntry},
+    history::{HistoryBatch, HistoryPageContinuity, SessionEntry},
     subagents::observation::RetainedObservation,
 };
 
@@ -171,6 +171,7 @@ impl HistoryCursorScope {
 #[non_exhaustive]
 pub struct HistoryPage {
     pub entries: Vec<SessionEntry>,
+    pub continuity: Option<HistoryPageContinuity>,
     /// Exclusive older continuation. None alone proves source-order exhaustion;
     /// a budget limit, unavailable source or corrupt record must NOT become None.
     pub next_older: Option<HistoryContinuation>,
@@ -186,10 +187,16 @@ impl HistoryPage {
     ) -> Self {
         Self {
             entries,
+            continuity: None,
             next_older,
             source_bytes,
             scanned_bytes,
         }
+    }
+
+    pub fn with_continuity(mut self, continuity: HistoryPageContinuity) -> Self {
+        self.continuity = Some(continuity);
+        self
     }
 }
 

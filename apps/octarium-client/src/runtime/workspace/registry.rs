@@ -228,21 +228,12 @@ impl Worker {
             && let Ok(registry) = control.registry_snapshot_at(service)
             && !self.stop.load(Ordering::Acquire)
             && self.current_registry(request, service)
-            && !self.model.registry_version.as_ref().is_some_and(|current| {
-                self.model.registry_service.as_ref() == Some(service)
-                    && registry.version.as_ref().is_some_and(|incoming| {
-                        current.generation == incoming.generation
-                            && current.revision > incoming.revision
-                    })
-            })
+            && self.daemons.update_registry_for(service, &registry)
+            && self.model.registry_service.as_ref() == Some(service)
         {
-            self.daemons
-                .update_registry_for(&service.backend, &registry);
-            if self.model.registry_service.as_ref() == Some(service) {
-                self.model.registry(&service.backend, &registry);
-                if self.model.status == Status::NoWorkspaces && !self.model.workspaces.is_empty() {
-                    self.model.status = Status::SelectWorkspace;
-                }
+            self.model.registry(&service.backend, &registry);
+            if self.model.status == Status::NoWorkspaces && !self.model.workspaces.is_empty() {
+                self.model.status = Status::SelectWorkspace;
             }
         }
     }
@@ -263,38 +254,16 @@ impl Worker {
         let projects = self
             .daemons
             .projects_for_backend(&service.backend, &self.model.projects);
-        if !projects.iter().any(|row| row.id == project) {
+        if !projects
+            .iter()
+            .any(|row| !row.archived && row.id == project)
+        {
             return Err("The project registry changed before workspace creation".into());
         }
         let workspaces = self
             .daemons
             .workspaces_for_backend(&service.backend, &self.model.workspaces);
-        let project = if let Some(base) = worktree_base {
-            let source = workspaces
-                .iter()
-                .find(|row| row.project_id == project)
-                .ok_or("No source workspace is registered for the selected project")?;
-            let source = super::worktree::Source {
-                request,
-                service: service.clone(),
-                project,
-                workspace: source.key.clone(),
-            };
-            let control = self.daemons.control_for_service(&self.backend, service)?;
-            let path = super::worktree::create_managed(control, &source, base)?;
-            let name = path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .ok_or("The daemon returned an invalid worktree name")?;
-            control
-                .register_checkout_at(service, &path, name)
-                .map_err(|error| {
-                    format!("Could not register worktree {}: {error}", path.display())
-                })?
-                .id
-        } else {
-            project
-        };
+
         let used: HashSet<_> = workspaces
             .iter()
             .filter(|row| row.project_id == project)
@@ -313,14 +282,38 @@ impl Worker {
         let definition = WorkspaceDefinition {
             id: WorkspaceId::new(),
             project_id: project.clone(),
+            checkout: None,
             name,
             session_ids: Vec::new(),
         };
-        let key = self
-            .daemons
-            .control_for_service(&self.backend, service)?
-            .register_workspace_at(service, &definition)
-            .map_err(|error| error.to_string())?;
+        let control = self.daemons.control_for_service(&self.backend, service)?;
+        let isolated = worktree_base.is_some();
+        let key = match control.register_workspace_at(service, &definition, worktree_base) {
+            Ok(key) => key,
+            Err(error) => {
+                // A missing receipt is not proof that the daemon did not commit.
+                // Reconcile this exact identity on the captured lane; never replay
+                // the mutation to find out whether it succeeded.
+                let committed =
+                    control
+                        .registry_snapshot_at(service)
+                        .ok()
+                        .is_some_and(|registry| {
+                            registry.workspaces.iter().any(|row| {
+                                row.id == definition.id
+                                    && row.project_id == project
+                                    && row.checkout.is_some() == isolated
+                            })
+                        });
+                if !committed {
+                    return Err(error.to_string());
+                }
+                WorkspaceKey {
+                    backend: service.backend.clone(),
+                    workspace: definition.id,
+                }
+            }
+        };
         self.refresh_registry(request, service);
         Ok((key, project))
     }
@@ -339,7 +332,7 @@ impl Worker {
                 .daemons
                 .projects_for_backend(&backend, &self.model.projects)
                 .iter()
-                .any(|row| row.id.as_path() == project);
+                .any(|row| !row.archived && row.id.as_path() == project);
         let outcome = if current {
             (|| {
                 let control = self

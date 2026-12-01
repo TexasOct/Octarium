@@ -26,6 +26,7 @@ fn fixture() -> (TempDir, BackendStateV2, WorkspaceId) {
         .register_workspace(WorkspaceDefinition {
             id: id.clone(),
             project_id: project,
+            checkout: None,
             name: "Original".into(),
             session_ids: vec![],
         })

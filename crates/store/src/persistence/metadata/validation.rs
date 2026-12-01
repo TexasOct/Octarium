@@ -187,12 +187,8 @@ impl UiStateV3 {
             let Some(definition) = self.workspaces.get(workspace_id) else {
                 return Err(MetadataValidationError::SnapshotMismatch);
             };
-            let project = self
-                .projects
-                .get(&definition.project_id)
-                .ok_or(MetadataValidationError::InvalidProject)?;
             if workspace_id != &snapshot.workspace_id
-                || snapshot.workspace_root != project.id.as_path()
+                || snapshot.workspace_root != definition.root()
             {
                 return Err(MetadataValidationError::WorkspaceKeyMismatch);
             }
@@ -280,6 +276,7 @@ impl UiStateV3 {
             WorkspaceDefinition {
                 id: id.clone(),
                 project_id: project_id.clone(),
+                checkout: None,
                 name,
                 session_ids: vec![],
             },
@@ -370,7 +367,7 @@ impl UiStateV3 {
         if self
             .projects
             .get(&definition.project_id)
-            .is_none_or(|project| snapshot.workspace_root != project.id.as_path())
+            .is_none_or(|_| snapshot.workspace_root != definition.root())
         {
             return Err(MetadataValidationError::WorkspaceKeyMismatch);
         }

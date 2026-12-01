@@ -185,6 +185,7 @@ fn revisiting_and_archiving_a_workspace_does_not_block_its_same_root_neighbor() 
             id: "same-root".into(),
             project: WirePath::from_path(&directory.path().join("project").canonicalize().unwrap())
                 .unwrap(),
+            checkout: None,
             name: "Same root".into(),
             sessions: vec![],
         })
@@ -409,6 +410,7 @@ fn excerpt_on_return_and_restart(following: bool, deep_restart: bool) {
         .register_workspace(WireWorkspaceDefinition {
             id: "worker-other".into(),
             project: WirePath::from_path(&root).unwrap(),
+            checkout: None,
             name: "Other".into(),
             sessions: vec![],
         })
@@ -1208,6 +1210,7 @@ fn registered_workspace_fixture(
         .register_workspace(WireWorkspaceDefinition {
             id: "worker-test".into(),
             project: WirePath::from_path(&root).unwrap(),
+            checkout: None,
             name: "Worker".into(),
             sessions: vec![],
         })
@@ -1220,6 +1223,70 @@ fn registered_workspace_fixture(
         model.connected && model.status == Status::SelectWorkspace
     });
     (connection, daemon, key, directory)
+}
+
+#[test]
+fn deleting_project_removes_active_and_archived_workspaces_without_deleting_files() {
+    let (connection, daemon, active, directory) = registered_workspace_fixture(|_| {});
+    let control = daemon.0.as_ref().unwrap().control();
+    let root = directory.path().join("project").canonicalize().unwrap();
+    let marker = root.join("keep.txt");
+    std::fs::write(&marker, b"keep me").unwrap();
+    let archived = control
+        .register_workspace(WireWorkspaceDefinition {
+            id: "archived-member".into(),
+            project: WirePath::from_path(&root).unwrap(),
+            checkout: None,
+            name: "Archived member".into(),
+            sessions: vec![],
+        })
+        .unwrap()
+        .workspace
+        .to_api()
+        .unwrap();
+    let service = control.daemon_service_id().unwrap();
+    let client = control.control_client().unwrap();
+    let version = control.registry_snapshot().unwrap().version.unwrap();
+    client
+        .set_workspace_archived(&service, &archived, version, true)
+        .unwrap();
+    connection.select(active.clone()).unwrap();
+    let snapshot = control.registry_snapshot().unwrap();
+    let project = snapshot.projects[0].id.clone();
+    let version = snapshot.version.unwrap();
+    let model = wait_model(&connection, |model| {
+        model.matches_registry(model.request, &service)
+            && model.selected.as_ref() == Some(&active)
+            && model.status == Status::Observing
+    });
+    connection
+        .remove_project(super::archive::RemoveProject {
+            request: model.request,
+            service: service.clone(),
+            project: project.clone(),
+            version,
+        })
+        .unwrap();
+    let removed = wait_model(&connection, |model| {
+        model.error.is_some() || model.projects.is_empty()
+    });
+    assert!(removed.error.is_none(), "{:?}", removed.error);
+    assert!(removed.projects.is_empty());
+    assert!(removed.workspaces.is_empty());
+    assert!(removed.selected.is_none());
+    let snapshot = control.registry_snapshot().unwrap();
+    assert!(snapshot.projects.is_empty());
+    assert!(snapshot.workspaces.is_empty());
+    assert!(client.workspace_archives().unwrap().1.is_empty());
+    control
+        .register_project(&root, "Worker again", None)
+        .unwrap();
+    let restored = control.registry_snapshot().unwrap();
+    assert_eq!(restored.projects[0].id, project);
+    assert!(restored.workspaces.is_empty());
+    assert!(client.workspace_archives().unwrap().1.is_empty());
+    assert_eq!(std::fs::read(marker).unwrap(), b"keep me");
+    connection.stop();
 }
 
 #[test]
@@ -1286,7 +1353,6 @@ fn draft_worktree_real_daemon_uses_isolated_root_and_preserves_source_checkout()
             .unwrap()
             .project_id
             .clone(),
-        workspace: key,
     };
     let branches = connection
         .draft_worktree(source.clone())
@@ -1303,7 +1369,54 @@ fn draft_worktree_real_daemon_uses_isolated_root_and_preserves_source_checkout()
         !client.exists(),
         "reading branches must not create client storage"
     );
-    assert_eq!(control.registry_snapshot().unwrap().workspaces.len(), 1);
+    let registry = control.registry_snapshot().unwrap();
+    assert_eq!(registry.workspaces.len(), 1);
+
+    // Bypass draft admission: both Git checkout operations must be fenced by
+    // the daemon, before allocating a managed directory or mutating Git.
+    {
+        use crate::{GitCancellation, RemoteGitOperation, RemoteGitResult};
+        use octarium_api::git::{GitMutation, GitWorktreeCheckout};
+
+        let lane = control.registry_client_at(&service).unwrap();
+        lane.set_project_archived(&service, &source.project, registry.version.unwrap(), true)
+            .unwrap();
+        let workspace = control.open_workspace_key(key.clone()).unwrap();
+        let explicit = directory.path().join("explicit-checkout");
+        for action in [
+            GitMutation::AddManagedWorktree {
+                base: trunk.oid.clone(),
+            },
+            GitMutation::AddWorktree {
+                path: explicit.clone(),
+                checkout: GitWorktreeCheckout::Detached {
+                    start_point: Some(trunk.oid.clone()),
+                },
+            },
+        ] {
+            let result = workspace
+                .git()
+                .execute(
+                    RemoteGitOperation::Mutate(action),
+                    &GitCancellation::default(),
+                )
+                .unwrap();
+            let RemoteGitResult::Snapshot {
+                mutation: Some(Err(error)),
+                ..
+            } = result
+            else {
+                panic!("archived project admitted Git checkout creation");
+            };
+            assert_eq!(error.code, octarium_api::ErrorCode::Rejected, "{error}");
+        }
+        assert!(!explicit.exists());
+        assert!(!directory.path().join("data/worktrees").exists());
+        let archived = control.registry_snapshot_at(&service).unwrap();
+        assert!(archived.archived_projects.contains(&source.project));
+        lane.set_project_archived(&service, &source.project, archived.version.unwrap(), false)
+            .unwrap();
+    }
 
     let result = connection
         .create_workspace(
@@ -1325,7 +1438,16 @@ fn draft_worktree_real_daemon_uses_isolated_root_and_preserves_source_checkout()
         );
         thread::sleep(Duration::from_millis(10));
     };
-    let path = project.as_path();
+    let snapshot = control.registry_snapshot().unwrap();
+    assert_eq!(
+        snapshot.projects.len(),
+        1,
+        "isolation must not register a project"
+    );
+    assert_eq!(snapshot.workspaces.len(), 2);
+    assert_eq!(project.as_path(), root);
+    let workspace = control.open_workspace_key(linked.clone()).unwrap();
+    let path = workspace.workspace_root();
     assert_ne!(path, root);
     assert!(!path.starts_with(&client));
     assert_eq!(path.parent().unwrap().file_name().unwrap(), "worktrees");
@@ -1372,6 +1494,7 @@ fn select_with_hints_loads_session_detail_without_waiting_for_reading_demand() {
         .register_workspace(WireWorkspaceDefinition {
             id: "worker-other".into(),
             project: WirePath::from_path(&root).unwrap(),
+            checkout: None,
             name: "Other".into(),
             sessions: vec![],
         })
@@ -1450,6 +1573,7 @@ fn warm_workspace_switch_publishes_all_split_panes_on_first_observing_frame() {
         .register_workspace(WireWorkspaceDefinition {
             id: "worker-warm-other".into(),
             project: WirePath::from_path(&root).unwrap(),
+            checkout: None,
             name: "Other".into(),
             sessions: vec![],
         })
@@ -1627,6 +1751,7 @@ fn attach_client_recovers_file_tree_after_daemon_starts_and_reconnects() {
         .register_workspace(WireWorkspaceDefinition {
             id: "attach-tree-ws".into(),
             project: WirePath::from_path(&root).unwrap(),
+            checkout: None,
             name: "AttachTree".into(),
             sessions: vec![],
         })

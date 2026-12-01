@@ -3,7 +3,7 @@
 use octarium_api::{Command, CommandResult, Query, QueryResult, RequestHandle, RequestPoll};
 use octarium_store::workspaces::CapturedRegistryRemoval;
 use octarium_sync::PoisonExt;
-use octarium_wire::registry::{WireRegistryRemoval, WireRegistryRemovalReceipt};
+use octarium_wire::registry::{WireRegistryRemoval, WireRegistryRemovalReceipt, WireRemoveProject};
 
 use super::*;
 
@@ -99,6 +99,93 @@ impl DaemonState {
             (Command::ApproveWorkspaceRelease { .. }, _) => {}
             _ => slot.release = None,
         }
+    }
+
+    /// Delete all registrations in one durable registry mutation. Idle or archived
+    /// members do not need to be opened to produce a release proof.
+    pub fn remove_project_and_workspaces(
+        &self,
+        origin: u64,
+        request: WireRemoveProject,
+    ) -> Result<(), WireBackendError> {
+        use octarium_domain::workspace::ProjectId;
+
+        if !octarium_wire::schema_is_supported(request.schema) {
+            return Err(WireBackendError::invalid(
+                "unsupported project removal schema",
+            ));
+        }
+        if request.service.to_api()? != self.service {
+            return Err(WireBackendError::new(
+                WireErrorCode::StaleService,
+                "project removal belongs to a previous daemon service",
+            ));
+        }
+        let project = ProjectId::from_persisted_path(request.project.as_path())
+            .map_err(|error| WireBackendError::invalid(error.to_string()))?;
+        let admission_deadline = Instant::now() + Duration::from_millis(250);
+        let _admission = loop {
+            match self.workspace_admission.try_write() {
+                Ok(guard) => break guard,
+                Err(_) if Instant::now() < admission_deadline => {
+                    thread::sleep(Duration::from_millis(5))
+                }
+                Err(_) => {
+                    return Err(WireBackendError::new(
+                        WireErrorCode::Busy,
+                        "Workspace operations are still in progress; try again",
+                    ));
+                }
+            }
+        };
+        let registry = self.member_registry();
+        let authority = registry
+            .capture_release_authority()
+            .map_err(|error| WireBackendError::from(&error))?;
+        if authority.generation != request.version.generation
+            || authority.revision != request.version.revision
+        {
+            return Err(WireBackendError::new(
+                WireErrorCode::StaleRevision,
+                "The project registry changed; refresh and try again",
+            ));
+        }
+        if !authority.projects.contains_key(&project) {
+            return Err(WireBackendError::new(
+                WireErrorCode::NotFound,
+                "Project not found",
+            ));
+        }
+        let mut workspaces: Vec<_> = authority
+            .workspaces
+            .values()
+            .filter(|row| row.project_id == project)
+            .map(|row| row.id.clone())
+            .collect();
+        workspaces.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+        let deadline = Instant::now() + RETIREMENT_TIMEOUT;
+        for id in &workspaces {
+            if Instant::now() >= deadline {
+                return Err(expired());
+            }
+            self.drain_workspace_for_archive(
+                origin,
+                &WorkspaceKey {
+                    backend: self.service.backend.clone(),
+                    workspace: id.clone(),
+                },
+                deadline,
+            )?;
+        }
+        registry
+            .remove_captured_after_client_handoff(CapturedRegistryRemoval {
+                authority,
+                workspaces,
+                project: Some(project),
+                deadline,
+            })
+            .map_err(|failure| WireBackendError::from(&failure.error))?;
+        Ok(())
     }
 
     pub fn remove_registry(

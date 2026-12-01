@@ -67,6 +67,7 @@ fn registry() -> WireRegistrySnapshot {
         id: workspace().workspace,
         project_id: ProjectId::from_persisted_path(std::path::Path::new("/captured-project"))
             .unwrap(),
+        checkout: None,
         name: "Captured".into(),
         session_ids: vec![],
     };
@@ -229,6 +230,7 @@ impl Harness {
             projects: mpsc::sync_channel(1).0,
             creations: mpsc::sync_channel(1).0,
             editors: worker.editors.clone(),
+            workspace_lanes: worker.workspace_lanes.clone(),
         };
         Self {
             worker,
@@ -249,6 +251,11 @@ impl Harness {
         let observation = Observation::subscribe(remote)
             .unwrap_or_else(|_| panic!("fixture workspace observation should subscribe"));
         let weak = Arc::downgrade(&observation.workspace);
+        self.worker
+            .workspace_lanes
+            .lock()
+            .unwrap()
+            .insert(workspace(), weak.clone());
         self.worker.model.connected = true;
         self.worker.model.selected = Some(workspace());
         self.worker.model.service = Some(service(41));

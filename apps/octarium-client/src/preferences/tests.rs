@@ -74,6 +74,8 @@ fn detached_store_rejects_corrupt_generation_and_registry_without_partial_write(
     let registry = || {
         Ok(octarium_api::snapshots::RegistrySnapshot {
             version: None,
+            archived_projects: Default::default(),
+            host_name: None,
             projects: vec![],
             workspaces: vec![],
             workspace_naming: Default::default(),

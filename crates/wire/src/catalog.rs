@@ -53,6 +53,7 @@ pub const OPERATION_WORKSPACE_RELEASE: &str = "workspace.release";
 pub const OPERATION_WORKSPACE_RESOLVE: &str = "workspace.resolve";
 pub const OPERATION_BOOTSTRAP: &str = "backend.bootstrap";
 pub const OPERATION_REGISTRY_REGISTER_PROJECT: &str = "registry.register_project";
+pub const OPERATION_REGISTRY_PROJECT_BRANCHES: &str = "registry.project_branches";
 pub const OPERATION_REGISTRY_REGISTER_WORKSPACE: &str = "registry.register_workspace";
 pub const OPERATION_REGISTRY_COMMAND: &str = "registry.command";
 
@@ -592,6 +593,10 @@ pub struct WireRegistrySnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<WireRegistryVersion>,
     pub projects: Vec<WireProjectMetadata>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub archived_projects: Vec<WirePath>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_name: Option<String>,
     pub workspaces: Vec<WireWorkspaceDefinition>,
     pub workspace_naming: HashMap<String, WireWorkspaceNaming>,
 }
@@ -615,6 +620,18 @@ impl From<&RegistrySnapshot> for WireRegistrySnapshot {
                 .iter()
                 .map(WireProjectMetadata::from)
                 .collect(),
+            host_name: value.host_name.clone(),
+            archived_projects: {
+                let mut ids: Vec<_> = value
+                    .archived_projects
+                    .iter()
+                    .map(ProjectId::as_str)
+                    .collect();
+                ids.sort_unstable();
+                ids.into_iter()
+                    .map(|id| WirePath::new(id).expect("validated project id"))
+                    .collect()
+            },
             workspaces: value
                 .workspaces
                 .iter()
@@ -652,6 +669,22 @@ impl WireRegistrySnapshot {
         if self.workspace_naming.len() != workspace_naming.len() {
             return Err(WireBackendError::invalid("foreign workspace naming fence"));
         }
+        let projects = self
+            .projects
+            .iter()
+            .map(WireProjectMetadata::to_api)
+            .collect::<Result<Vec<_>, _>>()?;
+        let project_ids: HashSet<_> = projects.iter().map(|project| &project.id).collect();
+        let mut archived_projects = HashSet::new();
+        for path in &self.archived_projects {
+            let id = ProjectId::from_persisted_path(path.as_path())
+                .map_err(|_| WireBackendError::invalid("invalid archived project identity"))?;
+            if !project_ids.contains(&id) || !archived_projects.insert(id) {
+                return Err(WireBackendError::invalid(
+                    "foreign or duplicate archived project",
+                ));
+            }
+        }
         Ok(RegistrySnapshot {
             version: self
                 .version
@@ -660,11 +693,9 @@ impl WireRegistrySnapshot {
                     generation: version.generation.clone(),
                     revision: version.revision,
                 }),
-            projects: self
-                .projects
-                .iter()
-                .map(WireProjectMetadata::to_api)
-                .collect::<Result<_, _>>()?,
+            projects,
+            archived_projects,
+            host_name: self.host_name.clone(),
             workspaces,
             workspace_naming,
         })
@@ -705,6 +736,8 @@ impl WireProjectMetadata {
 pub struct WireWorkspaceDefinition {
     pub id: String,
     pub project: WirePath,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<WirePath>,
     pub name: String,
     pub sessions: Vec<String>,
 }
@@ -714,6 +747,10 @@ impl From<&WorkspaceDefinition> for WireWorkspaceDefinition {
         Self {
             id: value.id.as_str().to_owned(),
             project: WirePath::new(value.project_id.as_str()).expect("validated project id"),
+            checkout: value
+                .checkout
+                .as_deref()
+                .map(|path| WirePath::from_path(path).expect("validated checkout")),
             name: value.name.clone(),
             sessions: value
                 .session_ids
@@ -741,9 +778,19 @@ impl WireWorkspaceDefinition {
                 ));
             }
         }
+        let checkout = self
+            .checkout
+            .as_ref()
+            .map(|path| {
+                ProjectId::from_persisted_path(path.as_path())
+                    .map(|id| id.as_path().to_path_buf())
+                    .map_err(|error| WireBackendError::invalid(format!("checkout root: {error}")))
+            })
+            .transpose()?;
         Ok(WorkspaceDefinition {
             id,
             project_id,
+            checkout,
             name: self.name.clone(),
             session_ids: self
                 .sessions
@@ -2362,6 +2409,8 @@ pub struct WireRegisterWorkspaceRequest {
     #[serde(default = "current_schema")]
     pub schema: u32,
     pub definition: WireWorkspaceDefinition,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_base: Option<String>,
 }
 
 impl WireRegisterWorkspaceRequest {
@@ -2369,6 +2418,7 @@ impl WireRegisterWorkspaceRequest {
         Self {
             schema: current_schema(),
             definition,
+            worktree_base: None,
         }
     }
 }
@@ -2704,6 +2754,7 @@ mod tests {
         let definition = WireWorkspaceDefinition {
             id: "has space".into(),
             project: WirePath::new("/tmp/project").expect("literal path"),
+            checkout: None,
             name: "workspace".into(),
             sessions: Vec::new(),
         };
@@ -2932,6 +2983,7 @@ mod tests {
         WireWorkspaceDefinition {
             id: "workspace".into(),
             project: WirePath::new("/tmp/project").expect("literal project path"),
+            checkout: None,
             name: "Fixture workspace".into(),
             sessions: vec!["session".into()],
         }
@@ -3596,6 +3648,8 @@ mod tests {
         };
         let snapshot = WireRegistrySnapshot {
             version: None,
+            archived_projects: vec![],
+            host_name: None,
             projects: vec![],
             workspaces: vec![wire_definition()],
             workspace_naming: HashMap::from([("workspace".into(), naming)]),
@@ -3915,6 +3969,7 @@ mod tests {
             view: "hp-view".into(),
             entries: entries.clone(),
             next_older: Some("hp-older".into()),
+            continuity: None,
             source_bytes: 123_456,
             scanned_bytes: 234_567,
         };

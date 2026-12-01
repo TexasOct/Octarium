@@ -81,9 +81,11 @@ pub fn decode_backend_state(bytes: &[u8]) -> Result<BackendStateV4, MigrationErr
                 generation: old.generation,
                 backend_id: old.backend_id,
                 revision: old.revision,
+                host_name: None,
                 session_epochs: old.session_epochs,
                 projects: old.projects,
                 workspaces: old.workspaces,
+                archived_projects: Default::default(),
                 archived_workspaces: Default::default(),
                 workspace_naming: old.workspace_naming.unwrap_or_default(),
                 project_agents: old.project_agents,
@@ -97,6 +99,13 @@ pub fn decode_backend_state(bytes: &[u8]) -> Result<BackendStateV4, MigrationErr
             if version == 1 {
                 state.preserve_legacy_workspace_names();
             }
+            state
+        }
+        5 if value.get("hostName").is_none() && value.get("archivedProjects").is_none() => {
+            // Parse the original bytes to retain v5's strict duplicate/unknown-field checks.
+            let mut state: BackendStateV4 =
+                serde_json::from_slice(bytes).map_err(encoding_error)?;
+            state.version = BACKEND_STATE_VERSION;
             state
         }
         BACKEND_STATE_VERSION => serde_json::from_slice(bytes).map_err(encoding_error)?,

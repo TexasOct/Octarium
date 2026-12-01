@@ -99,6 +99,7 @@ impl Fixture {
             .register_workspace(WorkspaceDefinition {
                 id: workspace_id.clone(),
                 project_id: project.id.clone(),
+                checkout: None,
                 name: "Feature".into(),
                 session_ids: vec![],
             })

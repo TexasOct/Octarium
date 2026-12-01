@@ -7,20 +7,26 @@
 use std::sync::Arc;
 
 use octarium_acp::{
-    agent::{AcpHost, Catalog, Product},
+    agent::{AcpHost, AutoApproveSpec, Catalog, Product},
     protocol::AcpAgentConfig,
 };
 use octarium_agent_protocol::{
     AgentCapabilities, AgentFactory, AgentIdentity, AgentKey, AgentProfile, AgentRegistration,
-    AgentRuntimeHost, AgentVersion, Capability, SettingsDiscovery,
+    AgentRuntimeHost, AgentVersion, AutoApproveMode, Capability, SettingsDiscovery,
 };
 
 /// Native namespace and provenance of the Antigravity product.
 pub(crate) const KEY: &str = "agy";
 
+const AUTO_APPROVE: AutoApproveSpec = AutoApproveSpec::new("turbo", "Turbo")
+    .with_description("Run all commands without restrictions.")
+    .with_companion_mode("auto")
+    .with_restricted_modes(&["plan"]);
+
 /// `agy` documents no variable that relocates its store, so `HOME` alone is the
 /// captured authority.
-const PRODUCT: Product = Product::new(KEY, ".gemini/antigravity-cli", None, &["PATH", "HOME"]);
+const PRODUCT: Product = Product::new(KEY, ".gemini/antigravity-cli", None, &["PATH", "HOME"])
+    .with_auto_approve(AUTO_APPROVE);
 
 struct Profile;
 impl AgentProfile for Profile {
@@ -43,10 +49,14 @@ impl AgentProfile for Profile {
             .with(Capability::ThinkingLevels)
             .with(Capability::SessionOptions)
             .with(Capability::Approvals)
+            .with(Capability::AutoApproveMode)
             .with(Capability::CommandTargets)
             .with(Capability::QueueFollowUp)
             .with(Capability::QueueControl)
             .with(Capability::QueueResume)
+    }
+    fn auto_approve_mode(&self) -> Option<AutoApproveMode> {
+        PRODUCT.auto_approve_mode()
     }
     /// The session-free catalog answers models and thinking from one probe
     /// session, so the composer never asks for a connection first.

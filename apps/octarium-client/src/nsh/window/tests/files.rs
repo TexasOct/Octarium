@@ -399,6 +399,7 @@ fn explicit_file_link_uses_the_originating_leaf_and_reuses_the_external_tab() {
                 key: scope.workspace.clone(),
                 title: "Workspace".into(),
                 project: "Project".into(),
+                checkout: None,
                 project_id: octarium_domain::workspace::ProjectId::from_persisted_path(
                     std::path::Path::new("/daemon/project"),
                 )
@@ -642,4 +643,36 @@ fn completed_preparation_close_cancel_never_replays_or_becomes_fallback_selectio
         );
         assert!(s.closes.get().requests.is_empty());
     });
+}
+
+#[test]
+fn resolve_image_file_id_handles_relative_parent_and_absolute_daemon_paths() {
+    use super::super::files::resolve_image_file_id;
+
+    let root = std::path::Path::new("/daemon/workspace");
+    assert_eq!(
+        resolve_image_file_id(std::path::Path::new("assets/demo.png"), Some(root))
+            .unwrap()
+            .as_path(),
+        std::path::Path::new("assets/demo.png")
+    );
+    assert_eq!(
+        resolve_image_file_id(std::path::Path::new("./assets/demo.png"), Some(root))
+            .unwrap()
+            .as_path(),
+        std::path::Path::new("assets/demo.png")
+    );
+    assert_eq!(
+        resolve_image_file_id(std::path::Path::new("../shared/demo.png"), Some(root))
+            .unwrap()
+            .as_path(),
+        std::path::Path::new("/daemon/shared/demo.png")
+    );
+    assert_eq!(
+        resolve_image_file_id(std::path::Path::new("/tmp/plot.png"), Some(root))
+            .unwrap()
+            .as_path(),
+        std::path::Path::new("/tmp/plot.png")
+    );
+    assert!(resolve_image_file_id(std::path::Path::new("../shared/demo.png"), None).is_err());
 }

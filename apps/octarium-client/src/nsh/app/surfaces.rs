@@ -65,6 +65,8 @@ pub(super) fn mount(
     });
     let archive_open = signal(false);
     provide_context(sidebar::archive::ArchiveModal(archive_open));
+    let project_removal = sidebar::project_actions::Removal(signal(None));
+    provide_context(project_removal);
     let host_manager = sidebar::hosts::HostManager::new();
     if state.connection.is_some() {
         provide_context(host_manager);
@@ -397,6 +399,11 @@ pub(super) fn mount(
         .child(sidebar::archive::modal(
             modal_state.clone(),
             archive_open,
+            copy,
+        ))
+        .child(sidebar::project_actions::modal(
+            modal_state.clone(),
+            project_removal,
             copy,
         ))
         .child(sidebar::hosts::modal(modal_state, host_manager, copy))

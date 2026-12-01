@@ -135,6 +135,8 @@ fn Media(props: MediaProps, _: Scope<NoEvent>) -> impl IntoElement {
 
 #[derive(Default)]
 struct Mounted {
+    images: HashMap<NodeId, nsh_core::ImageSource>,
+    ids: HashMap<String, NodeId>,
     frames: HashMap<NodeId, nsh_core::Bounds<Points>>,
     styles: HashMap<NodeId, ViewStyle>,
     parents: HashMap<NodeId, NodeId>,
@@ -147,6 +149,13 @@ impl Mounted {
         if let Some(batch) = core.commit() {
             for item in batch.items {
                 match item {
+                    MountItem::Image {
+                        id,
+                        source: Some(source),
+                        ..
+                    } => {
+                        self.images.insert(id, source);
+                    }
                     MountItem::Frame { id, frame } => {
                         self.frames.insert(id, frame);
                     }
@@ -157,6 +166,10 @@ impl Mounted {
                         self.parents.insert(child, parent);
                     }
                     MountItem::ViewProps { id, props } => {
+                        self.ids.retain(|_, node| *node != id);
+                        if let Some(name) = props.test_id.as_deref() {
+                            self.ids.insert(name.to_owned(), id);
+                        }
                         self.focusable.insert(id, props.focus_stop(true));
                         if let Some(label) = props.accessibility.label {
                             self.labels.insert(id, label.to_string());
@@ -172,6 +185,8 @@ impl Mounted {
                         self.texts.insert(id, text.text.to_string());
                     }
                     MountItem::Delete { id } => {
+                        self.images.remove(&id);
+                        self.ids.retain(|_, node| *node != id);
                         self.frames.remove(&id);
                         self.styles.remove(&id);
                         self.parents.remove(&id);
@@ -804,4 +819,124 @@ fn mounted_user_messages_have_one_exact_source_copy_across_sections_media_locale
         mounted.press(&mut core, &chinese);
         assert!(clipboard.text().unwrap().starts_with("replacement raw"));
     }
+}
+
+#[test]
+fn assistant_markdown_image_loads_through_host_deduplicates_and_opens_viewer() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use base64::Engine as _;
+
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+
+    #[component]
+    fn MarkdownMedia() -> impl IntoElement {
+        let png_bytes: Arc<[u8]> = base64::engine::general_purpose::STANDARD
+            .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=")
+            .unwrap()
+            .into();
+        let row = prose_row(
+            2300,
+            1,
+            "See ![demo chart](assets/chart.png) and ![again](assets/chart.png)",
+            MessageRole::Assistant,
+            Some(0),
+        );
+
+        let source = signal(row);
+        let current = computed(move || vec![source.get()]);
+        let copy = signal_with(
+            std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+            SignalEquals::Never,
+        );
+        let host = octarium_ui_text::markdown::ImageSourceHost::new(
+            "daemon-a:ws-1",
+            std::rc::Rc::new(move |src, alt| {
+                let bytes = png_bytes.clone();
+                let src = src.to_owned();
+                let alt = alt.to_owned();
+                Box::pin(async move {
+                    assert_eq!(src, "assets/chart.png");
+                    CALLS.fetch_add(1, Ordering::SeqCst);
+                    Ok(octarium_ui_text::image::ImageRequest::new(
+                        bytes,
+                        "image/png",
+                        alt,
+                    ))
+                })
+            }),
+        );
+        provide_context(host);
+        let overlay = octarium_ui_text::image::ImageOverlayHost::install();
+        view()
+            .relative()
+            .w_full()
+            .h_full()
+            .child(message_row(
+                source.read_only(),
+                signal(HashMap::new()),
+                current,
+                RowStyle::Session,
+                copy.read_only(),
+            ))
+            .child(overlay.view())
+    }
+
+    let before = CALLS.load(Ordering::SeqCst);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = runtime.enter();
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(640.0), Points(900.0)),
+    );
+    core.set_components(nsh_base::registry());
+    core.set_content_culling(false);
+    core.set_task_runtime(runtime.handle().clone());
+    core.mount_root(&Root::new::<MarkdownMedia>(|| ()));
+
+    let mut mounted = Mounted::default();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while mounted.images.len() < 2 && std::time::Instant::now() < deadline {
+        core.run_component_tasks();
+        mounted.collect(&mut core);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(
+        CALLS.load(Ordering::SeqCst) - before,
+        1,
+        "identical markdown image path must be fetched once"
+    );
+    assert_eq!(mounted.images.len(), 2);
+
+    let button_id = *mounted
+        .labels
+        .iter()
+        .find(|(id, label)| {
+            label.as_str() == "demo chart" && mounted.focusable.get(id).copied() == Some(true)
+        })
+        .unwrap()
+        .0;
+    assert!(core.component_event(
+        button_id,
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    ));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !mounted.ids.contains_key("image-viewer-canvas") && std::time::Instant::now() < deadline {
+        core.run_component_tasks();
+        mounted.collect(&mut core);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(
+        mounted.ids.contains_key("image-viewer-canvas"),
+        "pressing a markdown image must open the image viewer: ids={:?}, labels={:?}",
+        mounted.ids,
+        mounted.labels
+    );
 }

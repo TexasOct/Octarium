@@ -368,6 +368,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 self.registry_command(|registry| registry.remove_project(&project))
             }
             Command::RegisterWorkspace { definition } => {
+                if definition.checkout.is_some() {
+                    return Err(BackendError::new(
+                        ErrorCode::InvalidInput,
+                        "Only the daemon can assign a workspace checkout",
+                    ));
+                }
                 self.registry_command(|registry| registry.register_workspace(definition))
             }
             Command::UpdateWorkspace { definition } => {

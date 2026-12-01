@@ -24,6 +24,7 @@ gates.
 | --- | --- |
 | `identity.rs` | `AgentKey`, identity/version, opaque `NativeSessionRef` |
 | `capability.rs` | capability bitset, availability and refusal reasons |
+| `approval.rs` | host-enforced auto-approve mode descriptor and option selection |
 | `profile.rs` | `AgentProfile`, settings discovery, launch input policy |
 | `model.rs` | model identity, thinking levels, `ModelCatalog` |
 | `intent.rs` | shared `SessionIntent`, operation identity, delivery modes, receipts |

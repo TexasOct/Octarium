@@ -13,6 +13,7 @@ if isolated:
 selected_model = "model-b"
 selected_effort = "quick"
 selected_policy = "safe"
+selected_mode = "plan"
 selected_fast = False
 permission_replies = set()
 permission_count = 0
@@ -59,6 +60,19 @@ def extra_configuration():
              {"value": "auto", "name": "Automatic"}]}]},
         {"id": "fast-key", "name": "Fast mode", "category": "model_config", "type": "boolean",
          "currentValue": selected_fast},
+    ]
+
+
+def auto_approve_configuration():
+    return [
+        {"id": "mode", "name": "Mode", "category": "mode", "type": "select",
+         "currentValue": selected_mode, "options": [
+             {"value": "default", "name": "Default", "description": "Ask before edits and commands."},
+             {"value": "auto", "name": "Auto", "description": "Approve edits and safe commands."},
+             {"value": "plan", "name": "Plan", "description": "Plan before executing."}]},
+        {"id": "opaque-model-key", "name": "Model", "category": "model", "type": "select",
+         "currentValue": selected_model, "options": [
+             {"value": "model-a", "name": "Model A"}, {"value": "model-b", "name": "Model B"}]},
     ]
 
 
@@ -118,6 +132,8 @@ for line in sys.stdin:
             result(request_id, {"sessionId": session, "configOptions": configuration()})
         elif mode == "options":
             result(request_id, {"sessionId": session, "configOptions": extra_configuration()})
+        elif mode == "auto-approve":
+            result(request_id, {"sessionId": session, "configOptions": auto_approve_configuration()})
         elif mode.startswith("legacy-mode"):
             result(request_id, {"sessionId": session, "modes": {
                 "currentModeId": "safe", "availableModes": [
@@ -221,6 +237,15 @@ for line in sys.stdin:
                 selected_fast = frame["params"]["value"]
             result(request_id, {"configOptions": extra_configuration()})
             continue
+        if mode == "auto-approve":
+            if frame["params"]["configId"] == "mode":
+                assert frame["params"]["value"] in ("default", "auto", "plan")
+                selected_mode = frame["params"]["value"]
+            else:
+                assert frame["params"]["configId"] == "opaque-model-key"
+                selected_model = frame["params"]["value"]
+            result(request_id, {"configOptions": auto_approve_configuration()})
+            continue
         if mode in ("config-settings", "usage-settings"):
             if frame["params"]["configId"] == "opaque-model-key":
                 selected_model = frame["params"]["value"]
@@ -274,7 +299,7 @@ for line in sys.stdin:
                 "content": [{"type": "content", "content": {"type": "text", "text": "partial"}}]})
         if mode in ("cancel", "config-pending"):
             continue
-        if mode.startswith("permission"):
+        if mode.startswith("permission") or mode == "auto-approve":
             permission_replies = set()
             permission_count = 17 if mode == "permission-many" else 1
             for index in range(permission_count):
@@ -325,6 +350,7 @@ for line in sys.stdin:
             assert outcome == {"outcome": "cancelled"}
             continue
         if len(permission_replies) == permission_count and pending is not None:
-            update({"sessionUpdate": "tool_call_update", "toolCallId": "tool-1", "status": "failed"})
+            status = "completed" if mode == "auto-approve" and selected_mode != "plan" else "failed"
+            update({"sessionUpdate": "tool_call_update", "toolCallId": "tool-1", "status": status})
             result(pending, {"stopReason": "end_turn"})
             pending = None

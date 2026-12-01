@@ -181,6 +181,8 @@ impl ControlledBackend {
             },
             registry: RegistrySnapshot {
                 version: None,
+                archived_projects: Default::default(),
+                host_name: None,
                 workspace_naming: HashMap::from([(
                     workspace.workspace.clone(),
                     octarium_domain::workspace::WorkspaceNaming::user(),
@@ -189,6 +191,7 @@ impl ControlledBackend {
                 workspaces: vec![WorkspaceDefinition {
                     id: workspace.workspace.clone(),
                     project_id: ProjectId::from_persisted_path(Path::new("/workspace")).unwrap(),
+                    checkout: None,
                     name: "Controlled project".into(),
                     session_ids: vec![],
                 }],

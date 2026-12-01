@@ -53,6 +53,8 @@ fn acquired_peer_at(
                             revision: 1,
                             registry: WireRegistrySnapshot {
                                 version: None,
+                                archived_projects: vec![],
+                                host_name: None,
                                 projects: vec![],
                                 workspaces: vec![],
                                 workspace_naming: Default::default(),

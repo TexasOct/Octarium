@@ -9,75 +9,7 @@ use octarium_ui_terminal::{controller::TerminalState, view::TerminalTabState};
 use super::queue::ClosePhase;
 use crate::nsh::window::{ViewState, pane::item::PaneItem};
 
-/// One structured item rendered inside a close confirmation dialog (e.g. a
-/// count of running sessions or unsaved files).
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct ClosePromptItem {
-    pub(crate) icon: &'static str,
-    pub(crate) label: UiText,
-    pub(crate) danger: bool,
-}
-
-/// Caller- or resource-authored presentation for a close confirmation dialog.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct ClosePrompt {
-    pub(crate) title: UiText,
-    pub(crate) detail: UiText,
-    pub(crate) confirm_label: UiText,
-    pub(crate) cancel_label: Option<UiText>,
-    pub(crate) danger: bool,
-    pub(crate) icon: &'static str,
-    pub(crate) items: Vec<ClosePromptItem>,
-}
-
-impl ClosePrompt {
-    /// Creates a close confirmation prompt with injected title and detail copy.
-    pub(crate) fn new(title: UiText, detail: UiText) -> Self {
-        Self {
-            title,
-            detail,
-            confirm_label: UiText::message(MessageId::WorkspaceCloseTab),
-            cancel_label: None,
-            danger: true,
-            icon: "triangle-alert",
-            items: Vec::new(),
-        }
-    }
-
-    pub(crate) fn with_confirm_label(mut self, label: UiText) -> Self {
-        self.confirm_label = label;
-        self
-    }
-
-    pub(crate) fn with_cancel_label(mut self, label: UiText) -> Self {
-        self.cancel_label = Some(label);
-        self
-    }
-
-    pub(crate) fn with_danger(mut self, danger: bool) -> Self {
-        self.danger = danger;
-        self
-    }
-
-    pub(crate) fn with_icon(mut self, icon: &'static str) -> Self {
-        self.icon = icon;
-        self
-    }
-
-    pub(crate) fn with_items(mut self, items: Vec<ClosePromptItem>) -> Self {
-        self.items = items;
-        self
-    }
-}
-
-impl Default for ClosePrompt {
-    fn default() -> Self {
-        Self::new(
-            UiText::message(MessageId::WorkspaceCloseTab),
-            UiText::message(MessageId::WorkspaceCloseExplanation),
-        )
-    }
-}
+pub(crate) use octarium_ui_surface::window::close::{ClosePrompt, ClosePromptItem};
 
 /// Whether a close target may proceed immediately or requires user confirmation.
 #[derive(Clone, Debug, PartialEq)]
@@ -131,7 +63,7 @@ pub(crate) fn terminal_tab_state_is_running(state: TerminalTabState) -> bool {
     )
 }
 
-pub(crate) fn session_is_running(state: &ViewState, key: &SessionKey) -> bool {
+fn session_is_running(state: &ViewState, key: &SessionKey) -> bool {
     state.model.with_untracked(|model| {
         model
             .sessions

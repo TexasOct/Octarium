@@ -5,6 +5,7 @@
 //! that also depend on tool arguments or specific affordances.
 
 use crate::{
+    approval::AutoApproveMode,
     capability::{AgentAvailability, AgentCapabilities},
     identity::AgentIdentity,
 };
@@ -74,6 +75,12 @@ pub trait AgentProfile: Send + Sync {
     /// How this agent's tool names map to presentation categories.
     fn tool_profile(&self) -> ToolDisplayProfile {
         ToolDisplayProfile::default()
+    }
+
+    /// Host-enforced unrestricted approval mode exposed inside the normal
+    /// mode selector, when the product declares [`crate::Capability::AutoApproveMode`].
+    fn auto_approve_mode(&self) -> Option<AutoApproveMode> {
+        None
     }
 }
 

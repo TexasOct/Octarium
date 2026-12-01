@@ -5,7 +5,7 @@
 //! session observation.
 use octarium_domain::workspace::WorkspaceFileId;
 use octarium_store::files::{
-    EditableText, FileFingerprint, FileOperationError, FileSaveRequest, FileSaveTarget,
+    EditableText, FileFingerprint, FileImage, FileOperationError, FileSaveRequest, FileSaveTarget,
 };
 use octarium_ui_files::editor::source::SourceFiles;
 use octarium_wire::{
@@ -64,6 +64,10 @@ impl SourceFiles for RemoteWorkspace {
         })
     }
 
+    fn load_image(&self, file: &WorkspaceFileId) -> Result<FileImage, FileOperationError> {
+        crate::async_runtime::block_on(self.files().load_image_async(file))
+    }
+
     fn save(&self, request: FileSaveRequest) -> Result<FileFingerprint, FileOperationError> {
         let target = match request.target {
             FileSaveTarget::Existing { expected } => WireSaveTarget::Existing {
@@ -90,7 +94,7 @@ impl SourceFiles for RemoteWorkspace {
     }
 }
 
-fn path(file: &WorkspaceFileId) -> Result<WirePath, FileOperationError> {
+pub(super) fn path(file: &WorkspaceFileId) -> Result<WirePath, FileOperationError> {
     WirePath::from_path(file.as_path()).map_err(|_| FileOperationError::Denied)
 }
 fn fingerprint(value: WireFileValue) -> Result<FileFingerprint, FileOperationError> {
@@ -99,7 +103,7 @@ fn fingerprint(value: WireFileValue) -> Result<FileFingerprint, FileOperationErr
         _ => Err(unexpected()),
     }
 }
-fn unexpected() -> FileOperationError {
+pub(super) fn unexpected() -> FileOperationError {
     FileOperationError::ReadFailed("Unexpected daemon editor response".into())
 }
 fn call(
@@ -111,7 +115,7 @@ fn call(
         .map_err(|e| FileOperationError::ReadFailed(e.to_string()))?
         .map_err(failure)
 }
-fn failure(error: WireFileFailure) -> FileOperationError {
+pub(super) fn failure(error: WireFileFailure) -> FileOperationError {
     match error {
         WireFileFailure::Denied => FileOperationError::Denied,
         WireFileFailure::Missing => FileOperationError::Missing,

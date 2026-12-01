@@ -19,6 +19,7 @@
 //!   applies it to the transport.
 mod lane;
 mod lanes;
+pub mod loopback_tls;
 mod output;
 mod session;
 mod transport;
@@ -33,7 +34,7 @@ pub use output::{
 };
 pub use session::{
     HandshakeError, Session, accept, accept_first_frame, accept_with, connect, connect_with,
-    prepare_accept,
+    connect_with_reply_timeout, prepare_accept,
 };
 pub use transport::{
     FRAME_WRITE_TIMEOUT, Transport, TransportError, send_frame, send_frame_interruptible,

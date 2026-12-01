@@ -130,7 +130,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .registered(&key.workspace)
             .ok_or_else(|| BackendError::new(ErrorCode::NotFound, "workspace is not registered"))?;
         debug_assert_eq!(definition.project_id, project.id);
-        Ok(project.id.as_path().to_path_buf())
+        Ok(definition.root().to_path_buf())
     }
 
     pub(super) fn set_session_title(

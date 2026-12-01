@@ -115,6 +115,37 @@ fn Broken() -> impl IntoElement {
         labels,
     )
 }
+
+#[component]
+fn DocumentImageFailure() -> impl IntoElement {
+    let mut image = nsh_base::text_view::Image::new("/tmp/agent-shot.png");
+    image.alt = "diagram".into();
+    view()
+        .w_full()
+        .child(mount_document_image("document-image", &image, None, labels))
+}
+#[test]
+fn document_image_failure_states_the_failure_beside_its_alt() {
+    let _lock = super::super::super::tests::TEST_LOCK.lock().unwrap();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    let (mut core, mut m) = core::<DocumentImageFailure>(&runtime);
+    m.pump(&mut core, |m| {
+        m.texts
+            .values()
+            .any(|text| text.contains("Unavailable tile"))
+    });
+    assert!(
+        m.texts
+            .values()
+            .any(|text| text == "diagram · Unavailable tile"),
+        "{:?}",
+        m.texts
+    );
+}
 #[derive(Default)]
 struct Mounted {
     images: HashMap<NodeId, nsh_core::ImageSource>,
@@ -479,4 +510,34 @@ fn pending_permit_wait_cancels_on_unmount_and_errors_remain_bounded_inspectable(
     );
     assert!(m.images.is_empty());
     assert!(m.texts.values().any(|s| s.starts_with("Unavailable tile:")));
+}
+
+#[test]
+fn mount_tab_image_decodes_full_image_and_opens_viewer_on_press() {
+    #[component]
+    fn TabImageFixture() -> impl IntoElement {
+        mount_tab_image(
+            "tab-img",
+            ImageRequest::new(
+                super::super::super::tests::png(6, 4).into(),
+                "image/png",
+                "tab.png",
+            ),
+            labels,
+        )
+    }
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (mut core, mut m) = core::<TabImageFixture>(&runtime);
+    m.pump(&mut core, |m| !m.images.is_empty());
+    let (&image_id, _) = m.images.iter().next().unwrap();
+    assert_eq!(m.png(image_id).dimensions(), (6, 4));
+    assert!(m.texts.values().any(|t| t.contains("6 × 4")));
+    let (&canvas_trigger, _) = m
+        .labels
+        .iter()
+        .find(|(_, label)| label.contains("Open image · tab.png"))
+        .unwrap();
+    m.press(&mut core, canvas_trigger);
+    m.pump(&mut core, |m| m.labels.values().any(|l| l == "Close preview"));
 }

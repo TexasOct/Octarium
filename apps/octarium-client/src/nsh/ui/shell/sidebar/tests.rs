@@ -63,7 +63,7 @@ fn HostManagerFixture() -> impl IntoElement {
 }
 
 #[test]
-fn host_menu_manage_adds_edits_and_confirms_local_removal() {
+fn host_menu_manage_keeps_local_and_allows_saved_host_removal() {
     use crate::nsh::ui::shell::menu::tests::MenuHarness;
     let dir = tempfile::Builder::new()
         .prefix("hosts-ui-")
@@ -113,7 +113,16 @@ fn host_menu_manage_adds_edits_and_confirms_local_removal() {
     ui.press("Show hosts");
     ui.press("Manage hosts");
     assert!(ui.has_test_id("host-manager"));
+    assert!(ui.has_test_id("host-manager-local"));
     wait_for(&clock, &mut ui, |ui| ui.labels.contains_key("Add host"));
+    assert!(!ui.labels.contains_key("Remove host"));
+    ui.press("View host");
+    assert!(ui.labels.contains_key("Secure listener"));
+    assert!(
+        ui.inputs.is_empty(),
+        "opening local details asks for no TLS configuration"
+    );
+    ui.press("Back");
     ui.press("Add host");
     change(&mut ui, "Display name", "New node");
     change(&mut ui, "Address", "tcp://127.0.0.1:32123");
@@ -129,19 +138,20 @@ fn host_menu_manage_adds_edits_and_confirms_local_removal() {
     change(&mut ui, "Display name", "Renamed node");
     ui.press("Save");
     wait_for(&clock, &mut ui, |ui| {
-        ui.inputs.is_empty() && ui.labels.contains_key("Delete host")
+        ui.inputs.is_empty() && ui.labels.contains_key("Remove host")
     });
     assert_eq!(
         store.load().unwrap().profiles[0].configuration.label,
         "Renamed node"
     );
-    ui.press("Delete host");
+    ui.press("Remove host");
     assert_eq!(store.load().unwrap().profiles.len(), 1);
     ui.press("Cancel");
-    ui.press("Delete host");
-    ui.press("Delete host");
-    wait_for(&clock, &mut ui, |ui| !ui.labels.contains_key("Delete host"));
+    ui.press("Remove host");
+    ui.press("Remove host");
+    wait_for(&clock, &mut ui, |ui| !ui.labels.contains_key("Remove host"));
     assert!(store.load().unwrap().profiles.is_empty());
+    assert!(ui.has_test_id("host-manager-local"));
 }
 
 #[component]
@@ -421,16 +431,19 @@ fn mounted_sidebar_drag(case: DragCase) {
     let p_c = ProjectId::from_persisted_path(std::path::Path::new("/project-c")).unwrap();
     snapshot.projects = vec![
         RegistryProject {
+            archived: false,
             id: p_a.clone(),
             title: "Project A".into(),
             version: None,
         },
         RegistryProject {
+            archived: false,
             id: p_b.clone(),
             title: "Project B".into(),
             version: None,
         },
         RegistryProject {
+            archived: false,
             id: p_c.clone(),
             title: "Project C".into(),
             version: None,

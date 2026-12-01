@@ -56,6 +56,7 @@ struct Run {
     receipt: u64,
     controls: super::controls::Controls,
     configuration: Option<(u64, Receipt, SessionOperation)>,
+    pending_auto_approve: Option<u64>,
     /// Model/thinking the launch asked for, applied after `session/new` answered
     /// them: ACP names no such option before that reply, so they cannot ride it.
     launch: VecDeque<LaunchStep>,
@@ -142,9 +143,21 @@ impl Run {
     }
 
     /// Adopt one authoritative configuration snapshot and publish its selection.
-    fn adopt_configuration(&mut self, options: Vec<acp::SessionConfigOption>) {
+    fn adopt_configuration(
+        &mut self,
+        options: Vec<acp::SessionConfigOption>,
+        enable_auto_approve: bool,
+    ) {
         let revision = self.controls.facts().revision;
+        let auto_before = self.controls.auto_approve_active();
         self.controls.settle(options);
+        if enable_auto_approve {
+            self.controls.set_auto_approve(true);
+        }
+        let auto_after = self.controls.auto_approve_active();
+        if auto_before != auto_after || enable_auto_approve {
+            let _ = self.stream.set_auto_approve(auto_after);
+        }
         if revision != self.controls.facts().revision {
             let retired = self.stream.invalidate_usage();
             if let SessionEvent::UsageUpdated(usage) = &retired {
@@ -245,7 +258,12 @@ impl Run {
                 StreamEvent::Source(Event::Update(update)) => {
                     let revision = self.controls.facts().revision;
                     let command_revision = self.controls.commands().revision;
+                    let auto_before = self.controls.auto_approve_active();
                     self.controls.update(&update.update);
+                    let auto_after = self.controls.auto_approve_active();
+                    if auto_before != auto_after {
+                        let _ = self.stream.set_auto_approve(auto_after);
+                    }
                     if command_revision != self.controls.commands().revision {
                         self.emit(AgentEvent::CommandsChanged(self.controls.commands()));
                         if let Some(detail) = self.controls.command_error().map(str::to_owned) {
@@ -268,7 +286,9 @@ impl Run {
                     if self.launch_configuration == Some(id) {
                         self.launch_configuration = None;
                         match result {
-                            Ok(response) => self.adopt_configuration(response.config_options),
+                            Ok(response) => {
+                                self.adopt_configuration(response.config_options, false)
+                            }
                             Err(error) => {
                                 self.launch.clear();
                                 let detail = match error {
@@ -289,9 +309,13 @@ impl Run {
                     }
                     let (_, receipt, operation) =
                         self.configuration.take().expect("matched configuration");
+                    let enable_auto = self
+                        .pending_auto_approve
+                        .take()
+                        .is_some_and(|pending| pending == id);
                     match result {
                         Ok(response) => {
-                            self.adopt_configuration(response.config_options);
+                            self.adopt_configuration(response.config_options, enable_auto);
                             let payload = if operation == SessionOperation::SetModel {
                                 ResponsePayload::Model(self.controls.model().ok_or_else(|| {
                                     "Agent omitted effective model after configuration".into()
@@ -313,6 +337,10 @@ impl Run {
                         continue;
                     }
                     let (_, receipt, operation) = self.configuration.take().expect("matched mode");
+                    let enable_auto = self
+                        .pending_auto_approve
+                        .take()
+                        .is_some_and(|pending| pending == id);
                     let confirmed =
                         self.mode_confirmation
                             .take()
@@ -320,7 +348,18 @@ impl Run {
                                 request == id && self.controls.confirms_mode(after, &mode)
                             });
                     match result {
-                        Ok(()) if confirmed => self.response(&receipt, operation, ResponsePayload::Ack),
+                        Ok(()) if confirmed => {
+                            if enable_auto {
+                                self.controls.set_auto_approve(true);
+                                let _ = self.stream.set_auto_approve(true);
+                                self.emit(AgentEvent::SelectionChanged(Box::new(self.selection())));
+                            } else {
+                                let _ = self
+                                    .stream
+                                    .set_auto_approve(self.controls.auto_approve_active());
+                            }
+                            self.response(&receipt, operation, ResponsePayload::Ack);
+                        }
                         Ok(()) => self.configuration_failed(receipt, operation, ConfigurationError::Unknown {
                             message: "Agent acknowledged the mode change without a matching current-mode observation".into(),
                         }),
@@ -879,8 +918,10 @@ impl SessionHost {
             stopping: false,
             exited: false,
             receipt: 0,
-            controls: super::controls::Controls::new(self.catalog.product_key()),
+            controls: super::controls::Controls::new(self.catalog.product_key())
+                .with_auto_approve(self.catalog.auto_approve_mode()),
             configuration: None,
+            pending_auto_approve: None,
             launch: launch_steps(&selection),
             launch_configuration: None,
             mode_confirmation: None,
@@ -1146,23 +1187,87 @@ impl AgentRuntimeHost for SessionHost {
                 ResponsePayload::Commands(Ok(commands))
             }
             SessionIntent::SetOption(change) => {
+                use super::controls::{OptionChange, RemoteModeChange};
                 let change = run
                     .controls
                     .option_change(&change)
                     .ok_or(AgentCommandError::InvalidCommand)?;
-                let (result, mode_after) = match change {
-                    super::controls::OptionChange::Configuration(id, value) => {
+                let issue_remote = |run: &Run, remote: RemoteModeChange| match remote {
+                    RemoteModeChange::Configuration(id, value) => {
                         (run.stream.set_config_option(id, value), None)
                     }
-                    super::controls::OptionChange::Mode(mode) => (
+                    RemoteModeChange::Mode(mode) => (
                         run.stream.set_mode(mode),
                         Some(run.controls.mode_observation()),
                     ),
                 };
-                let id = result.map_err(|error| command_error(error, session))?;
-                run.mode_confirmation = mode_after.map(|after| (id, after));
-                run.configuration = Some((id, receipt.clone(), operation));
-                return Ok(receipt);
+                match change {
+                    OptionChange::Configuration(id, value) => {
+                        let id = run
+                            .stream
+                            .set_config_option(id, value)
+                            .map_err(|error| command_error(error, session))?;
+                        run.configuration = Some((id, receipt.clone(), operation));
+                        return Ok(receipt);
+                    }
+                    OptionChange::Mode(mode) => {
+                        let mode_after = run.controls.mode_observation();
+                        let id = run
+                            .stream
+                            .set_mode(mode)
+                            .map_err(|error| command_error(error, session))?;
+                        run.mode_confirmation = Some((id, mode_after));
+                        run.configuration = Some((id, receipt.clone(), operation));
+                        return Ok(receipt);
+                    }
+                    OptionChange::EnterAutoApprove { remote } => {
+                        if run.configuration.is_some() || run.launch_configuration.is_some() {
+                            return Err(command_error(ConnectionError::Busy, session));
+                        }
+                        if let Some(remote) = remote {
+                            let (result, mode_after) = issue_remote(run, remote);
+                            let id = result.map_err(|error| command_error(error, session))?;
+                            run.mode_confirmation = mode_after.map(|after| (id, after));
+                            run.configuration = Some((id, receipt.clone(), operation));
+                            run.pending_auto_approve = Some(id);
+                            return Ok(receipt);
+                        }
+                        run.stream
+                            .set_auto_approve(true)
+                            .map_err(|error| command_error(error, session))?;
+                        run.controls.set_auto_approve(true);
+                        run.emit(AgentEvent::SelectionChanged(Box::new(run.selection())));
+                        ResponsePayload::Ack
+                    }
+                    OptionChange::ExitAutoApprove {
+                        remote,
+                        already_at_remote,
+                    } => {
+                        if run.configuration.is_some() || run.launch_configuration.is_some() {
+                            return Err(command_error(ConnectionError::Busy, session));
+                        }
+                        // Fail-safe toward prompting immediately even if the
+                        // downstream remote mode transition fails.
+                        let _ = run.stream.set_auto_approve(false);
+                        run.controls.set_auto_approve(false);
+                        run.emit(AgentEvent::SelectionChanged(Box::new(run.selection())));
+                        if !already_at_remote && let Some(remote) = remote {
+                            let (result, mode_after) = issue_remote(run, remote);
+                            let id = match result {
+                                Ok(id) => id,
+                                Err(error) => {
+                                    self.announce();
+                                    return Err(command_error(error, session));
+                                }
+                            };
+                            run.mode_confirmation = mode_after.map(|after| (id, after));
+                            run.configuration = Some((id, receipt.clone(), operation));
+                            self.announce();
+                            return Ok(receipt);
+                        }
+                        ResponsePayload::Ack
+                    }
+                }
             }
             SessionIntent::SetModel { model } => {
                 let (id, value) = run

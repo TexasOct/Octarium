@@ -367,3 +367,132 @@ fn read_history_intent_is_available_through_the_live_host() {
         "an absent anchor must not be reported as empty history"
     );
 }
+
+#[test]
+fn claude_pages_certify_native_uuid_links_and_exclude_split_and_unknown_records() {
+    let fixture = Fixture::transcript("rich", "hello");
+    let catalog = ClaudeCatalog::new(fixture.config.clone());
+    let saved = catalog
+        .saved_sessions(&fixture.workspace, &fixture.workspace)
+        .expect("saved sessions")
+        .remove(0);
+    let path = saved.summary.session_file.clone().expect("session file");
+    let session_id = &saved.summary.id.0;
+    let lines = [
+        serde_json::json!({
+            "type": "user",
+            "uuid": "u0",
+            "parentUuid": null,
+            "cwd": fixture.workspace,
+            "sessionId": session_id,
+            "message": {"role": "user", "content": "start"}
+        }),
+        serde_json::json!({
+            "type": "assistant",
+            "uuid": "a1",
+            "parentUuid": "u0",
+            "cwd": fixture.workspace,
+            "sessionId": session_id,
+            "message": {
+                "id": "msg-a1",
+                "role": "assistant",
+                "model": "sonnet",
+                "content": [
+                    {"type": "tool_use", "id": "c1", "name": "Read", "input": {"path": "a.rs"}},
+                    {"type": "tool_use", "id": "c2", "name": "Read", "input": {"path": "b.rs"}}
+                ]
+            }
+        }),
+        serde_json::json!({
+            "type": "user",
+            "uuid": "u2",
+            "parentUuid": "a1",
+            "cwd": fixture.workspace,
+            "sessionId": session_id,
+            "message": {
+                "role": "user",
+                "content": [
+                    {"type": "tool_result", "tool_use_id": "c1", "content": "alpha"},
+                    {"type": "tool_result", "tool_use_id": "c2", "content": "beta"}
+                ]
+            }
+        }),
+        serde_json::json!({
+            "type": "future_record",
+            "uuid": "x1",
+            "parentUuid": "u0",
+            "cwd": fixture.workspace,
+            "sessionId": session_id
+        }),
+        serde_json::json!({
+            "type": "assistant",
+            "uuid": "a2",
+            "parentUuid": "u2",
+            "cwd": fixture.workspace,
+            "sessionId": session_id,
+            "message": {
+                "id": "msg-a2",
+                "role": "assistant",
+                "model": "sonnet",
+                "content": "done"
+            }
+        }),
+    ];
+    let body = lines
+        .iter()
+        .map(|value| format!("{value}\n"))
+        .collect::<String>();
+    std::fs::write(&path, body).expect("rewrite fixture transcript");
+
+    let identity = catalog.saved_identity(&saved).expect("identity");
+    let mut pages = catalog
+        .open_history_pages(
+            &fixture.workspace,
+            &identity,
+            HistoryOpenLimits::new(64 * 1024).expect("open limits"),
+        )
+        .expect("page source");
+    let full = pages
+        .read(None, HistoryPageLimits::default())
+        .expect("full page");
+    let continuity = full
+        .continuity
+        .as_ref()
+        .expect("Claude page carries continuity proof");
+    let certified_ids: Vec<_> = full
+        .entries
+        .iter()
+        .enumerate()
+        .filter(|(idx, _)| continuity.is_certified(*idx))
+        .map(|(_, entry)| entry.meta.id.as_deref().unwrap())
+        .collect();
+    assert_eq!(certified_ids, ["u0", "a1", "a2"]);
+
+    // Even when a one-entry page splits the multi-tool_result record so only
+    // part 0 or part 1 is visible, neither fragment may be certified.
+    let mut one_entry_pages = catalog
+        .open_history_pages(
+            &fixture.workspace,
+            &identity,
+            HistoryOpenLimits::new(64 * 1024).expect("open limits"),
+        )
+        .expect("single-entry page source");
+    let mut cursor = None;
+    let mut single_certified = Vec::new();
+    let one = HistoryPageLimits::new(1).expect("single limit");
+    loop {
+        let page = one_entry_pages.read(cursor.as_ref(), one).expect("page");
+        let continuity = page.continuity.as_ref().expect("continuity");
+        for (idx, entry) in page.entries.iter().enumerate() {
+            if continuity.is_certified(idx) {
+                single_certified.push(entry.meta.id.clone().unwrap());
+            }
+        }
+        match page.next_older {
+            Some(next) => cursor = Some(next),
+            None => break,
+        }
+    }
+    single_certified.reverse();
+    assert_eq!(single_certified, ["u0", "a1", "a2"]);
+}

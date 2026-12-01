@@ -10,8 +10,9 @@ use octarium_api::{WorkspaceKey, identity::FileKey};
 use octarium_domain::workspace::WorkspaceFileId;
 use octarium_store::{
     files::{
-        CloseDecision, ConflictDecision, FileOperationError, FileResource, FileResourceCommand,
-        FileResourceState, LineEnding, RecreateDecision, SavedBaseline,
+        CloseDecision, ConflictDecision, FileImage, FileOperationError, FileResource,
+        FileResourceCommand, FileResourceState, LineEnding, RecreateDecision, SavedBaseline,
+        is_image_path,
     },
     persistence::{DraftSourceState, FileDraft, FilesClientPersistence},
 };
@@ -21,6 +22,17 @@ use super::{
     access::{Operation, Reply},
 };
 
+#[derive(Clone, Debug)]
+pub struct DocumentImage(pub Arc<FileImage>);
+
+impl PartialEq for DocumentImage {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+            || (self.0.file_id() == other.0.file_id()
+                && self.0.fingerprint() == other.0.fingerprint())
+    }
+}
+
 #[derive(Clone, PartialEq)]
 pub struct DocumentView {
     pub workspace: WorkspaceKey,
@@ -29,6 +41,7 @@ pub struct DocumentView {
     pub revision: u64,
     pub edit_version: u64,
     pub text: String,
+    pub image: Option<DocumentImage>,
     pub status: String,
     /// An actual source or recovered draft has supplied a buffer. Once
     /// admitted, keep it mounted through reloads, conflicts and deletion.
@@ -149,6 +162,7 @@ pub(super) struct Document {
     key: FileKey,
     resource: FileResource,
     text: String,
+    image: Option<DocumentImage>,
     revision: u64,
     edit_version: u64,
     loaded: bool,
@@ -190,6 +204,7 @@ impl Document {
             incarnation,
             closed: false,
             text: String::new(),
+            image: None,
             revision: 0,
             edit_version: 0,
             loaded: false,
@@ -217,14 +232,18 @@ impl Document {
         {
             return None;
         }
-        self.resource
-            .begin_load()
-            .ok()
-            .map(|request| Operation::Load {
-                request,
-                key: self.key.clone(),
-                drafts: self.drafts.clone(),
-            })
+        let image = is_image_path(self.file.as_path());
+        self.resource.begin_load().ok().map(|request| {
+            if image {
+                Operation::LoadImage(request)
+            } else {
+                Operation::Load {
+                    request,
+                    key: self.key.clone(),
+                    drafts: self.drafts.clone(),
+                }
+            }
+        })
     }
     pub(super) fn edit(&mut self, text: String, revision: u64) {
         self.edit_version = self.edit_version.max(revision);
@@ -390,10 +409,18 @@ impl Document {
             FileResourceCommand::Load(request) => Some(Operation::Reload(request)),
             FileResourceCommand::Save(request) => Some(Operation::Save(request)),
             FileResourceCommand::ReplaceText(text) => {
+                self.image = None;
                 self.text = text;
                 self.loaded = true;
                 self.revision += 1;
                 self.persist();
+                None
+            }
+            FileResourceCommand::ReplaceImage(image) => {
+                self.text.clear();
+                self.image = Some(DocumentImage(Arc::new(image)));
+                self.loaded = true;
+                self.revision += 1;
                 None
             }
             FileResourceCommand::ReplaceTextAndClose(text) => {
@@ -448,6 +475,9 @@ impl Document {
                 return None;
             }
             Ok(Reply::Loaded(generation, result)) => self.resource.finish_load(generation, result),
+            Ok(Reply::ImageLoaded(generation, result)) => {
+                self.resource.finish_image_load(generation, result)
+            }
             Ok(Reply::Saved(generation, result)) => {
                 let changed = self
                     .resource
@@ -494,6 +524,7 @@ impl Document {
             revision: self.revision,
             edit_version: self.edit_version,
             text: self.text.clone(),
+            image: self.image.clone(),
             status: status.into(),
             loaded: self.loaded,
             loading: matches!(state, FileResourceState::Loading { .. }),

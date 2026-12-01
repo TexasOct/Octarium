@@ -3,16 +3,16 @@ use std::{io::Write, sync::Arc, time::Duration};
 
 use base64::Engine as _;
 use image::ImageEncoder as _;
-use nsh_base::{button, dialog, theme};
+use nsh_base::{button, dialog, text_view::{Image as DocumentImage, ImageLength}, theme};
 use nsh_core::prelude::*;
-use octarium_ui_theme::style::{self, dimension, shape, surface};
+use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, shape, space, surface, typography};
 
 use super::{Decoded, DecoderPermit, ImageRequest, Resolution, decode_admitted, metadata};
 
 mod viewer;
 pub use viewer::{ImageOverlayHost, mount_viewer};
 
-struct NativeRaster {
+pub(crate) struct NativeRaster {
     uri: SharedString,
     width: u32,
     height: u32,
@@ -256,6 +256,390 @@ pub fn compact_preview(request: ImageRequest, edge: f32, labels: Memo<ImageLabel
     compact_thumbnail(request, edge, None, labels).0
 }
 
+/// Full-pane responsive image view for an opened file tab. Clicking opens `mount_viewer`.
+pub fn mount_tab_image(
+    key: impl Into<String>,
+    request: ImageRequest,
+    labels: impl IntoReactive<ImageLabels>,
+) -> AnyElement {
+    let key = key.into();
+    let labels = computed({
+        let labels = labels.into_reactive();
+        move || labels.get()
+    });
+    let open = signal(false);
+    let trigger = element_ref();
+    let viewer_request = request.clone();
+    let viewer_key = format!("{key}-viewer");
+    let state = load(request.clone(), Resolution::Full);
+    let status = signal(NativeStatus::Loading);
+    let fallback = format!(
+        "{} · {} · {} bytes",
+        request.label(),
+        request.mime(),
+        request.bytes().len()
+    );
+    let label_name: Arc<str> = Arc::from(request.label());
+    let accessibility_label_name = Arc::clone(&label_name);
+    let body_label_name = Arc::clone(&label_name);
+    view()
+        .key(key.clone())
+        .flex_col()
+        .flex_1()
+        .w_full()
+        .h_full()
+        .min_w(px(0.0))
+        .min_h(px(0.0))
+        .p(px(space::LG))
+        .gap(px(space::SM))
+        .items_center()
+        .justify_center()
+        .child(
+            button()
+                .key(format!("{key}-canvas"))
+                .element_ref(&trigger)
+                .flex_1()
+                .w_full()
+                .min_w(px(0.0))
+                .min_h(px(0.0))
+                .p(px(space::SM))
+                .rounded(px(shape::MEDIA))
+                .border(px(dimension::BORDER))
+                .border_color(style::neutral(surface::MEDIA_EDGE))
+                .bg(style::color(ColorRole::Inset))
+                .accessibility_label(move || {
+                    Some(
+                        format!(
+                            "{} · {}",
+                            labels.get().open,
+                            if accessibility_label_name.is_empty() {
+                                labels.get().preview
+                            } else {
+                                accessibility_label_name.to_string()
+                            }
+                        )
+                        .into(),
+                    )
+                })
+                .on_press(move || open.set(true))
+                .child(dynamic(move || {
+                    let body_label_name = Arc::clone(&body_label_name);
+                    state.with(|result| match result {
+                        None => document_placeholder(&body_label_name, &labels.get().loading, false),
+                        Some(Err(error)) => document_placeholder(&body_label_name, error, true),
+                        Some(Ok(raster)) => {
+                            let lease = raster.clone();
+                            let error_label_name = Arc::clone(&body_label_name);
+                            view()
+                                .w_full()
+                                .h_full()
+                                .min_w(px(0.0))
+                                .min_h(px(0.0))
+                                .items_center()
+                                .justify_center()
+                                .overflow_hidden()
+                                .child(
+                                    image(raster.uri.clone())
+                                        .w_full()
+                                        .h_full()
+                                        .object_fit(ResizeMode::Contain)
+                                        .on_load(move |_: &nsh_core::Size<nsh_core::geometry::DevicePixels>| {
+                                            let _ = &lease;
+                                            status.set(NativeStatus::Ready);
+                                        })
+                                        .on_error(move |error: &str| {
+                                            status.set(NativeStatus::Failed(error.to_owned()))
+                                        }),
+                                )
+                                .child(when(
+                                    move || matches!(status.get(), NativeStatus::Failed(_)),
+                                    move || {
+                                        let detail = match status.get() {
+                                            NativeStatus::Failed(error) => error,
+                                            _ => labels.get().unavailable,
+                                        };
+                                        document_placeholder(&error_label_name, &detail, true)
+                                    },
+                                ))
+                                .into_element()
+                        }
+                    })
+                })),
+        )
+        .child(
+            view()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .justify_center()
+                .gap(px(space::SM))
+                .child(
+                    text(move || {
+                        state.with(|result| match result {
+                            Some(Ok(raster)) => raster.metadata.clone(),
+                            _ => fallback.clone(),
+                        })
+                    })
+                    .modern_type(typography::FILE_FOOTER)
+                    .text_color(style::color(ColorRole::Quiet)),
+                )
+                .child(
+                    text(move || labels.get().open)
+                        .modern_type(typography::FILE_FOOTER)
+                        .text_color(style::color(ColorRole::Accent)),
+                ),
+        )
+        .child(when(
+            move || open.get(),
+            move || {
+                let close = move || {
+                    open.set(false);
+                    trigger.focus();
+                };
+                mount_viewer(viewer_key.clone(), viewer_request.clone(), labels, close)
+            },
+        ))
+        .into_element()
+}
+
+const MAX_DOCUMENT_IMAGE_HEIGHT: f32 = 360.0;
+
+/// Non-interactive Markdown document image preview backed by `ImageSourceHost`.
+/// `TextView` owns outer press routing (`on_link_press` / `on_image_press`).
+pub fn mount_document_image(
+    key: impl Into<String>,
+    image_node: &DocumentImage,
+    host: Option<&crate::markdown::ImageSourceHost>,
+    labels: impl IntoReactive<ImageLabels>,
+) -> AnyElement {
+    let key = key.into();
+    let labels = labels.into_reactive();
+    let labels = computed(move || labels.get());
+    let src = image_node.src.clone();
+    let alt = image_node.alt.clone();
+    let title = image_node.title.clone();
+    let requested_width = image_node.width;
+    let requested_height = image_node.height;
+
+    if let Some(raster) = host.and_then(|host| host.cached_raster(&src)) {
+        return render_document_raster(
+            key,
+            &raster,
+            &alt,
+            title.as_deref(),
+            requested_width,
+            requested_height,
+            labels,
+        );
+    }
+
+    let request_state = signal_with(
+        None::<Result<ImageRequest, String>>,
+        SignalEquals::Never,
+    );
+    if let Some(host) = host {
+        host.request_cached(&src, &alt, request_state);
+    } else if let Some(result) = crate::markdown::decode_data_image_uri(&src, &alt) {
+        request_state.set(Some(result));
+    } else {
+        request_state.set(Some(Err("Image source host is unavailable".to_owned())));
+    }
+
+    let raster_state = signal_with(
+        None::<Result<Arc<NativeRaster>, String>>,
+        SignalEquals::Never,
+    );
+    let decoding_started = std::cell::Cell::new(false);
+    let cache_host = host.cloned();
+    let cache_src = src.clone();
+    effect(move || {
+        if decoding_started.get() {
+            return;
+        }
+        let Some(result) = request_state.get() else {
+            return;
+        };
+        decoding_started.set(true);
+        match result {
+            Err(error) => {
+                raster_state.try_set(Some(Err(error)));
+            }
+            Ok(request) => {
+                let cache_host = cache_host.clone();
+                let cache_src = cache_src.clone();
+                spawn(async move {
+                    let result = decode_raster(request, Resolution::Thumbnail).await;
+                    if let Ok(raster) = &result
+                        && let Some(host) = &cache_host
+                    {
+                        host.cache_raster(&cache_src, raster.clone());
+                    }
+                    raster_state.try_set(Some(result));
+                });
+            }
+        }
+    });
+
+    let alt_for_view = alt.clone();
+    let src_for_view = src.clone();
+    view()
+        .key(key.clone())
+        .max_w(nsh_core::geometry::relative(1.0))
+        .child(dynamic(move || {
+            raster_state.with(|result| match result {
+                None => document_placeholder(
+                    &alt_for_view,
+                    &labels.get().loading,
+                    false,
+                ),
+                Some(Err(error)) => {
+                    // A failed load must not look like an unfinished one: the
+                    // placeholder keeps the alt text but states the failure, and
+                    // leaves the raw reason in the accessibility hint.
+                    let unavailable = labels.get().unavailable;
+                    let label = if !alt_for_view.trim().is_empty() {
+                        format!("{} · {unavailable}", alt_for_view.trim())
+                    } else if let Some(name) = std::path::Path::new(&src_for_view)
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .filter(|name| !name.is_empty())
+                    {
+                        format!("[{name}] · {unavailable}")
+                    } else {
+                        unavailable
+                    };
+                    document_placeholder(&label, error, true)
+                }
+                Some(Ok(raster)) => render_document_raster(
+                    format!("{key}-ready"),
+                    raster,
+                    &alt_for_view,
+                    title.as_deref(),
+                    requested_width,
+                    requested_height,
+                    labels,
+                ),
+            })
+        }))
+        .into_element()
+}
+
+fn document_placeholder(label: &str, detail: &str, failed: bool) -> AnyElement {
+    let display = if label.trim().is_empty() {
+        detail.to_owned()
+    } else {
+        label.to_owned()
+    };
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(space::XS))
+        .px(px(space::SM))
+        .py(px(space::XS))
+        .rounded(px(shape::MEDIA))
+        .border(px(dimension::BORDER))
+        .border_color(style::color(ColorRole::SoftBorder))
+        .bg(style::color(ColorRole::Inset))
+        .hint(detail.to_owned())
+        .child(
+            style::icon(if failed { "alert-circle" } else { "image" })
+                .w(px(space::MD))
+                .h(px(space::MD))
+                .text_color(style::color(ColorRole::Muted)),
+        )
+        .child(
+            text(display)
+                .modern_type(typography::SECONDARY)
+                .text_color(style::color(ColorRole::Muted))
+                .number_of_lines(2u32),
+        )
+        .into_element()
+}
+
+fn document_image_dimensions(
+    requested_width: Option<ImageLength>,
+    requested_height: Option<ImageLength>,
+    raster_w: u32,
+    raster_h: u32,
+) -> (Option<nsh_core::geometry::Length>, f32) {
+    let nw = raster_w.max(1) as f32;
+    let nh = raster_h.max(1) as f32;
+    let ratio = nw / nh;
+    match (requested_width, requested_height) {
+        (Some(ImageLength::Fraction(frac)), _) => (
+            Some(nsh_core::geometry::relative(frac.0.clamp(0.05, 1.0)).into()),
+            ratio,
+        ),
+        (Some(ImageLength::Points(w)), Some(ImageLength::Points(h))) => {
+            let w = w.0.max(1.0);
+            let h = h.0.max(1.0);
+            (Some(px(w).into()), w / h)
+        }
+        (Some(ImageLength::Points(w)), _) => (Some(px(w.0.max(1.0)).into()), ratio),
+        (None, Some(ImageLength::Points(h))) => {
+            let h = h.0.max(1.0);
+            (Some(px(h * ratio).into()), ratio)
+        }
+        (None, Some(ImageLength::Fraction(_))) | (None, None) => {
+            let scale = (MAX_DOCUMENT_IMAGE_HEIGHT / nh).min(1.0);
+            (Some(px(nw * scale).into()), ratio)
+        }
+    }
+}
+
+fn render_document_raster(
+    key: String,
+    raster: &Arc<NativeRaster>,
+    alt: &str,
+    title: Option<&str>,
+    requested_width: Option<ImageLength>,
+    requested_height: Option<ImageLength>,
+    labels: Memo<ImageLabels>,
+) -> AnyElement {
+    let lease = raster.clone();
+    let status = signal(NativeStatus::Loading);
+    let (width, ratio) = document_image_dimensions(
+        requested_width,
+        requested_height,
+        raster.width,
+        raster.height,
+    );
+    let el = image(raster.uri.clone())
+        .w(nsh_core::geometry::relative(1.0))
+        .aspect_ratio(ratio)
+        .object_fit(ResizeMode::Contain)
+        .label(SharedString::from(alt.to_owned()))
+        .when_some(title.map(str::to_owned), |el, title| el.hint(title))
+        .on_load(
+            move |_: &nsh_core::Size<nsh_core::geometry::DevicePixels>| {
+                let _ = &lease;
+                status.set(NativeStatus::Ready);
+            },
+        )
+        .on_error(move |error: &str| status.set(NativeStatus::Failed(error.to_owned())));
+    let alt_owned = alt.to_owned();
+    view()
+        .key(key)
+        .when_some(width, |v, width| v.w(width))
+        .max_w(nsh_core::geometry::relative(1.0))
+        .rounded(px(shape::MEDIA))
+        .border(px(dimension::BORDER))
+        .border_color(style::neutral(surface::MEDIA_EDGE))
+        .overflow_hidden()
+        .child(el)
+        .child(when(
+            move || matches!(status.get(), NativeStatus::Failed(_)),
+            move || {
+                let detail = match status.get() {
+                    NativeStatus::Failed(error) => error,
+                    _ => labels.get().unavailable,
+                };
+                document_placeholder(&alt_owned, &detail, true)
+            },
+        ))
+        .into_element()
+}
+
 fn compact_thumbnail(
     request: ImageRequest,
     edge: f32,
@@ -360,6 +744,37 @@ fn action() -> nsh_base::ButtonElement {
 #[cfg(test)]
 mod tests;
 
+async fn decode_raster(
+    request: ImageRequest,
+    resolution: Resolution,
+) -> Result<Arc<NativeRaster>, String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let permit = loop {
+            if let Some(permit) = DecoderPermit::acquire() {
+                break permit;
+            }
+            timer(Duration::from_millis(50)).await;
+        };
+        blocking(move || {
+            // Hold the global permit through PNG transport preparation,
+            // not only until the codec has returned its RGBA allocation.
+            let result = decode_admitted(request.bytes(), resolution, &permit).and_then(encode);
+            drop(permit);
+            result
+        })
+        .await
+        .map_err(|error| format!("Image worker failed: {error}"))
+        .and_then(|result| result)
+        .map(Arc::new)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (request, resolution);
+        Err("Image decoding requires a native background executor".into())
+    }
+}
+
 fn load(
     request: ImageRequest,
     resolution: Resolution,
@@ -373,35 +788,7 @@ fn load(
     effect(move || {
         let request = request.clone();
         spawn(async move {
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                let permit = loop {
-                    if let Some(permit) = DecoderPermit::acquire() {
-                        break permit;
-                    }
-                    timer(Duration::from_millis(50)).await;
-                };
-                let result = blocking(move || {
-                    // Hold the global permit through PNG transport preparation,
-                    // not only until the codec has returned its RGBA allocation.
-                    let result =
-                        decode_admitted(request.bytes(), resolution, &permit).and_then(encode);
-                    drop(permit);
-                    result
-                })
-                .await
-                .map_err(|error| format!("Image worker failed: {error}"))
-                .and_then(|result| result)
-                .map(Arc::new);
-                state.try_set(Some(result));
-            }
-            #[cfg(target_arch = "wasm32")]
-            {
-                let _ = (request, resolution);
-                state.try_set(Some(Err(
-                    "Image decoding requires a native background executor".into(),
-                )));
-            }
+            state.try_set(Some(decode_raster(request, resolution).await));
         });
     });
     state

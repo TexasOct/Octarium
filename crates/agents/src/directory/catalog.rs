@@ -42,12 +42,12 @@ impl AgentDirectory {
         &self,
         id: &SessionId,
     ) -> Result<(Arc<dyn AgentCatalog>, NativeSessionIdentity), AgentCatalogError> {
-        let (epoch, binding, project) = self.history_binding(id)?;
+        let (epoch, binding, project, root) = self.history_binding(id)?;
         let catalog = DirectoryCatalog(
             self.clone(),
             Some(binding.agent),
             Some((id.clone(), epoch)),
-            Some(project),
+            Some((project, root)),
         );
         Ok((Arc::new(catalog), binding.native))
     }
@@ -55,8 +55,15 @@ impl AgentDirectory {
     fn history_binding(
         &self,
         id: &SessionId,
-    ) -> Result<(u64, octarium_store::persistence::SessionBinding, ProjectId), AgentCatalogError>
-    {
+    ) -> Result<
+        (
+            u64,
+            octarium_store::persistence::SessionBinding,
+            ProjectId,
+            std::path::PathBuf,
+        ),
+        AgentCatalogError,
+    > {
         let (registry, workspace) = self.scope.as_ref().ok_or(AgentCatalogError::Unsupported)?;
         registry
             .try_history_binding(&workspace.workspace, id)
@@ -84,14 +91,14 @@ struct DirectoryCatalog(
     AgentDirectory,
     Option<AgentKey>,
     Option<(SessionId, u64)>,
-    Option<ProjectId>,
+    Option<(ProjectId, std::path::PathBuf)>,
 );
 impl DirectoryCatalog {
-    fn validate_history_project(&self, workspace: &Path) -> Result<(), AgentCatalogError> {
+    fn validate_history_workspace(&self, workspace: &Path) -> Result<(), AgentCatalogError> {
         if self
             .3
             .as_ref()
-            .is_some_and(|project| project.as_path() != workspace)
+            .is_some_and(|(_, root)| root.as_path() != workspace)
         {
             return Err(history_scope_changed());
         }
@@ -116,7 +123,7 @@ impl AgentCatalog for DirectoryCatalog {
             .catalog(owner)
             .map_err(|error| error.as_catalog_error())?;
         catalog.validate_identity(identity)?;
-        self.validate_history_project(workspace)?;
+        self.validate_history_workspace(workspace)?;
         catalog.open_history_pages(workspace, identity, limits)
     }
     fn supports_history_index(&self) -> bool {
@@ -144,7 +151,7 @@ impl AgentCatalog for DirectoryCatalog {
             .catalog(owner)
             .map_err(|error| error.as_catalog_error())?;
         catalog.validate_identity(identity)?;
-        self.validate_history_project(workspace)?;
+        self.validate_history_workspace(workspace)?;
         catalog.open_history_index(workspace, identity, limits)
     }
     fn validate_history_identity(
@@ -155,11 +162,14 @@ impl AgentCatalog for DirectoryCatalog {
         // port. Never guess an adapter from an opaque native session ID.
         let owner = self.1.as_ref().ok_or(AgentCatalogError::Unsupported)?;
         let (local, epoch) = self.2.as_ref().ok_or(AgentCatalogError::Unsupported)?;
-        let (current_epoch, binding, project) = self.0.history_binding(local)?;
+        let (current_epoch, binding, project, root) = self.0.history_binding(local)?;
         if current_epoch != *epoch
             || &binding.native != identity
             || &binding.agent != owner
-            || self.3.as_ref().is_some_and(|captured| captured != &project)
+            || self
+                .3
+                .as_ref()
+                .is_some_and(|captured| captured != &(project, root))
         {
             return Err(history_scope_changed());
         }

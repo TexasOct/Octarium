@@ -30,7 +30,7 @@ mod tests;
 
 pub use codec::decode_backend_state;
 
-pub const BACKEND_STATE_VERSION: u32 = 5;
+pub const BACKEND_STATE_VERSION: u32 = 6;
 
 /// Durable association. Workspace membership remains the source of authority.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,16 +62,20 @@ impl SessionBinding {
 /// Backend workspace/session authority, separate from any client preference.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct BackendStateV5 {
+pub struct BackendStateV6 {
     pub version: u32,
     pub generation: String,
     pub backend_id: BackendId,
     pub revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_name: Option<String>,
     /// Membership incarnation. Changes only when a local resource is admitted,
     /// moved or re-admitted, never for unrelated registry writes.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub session_epochs: HashMap<octarium_domain::SessionId, u64>,
     pub projects: HashMap<ProjectId, ProjectMetadata>,
+    #[serde(default, skip_serializing_if = "HashSet::is_empty")]
+    pub archived_projects: HashSet<ProjectId>,
     pub workspaces: HashMap<WorkspaceId, WorkspaceDefinition>,
     #[serde(default, skip_serializing_if = "HashSet::is_empty")]
     pub archived_workspaces: HashSet<WorkspaceId>,
@@ -100,20 +104,23 @@ pub struct BackendStateV5 {
 }
 
 /// Deprecated historical spelling retained for source compatibility only.
-/// These alias the canonical v5 type and always serialize version 5.
-pub type BackendStateV2 = BackendStateV5;
-pub type BackendStateV3 = BackendStateV5;
-pub type BackendStateV4 = BackendStateV5;
+/// These alias the canonical document and serialize the current version.
+pub type BackendStateV2 = BackendStateV6;
+pub type BackendStateV3 = BackendStateV6;
+pub type BackendStateV4 = BackendStateV6;
+pub type BackendStateV5 = BackendStateV6;
 
-impl BackendStateV5 {
+impl BackendStateV6 {
     pub fn new(generation: String, backend_id: BackendId) -> Self {
         Self {
             version: BACKEND_STATE_VERSION,
             generation,
             backend_id,
             revision: 0,
+            host_name: None,
             session_epochs: HashMap::new(),
             projects: HashMap::new(),
+            archived_projects: HashSet::new(),
             workspaces: HashMap::new(),
             workspace_naming: HashMap::new(),
             archived_workspaces: HashSet::new(),
@@ -136,6 +143,13 @@ impl BackendStateV5 {
         if !crate::persistence::valid_generation_name(&self.generation) {
             return Err(BackendStateError::InvalidGeneration);
         }
+        if self
+            .host_name
+            .as_deref()
+            .is_some_and(|name| !valid_text(name, 255) || name.trim() != name)
+        {
+            return Err(BackendStateError::InvalidHostName);
+        }
         if self.projects.len() > MAX_PROJECTS || self.workspaces.len() > MAX_WORKSPACES {
             return Err(BackendStateError::TooManyWorkspaces);
         }
@@ -150,6 +164,13 @@ impl BackendStateV5 {
                 return Err(BackendStateError::InvalidProject);
             }
         }
+        if !self
+            .archived_projects
+            .iter()
+            .all(|id| self.projects.contains_key(id))
+        {
+            return Err(BackendStateError::MissingProject);
+        }
         if self.workspace_naming.len() != self.workspaces.len()
             || self.workspace_naming.iter().any(|(id, naming)| {
                 !self.workspaces.contains_key(id)
@@ -162,6 +183,7 @@ impl BackendStateV5 {
         }
         let mut owners = HashSet::new();
         let mut names = HashSet::new();
+        let mut checkouts = HashSet::new();
         if !self
             .archived_workspaces
             .iter()
@@ -173,6 +195,11 @@ impl BackendStateV5 {
             if workspace_id != &definition.id
                 || !self.projects.contains_key(&definition.project_id)
                 || !valid_text(&definition.name, MAX_NAME_BYTES)
+                || definition.checkout.as_ref().is_some_and(|root| {
+                    !valid_project_root(root)
+                        || root == definition.project_id.as_path()
+                        || !checkouts.insert(root)
+                })
             {
                 return Err(BackendStateError::InvalidWorkspace);
             }
@@ -444,6 +471,74 @@ impl BackendStateV5 {
         })
     }
 
+    /// Host display metadata, never an OS setting or a backend identity.
+    pub fn set_host_name(
+        &mut self,
+        expected_generation: &str,
+        expected_revision: u64,
+        name: String,
+    ) -> Result<(), BackendStateError> {
+        self.check_catalog_version(expected_generation, expected_revision)?;
+        let name = name.trim();
+        if !valid_text(name, 255) {
+            return Err(BackendStateError::InvalidHostName);
+        }
+        if self.host_name.as_deref() == Some(name) {
+            return Ok(());
+        }
+        self.mutate(|candidate| {
+            candidate.host_name = Some(name.to_owned());
+            Ok(())
+        })
+    }
+
+    fn check_catalog_version(
+        &self,
+        generation: &str,
+        revision: u64,
+    ) -> Result<(), BackendStateError> {
+        if self.generation != generation {
+            return Err(BackendStateError::StaleRegistryGeneration);
+        }
+        if self.revision != revision {
+            return Err(BackendStateError::StaleRegistryRevision);
+        }
+        Ok(())
+    }
+
+    /// Change catalog visibility without touching workspaces, membership or files.
+    pub fn set_project_archived(
+        &mut self,
+        id: &ProjectId,
+        expected_generation: &str,
+        expected_revision: u64,
+        archived: bool,
+    ) -> Result<(), BackendStateError> {
+        self.check_catalog_version(expected_generation, expected_revision)?;
+        if !self.projects.contains_key(id) {
+            return Err(BackendStateError::MissingProject);
+        }
+        if self.archived_projects.contains(id) == archived {
+            return Ok(());
+        }
+        self.mutate(|candidate| {
+            if archived {
+                candidate.archived_projects.insert(id.clone());
+            } else {
+                candidate.archived_projects.remove(id);
+            }
+            Ok(())
+        })
+    }
+
+    pub(crate) fn require_active_project(&self, id: &ProjectId) -> Result<(), BackendStateError> {
+        if self.archived_projects.contains(id) {
+            Err(BackendStateError::ProjectArchived)
+        } else {
+            Ok(())
+        }
+    }
+
     pub fn remove_project(&mut self, id: &ProjectId) -> Result<(), BackendStateError> {
         self.mutate(|candidate| {
             if candidate.workspaces.values().any(|w| &w.project_id == id) {
@@ -452,6 +547,7 @@ impl BackendStateV5 {
             if candidate.projects.remove(id).is_none() {
                 return Err(BackendStateError::InvalidProject);
             }
+            candidate.archived_projects.remove(id);
             Ok(())
         })
     }
@@ -464,6 +560,7 @@ impl BackendStateV5 {
             if candidate.workspaces.contains_key(&definition.id) {
                 return Err(BackendStateError::DuplicateWorkspace);
             }
+            candidate.require_active_project(&definition.project_id)?;
             candidate.validate_definition(&definition)?;
             candidate
                 .workspaces
@@ -481,8 +578,21 @@ impl BackendStateV5 {
                 .workspaces
                 .get(&definition.id)
                 .ok_or(BackendStateError::MissingWorkspace)?;
+            if current.checkout != definition.checkout
+                || (current.checkout.is_some() && current.project_id != definition.project_id)
+            {
+                return Err(BackendStateError::InvalidWorkspace);
+            }
             if current.name != definition.name {
                 return Err(BackendStateError::NameMutationRequiresCas);
+            }
+            if current.project_id != definition.project_id
+                || definition
+                    .session_ids
+                    .iter()
+                    .any(|id| !current.session_ids.contains(id))
+            {
+                candidate.require_active_project(&definition.project_id)?;
             }
             candidate.workspaces.remove(&definition.id);
             candidate.validate_definition(&definition)?;
@@ -552,15 +662,26 @@ impl BackendStateV5 {
         id: &WorkspaceId,
         session: octarium_domain::SessionId,
     ) -> Result<(), BackendStateError> {
+        let workspace = self
+            .workspaces
+            .get(id)
+            .ok_or(BackendStateError::MissingWorkspace)?;
+        self.require_active_project(&workspace.project_id)?;
+        self.retain_native_session_member(id, session)
+    }
+
+    /// Existing native sessions may be retained after archive. Bypass the project
+    /// gate only when admission also commits the exact native identity.
+    pub(crate) fn retain_native_session_member(
+        &mut self,
+        id: &WorkspaceId,
+        session: octarium_domain::SessionId,
+    ) -> Result<(), BackendStateError> {
         self.mutate(|candidate| {
             if !valid_session_identity(&session) {
                 return Err(BackendStateError::InvalidSessionId);
             }
-            if candidate
-                .workspaces
-                .values()
-                .any(|w| w.session_ids.contains(&session))
-            {
+            if candidate.session_owner(&session).is_some() {
                 return Err(BackendStateError::DuplicateSessionOwner);
             }
             let workspace = candidate
@@ -626,7 +747,7 @@ impl BackendStateV5 {
         project: &mut ProjectMetadata,
     ) -> Result<(), BackendStateError> {
         if self.projects.contains_key(&project.id) {
-            return Ok(());
+            return self.require_active_project(&project.id);
         }
         project.display_name = crate::persistence::metadata::validation::normalized_name(
             std::mem::take(&mut project.display_name),
@@ -755,14 +876,14 @@ pub fn validate_registered_workspace<R: WorkspaceRestoreResolver>(
         .workspaces
         .get(workspace)
         .ok_or(BackendStateError::MissingWorkspace)?;
-    let project = state
+    state
         .projects
         .get(&definition.project_id)
         .ok_or(BackendStateError::InvalidProject)?;
     if resolver.workspace_identity().ok().as_ref() != Some(workspace) {
         return Err(BackendStateError::WorkspaceIdentityMismatch);
     }
-    if resolver.workspace_root() != project.id.as_path() {
+    if resolver.workspace_root() != definition.root() {
         return Err(BackendStateError::WorkspaceRootMismatch);
     }
     Ok(())
@@ -779,6 +900,7 @@ pub enum BackendStateError {
     TooManyWorkspaces,
     TooManySessions,
     InvalidProject,
+    InvalidHostName,
     InvalidWorkspace,
     InvalidWorkspaceNaming,
     StaleNamingRevision,
@@ -794,6 +916,7 @@ pub enum BackendStateError {
     InvalidSessionReadCursor,
     SessionReadCursorMismatch,
     ProjectHasWorkspaces,
+    ProjectArchived,
     MissingProject,
     MissingWorkspace,
     WorkspaceIdentityMismatch,

@@ -158,6 +158,7 @@ pub struct AcpConnection {
     bytes: Arc<AtomicUsize>,
     pending: Arc<AtomicU64>,
     configuration: Arc<AtomicU64>,
+    auto_approve: Arc<AtomicBool>,
     prompt_custody: AtomicBool,
     configuration_custody: AtomicBool,
     wake: Arc<Mutex<Option<EventWake>>>,
@@ -232,6 +233,7 @@ impl AcpConnection {
         let permission_slots = Arc::new(AtomicUsize::new(0));
         let decision_slots = Arc::new(AtomicUsize::new(0));
         let event_lock = Arc::new(Mutex::new(()));
+        let auto_approve = Arc::new(AtomicBool::new(false));
         let shared = Shared {
             events: events_tx,
             bytes: bytes.clone(),
@@ -240,6 +242,7 @@ impl AcpConnection {
             wake: wake.clone(),
             fatal: fatal_tx,
             failed: Arc::new(AtomicBool::new(false)),
+            auto_approve: auto_approve.clone(),
             physical_exit: physical_exit.clone(),
             permission_terminal: permission_terminal.clone(),
             permission_slots: permission_slots.clone(),
@@ -325,6 +328,7 @@ impl AcpConnection {
                 bytes,
                 pending,
                 configuration,
+                auto_approve,
                 prompt_custody: AtomicBool::new(false),
                 configuration_custody: AtomicBool::new(false),
                 wake,
@@ -443,6 +447,23 @@ impl AcpConnection {
 
     pub fn set_mode(&self, mode: SessionModeId) -> Result<u64, ConnectionError> {
         self.enqueue_configuration(|id| Command::SetMode { id, mode })
+    }
+
+    pub fn set_auto_approve(&self, enabled: bool) -> Result<(), ConnectionError> {
+        if self.commands.is_closed() {
+            self.auto_approve.store(false, Ordering::Release);
+            return Err(ConnectionError::Closed);
+        }
+        self.auto_approve.store(enabled, Ordering::Release);
+        if enabled && let Err(error) = self.commands.try_send(Command::ApprovePendingPermissions) {
+            return Err(if error.is_closed() {
+                self.auto_approve.store(false, Ordering::Release);
+                ConnectionError::Closed
+            } else {
+                ConnectionError::Backpressure
+            });
+        }
+        Ok(())
     }
 
     fn enqueue_configuration(

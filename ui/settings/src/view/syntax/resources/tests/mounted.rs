@@ -324,6 +324,8 @@ fn mounted_theme_selection_persists_and_native_import_reload_preserve_preview_so
         || {
             Ok(RegistrySnapshot {
                 version: None,
+                archived_projects: Default::default(),
+                host_name: None,
                 projects: vec![],
                 workspaces: vec![],
                 workspace_naming: Default::default(),

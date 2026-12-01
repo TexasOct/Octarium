@@ -290,6 +290,7 @@ impl ViewState {
                 )
             })?;
         let ticket = connection.prepare_file_directory(capture.clone(), parent_relative)?;
+        self.dismiss_file_mutation();
         self.file_naming.set(Some(
             self.file_naming_fields
                 .open(capture, target, parent_key, trigger, ticket),

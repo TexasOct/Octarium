@@ -284,6 +284,7 @@ fn history_page_stream_exceeds_the_generic_object_limit() {
         },
         incarnation: 1,
         view: "view".into(),
+        continuity: None,
         next_older: Some("cursor".into()),
         entries: vec![WireSessionEntry {
             meta: WireEntryMetadata {

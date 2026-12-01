@@ -360,3 +360,124 @@ fn provenance_follows_the_registered_product_not_the_crate_default() {
             .is_some()
     );
 }
+
+#[test]
+fn host_auto_approve_appends_to_mode_and_exits_restricted_modes() {
+    let auto = octarium_agent_protocol::AutoApproveMode::new("turbo", "Turbo")
+        .with_description("Run all commands without restrictions.")
+        .with_companion_mode("auto")
+        .with_restricted_modes(["plan"]);
+    let mode_options = |current_mode: &str, current_model: &str| -> Vec<acp::SessionConfigOption> {
+        serde_json::from_value(json!([
+            {"id":"model", "name":"Model", "category":"model", "type":"select", "currentValue":current_model,
+             "options":[{"value":"m1", "name":"Model 1"}, {"value":"m2", "name":"Model 2"}]},
+            {"id":"mode", "name":"Mode", "category":"mode", "type":"select", "currentValue":current_mode,
+             "options":[
+                {"value":"default", "name":"Default", "description":"Ask first"},
+                {"value":"auto", "name":"Auto", "description":"Auto safe"},
+                {"value":"plan", "name":"Plan", "description":"Plan only"}
+             ]}
+        ]))
+        .unwrap()
+    };
+
+    let mut controls = Controls::new("agy").with_auto_approve(Some(auto));
+    controls.started(
+        acp::NewSessionResponse::new("session").config_options(mode_options("plan", "m1")),
+    );
+    let mode_option = controls
+        .options()
+        .into_iter()
+        .find(|o| o.id == "config:mode")
+        .unwrap();
+    assert_eq!(
+        mode_option
+            .choices
+            .iter()
+            .map(|c| c.value.as_str())
+            .collect::<Vec<_>>(),
+        ["default", "auto", "plan", "turbo"]
+    );
+    assert_eq!(mode_option.current, "plan");
+
+    // Entering Turbo from restricted "plan" switches remote mode to companion "auto".
+    let Some(OptionChange::EnterAutoApprove {
+        remote: Some(remote),
+    }) = controls.option_change(&SessionOptionChange::new("config:mode", "turbo"))
+    else {
+        panic!("expected companion mode switch when entering turbo from plan")
+    };
+    assert!(matches!(
+        remote,
+        RemoteModeChange::Configuration(id, acp::SessionConfigOptionValue::ValueId { value })
+            if id.0.as_ref() == "mode" && value.0.as_ref() == "auto"
+    ));
+
+    // Apply remote mode update to "auto", then activate host auto-approve.
+    controls.settle(mode_options("auto", "m1"));
+    controls.set_auto_approve(true);
+    assert_eq!(controls.options()[0].current, "turbo");
+
+    // Switching model while in Turbo preserves auto-approve when remote mode is unchanged.
+    controls.replace(mode_options("auto", "m2"));
+    assert!(controls.auto_approve_active());
+    assert_eq!(controls.options()[0].current, "turbo");
+
+    // Exiting Turbo back to the current underlying remote mode ("auto") requires no remote write.
+    assert!(matches!(
+        controls.option_change(&SessionOptionChange::new("config:mode", "auto")),
+        Some(OptionChange::ExitAutoApprove {
+            remote: None,
+            already_at_remote: true
+        })
+    ));
+
+    // Exiting Turbo to another remote mode ("default") issues a remote mode change.
+    assert!(matches!(
+        controls.option_change(&SessionOptionChange::new("config:mode", "default")),
+        Some(OptionChange::ExitAutoApprove {
+            remote: Some(_),
+            already_at_remote: false
+        })
+    ));
+
+    // Server-pushed remote mode transition clears host auto-approve.
+    controls.replace(mode_options("plan", "m2"));
+    assert!(!controls.auto_approve_active());
+    assert_eq!(controls.options()[0].current, "plan");
+}
+
+#[test]
+fn host_auto_approve_synthesizes_mode_when_absent_and_skips_duplicate_when_native() {
+    let auto = octarium_agent_protocol::AutoApproveMode::new("turbo", "Turbo")
+        .with_description("Run all commands without restrictions.");
+
+    let mut without_mode = Controls::new("agy").with_auto_approve(Some(auto.clone()));
+    without_mode.started(acp::NewSessionResponse::new("s1"));
+    let synthesized = without_mode.options();
+    assert_eq!(synthesized.len(), 1);
+    assert_eq!(synthesized[0].id, "octarium:mode");
+    assert_eq!(synthesized[0].category.as_deref(), Some("mode"));
+    assert_eq!(
+        synthesized[0]
+            .choices
+            .iter()
+            .map(|c| c.value.as_str())
+            .collect::<Vec<_>>(),
+        ["default", "turbo"]
+    );
+    assert!(matches!(
+        without_mode.option_change(&SessionOptionChange::new("octarium:mode", "turbo")),
+        Some(OptionChange::EnterAutoApprove { remote: None })
+    ));
+
+    let native_options: Vec<acp::SessionConfigOption> = serde_json::from_value(json!([
+        {"id":"mode", "name":"Mode", "category":"mode", "type":"select", "currentValue":"turbo",
+         "options":[{"value":"default", "name":"Default"}, {"value":"turbo", "name":"Turbo"}]}
+    ]))
+    .unwrap();
+    let mut with_native = Controls::new("agy").with_auto_approve(Some(auto));
+    with_native.started(acp::NewSessionResponse::new("s2").config_options(native_options));
+    assert!(with_native.auto_approve_active());
+    assert_eq!(with_native.options()[0].choices.len(), 2);
+}

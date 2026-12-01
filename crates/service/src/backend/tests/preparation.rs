@@ -34,6 +34,7 @@ fn final_captured_registry_removal_after_original_stop_and_client_ack() {
                 project_id: h.worker.state.services.registry.snapshot().projects[0]
                     .id
                     .clone(),
+                checkout: None,
                 name: "Sibling".into(),
                 session_ids: vec![],
             })

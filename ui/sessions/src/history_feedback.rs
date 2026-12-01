@@ -9,6 +9,7 @@ pub fn history_feedback(feedback: PagingFeedback) -> impl IntoElement {
     let PagingFeedback {
         status,
         has_earlier,
+        detached,
         local_failure,
         at_start,
         retry,
@@ -131,6 +132,34 @@ pub fn history_feedback(feedback: PagingFeedback) -> impl IntoElement {
         .inset(px(0.0))
         .pointer_events(PointerEvents::BoxNone)
         .child(earlier)
+        .child(when(
+            move || detached.and_then(|value| value.try_get()) == Some(true),
+            move || {
+                view()
+                    .absolute()
+                    .top(px(space::SM + 30.0))
+                    .left(px(0.0))
+                    .right(px(0.0))
+                    .flex_row()
+                    .justify_center()
+                    .pointer_events(PointerEvents::None)
+                    .child(
+                        text(move || {
+                            copy.with(|i18n| {
+                                i18n.borrow_mut().tr(MessageId::SessionHistoryGap, &[])
+                            })
+                        })
+                        .px(px(space::MD))
+                        .py(px(space::XS))
+                        .rounded_full()
+                        .bg(style::color(ColorRole::Overlay))
+                        .border(px(dimension::BORDER))
+                        .border_color(style::tint(ColorRole::Warning, 0.28))
+                        .text_color(style::color(ColorRole::Body))
+                        .modern_type(typography::TOOL_META),
+                    )
+            },
+        ))
 }
 
 fn earlier_failed(local_failure: Memo<bool>, remote_failed: impl FnOnce() -> bool) -> bool {

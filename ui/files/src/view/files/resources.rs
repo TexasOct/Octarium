@@ -5,11 +5,21 @@ use super::*;
 
 type CopySignal = ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>;
 
+pub type Rename = Rc<dyn Fn(ResourceTarget, ElementRef) -> Result<(), UiText>>;
+pub type Delete = Rc<dyn Fn(ResourceTarget, ElementRef) -> Result<(), UiText>>;
+
+#[derive(Clone)]
+pub struct ResourceMutators {
+    pub rename: Rename,
+    pub delete: Delete,
+}
+
 /// Injected resource effects; popup authority remains with each opening.
 pub(super) struct Actions {
     pub(super) submit: Submit,
     pub(super) open_file: Open,
     pub(super) create: Create,
+    pub(super) mutators: Option<ResourceMutators>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,11 +93,12 @@ enum Action {
     Absolute,
     Relative,
     Rename,
+    Delete,
     Copy,
     Paste,
 }
 impl Action {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 10] = [
         Self::NewFile,
         Self::NewFolder,
         Self::Open,
@@ -95,6 +106,7 @@ impl Action {
         Self::Absolute,
         Self::Relative,
         Self::Rename,
+        Self::Delete,
         Self::Copy,
         Self::Paste,
     ];
@@ -107,6 +119,7 @@ impl Action {
             Self::Absolute => MessageId::FileCopyAbsolutePath,
             Self::Relative => MessageId::FileCopyRelativePath,
             Self::Rename => MessageId::FileResourceRename,
+            Self::Delete => MessageId::FileResourceDelete,
             Self::Copy => MessageId::FileResourceCopy,
             Self::Paste => MessageId::FileResourcePaste,
         }
@@ -119,6 +132,7 @@ impl Action {
             Self::Refresh => "refresh-cw",
             Self::Absolute | Self::Relative | Self::Copy => "copy",
             Self::Rename => "pencil",
+            Self::Delete => "trash",
             Self::Paste => "clipboard",
         }
     }
@@ -148,9 +162,11 @@ fn reason<M: FilesModel>(
     target: Option<&ResourceTarget>,
     action: Action,
     model: &M,
+    has_mutators: bool,
 ) -> Option<MessageId> {
     let unavailable = match action {
-        Action::Rename => Some(MessageId::FileResourceRenameUnavailable),
+        Action::Rename if !has_mutators => Some(MessageId::FileResourceRenameUnavailable),
+        Action::Delete if !has_mutators => Some(MessageId::FileResourceDeleteUnavailable),
         Action::Copy => Some(MessageId::FileResourceCopyUnavailable),
         Action::Paste => Some(MessageId::FileResourcePasteUnavailable),
         _ => None,
@@ -161,6 +177,11 @@ fn reason<M: FilesModel>(
     let Some(target) = target.filter(|target| target.present(model)) else {
         return Some(MessageId::FileResourceStale);
     };
+    if matches!(action, Action::Rename | Action::Delete)
+        && target.path == crate::FilesTreePath::Root
+    {
+        return Some(MessageId::FileResourceStale);
+    }
     if matches!(action, Action::NewFolder) && !model.files().can_create_directory {
         return Some(MessageId::FileCreateDirectoryUnsupported);
     }
@@ -178,7 +199,7 @@ fn invoke<M: FilesModel>(
     open: &Open,
     clipboard: &dyn Fn(String),
 ) -> Result<(), UiText> {
-    if let Some(reason) = reason(target, action, model) {
+    if let Some(reason) = reason(target, action, model, false) {
         return Err(UiText::message(reason));
     }
     let target = target.expect("admitted resource target");
@@ -276,14 +297,22 @@ fn inventory<M: FilesModel>(
         submit,
         open_file: open,
         create,
+        mutators,
     } = actions;
     let popup = &menu.popup;
     let witness = menu.witness;
+    let has_mutators = mutators.is_some();
     // Actions without a backing interface are omitted, not shown disabled.
     Action::ALL
         .into_iter()
-        .filter(|action| !matches!(action, Action::Rename | Action::Copy | Action::Paste))
         .filter(|action| match action {
+            Action::Copy | Action::Paste => false,
+            Action::Rename | Action::Delete => {
+                has_mutators
+                    && target
+                        .as_ref()
+                        .is_some_and(|t| t.path != crate::FilesTreePath::Root)
+            }
             Action::Refresh => target
                 .as_ref()
                 .is_some_and(|t| t.kind == TreeProjectionKind::Directory && !t.is_symlink),
@@ -295,6 +324,7 @@ fn inventory<M: FilesModel>(
         })
         .map(|action| {
             let create = stored(create.clone());
+            let mutators = stored(mutators.clone());
             let target = stored(target.clone());
             let popup = stored(popup.clone());
             let submit = stored(submit.clone());
@@ -314,8 +344,9 @@ fn inventory<M: FilesModel>(
                 copy.with(|i18n| {
                     let mut i18n = i18n.borrow_mut();
                     let label = i18n.tr(action.label(), &[]);
-                    let reason = model
-                        .with(|model| target.with(|target| reason(target.as_ref(), action, model)));
+                    let reason = model.with(|model| {
+                        target.with(|target| reason(target.as_ref(), action, model, has_mutators))
+                    });
                     match reason {
                         Some(reason) => format!("{label} · {}", i18n.tr(reason, &[])),
                         None => label,
@@ -328,7 +359,9 @@ fn inventory<M: FilesModel>(
                 .disabled(move || {
                     blocked()
                         || model.with(|model| {
-                            target.with(|target| reason(target.as_ref(), action, model).is_some())
+                            target.with(|target| {
+                                reason(target.as_ref(), action, model, has_mutators).is_some()
+                            })
                         })
                 })
                 .on_select(move || {
@@ -345,6 +378,21 @@ fn inventory<M: FilesModel>(
                                 create_target.create_kind = FileCreateKind::Directory;
                             }
                             refused(create.with(|create| create(create_target, trigger)));
+                        }
+                        return;
+                    }
+                    if matches!(action, Action::Rename | Action::Delete) {
+                        let target = target.with(|target| target.clone());
+                        if let Some(target) = target.filter(|target| {
+                            target.path != crate::FilesTreePath::Root
+                                && model.with_untracked(|m| target.present(m))
+                        }) && let Some(mutators) = mutators.with(|m| m.clone())
+                        {
+                            refused(if matches!(action, Action::Rename) {
+                                (mutators.rename)(target, trigger)
+                            } else {
+                                (mutators.delete)(target, trigger)
+                            });
                         }
                         return;
                     }
@@ -393,6 +441,7 @@ pub(super) fn context<M: FilesModel>(
         submit,
         open_file,
         create,
+        mutators,
     } = actions;
     let trigger_ref = element_ref();
     let (scope, item, _, _) = row.get_untracked();
@@ -472,6 +521,7 @@ pub(super) fn context<M: FilesModel>(
                     submit: submit.clone(),
                     open_file: open_file.clone(),
                     create: create.clone(),
+                    mutators: mutators.clone(),
                 },
                 &menus,
                 trigger_ref,

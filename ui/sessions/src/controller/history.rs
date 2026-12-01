@@ -26,7 +26,9 @@ use octarium_ui_message::{
 mod admission;
 use super::window;
 mod logging;
+mod recovery;
 use admission::{AdmissionError, MAX_WINDOW_ENTRIES, checked_entries};
+use recovery::{Attempt, Recovery};
 #[cfg(test)]
 mod tests;
 
@@ -55,6 +57,7 @@ enum ReadState {
         revision: u64,
         retry_spent: bool,
         direction: HistoryRequest,
+        tail_anchored_at_first: bool,
     },
     Waiting {
         due: Instant,
@@ -108,6 +111,8 @@ struct PagedSession {
     join: HistoryJoin,
     revision: u64,
     read: ReadState,
+    recovery: Recovery,
+    confirmed_source: Option<octarium_api::MessageKey>,
     next_older: Option<String>,
     tail_available: bool,
     tail_anchor: Option<String>,
@@ -146,6 +151,236 @@ struct PagedSession {
 }
 
 impl PagedSession {
+    fn advance_recovery(
+        &mut self,
+        snapshot: &SessionSnapshot,
+        backend: &BackendHandle,
+        wake: Option<&Wake>,
+        generation: u64,
+        now: Instant,
+    ) -> bool {
+        if self.join != HistoryJoin::Invalid || self.read.loading() || self.stale {
+            return false;
+        }
+        if matches!(self.recovery, Recovery::Idle) {
+            let Some((upper, lower)) = snapshot
+                .read_state
+                .latest
+                .as_ref()
+                .filter(|upper| self.same_recovery_source(upper))
+                .zip(self.entries.last())
+            else {
+                return false;
+            };
+            self.recovery = Recovery::Reading {
+                attempt: Box::new(Attempt::new(
+                    generation,
+                    self.revision,
+                    now,
+                    upper.clone(),
+                    lower.meta.clone(),
+                )),
+                receipt: None,
+            };
+        }
+        let Recovery::Reading { attempt, receipt } = &mut self.recovery else {
+            return false;
+        };
+        if attempt.generation != generation
+            || attempt.revision != self.revision
+            || now >= attempt.expires
+            || snapshot.read_state.latest.as_ref().is_some_and(|latest| {
+                latest.session != attempt.upper.session
+                    || latest.source_epoch != attempt.upper.source_epoch
+                    || latest.native_session != attempt.upper.native_session
+            })
+        {
+            self.recovery = Recovery::Unavailable;
+            return false;
+        }
+        if receipt.is_some() || now < attempt.retry_at {
+            return false;
+        }
+        match backend.query(attempt.query()) {
+            Ok(request) => {
+                if let Some(wake) = wake {
+                    let _ = request.notify_when_complete(wake.clone());
+                }
+                *receipt = Some(request);
+                true
+            }
+            Err(error) => {
+                if !recovery::can_reopen(error.code) || !attempt.reopen(now + RETRY_DELAY) {
+                    self.recovery = Recovery::Unavailable;
+                }
+                true
+            }
+        }
+    }
+
+    fn same_recovery_source(&self, key: &octarium_api::MessageKey) -> bool {
+        key.session == self.key
+            && self.confirmed_source.as_ref().is_some_and(|source| {
+                source.source_epoch == key.source_epoch
+                    && source.native_session == key.native_session
+            })
+    }
+
+    fn poll_recovery(&mut self, generation: u64, now: Instant) -> bool {
+        let Recovery::Reading { attempt, receipt } = &mut self.recovery else {
+            return false;
+        };
+        let Some(request) = receipt.as_ref() else {
+            return false;
+        };
+        if attempt.generation != generation
+            || attempt.revision != self.revision
+            || now >= attempt.expires
+        {
+            self.recovery = Recovery::Unavailable;
+            return false;
+        }
+        let page = match request.try_poll() {
+            Ok(RequestPoll::Pending) => return false,
+            Err(error) if error.code == ErrorCode::Busy => return false,
+            Ok(RequestPoll::Ready(Ok(QueryResult::SessionHistoryPage(page))))
+                if page.service == self.service
+                    && page.session == self.key
+                    && page.incarnation == self.incarnation =>
+            {
+                page
+            }
+            Ok(RequestPoll::Ready(Err(error)))
+                if recovery::can_reopen(error.code) && attempt.reopen(now + RETRY_DELAY) =>
+            {
+                *receipt = None;
+                return false;
+            }
+            _ => {
+                self.recovery = Recovery::Unavailable;
+                return false;
+            }
+        };
+        match attempt.receive(&page) {
+            Ok(Some((upper, entries))) => {
+                self.recovery = Recovery::Verified {
+                    revision: attempt.revision,
+                    upper,
+                    entries,
+                };
+                true
+            }
+            Ok(None) => {
+                *receipt = None;
+                false
+            }
+            Err(()) => {
+                self.recovery = Recovery::Unavailable;
+                false
+            }
+        }
+    }
+
+    fn commit_recovery(&mut self, snapshot: &SessionSnapshot, published: &[SessionEntry]) {
+        if !matches!(self.recovery, Recovery::Verified { .. }) {
+            return;
+        }
+        let Recovery::Verified {
+            revision,
+            upper,
+            entries,
+        } = std::mem::replace(&mut self.recovery, Recovery::Unavailable)
+        else {
+            unreachable!()
+        };
+        let Some(latest) = snapshot.read_state.latest.as_ref() else {
+            return;
+        };
+        if self.revision != revision
+            || !self.same_recovery_source(&upper)
+            || !self.same_recovery_source(latest)
+            || opening_incarnation(snapshot) != self.incarnation
+        {
+            return;
+        }
+        if published.last().and_then(|entry| entry.meta.id.as_deref())
+            != Some(latest.entry_id.as_str())
+        {
+            return;
+        }
+        // A live turn may advance after the read starts. Keep the certified
+        // endpoint fixed and extend it only over directly linked committed
+        // messages from this detail publication. Never infer a link from order.
+        let (visible_prefix, suffix) = if latest == &upper {
+            (published, &[][..])
+        } else {
+            let Some(at) = published
+                .iter()
+                .position(|entry| entry.meta.id.as_deref() == Some(&upper.entry_id))
+            else {
+                return;
+            };
+            let (prefix, suffix) = published.split_at(at + 1);
+            let mut parent = upper.entry_id.as_str();
+            for entry in suffix {
+                let Some(id) = entry.meta.id.as_deref() else {
+                    return;
+                };
+                if entry.meta.parent_id.as_deref() != Some(parent) {
+                    return;
+                }
+                parent = id;
+            }
+            (prefix, suffix)
+        };
+        let Ok(merged) = checked_entries(self.entries.iter().chain(&entries).chain(suffix)) else {
+            return;
+        };
+        use octarium_domain::session::history::CanonicalEntryKind;
+        let unstable: HashSet<_> = snapshot
+            .conversation
+            .pending_appended_entries
+            .iter()
+            .chain(&snapshot.conversation.pending_history_updates)
+            .filter_map(|entry| entry.meta.id.as_deref())
+            .collect();
+        let mut visible = HashSet::new();
+        for meta in &snapshot.conversation.history_entries {
+            if let Some(id) = meta.id.as_deref()
+                && !visible.insert(id)
+            {
+                return;
+            }
+        }
+        let positions: HashMap<_, _> = merged
+            .iter()
+            .enumerate()
+            .filter_map(|(index, entry)| Some((entry.meta.id.as_deref()?, (index, &entry.meta))))
+            .collect();
+        let mut previous = None;
+        for entry in visible_prefix {
+            let Some(&(index, meta)) = entry.meta.id.as_deref().and_then(|id| positions.get(id))
+            else {
+                return;
+            };
+            if entry.meta.canonical_kind != CanonicalEntryKind::Message
+                || entry
+                    .meta
+                    .id
+                    .as_deref()
+                    .is_some_and(|id| unstable.contains(id))
+                || meta.parent_id != entry.meta.parent_id
+                || previous.is_some_and(|previous| previous >= index)
+            {
+                return;
+            }
+            previous = Some(index);
+        }
+        self.entries = merged;
+        self.revision = self.revision.saturating_add(1);
+        self.recovery = Recovery::Idle;
+    }
+
     fn new(key: SessionKey, service: ServiceId, incarnation: u64, identity: u64) -> Self {
         Self {
             key,
@@ -158,6 +393,8 @@ impl PagedSession {
             join: HistoryJoin::NoBoundary,
             revision: 0,
             read: ReadState::Idle,
+            recovery: Recovery::Idle,
+            confirmed_source: None,
             next_older: None,
             tail_available: false,
             tail_anchor: None,
@@ -210,13 +447,14 @@ impl PagedSession {
 
     #[cfg(test)]
     fn install_page(&mut self, page: SessionHistoryPage, tail: bool) -> Result<(), BackendError> {
-        self.install_older_page(page, tail, &[], |_| None)
+        self.install_older_page(page, tail, false, &[], |_| None)
     }
 
     fn install_older_page(
         &mut self,
         page: SessionHistoryPage,
         tail: bool,
+        tail_anchored_at_first: bool,
         protected: &[String],
         _verified_leaf: impl Fn(&[SessionEntry]) -> Option<(String, Option<String>)>,
     ) -> Result<(), BackendError> {
@@ -235,6 +473,11 @@ impl PagedSession {
         }
 
         let incoming = checked_entries(page.entries.iter()).map_err(admission_error)?;
+        // An exclusive strict tail request anchored at `entries[0]` returns an
+        // empty page with no continuation when `entries[0]` is already the first
+        // native record; that confirms EOF rather than a rewrite.
+        let confirmed_at_native_start =
+            tail_anchored_at_first && incoming.is_empty() && page.next_older.is_none();
         let recovering = anchored_reopen && !self.entries.is_empty();
         // A fresh view may reuse native IDs after a rewrite. Proof requires
         // an identical retained record, not merely an incoming parent ID.
@@ -259,7 +502,7 @@ impl PagedSession {
                     .entries
                     .first()
                     .and_then(|entry| entry.meta.parent_id.as_deref());
-        if recovering {
+        if recovering && !confirmed_at_native_start {
             // Same native id with the same parent link is the same record: the
             // snapshot projection and a saved-history page materialise the same
             // message differently, so payload equality is not an identity test.
@@ -588,6 +831,22 @@ impl HistoryPager {
             );
             affected.push(key.clone());
         }
+        if generation == published
+            && let Some(backend) = backend
+        {
+            for (key, session) in sessions.iter_mut() {
+                if admitted >= MAX_RETRY_ADMISSIONS {
+                    break;
+                }
+                if let Some(snapshot) = snapshots.get(key)
+                    && backend.identity() == session.service
+                    && opening_incarnation(snapshot) == session.incarnation
+                    && session.advance_recovery(snapshot, backend, wake, generation, now)
+                {
+                    admitted += 1;
+                }
+            }
+        }
         affected
     }
 
@@ -596,7 +855,16 @@ impl HistoryPager {
     pub(super) fn pending(&self) -> Vec<SessionKey> {
         self.sessions
             .iter()
-            .filter(|(_, session)| matches!(session.read, ReadState::InFlight { .. }))
+            .filter(|(_, session)| {
+                matches!(session.read, ReadState::InFlight { .. })
+                    || matches!(
+                        session.recovery,
+                        Recovery::Reading {
+                            receipt: Some(_),
+                            ..
+                        }
+                    )
+            })
             .map(|(key, _)| key.clone())
             .collect()
     }
@@ -613,7 +881,8 @@ impl HistoryPager {
             session.read = ReadState::Idle;
             return true;
         }
-        self.poll_with(key, |request| request.try_poll())
+        let recovered = session.poll_recovery(generation, self.clock.now());
+        self.poll_with(key, |request| request.try_poll()) || recovered
     }
 
     #[cfg(test)]
@@ -645,6 +914,7 @@ impl HistoryPager {
             generation,
             retry_spent,
             direction,
+            tail_anchored_at_first,
             ..
         } = &session.read
         else {
@@ -661,6 +931,7 @@ impl HistoryPager {
         let generation = *generation;
         let retry_spent = *retry_spent;
         let direction = *direction;
+        let tail_anchored_at_first = *tail_anchored_at_first;
         session.read = ReadState::Idle;
         match polled {
             Ok(QueryResult::SessionHistoryPage(page)) => {
@@ -676,6 +947,7 @@ impl HistoryPager {
                         .install_older_page(
                             (*page).clone(),
                             direction == HistoryRequest::Tail,
+                            tail_anchored_at_first,
                             &protected,
                             |chunk| transcripts.newest_verified_in(key, chunk),
                         )
@@ -1007,6 +1279,8 @@ impl HistoryPager {
                 session.read = ReadState::Idle;
                 session.error = None;
                 session.entries.clear();
+                session.recovery = Recovery::Idle;
+                session.confirmed_source = None;
                 session.stale = false;
                 session.view = None;
                 session.pages = 0;
@@ -1174,6 +1448,7 @@ impl HistoryPager {
         self.invalidate_viewport(key);
         if let Some(session) = self.sessions.get_mut(key) {
             session.read = ReadState::Idle;
+            session.recovery = Recovery::Idle;
             session.parked_navigation_sequence = session.navigation_sequence;
             session.parked_viewport_sequence = session.viewport_sequence;
         }
@@ -1218,6 +1493,7 @@ impl HistoryPager {
             session.incarnation = incarnation;
             session.invalidate_viewport();
             session.read = ReadState::Idle;
+            session.recovery = Recovery::Idle;
             session.view = None;
             session.next_older = None;
             session.stale = session.pages > 0;
@@ -1231,6 +1507,7 @@ impl HistoryPager {
         service: &ServiceId,
         snapshot: &SessionSnapshot,
     ) -> Option<(Arc<Vec<TranscriptRow>>, u64)> {
+        self.fence_source(snapshot);
         let incarnation = opening_incarnation(snapshot);
         if let Some(previous) = self.sessions.get(key)
             && previous.service != *service
@@ -1270,14 +1547,30 @@ impl HistoryPager {
             session.source_file = Some(file.clone());
         }
         session.update_tail(snapshot);
-        // IM window: the committed list the client owns. Published messages
-        // after the retained tail are appended, so a sliding published window
-        // can never take rows away from the reader.
-        window::absorb(
-            &mut session.entries,
-            published_entries(snapshot),
-            MAX_WINDOW_ENTRIES,
-        );
+        // Only overlap with the committed boundary advances the retained list.
+        // The projection may still show the latest window as an unverified tail.
+        let published = published_entries(snapshot);
+        session.commit_recovery(snapshot, &published);
+        let changed_source = session.confirmed_source.is_some()
+            && snapshot
+                .read_state
+                .latest
+                .as_ref()
+                .is_some_and(|latest| !session.same_recovery_source(latest));
+        let absorption = if changed_source {
+            session.recovery = Recovery::Unavailable;
+            window::Absorption::Detached
+        } else {
+            window::absorb(&mut session.entries, published, MAX_WINDOW_ENTRIES)
+        };
+        if absorption == window::Absorption::Joined {
+            session.recovery = Recovery::Idle;
+            // Preserve the old source identity if this publication lacks a
+            // durable watermark. It must not rebind that prefix to a new source.
+            if session.confirmed_source.is_none() {
+                session.confirmed_source = snapshot.read_state.latest.clone();
+            }
+        }
         let previous_summary = session.summary;
         let previous_join = session.join;
         let reader = if session.pages == 0 {
@@ -1292,8 +1585,13 @@ impl HistoryPager {
             (session.revision, reader),
             session.identity,
         );
-        // The client owns the tail: new messages arrive through `absorb`, so a
-        // detached prefix never implies a newer read to seed.
+        let join = match absorption {
+            window::Absorption::Detached => HistoryJoin::Invalid,
+            window::Absorption::NoEvidence if previous_join == HistoryJoin::Invalid => {
+                HistoryJoin::Invalid
+            }
+            _ => join,
+        };
         let namespace = self
             .transcripts
             .reading_namespace(service, snapshot, session.identity);
@@ -1361,21 +1659,39 @@ impl HistoryPager {
 
 /// The committed messages one publication carries, as window entries.
 fn published_entries(snapshot: &SessionSnapshot) -> Vec<SessionEntry> {
-    use octarium_domain::TimelineItem;
+    use octarium_domain::{TimelineItem, session::history::CanonicalEntryKind};
+    let pending: HashSet<_> = snapshot
+        .conversation
+        .pending_appended_entries
+        .iter()
+        .chain(&snapshot.conversation.pending_history_updates)
+        .filter_map(|entry| entry.meta.id.as_deref())
+        .collect();
     snapshot
         .conversation
         .timeline
         .iter()
-        .filter_map(|item| {
-            let TimelineItem::HistoryMessage(message) = item else {
-                return None;
-            };
+        .filter_map(|item| match item {
+            TimelineItem::HistoryMessage(message) => Some(message),
+            _ => None,
+        })
+        .map_while(|message| {
             let id = message.source_entry_id.as_deref()?;
-            let meta = snapshot
+            if pending.contains(id) {
+                return None;
+            }
+            let mut matching = snapshot
                 .conversation
                 .history_entries
                 .iter()
-                .find(|meta| meta.id.as_deref() == Some(id))?;
+                .filter(|meta| meta.id.as_deref() == Some(id));
+            let meta = matching.next()?;
+            // Windowed publications strip pending payloads but mark their metadata
+            // Unknown. Do not retain these messages or cross them, even if a later
+            // message is confirmed. The renderer still receives the whole snapshot.
+            if meta.canonical_kind != CanonicalEntryKind::Message || matching.next().is_some() {
+                return None;
+            }
             Some(SessionEntry {
                 meta: meta.clone(),
                 kind: octarium_domain::session::history::SessionEntryKind::Message(message.clone()),
@@ -1387,19 +1703,28 @@ fn published_entries(snapshot: &SessionSnapshot) -> Vec<SessionEntry> {
 fn tail_available(snapshot: &SessionSnapshot) -> bool {
     snapshot.reading_window.is_some_and(|window| {
         if window.timeline_start == 0 {
-            if let Some(boundary) = oldest_native_boundary(snapshot) {
-                if reaches_root_in_snapshot(snapshot, boundary) {
-                    return false;
-                }
-            } else if !snapshot.conversation.timeline.iter().any(|item| {
-                matches!(
-                    item,
-                    octarium_domain::TimelineItem::HistoryMessage(_)
-                        | octarium_domain::TimelineItem::Compaction(_)
-                )
-            }) {
-                // A brand-new live session (or empty timeline) with no clipped
-                // items has no saved history before the visible window.
+            if let Some(boundary) = oldest_native_boundary(snapshot)
+                && reaches_root_in_snapshot(snapshot, boundary)
+            {
+                return false;
+            }
+            // In an unclipped timeline, a live-only message before any
+            // committed history item (or a timeline with no committed history
+            // items at all) has no saved history before the visible window.
+            let starts_with_live_only =
+                snapshot
+                    .conversation
+                    .timeline
+                    .iter()
+                    .find_map(|item| match item {
+                        octarium_domain::TimelineItem::Message(message) => {
+                            Some(message.source_entry_id.is_none())
+                        }
+                        octarium_domain::TimelineItem::HistoryMessage(_)
+                        | octarium_domain::TimelineItem::Compaction(_) => Some(false),
+                        _ => None,
+                    });
+            if matches!(starts_with_live_only, None | Some(true)) {
                 return false;
             }
         }
@@ -1446,6 +1771,11 @@ fn oldest_native_boundary(
                 message.source_entry_id.as_deref()
             }
             TimelineItem::Compaction(compaction) => compaction.producer_id(),
+            TimelineItem::Marker(marker) => marker
+                .id
+                .strip_suffix(":model")
+                .or_else(|| marker.id.strip_suffix(":thinking")),
+            TimelineItem::Unknown(item) => item.source_entry_id.as_deref(),
             _ => None,
         })?;
     snapshot
@@ -1517,6 +1847,14 @@ fn admit_page(
     let revision = session.revision;
     let strict_anchor =
         before.is_none() && anchor.is_some() && backend.supports_strict_history_anchor();
+    let tail_anchored_at_first = direction == HistoryRequest::Tail
+        && strict_anchor
+        && anchor.is_some()
+        && anchor.as_deref()
+            == session
+                .entries
+                .first()
+                .and_then(|entry| entry.meta.id.as_deref());
     match backend.query(Query::SessionHistoryPage {
         session: session.key.clone(),
         anchor,
@@ -1533,6 +1871,7 @@ fn admit_page(
                 revision,
                 retry_spent: retry,
                 direction,
+                tail_anchored_at_first,
             };
             session.error = None;
             logging::page_requested(

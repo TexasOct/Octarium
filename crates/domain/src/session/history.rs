@@ -223,6 +223,52 @@ pub enum CanonicalEntryKind {
     Other,
 }
 
+/// Adapter-certified continuity evidence for entries in one pinned history page.
+///
+/// Regular paging works when this is absent. When present, each listed entry
+/// index is certified by the adapter within this pinned view to carry complete,
+/// source-owned `(meta.id, meta.parent_id)` predecessor links, without relying
+/// on transport order or omitting uncertified sibling fragments.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct HistoryPageContinuity {
+    /// Strictly increasing 0-based indices into the enclosing page's `entries`.
+    pub certified_entries: Vec<u16>,
+}
+
+impl HistoryPageContinuity {
+    pub fn from_mask(mask: &[bool]) -> Self {
+        let certified_entries = mask
+            .iter()
+            .enumerate()
+            .filter_map(|(index, &certified)| {
+                certified.then(|| u16::try_from(index).ok()).flatten()
+            })
+            .collect();
+        Self { certified_entries }
+    }
+
+    pub fn all(entry_count: usize) -> Self {
+        Self::from_mask(&vec![true; entry_count])
+    }
+
+    pub fn is_valid_for(&self, entry_count: usize) -> bool {
+        let mut previous = None;
+        for &index in &self.certified_entries {
+            if usize::from(index) >= entry_count || previous.is_some_and(|prev| prev >= index) {
+                return false;
+            }
+            previous = Some(index);
+        }
+        true
+    }
+
+    pub fn is_certified(&self, index: usize) -> bool {
+        u16::try_from(index)
+            .ok()
+            .is_some_and(|index| self.certified_entries.binary_search(&index).is_ok())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct EntryMetadata {

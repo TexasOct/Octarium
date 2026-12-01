@@ -12,13 +12,13 @@ use std::{
 
 use image::ImageDecoder as _;
 
-mod native;
+pub(crate) mod native;
 pub use native::{
-    ImageLabels, ImageOverlayHost, compact_preview, mount, mount_compact,
-    mount_transcript_thumbnail, mount_viewer, mount_with_labels,
+    ImageLabels, ImageOverlayHost, compact_preview, mount, mount_compact, mount_document_image,
+    mount_tab_image, mount_transcript_thumbnail, mount_viewer, mount_with_labels,
 };
 
-const MAX_ENCODED_BYTES: usize = 32 * 1024 * 1024;
+pub(crate) const MAX_ENCODED_BYTES: usize = 32 * 1024 * 1024;
 const MAX_PIXELS: u64 = 16 * 1024 * 1024;
 const MAX_DIMENSION: u32 = 32_768;
 const THUMBNAIL_EDGE: u32 = 512;

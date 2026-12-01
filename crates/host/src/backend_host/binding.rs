@@ -287,7 +287,7 @@ fn target_facts(
         .projects
         .get(&definition.project_id)
         .ok_or_else(|| error("target project is not registered"))?;
-    let service = WorkspaceService::for_workspace(project.id.as_path(), target.workspace.clone())
+    let service = WorkspaceService::for_workspace(definition.root(), target.workspace.clone())
         .map_err(|e| HostError::Workspace(e.to_string()))?;
     facts.root = Some(service.root().to_path_buf());
     #[cfg(unix)]

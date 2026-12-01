@@ -134,11 +134,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         fence
             .validate()
             .map_err(|error| log_refusal(history_authority_cause(&error), error))?;
-        let project = self
+        let root = self
             .state
             .services
             .registry
-            .committed_project(&key.workspace.workspace)
+            .committed_workspace_root(&key.workspace.workspace)
             .map_err(|error| log_refusal(history_authority_cause(&error), error))?
             .ok_or_else(|| {
                 log_refusal(
@@ -146,7 +146,6 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     BackendError::new(ErrorCode::NotFound, "history workspace is not registered"),
                 )
             })?;
-        let root = project.as_path().to_path_buf();
         let catalog = fence.authority.clone().expect("admitted page authority");
         let runtime = &self.state.services.runtime;
         let index_bookmark = required.is_some()

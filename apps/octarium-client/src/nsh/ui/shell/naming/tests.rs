@@ -1,6 +1,7 @@
 //! The production dialog receives native input events; OS readback is a separate gate.
 mod arbitration;
 mod file_create;
+mod file_mutate;
 mod recovery;
 
 use std::{cell::RefCell, rc::Rc};

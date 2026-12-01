@@ -92,6 +92,7 @@ pub struct HistoryPaging {
 pub struct PagingFeedback {
     pub status: Option<Memo<Option<HistoryReadStatus>>>,
     pub has_earlier: Option<Memo<bool>>,
+    pub detached: Option<Memo<bool>>,
     pub local_failure: Memo<bool>,
     pub at_start: ReadSignal<bool>,
     pub retry: Rc<dyn Fn()>,
@@ -1551,6 +1552,7 @@ fn transcript_inner<Feedback: IntoElement>(
         .child(feedback(PagingFeedback {
             status: feedback_paging.as_ref().map(|paging| paging.status),
             has_earlier: feedback_paging.as_ref().map(|paging| paging.has_earlier),
+            detached: feedback_paging.as_ref().map(|paging| paging.detached),
             local_failure: local_failed,
             at_start: at_start.read_only(),
             retry: Rc::new(move || request(true)),
