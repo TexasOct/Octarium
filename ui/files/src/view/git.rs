@@ -15,11 +15,13 @@ use octarium_i18n::{
 
 mod changes;
 mod head;
+mod patch_view;
 mod presentation;
 mod start;
 mod status;
 #[cfg(test)]
 mod tests;
+pub mod tiled;
 
 /// The window's resolved, reactive locale; changing it preserves Git selections.
 pub type GitCopy = ReadSignal<Rc<RefCell<I18n>>>;
@@ -35,9 +37,79 @@ fn count(copy: GitCopy, id: MessageId, value: usize) -> String {
     })
 }
 use octarium_ui_surface::{DrawerPage, Page, PageDescriptor, PageId};
-use octarium_ui_theme::style::{self, ModernStyled, dimension, space};
+use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space, typography};
 
 use super::FilesModel;
+
+fn compact_git_segment(icon: &str) -> nsh_base::ButtonElement {
+    style::equal_segment(icon)
+        .modern_type(typography::TAB)
+        .min_h(px(dimension::GIT_FIELD_HEIGHT))
+        .px(px(space::XS))
+        .py(px(space::XXS))
+        .gap(px(space::XS))
+}
+
+fn changed_file_icon() -> Svg {
+    style::icon("file")
+        .size(px(dimension::FILE_TREE_ICON))
+        .flex_none()
+        .text_color(style::color(ColorRole::Quiet))
+        .pointer_events(nsh_core::PointerEvents::None)
+}
+
+fn git_field_height() -> impl Fn() -> f32 + Copy {
+    let type_role = style::ui_type(typography::TAB);
+    move || {
+        dimension::GIT_FIELD_HEIGHT
+            .max(type_role().line_height + (space::XS + dimension::BORDER) * 2.0)
+    }
+}
+
+fn git_field_frame<T: ModernStyled>(element: T) -> T {
+    let height = git_field_height();
+    element
+        .h(move || px(height()))
+        .modern_type(typography::TAB)
+        .text_color(style::color(ColorRole::Body))
+        .modern_inset()
+        .border(px(dimension::BORDER))
+        .border_color(style::color(ColorRole::SoftBorder))
+        .px(px(space::SM))
+}
+
+fn git_field_icon(name: &str) -> Svg {
+    style::icon(name)
+        .size(px(dimension::COMPACT_ICON))
+        .flex_none()
+        .text_color(style::color(ColorRole::Muted))
+        .pointer_events(nsh_core::PointerEvents::None)
+}
+
+fn git_search_field(input: impl ModernStyled + IntoElement) -> View {
+    // The native input owns the full field, including the area under the SVG.
+    view()
+        .relative()
+        .min_w(px(0.0))
+        .child(
+            git_field_frame(input)
+                .w_full()
+                .pr(px(space::SM))
+                .pl(px(space::SM + dimension::COMPACT_ICON + space::XS)),
+        )
+        .child(
+            view()
+                .absolute()
+                .left(px(space::SM))
+                .top(px(0.0))
+                .bottom(px(0.0))
+                .flex_row()
+                .items_center()
+                .pointer_events(nsh_core::PointerEvents::None)
+                .child(git_field_icon("search")),
+        )
+}
+
 use crate::{
     git::{
         reader::{GitAction, GitIntent, GitLogPage, GitPresence, GitScope, GitView, LOG_PAGE},
@@ -58,7 +130,7 @@ pub type Submit = Rc<dyn Fn(GitIntent) -> Result<(), String>>;
 
 /// Diameter of a commit's rail mark.
 const RAIL_DOT: f32 = 9.0;
-const HISTORY_ROW_HEIGHT: f32 = 44.0;
+const HISTORY_ROW_HEIGHT: f32 = 50.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum GitTab {
@@ -112,6 +184,7 @@ impl Hash for HistoryIdentity {
         self.1.repository.worktree_root.hash(state);
         self.1.repository.workspace_root.hash(state);
         self.1.commit.oid.hash(state);
+        self.1.range_base.hash(state);
     }
 }
 
@@ -155,10 +228,14 @@ fn repository<M: FilesModel>(model: &Signal<M>) -> bool {
 }
 
 fn file_available(view: &GitView, identity: &FileIdentity) -> bool {
-    history_available(view, &identity.0)
+    !view.loading
+        && view.scope.as_ref() == Some(&identity.0.0)
+        && view.knows_commit(&identity.0.1)
         && view.target.as_ref() == Some(&identity.0.1)
         && view.changes.as_ref().is_some_and(|changes| {
-            changes.commit == identity.0.1.commit && changes.files.contains(&identity.1)
+            changes.commit == identity.0.1.commit
+                && changes.base == identity.0.1.comparison_base()
+                && changes.files.contains(&identity.1)
         })
 }
 
@@ -172,9 +249,8 @@ pub fn git_panel_localized<M: FilesModel>(
     copy: GitCopy,
 ) -> impl IntoElement {
     let refused = signal(None::<(GitScope, String)>);
-    // Fold state is a view concern, keyed by path so a refresh cannot move it to
-    // a neighbour. New directories arrive expanded.
-    let folded = signal(std::collections::BTreeSet::<String>::new());
+    let tile = use_context::<tiled::OpenGitTile>();
+    let has_tile = tile.is_some();
     // A form the reader asked for, not a step the repository derived. It is
     // cleared as soon as the fact it writes becomes true.
     let requested = signal(None::<SetupStep>);
@@ -191,7 +267,7 @@ pub fn git_panel_localized<M: FilesModel>(
     let preferred_history_height = signal(None::<f32>);
     let history_split = computed(move || {
         let size = history_body_size.get();
-        let has_detail = model.with(|m| m.git().target.is_some());
+        let has_detail = !has_tile && model.with(|m| m.git().target.is_some());
         let seam = if has_detail {
             dimension::RESIZE_HANDLE.min(size.height.0)
         } else {
@@ -339,6 +415,7 @@ pub fn git_panel_localized<M: FilesModel>(
     let setup_submit = submit.clone();
     let history = submit.clone();
     let tab_submit = submit.clone();
+    let tab_type = style::ui_type(typography::TAB);
     let back_submit = submit.clone();
     let older_submit = submit.clone();
     let newer_submit = submit.clone();
@@ -589,6 +666,7 @@ pub fn git_panel_localized<M: FilesModel>(
                                     workspace: snapshot.workspace.clone(),
                                     repository: snapshot.repository.clone(),
                                     commit: commit.clone(),
+                                    range_base: None,
                                 },
                                 index > 0 || view.log_offset > 0,
                                 index + 1 < len || view.log_has_older,
@@ -599,12 +677,14 @@ pub fn git_panel_localized<M: FilesModel>(
                 .unwrap_or_default()
         })
     });
+    let open_commit = tile.clone();
     let scroll_load_older = load_older.clone();
     let scroll_load_newer = load_newer.clone();
     let history_list = virtual_list(
         move || history_rows.with(Vec::len),
         move |position| {
             let history = history.clone();
+            let open_commit = open_commit.clone();
             let bound =
                 computed(move || history_rows.with(|rows| rows.get(position.index()).cloned()));
             view()
@@ -616,10 +696,23 @@ pub fn git_panel_localized<M: FilesModel>(
                     |row| HistoryIdentity(row.0.clone(), row.2.clone()),
                     move |commit, _| {
                         let history = history.clone();
+                        let open_commit = open_commit.clone();
                         let row = commit.get_untracked();
                         let identity = Rc::new(HistoryIdentity(row.0, row.2));
                         let enabled_identity = identity.clone();
                         let head_commit = move || head::is_head(model, &commit.get().2.commit.oid);
+                        let selected = move || {
+                            model.with(|m| m.git().target.as_ref() == Some(&commit.get().2))
+                        };
+                        let totals = computed(move || {
+                            model.with(|m| {
+                                let git = m.git();
+                                if git.scope.as_ref() != Some(&commit.get().0) || !selected() {
+                                    return None;
+                                }
+                                commit_line_totals(git.changes.as_deref()?)
+                            })
+                        });
                         read_button()
                             .h(px(HISTORY_ROW_HEIGHT))
                             .flex_none()
@@ -640,14 +733,10 @@ pub fn git_panel_localized<M: FilesModel>(
                                     || !model
                                         .with(|m| history_available(m.git(), &enabled_identity))
                             })
-                            .selected(move || {
-                                model.with(|m| {
-                                    m.git()
-                                        .target
-                                        .as_ref()
-                                        .is_some_and(|t| *t == commit.get().2)
-                                })
-                            })
+                            .px(px(0.0))
+                            .selected(selected)
+                            .selected_style(|s| s.bg(style::color(style::ColorRole::Inset)))
+                            .focus_visible(|s| s.bg(style::tint(style::ColorRole::Focus, 0.15)))
                             .on_press(move || {
                                 let row = commit.get_untracked();
                                 let current = model.with_untracked(|m| m.git().clone());
@@ -657,6 +746,10 @@ pub fn git_panel_localized<M: FilesModel>(
                                     || row.1 != current.generation
                                     || !history_available(&current, &identity)
                                 {
+                                    return;
+                                }
+                                if let Some(open) = &open_commit {
+                                    (open.0)(identity.0.clone(), Some(identity.1.clone()));
                                     return;
                                 }
                                 let _ = history(GitIntent {
@@ -714,13 +807,31 @@ pub fn git_panel_localized<M: FilesModel>(
                                                     }),
                                             ),
                                     )
-                                    // Two lines: what the commit says, then who wrote it
-                                    // and when.
+                                    // Keep the rail outside the card; each card shares the
+                                    // same two baselines even when detail stats arrive later.
                                     .child(
                                         view()
                                             .flex_col()
                                             .flex_1()
                                             .min_w(px(0.0))
+                                            .px(px(space::SM))
+                                            .py(px(space::XS))
+                                            .rounded(px(style::shape::CONTROL))
+                                            .bg(move || {
+                                                style::color(if selected() {
+                                                    style::ColorRole::Selection
+                                                } else {
+                                                    style::ColorRole::Inset
+                                                })
+                                            })
+                                            .border(px(dimension::BORDER))
+                                            .border_color(move || {
+                                                style::color(if selected() {
+                                                    style::ColorRole::SelectionBorder
+                                                } else {
+                                                    style::ColorRole::SoftBorder
+                                                })
+                                            })
                                             .child(
                                                 view()
                                                     .flex_row()
@@ -750,19 +861,44 @@ pub fn git_panel_localized<M: FilesModel>(
                                                     })),
                                             )
                                             .child(
-                                                text(move || {
-                                                    let c = commit.get().2.commit;
-                                                    head::commit_meta(
-                                                        copy,
-                                                        &c.oid,
-                                                        &c.author,
-                                                        c.committed_at,
+                                                view()
+                                                    .flex_row()
+                                                    .items_center()
+                                                    .min_w(px(0.0))
+                                                    .gap(px(space::XS))
+                                                    .child(
+                                                        text(move || {
+                                                            let c = commit.get().2.commit;
+                                                            format!(
+                                                                "{} · {}",
+                                                                c.author,
+                                                                head::commit_time(
+                                                                    copy,
+                                                                    c.committed_at
+                                                                )
+                                                            )
+                                                        })
+                                                        .modern_secondary()
+                                                        .min_w(px(0.0))
+                                                        .flex_1()
+                                                        .truncate(),
                                                     )
-                                                })
-                                                .modern_type(style::typography::SECONDARY)
-                                                .text_color(style::color(style::ColorRole::Quiet))
-                                                .min_w(px(0.0))
-                                                .truncate(),
+                                                    .child(dynamic(move || {
+                                                        totals.get().map(line_counts)
+                                                    }))
+                                                    .child(
+                                                        text(move || {
+                                                            head::short_oid(
+                                                                &commit.get().2.commit.oid,
+                                                            )
+                                                        })
+                                                        .modern_type(style::typography::SECONDARY)
+                                                        .text_color(style::color(
+                                                            style::ColorRole::Accent,
+                                                        ))
+                                                        .tabular_nums()
+                                                        .flex_none(),
+                                                    ),
                                             ),
                                     ),
                             )
@@ -823,8 +959,12 @@ pub fn git_panel_localized<M: FilesModel>(
                 |s| s.hidden(),
             )
             .child(
-                style::compact_label_action("arrow-down")
-                    .w_full()
+                octarium_ui_component::button::labeled_button(
+                    octarium_ui_component::button::ButtonTone::Ghost,
+                    octarium_ui_component::button::ButtonSize::Compact,
+                    "arrow-down",
+                )
+                .w_full()
                     .justify_center()
                     .disabled(move || disabled.get())
                     .accessibility_label(move || {
@@ -869,231 +1009,11 @@ pub fn git_panel_localized<M: FilesModel>(
                 move || text(move || tr(copy, MessageId::GitEmptyLog)).modern_secondary(),
             )),
     );
-    let commit_file_rows = computed(move || {
-        model.with(|m| {
-            m.git()
-                .scope
-                .as_ref()
-                .zip(m.git().target.as_ref())
-                .zip(m.git().changes.as_ref())
-                .map(|((scope, target), changes)| {
-                    changes::rows(&changes.files, &folded.get())
-                        .into_iter()
-                        .map(|row| (scope.clone(), m.git().generation, target.clone(), row))
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default()
-        })
+    let commit_content = commit_detail(model, files, disabled, copy, None, None);
+    let admission_error = computed(move || {
+        let (scope, error) = refused.get()?;
+        model.with(|m| (m.git().scope.as_ref() == Some(&scope)).then_some(error))
     });
-    let commit_content = view()
-        .px(px(dimension::FILE_TREE_INSET_X))
-        .pt(px(space::XS))
-        .pb(px(space::SM))
-        .gap(px(space::XS))
-        .child(
-            virtual_list(
-                move || commit_file_rows.with(Vec::len),
-                move |position| {
-                    let files = files.clone();
-                    let folded = folded.clone();
-                    let bound = computed(move || {
-                        commit_file_rows.with(|rows| rows.get(position.index()).cloned())
-                    });
-                    view().w_full().min_w(px(0.0)).child(each(
-                        move || bound.get().into_iter().collect::<Vec<_>>(),
-                        |row| {
-                            ChangeIdentity(
-                                HistoryIdentity(row.0.clone(), row.2.clone()),
-                                row.3.key.clone(),
-                            )
-                        },
-                        move |row, _| {
-                            let files = files.clone();
-                            let folded = folded.clone();
-                            let (scope, generation, target, entry): (
-                                GitScope,
-                                u64,
-                                GitCommitTarget,
-                                changes::ChangeRow,
-                            ) = row.get_untracked();
-                            let key = entry.key.clone();
-                            let name = entry.name.clone();
-                            let directory = entry.directory;
-                            let expanded = entry.expanded;
-                            let change = entry.change;
-                            // The row already carries the file's position; a press
-                            // never rescans the list by path.
-                            let file = entry.file.and_then(|index| {
-                                model.with_untracked(|m| {
-                                    m.git()
-                                        .changes
-                                        .as_ref()
-                                        .and_then(|changes| changes.files.get(index).cloned())
-                                })
-                            });
-                            let identity = Rc::new(HistoryIdentity(scope.clone(), target.clone()));
-                            let available = {
-                                let identity = identity.clone();
-                                let file = file.clone();
-                                move || {
-                                    file.clone().is_some_and(|candidate| {
-                                        model.with(|m| {
-                                            file_available(
-                                                m.git(),
-                                                &FileIdentity((*identity).clone(), candidate),
-                                            )
-                                        })
-                                    })
-                                }
-                            };
-                            let available = Rc::new(available);
-                            let enabled = available.clone();
-                            let label = key.clone();
-
-                            view()
-                                .flex_row()
-                                .items_center()
-                                .min_w(px(0.0))
-                                .h(px(dimension::FILE_TREE_ROW_HEIGHT))
-                                .child(dynamic(move || style::git_tree_guides(entry.depth)))
-                                .child(
-                                    style::files_tree_row()
-                                        .flex_1()
-                                        .min_w(px(0.0))
-                                        .role(AccessibilityRole::Button)
-                                        .accessibility_state(move || nsh_core::AccessibilityState {
-                                            expanded: directory.then_some(expanded),
-                                            ..nsh_core::AccessibilityState::default()
-                                        })
-                                        .label(move || match change {
-                                            Some(change) if !directory => format!(
-                                                "{} · {}",
-                                                tr(copy, status::change_label(change)),
-                                                label
-                                            ),
-                                            _ => label.clone(),
-                                        })
-                                        .disabled(move || {
-                                            disabled.get() || (!directory && !enabled())
-                                        })
-                                        .on_press({
-                                            let files = files.clone();
-                                            let folded = folded.clone();
-                                            let scope = scope.clone();
-                                            let target = target.clone();
-                                            let key = key.clone();
-                                            let file = file.clone();
-                                            move || {
-                                                if disabled.get_untracked() {
-                                                    return;
-                                                }
-                                                if directory {
-                                                    let mut next = folded.get_untracked();
-                                                    if !next.remove(&key) {
-                                                        next.insert(key.clone());
-                                                    }
-                                                    folded.set(next);
-                                                    return;
-                                                }
-                                                let current =
-                                                    model.with_untracked(|m| m.git().clone());
-                                                let Some(candidate) = file.clone() else {
-                                                    return;
-                                                };
-                                                if current.generation != generation
-                                                    || current.scope.as_ref() != Some(&scope)
-                                                    || current.target.as_ref() != Some(&target)
-                                                    || !file_available(
-                                                        &current,
-                                                        &FileIdentity(
-                                                            HistoryIdentity(
-                                                                scope.clone(),
-                                                                target.clone(),
-                                                            ),
-                                                            candidate.clone(),
-                                                        ),
-                                                    )
-                                                {
-                                                    return;
-                                                }
-                                                let _ = files(GitIntent {
-                                                    scope: scope.clone(),
-                                                    generation: current.generation,
-                                                    action: GitAction::Diff(
-                                                        target.clone(),
-                                                        candidate,
-                                                    ),
-                                                });
-                                            }
-                                        })
-                                        .child(when(move || directory, {
-                                            let icon_name = entry.name.clone();
-                                            move || {
-                                                let icon_name = icon_name.clone();
-                                                nsh_core::element::svg(move || {
-                                                    icons::source(
-                                                        &TreeProjectionKind::Directory,
-                                                        &icon_name,
-                                                        expanded,
-                                                        false,
-                                                    )
-                                                })
-                                                .size(px(dimension::FILE_TREE_ICON))
-                                                .flex_none()
-                                            }
-                                        }))
-                                        .child(
-                                            text(move || name.clone())
-                                                .text_color(move || {
-                                                    style::color(change.map_or(
-                                                        style::ColorRole::Text,
-                                                        status::tone,
-                                                    ))
-                                                })
-                                                .flex_1()
-                                                .min_w(px(0.0))
-                                                .truncate(),
-                                        ),
-                                )
-                        },
-                    ))
-                },
-            )
-            .viewport(ListViewport::Parent)
-            .estimated_item_size(px(dimension::FILE_TREE_ROW_HEIGHT))
-            .w_full()
-            .min_w(px(0.0))
-            .keys(move || {
-                commit_file_rows.with(|rows| {
-                    rows.iter()
-                        .map(|row| {
-                            ChangeIdentity(
-                                HistoryIdentity(row.0.clone(), row.2.clone()),
-                                row.3.key.clone(),
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                })
-            }),
-        )
-        .child(
-            octarium_ui_component::surface::code_box()
-                .style_when(
-                    move || model.with(|m| m.git().diff.is_none()),
-                    |s| s.hidden(),
-                )
-                .child(
-                    text(move || {
-                        model.with(|m| {
-                            m.git().diff.as_ref().map_or_else(String::new, |diff| {
-                                presentation::diff_text(&diff.content, copy)
-                            })
-                        })
-                    })
-                    .modern_type(style::typography::CODE)
-                    .font_family("monospace"),
-                ),
-        );
     view()
         .flex_col()
         .flex_1()
@@ -1139,69 +1059,61 @@ pub fn git_panel_localized<M: FilesModel>(
                             move || {
                                 let worktree = form;
                                 let remote = form;
-                                let branch_label =
-                                    move || Some(tr(copy, MessageId::GitSetupWorktreeTitle).into());
-                                let remote_label =
-                                    move || Some(tr(copy, MessageId::GitSetupRemoteTitle).into());
                                 view()
                                     .flex_row()
                                     .items_center()
                                     .gap(px(space::XXS))
                                     .child(
-                                        octarium_ui_component::button::toolbar_icon_button(
+                                        tiled::icon_action(
                                             "worktree",
-                                            dimension::CONTROL_HEIGHT,
+                                            copy,
+                                            MessageId::GitSetupWorktreeTitle,
                                         )
-                                        .accessibility_label(branch_label)
                                         // A linked worktree needs a commit to branch from.
                                         .disabled(move || model.with(|m| m.git().unborn()))
                                         .selected(move || {
                                             worktree.get() == Some(SetupStep::Worktree)
                                         })
-                                        .on_press(move || {
-                                            worktree.set(
-                                                if worktree.get_untracked()
-                                                    == Some(SetupStep::Worktree)
-                                                {
-                                                    None
-                                                } else {
-                                                    Some(SetupStep::Worktree)
-                                                },
-                                            );
-                                        }),
+                                        .on_press(
+                                            move || {
+                                                worktree.set(
+                                                    if worktree.get_untracked()
+                                                        == Some(SetupStep::Worktree)
+                                                    {
+                                                        None
+                                                    } else {
+                                                        Some(SetupStep::Worktree)
+                                                    },
+                                                );
+                                            },
+                                        ),
                                     )
                                     .child(
-                                        octarium_ui_component::button::toolbar_icon_button(
+                                        tiled::icon_action(
                                             "globe",
-                                            dimension::CONTROL_HEIGHT,
+                                            copy,
+                                            MessageId::GitSetupRemoteTitle,
                                         )
-                                        .accessibility_label(remote_label)
-                                        .selected(move || {
-                                            remote.get() == Some(SetupStep::Remote)
-                                        })
-                                        .on_press(move || {
-                                            remote.set(
-                                                if remote.get_untracked()
-                                                    == Some(SetupStep::Remote)
-                                                {
-                                                    None
-                                                } else {
-                                                    Some(SetupStep::Remote)
-                                                },
-                                            );
-                                        }),
+                                        .selected(move || remote.get() == Some(SetupStep::Remote))
+                                        .on_press(
+                                            move || {
+                                                remote.set(
+                                                    if remote.get_untracked()
+                                                        == Some(SetupStep::Remote)
+                                                    {
+                                                        None
+                                                    } else {
+                                                        Some(SetupStep::Remote)
+                                                    },
+                                                );
+                                            },
+                                        ),
                                     )
                             }
                         }))
                         .child(
-                            octarium_ui_component::button::toolbar_icon_button(
-                                "refresh-cw",
-                                dimension::CONTROL_HEIGHT,
-                            )
-                            .accessibility_label(move || {
-                                Some(tr(copy, MessageId::GitRefresh).into())
-                            })
-                            .disabled(move || disabled.get())
+                            tiled::icon_action("refresh-cw", copy, MessageId::GitRefresh)
+                                .disabled(move || disabled.get())
                                 .on_press(move || {
                                     if disabled.get_untracked() {
                                         return;
@@ -1224,7 +1136,23 @@ pub fn git_panel_localized<M: FilesModel>(
                                         });
                                     }
                                 }),
-                        ),
+                        )
+                        .child(when(
+                            move || has_tile && repository(&model),
+                            move || {
+                                let tile = tile.clone();
+                                tiled::icon_action("git-branch", copy, MessageId::GitTileGraph)
+                                    .text_color(style::color(ColorRole::Accent))
+                                    .on_press(move || {
+                                        if let Some((open, scope)) = tile
+                                            .as_ref()
+                                            .zip(model.with_untracked(|m| m.git().scope.clone()))
+                                        {
+                                            (open.0)(scope, None);
+                                        }
+                                    })
+                            },
+                        )),
                 )
                 .child(when(
                     move || repository(&model),
@@ -1241,6 +1169,16 @@ pub fn git_panel_localized<M: FilesModel>(
                                 + space::XS))
                     },
                 ))
+                .child(when(
+                    move || admission_error.with(Option::is_some),
+                    move || {
+                        text(move || admission_error.get().unwrap_or_default())
+                            .modern_secondary()
+                            .text_color(style::color(style::ColorRole::Danger))
+                            .px(px(dimension::INSPECTOR_HEADER_INSET_X))
+                            .pb(px(space::SM))
+                    },
+                ))
                 .child(when(move || repository(&model), {
                     let tab_submit = tab_submit.clone();
                     let back_submit = back_submit.clone();
@@ -1252,16 +1190,22 @@ pub fn git_panel_localized<M: FilesModel>(
                         let tab_list_ref = tab_list_ref.clone();
                         let back_list_ref = back_list_ref.clone();
                         view()
-                            .flex_row()
-                            .items_center()
+                            .flex_col()
                             .gap(px(space::XS))
                             .px(px(dimension::INSPECTOR_HEADER_INSET_X))
                             .pb(px(space::SM))
                             .child(
                                 octarium_ui_component::control::segmented_track()
-                                    .w_full()
+                                    .gap(px(dimension::SEGMENTED_GROUP_GAP))
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .max_w(move || {
+                                        px(dimension::GIT_SIDEBAR_SELECTOR_WIDTH * tab_type().size
+                                            / typography::TAB.size)
+                                    })
+                                    .p(px(style::space::XXS))
                                     .child(
-                                        style::equal_segment("files")
+                                        compact_git_segment("files")
                                             .selected(move || active_tab.get() == GitTab::Changes)
                                             .disabled(move || blocked.get())
                                             .accessibility_label(move || {
@@ -1273,12 +1217,13 @@ pub fn git_panel_localized<M: FilesModel>(
                                                     pending_log_refresh.set(false);
                                                 }
                                             })
-                                            .child(text(move || {
-                                                tr(copy, MessageId::GitTabChanges)
-                                            })),
+                                            .child(
+                                                text(move || tr(copy, MessageId::GitTabChanges))
+                                                    .truncate(),
+                                            ),
                                     )
                                     .child(
-                                        style::equal_segment("clock")
+                                        compact_git_segment("clock")
                                             .selected(move || active_tab.get() == GitTab::Log)
                                             .disabled(move || blocked.get())
                                             .accessibility_label(move || {
@@ -1319,10 +1264,12 @@ pub fn git_panel_localized<M: FilesModel>(
                                                     pending_log_refresh.set(true);
                                                 }
                                             })
-                                            .child(text(move || tr(copy, MessageId::GitLog))),
+                                            .child(
+                                                text(move || tr(copy, MessageId::GitLog))
+                                                    .truncate(),
+                                            ),
                                     ),
                             )
-                            .child(view().flex_1().min_w(px(0.0)))
                             .child(when(
                                 move || {
                                     active_tab.get() == GitTab::Log
@@ -1335,8 +1282,14 @@ pub fn git_panel_localized<M: FilesModel>(
                                     move || {
                                         let back_submit = back_submit.clone();
                                         let back_list_ref = back_list_ref.clone();
-                                        style::compact_label_action("arrow-up")
-                                            .text_color(style::color(style::ColorRole::Accent))
+                                        view().flex_row().justify_end().child(
+                                            octarium_ui_component::button::labeled_button(
+                                                octarium_ui_component::button::ButtonTone::Ghost,
+                                                octarium_ui_component::button::ButtonSize::Compact,
+                                                "arrow-up",
+                                            )
+                                            .modern_type(typography::TAB)
+                                            .text_color(style::color(ColorRole::Accent))
                                             .disabled(move || blocked.get())
                                             .accessibility_label(move || {
                                                 Some(tr(copy, MessageId::GitBackToLatest).into())
@@ -1357,25 +1310,29 @@ pub fn git_panel_localized<M: FilesModel>(
                                                             .clone()
                                                             .map(|s| (s, view.generation))
                                                     })
-                                                });
-                                                if let Some(Some((scope, generation))) = ready {
-                                                    pending_log_refresh.set(false);
-                                                    asked_older.set(None);
-                                                    asked_newer.set(None);
-                                                    let _ = back_submit(GitIntent {
-                                                        scope,
-                                                        generation,
-                                                        action: GitAction::Log(GitLogPage::Latest(
-                                                            LOG_PAGE,
-                                                        )),
                                                     });
-                                                } else {
-                                                    pending_log_refresh.set(true);
-                                                }
-                                            })
-                                            .child(text(move || {
-                                                tr(copy, MessageId::GitBackToLatest)
-                                            }))
+                                                    if let Some(Some((scope, generation))) = ready {
+                                                        pending_log_refresh.set(false);
+                                                        asked_older.set(None);
+                                                        asked_newer.set(None);
+                                                        let _ = back_submit(GitIntent {
+                                                            scope,
+                                                            generation,
+                                                            action: GitAction::Log(
+                                                                GitLogPage::Latest(LOG_PAGE),
+                                                            ),
+                                                        });
+                                                    } else {
+                                                        pending_log_refresh.set(true);
+                                                    }
+                                                })
+                                                .child(
+                                                    text(move || {
+                                                        tr(copy, MessageId::GitBackToLatest)
+                                                    })
+                                                    .truncate(),
+                                                ),
+                                        )
                                     }
                                 },
                             ))
@@ -1447,7 +1404,7 @@ pub fn git_panel_localized<M: FilesModel>(
                                 .flex_col()
                                 .overflow_hidden()
                                 .style_when(
-                                    move || model.with(|m| m.git().target.is_none()),
+                                    move || has_tile || model.with(|m| m.git().target.is_none()),
                                     |s| s.hidden(),
                                 )
                                 .child(
@@ -1458,13 +1415,14 @@ pub fn git_panel_localized<M: FilesModel>(
                                 ),
                         )
                         .child(when(
-                            move || model.with(|m| m.git().target.is_some()),
+                            move || !has_tile && model.with(|m| m.git().target.is_some()),
                             move || {
                                 octarium_ui_surface::dock::splitter::hairline_splitter(
                                     nsh_core::geometry::Axis::Vertical,
                                     history_split,
                                     blocked,
                                     move || tr(copy, MessageId::WorkspaceResizePane),
+                                    move || preferred_history_height.set(None),
                                     move |ratio| {
                                         let available = history_split.get_untracked().available;
                                         let min = 96.0_f32.min(available * 0.5);
@@ -1476,6 +1434,447 @@ pub fn git_panel_localized<M: FilesModel>(
                             },
                         )),
                 ),
+        )
+}
+
+struct AttachedCommit {
+    summary: AnyElement,
+    header: patch_view::PatchHeader,
+}
+
+fn commit_detail<M: FilesModel>(
+    model: Signal<M>,
+    files: Submit,
+    disabled: Memo<bool>,
+    copy: GitCopy,
+    maximized: Option<Signal<bool>>,
+    attached: Option<AttachedCommit>,
+) -> impl IntoElement {
+    let preview = attached.is_some();
+    let (summary, header) = attached.map_or((None, None), |attached| {
+        (Some(attached.summary), Some(attached.header))
+    });
+    let ready = header.as_ref().map(|header| header.ready);
+    let retry_diff = files.clone();
+    let show_files = signal(true);
+    let flat = signal(false);
+    let file_query = signal(String::new());
+    let folded = signal(std::collections::BTreeSet::<String>::new());
+    let commit_file_rows = computed(move || {
+        if ready.is_some_and(|ready| !ready.get()) {
+            return Vec::new();
+        }
+        model.with(|m| {
+            m.git()
+                .scope
+                .as_ref()
+                .zip(m.git().target.as_ref())
+                .zip(m.git().changes.as_ref())
+                .map(|((scope, target), changes)| {
+                    let needle = file_query.get().to_lowercase();
+                    changes::rows_with_mode(
+                        &changes.files,
+                        &changes.lines,
+                        &folded.get(),
+                        flat.get() || !needle.is_empty(),
+                    )
+                    .into_iter()
+                    .filter(|row| needle.is_empty() || row.key.to_lowercase().contains(&needle))
+                    .map(|row| (scope.clone(), m.git().generation, target.clone(), row))
+                    .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        })
+    });
+    let tree = virtual_list(
+        move || commit_file_rows.with(Vec::len),
+        move |position| {
+            let files = files.clone();
+            let folded = folded.clone();
+            let bound =
+                computed(move || commit_file_rows.with(|rows| rows.get(position.index()).cloned()));
+            view().w_full().min_w(px(0.0)).child(each(
+                move || bound.get().into_iter().collect::<Vec<_>>(),
+                |row| {
+                    ChangeIdentity(
+                        HistoryIdentity(row.0.clone(), row.2.clone()),
+                        row.3.key.clone(),
+                    )
+                },
+                move |row, _| {
+                    let files = files.clone();
+                    let folded = folded.clone();
+                    let (scope, _, target, entry): (
+                        GitScope,
+                        u64,
+                        GitCommitTarget,
+                        changes::ChangeRow,
+                    ) = row.get_untracked();
+                    let key = entry.key.clone();
+                    let name = entry.name.clone();
+                    let directory = entry.directory;
+                    let expanded = move || row.with(|entry| entry.3.expanded);
+                    let change = entry.change;
+                    // The row already carries the file's position; a press
+                    // never rescans the list by path.
+                    let file = entry.file.and_then(|index| {
+                        model.with_untracked(|m| {
+                            m.git()
+                                .changes
+                                .as_ref()
+                                .and_then(|changes| changes.files.get(index).cloned())
+                        })
+                    });
+                    let identity = Rc::new(HistoryIdentity(scope.clone(), target.clone()));
+                    let available = {
+                        let identity = identity.clone();
+                        let file = file.clone();
+                        move || {
+                            file.clone().is_some_and(|candidate| {
+                                model.with(|m| {
+                                    file_available(
+                                        m.git(),
+                                        &FileIdentity((*identity).clone(), candidate),
+                                    )
+                                })
+                            })
+                        }
+                    };
+                    let available = Rc::new(available);
+                    let enabled = available.clone();
+                    let label = key.clone();
+
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .min_w(px(0.0))
+                        .h(px(dimension::FILE_TREE_ROW_HEIGHT))
+                        .child(dynamic(move || style::git_tree_guides(entry.depth)))
+                        .child(
+                            style::files_tree_row()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .role(AccessibilityRole::Button)
+                                .accessibility_state(move || nsh_core::AccessibilityState {
+                                    expanded: directory.then(expanded),
+                                    ..nsh_core::AccessibilityState::default()
+                                })
+                                .label(move || match change {
+                                    Some(change) if !directory => format!(
+                                        "{} · {}",
+                                        tr(copy, status::change_label(change)),
+                                        label
+                                    ),
+                                    _ => label.clone(),
+                                })
+                                .disabled(move || disabled.get() || (!directory && !enabled()))
+                                .on_press({
+                                    let files = files.clone();
+                                    let folded = folded.clone();
+                                    let scope = scope.clone();
+                                    let target = target.clone();
+                                    let key = key.clone();
+                                    let file = file.clone();
+                                    move || {
+                                        if disabled.get_untracked() {
+                                            return;
+                                        }
+                                        if directory {
+                                            let mut next = folded.get_untracked();
+                                            if !next.remove(&key) {
+                                                next.insert(key.clone());
+                                            }
+                                            folded.set(next);
+                                            return;
+                                        }
+                                        let current = model.with_untracked(|m| m.git().clone());
+                                        let Some(candidate) = file.clone() else {
+                                            return;
+                                        };
+                                        if current.scope.as_ref() != Some(&scope)
+                                            || current.target.as_ref() != Some(&target)
+                                            || !file_available(
+                                                &current,
+                                                &FileIdentity(
+                                                    HistoryIdentity(scope.clone(), target.clone()),
+                                                    candidate.clone(),
+                                                ),
+                                            )
+                                        {
+                                            return;
+                                        }
+                                        let _ = files(GitIntent {
+                                            scope: scope.clone(),
+                                            generation: current.generation,
+                                            action: GitAction::Diff(
+                                                target.clone(),
+                                                candidate,
+                                                current.diff_ignores_whitespace,
+                                            ),
+                                        });
+                                    }
+                                })
+                                .child(when(move || directory, {
+                                    let icon_name = entry.name.clone();
+                                    move || {
+                                        let icon_name = icon_name.clone();
+                                        nsh_core::element::svg(move || {
+                                            icons::source(
+                                                &TreeProjectionKind::Directory,
+                                                &icon_name,
+                                                expanded(),
+                                                false,
+                                            )
+                                        })
+                                        .size(px(dimension::FILE_TREE_ICON))
+                                        .flex_none()
+                                    }
+                                }))
+                                .child(when(move || !directory, changed_file_icon))
+                                .child(
+                                    text(move || name.clone())
+                                        .text_color(move || {
+                                            style::color(
+                                                change.map_or(style::ColorRole::Text, status::tone),
+                                            )
+                                        })
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .truncate(),
+                                )
+                                .child(when(
+                                    move || entry.lines.is_some(),
+                                    move || line_counts(entry.lines.unwrap_or_default()),
+                                )),
+                        )
+                },
+            ))
+        },
+    )
+    .viewport(ListViewport::Parent)
+    .estimated_item_size(px(dimension::FILE_TREE_ROW_HEIGHT))
+    .w_full()
+    .min_w(px(0.0))
+    .keys(move || {
+        commit_file_rows.with(|rows| {
+            rows.iter()
+                .map(|row| {
+                    ChangeIdentity(
+                        HistoryIdentity(row.0.clone(), row.2.clone()),
+                        row.3.key.clone(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+    });
+    let (toolbar, patch, has_diff) =
+        patch_view::patch_parts(model, copy, maximized, retry_diff, show_files, header);
+    let diff = octarium_ui_component::surface::code_box()
+        .style_when(move || !preview && !has_diff.get(), |s| s.hidden());
+    let diff = if preview {
+        diff.flex_1()
+            .min_h(px(0.0))
+            .rounded(px(0.0))
+            .p(px(0.0))
+            .child(
+                toolbar
+                    .px(px(space::SM))
+                    .py(px(space::XS))
+                    .border_b(px(dimension::BORDER))
+                    .border_color(style::color(style::ColorRole::SoftBorder)),
+            )
+            .child(
+                style::quiet_scroll()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .child(when(
+                        move || !has_diff.get(),
+                        move || {
+                            text(move || {
+                                tr(
+                                    copy,
+                                    if model.with(|m| m.git().loading) {
+                                        MessageId::GitLoading
+                                    } else if model.with(|m| {
+                                        m.git().changes.as_ref().is_some_and(|c| c.files.is_empty())
+                                    }) && ready.is_some_and(|ready| ready.get())
+                                    {
+                                        MessageId::GitNoCommitChanges
+                                    } else if ready.is_some_and(|ready| ready.get()) {
+                                        MessageId::GitGraphPickFile
+                                    } else {
+                                        MessageId::GitCommitSelectionExpired
+                                    },
+                                )
+                            })
+                            .modern_secondary()
+                            .p(px(space::MD))
+                        },
+                    ))
+                    .child(
+                        patch
+                            .px(px(space::SM))
+                            .style_when(move || !has_diff.get(), |s| s.hidden()),
+                    ),
+            )
+    } else {
+        diff.gap(px(space::XS)).child(toolbar).child(patch)
+    };
+    if maximized.is_some() {
+        let body_width = signal(0.0_f32);
+        let field_height = git_field_height();
+        let stacked = computed(move || body_width.get() < dimension::GIT_DETAIL_STACK_AT);
+        let filter = git_search_field(
+            nsh_base::input()
+                .focus(|s| s.border_color(style::color(ColorRole::Focus)))
+                .label(move || tr(copy, MessageId::GitFilterFiles))
+                .placeholder(move || tr(copy, MessageId::GitFilterFiles))
+                .value(move || file_query.get())
+                .on_change(move |query: &str| file_query.set(query.to_owned())),
+        )
+        .flex_1();
+        view()
+            .flex_row()
+            .flex_1()
+            .min_h(px(0.0))
+            .min_w(px(0.0))
+            .px(px(space::MD))
+            .pb(px(space::MD))
+            .gap(px(space::SM))
+            .style_when(move || preview, |s| s.p(px(0.0)).gap(px(0.0)))
+            .on_layout(move |frame: &Bounds<Points>| body_width.set(frame.size.width.0))
+            .style_when(move || stacked.get(), |s| s.flex_col())
+            .child(
+                view()
+                    .test_id("git-detail-files")
+                    .flex_col()
+                    .flex_none()
+                    .min_h(px(0.0))
+                    .w(move || {
+                        if stacked.get() {
+                            px(
+                                (body_width.get() - if preview { 0.0 } else { space::MD * 2.0 })
+                                    .max(0.0),
+                            )
+                        } else if preview {
+                            px((body_width.get() * 0.36).clamp(160.0, 300.0))
+                        } else {
+                            px((body_width.get() * 0.28).clamp(
+                                dimension::GIT_FILES_RAIL_MIN,
+                                dimension::GIT_FILES_RAIL_MAX,
+                            ))
+                        }
+                    })
+                    .style_when(
+                        move || stacked.get(),
+                        |s| {
+                            s.h(move || {
+                                let rows = commit_file_rows.with(|rows| rows.len().max(1));
+                                px((field_height()
+                                    + (space::SM + dimension::BORDER) * 2.0
+                                    + dimension::FILE_TREE_ROW_HEIGHT * rows as f32)
+                                    .min(dimension::GIT_FILES_STACK_HEIGHT)
+                                    + if preview { 76.0 } else { 0.0 })
+                            })
+                        },
+                    )
+                    .style_when(move || !preview && !show_files.get(), |s| s.hidden())
+                    .modern_inset()
+                    .border(px(dimension::BORDER))
+                    .border_color(style::color(style::ColorRole::SoftBorder))
+                    .p(px(space::SM))
+                    .style_when(move || preview, |s| s.rounded(px(0.0)))
+                    .child(
+                        style::quiet_scroll().min_h(px(0.0)).flex_1().child(
+                            view().flex_col().min_w(px(0.0)).children(summary).child(
+                                view()
+                                    .flex_col()
+                                    .min_w(px(0.0))
+                                    .style_when(
+                                        move || {
+                                            !show_files.get()
+                                                || ready.is_some_and(|ready| !ready.get())
+                                        },
+                                        |s| s.hidden(),
+                                    )
+                                    .child(
+                                        view()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap(px(space::XS))
+                                            .child(filter)
+                                            .child(
+                                                tiled::icon_action(
+                                                    "list",
+                                                    copy,
+                                                    MessageId::GitFlatFiles,
+                                                )
+                                                .selected(move || flat.get())
+                                                .on_press(move || flat.update(|v| *v = !*v)),
+                                            ),
+                                    )
+                                    .child(tree),
+                            ),
+                        ),
+                    ),
+            )
+            .child(if preview {
+                view()
+                    .test_id("git-detail-patch")
+                    .flex_col()
+                    .min_w(px(0.0))
+                    .min_h(px(0.0))
+                    .flex_1()
+                    .child(diff)
+                    .into_element()
+            } else {
+                style::quiet_scroll()
+                    .test_id("git-detail-patch")
+                    .min_w(px(0.0))
+                    .min_h(px(0.0))
+                    .flex_1()
+                    .child(diff)
+                    .into_element()
+            })
+            .into_element()
+    } else {
+        view()
+            .px(px(dimension::FILE_TREE_INSET_X))
+            .gap(px(space::XS))
+            .child(tree)
+            .child(diff)
+            .into_element()
+    }
+}
+
+fn commit_line_totals(
+    changes: &octarium_api::git::GitCommitChanges,
+) -> Option<octarium_api::git::GitLineStats> {
+    changes
+        .lines
+        .iter()
+        .flatten()
+        .copied()
+        .reduce(|a, b| octarium_api::git::GitLineStats {
+            added: a.added.saturating_add(b.added),
+            removed: a.removed.saturating_add(b.removed),
+        })
+}
+
+fn line_counts(lines: octarium_api::git::GitLineStats) -> impl IntoElement {
+    view()
+        .flex_row()
+        .gap(px(space::XS))
+        .flex_none()
+        .child(
+            text(format!("+{}", lines.added))
+                .tabular_nums()
+                .text_color(style::color(style::ColorRole::GitAdded)),
+        )
+        .child(
+            text(format!("−{}", lines.removed))
+                .tabular_nums()
+                .text_color(style::color(style::ColorRole::GitDeleted)),
         )
 }
 

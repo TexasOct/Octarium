@@ -277,8 +277,12 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                 .mt(px(space::SM))
                 .style_when(move || !custom.get(), |s| s.hidden())
                 .child(
-                    style::label_action("check")
-                        .accessibility_label(move || {
+                    octarium_ui_component::button::labeled_button(
+                        octarium_ui_component::button::ButtonTone::Secondary,
+                        octarium_ui_component::button::ButtonSize::Default,
+                        "check",
+                    )
+                    .accessibility_label(move || {
                             Some(copy.text(T::SessionSettingsApply).into())
                         })
                         .disabled(move || {
@@ -293,8 +297,12 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                         .child(text(move || copy.text(T::SessionSettingsApply))),
                 )
                 .child(
-                    style::label_action("close")
-                        .accessibility_label(move || Some(copy.text(T::SessionCancel).into()))
+                    octarium_ui_component::button::labeled_button(
+                        octarium_ui_component::button::ButtonTone::Secondary,
+                        octarium_ui_component::button::ButtonSize::Default,
+                        "close",
+                    )
+                    .accessibility_label(move || Some(copy.text(T::SessionCancel).into()))
                         .disabled(move || interaction_blocked.get())
                         .on_press(move || {
                             if !interaction_blocked.get() {
@@ -347,8 +355,12 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
             move || {
                 let reset = reset.clone();
                 view().flex_row().justify_end().child(
-                    style::label_action("rotate-ccw")
-                        .accessibility_label(move || {
+                    octarium_ui_component::button::labeled_button(
+                        octarium_ui_component::button::ButtonTone::Secondary,
+                        octarium_ui_component::button::ButtonSize::Default,
+                        "rotate-ccw",
+                    )
+                    .accessibility_label(move || {
                             Some(
                                 format!(
                                     "{} — {}",
@@ -438,8 +450,12 @@ fn font_size_stepper(panel: SettingsPanel, target: FontTarget) -> impl IntoEleme
             MIN_TERMINAL_FONT_SIZE
         };
         let update = update.clone();
-        style::icon_action(icon)
-            .test_id(&format!("{prefix}-font-size-{suffix}"))
+        octarium_ui_component::button::icon_button(
+            octarium_ui_component::button::ButtonTone::Ghost,
+            octarium_ui_component::button::ButtonSize::Default,
+            icon,
+        )
+        .test_id(&format!("{prefix}-font-size-{suffix}"))
             .accessibility_label(move || Some(label(generic, terminal).into()))
             .disabled(move || blocked.get() || composing.get() || size() == limit)
             .on_press(move || {

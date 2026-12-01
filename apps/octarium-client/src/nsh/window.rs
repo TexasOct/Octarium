@@ -177,6 +177,8 @@ pub(crate) struct ViewState {
     session_awaiting: Signal<Option<u64>>,
     leaves: Signal<Vec<LeafState>>,
     pub(crate) topology: Signal<Tiling>,
+    pub(crate) git_tile: Signal<Option<(LeafId, octarium_ui_files::view::git::tiled::GitTile)>>,
+    pub(crate) git_maximized: Signal<bool>,
     pub(crate) placements: Signal<Placements>,
     /// Default tab hydration never resurrects an explicitly closed logical tab.
     pub(in crate::nsh) closed_tabs: Signal<

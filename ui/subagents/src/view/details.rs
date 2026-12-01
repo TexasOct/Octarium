@@ -137,8 +137,12 @@ impl Details {
             .px(px(dimension::INSPECTOR_TOOLBAR_INSET_X))
             .pb(px(dimension::INSPECTOR_TOOLBAR_INSET_BOTTOM))
             .child(
-                style::label_action("refresh-cw")
-                    .disabled(move || {
+                octarium_ui_component::button::labeled_button(
+                    octarium_ui_component::button::ButtonTone::Secondary,
+                    octarium_ui_component::button::ButtonSize::Default,
+                    "refresh-cw",
+                )
+                .disabled(move || {
                         composing.get()
                             || self.current.get().is_none_or(|current| {
                                 !inspection_available(&current.source, &current.selected)

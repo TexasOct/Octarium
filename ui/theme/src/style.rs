@@ -10,20 +10,18 @@ mod progress;
 mod resize_edge;
 mod surfaces;
 
-pub use progress::progress_ring;
-pub use resize_edge::canvas_resize_edge;
-
-pub use surfaces::{
-    SurfaceMode, SurfaceRole, appkit_shell_fill, canvas_opacity, canvas_shadows,
-    install_surface_mode, popover_shadows, surface_edge, surface_fill, vibrancy_active,
-};
-
 use nsh_core::{
     AccessibilityRole,
     element::{ImageSrc, Svg, Tokens, svg},
     prelude::*,
 };
 pub use preset::{RoleColor, install_preset};
+pub use progress::progress_ring;
+pub use resize_edge::canvas_resize_edge;
+pub use surfaces::{
+    SurfaceMode, SurfaceRole, appkit_shell_fill, canvas_opacity, canvas_shadows,
+    install_surface_mode, popover_shadows, surface_edge, surface_fill, vibrancy_active,
+};
 
 pub use crate::design::{
     ColorRole, TypeRole, dimension, material, shape, space, state, surface, typography, weight,
@@ -170,6 +168,18 @@ const fn disabled_opacity() -> f32 {
 /// One Modern role, reactively projected through the shell's accent preset.
 pub fn color(role: ColorRole) -> RoleColor {
     RoleColor::new(role)
+}
+
+pub const fn git_lane(index: usize) -> ColorRole {
+    const PALETTE: [ColorRole; 6] = [
+        ColorRole::GitLaneBlue,
+        ColorRole::GitLaneViolet,
+        ColorRole::GitLaneGreen,
+        ColorRole::GitLaneAmber,
+        ColorRole::GitLaneCyan,
+        ColorRole::GitLaneRose,
+    ];
+    PALETTE[index % PALETTE.len()]
 }
 
 /// Resolve a Modern color role to `#rrggbbaa` for inline text styling.
@@ -671,24 +681,28 @@ pub fn settings_nav() -> nsh_base::ButtonElement {
                 .font_weight(weight::EMPHASIS)
         })
 }
-/// Settings selectors share popup geometry and focus/selection treatment.
-/// The feature still supplies its catalog, value and all event ownership.
+/// Settings selectors use the shared menu with settings-specific field geometry.
 pub fn settings_select() -> nsh_base::SelectElement {
-    crate::occlusion::animated_select()
+    menu_select(dimension::SETTINGS_PICKER_POPUP)
         .w(px(dimension::SETTINGS_FONT_SELECT))
         .max_w(percentage(1.0))
         .min_w(px(0.0))
-        .align(Align::End)
-        .placement(Placement::Bottom)
-        .offset(px(space::XS))
         .margin(px(space::MD))
         .style_when(
             || window().width.0 <= dimension::SETTINGS_STACK_WINDOW,
             |s| s.w_full(),
         )
-        .popup_style(|s| {
+}
+
+/// Shared select popup and option treatment; callers own the trigger and field geometry.
+pub fn menu_select(popup_width: f32) -> nsh_base::SelectElement {
+    crate::occlusion::animated_select()
+        .align(Align::End)
+        .placement(Placement::Bottom)
+        .offset(px(space::XS))
+        .popup_style(move |s| {
             s.modern_menu_card()
-                .w(px(dimension::SETTINGS_PICKER_POPUP))
+                .w(px(popup_width))
                 .max_w(percentage(0.9))
                 .p(px(space::SM))
                 .gap(px(space::SM))
@@ -710,7 +724,7 @@ pub fn settings_select() -> nsh_base::SelectElement {
                 .items_center()
                 .gap(px(space::SM))
                 .w_full()
-                .child(text(entry.title.clone()).flex_1().min_w(px(0.0)))
+                .child(text(entry.title.clone()).flex_1().min_w(px(0.0)).truncate())
                 .child(
                     view()
                         .flex_none()
@@ -741,26 +755,46 @@ pub fn icon_action(name: &str) -> nsh_base::ButtonElement {
     icon_action_size(name, dimension::ICON)
 }
 
-/// Reflect actual availability, not a transient input gate. The caller still
-/// supplies disabled/AX semantics and rechecks authority on activation.
-pub fn icon_action_with_availability(
-    name: &str,
-    unavailable: Memo<bool>,
-) -> nsh_base::ButtonElement {
-    let opacity = computed(move || availability_opacity(unavailable.get(), 1.0));
-    // Base and disabled resolve from the same effective appearance. Updating a
-    // reactive disabled variant alone races the native disabled-state restyle.
-    icon_action(name)
-        .opacity(move || opacity.get())
-        .disabled_style(|style| style.opacity(move || opacity.get()))
-}
-
 /// Secondary reading/queue commands: smaller ink, unchanged keyboard/press
 /// recipe. Features may bound the target, never shrink it to the glyph alone.
-pub fn compact_icon_action(name: &str) -> nsh_base::ButtonElement {
-    icon_action_size(name, dimension::COMPOSER_PICKER_ICON)
+pub fn icon_action_with_hint(
+    name: &str,
+    hint: impl Fn() -> String + 'static,
+) -> nsh_base::ButtonElement {
+    icon_action_base().child(
+        view()
+            .tooltip(crate::occlusion::TooltipContent(
+                text(hint).modern_secondary().into_element(),
+            ))
+            .child(icon(name).size(px(dimension::ICON))),
+    )
 }
 
+/// Compact toolbar command with a root-overlay hint on the entire target.
+pub fn toolbar_icon_action(
+    name: &str,
+    icon_size: f32,
+    hint: impl Fn() -> String + Clone + 'static,
+) -> nsh_base::ButtonElement {
+    let label = hint.clone();
+    icon_action_base()
+        .w(px(dimension::COMPACT_CONTROL_HEIGHT))
+        .h(px(dimension::COMPACT_CONTROL_HEIGHT))
+        .accessibility_label(move || Some(label().into()))
+        .child(
+            view()
+                .w_full()
+                .h_full()
+                .flex_row()
+                .items_center()
+                .justify_center()
+                .tooltip(crate::occlusion::TooltipWithDelay(
+                    text(hint).modern_secondary().into_element(),
+                    350.0,
+                ))
+                .child(icon(name).size(px(icon_size))),
+        )
+}
 fn icon_action_base() -> nsh_base::ButtonElement {
     nsh_base::button()
         .flex_row()
@@ -992,20 +1026,6 @@ pub fn selectable_card() -> nsh_base::ButtonElement {
 /// A quiet labelled command with a leading icon and state-complete feedback.
 pub fn label_action(name: &str) -> nsh_base::ButtonElement {
     label_action_style(typography::UI, dimension::CONTROL_HEIGHT, space::SM).child(icon(name))
-}
-
-/// A labelled command sized to sit beside a secondary section title.
-pub fn compact_label_action(name: &str) -> nsh_base::ButtonElement {
-    label_action_style(
-        typography::SECONDARY,
-        dimension::COMPACT_CONTROL_HEIGHT,
-        space::XS,
-    )
-    .child(
-        icon(name)
-            .w(px(dimension::COMPACT_ICON))
-            .h(px(dimension::COMPACT_ICON)),
-    )
 }
 
 fn label_action_style(role: TypeRole, height: f32, gap: f32) -> nsh_base::ButtonElement {

@@ -337,8 +337,12 @@ fn preview(
                 .gap(px(space::SM))
                 .child(text(attachment.name).modern_type(typography::BODY))
                 .child(
-                    style::label_action("close")
-                        .on_press(close)
+                    octarium_ui_component::button::labeled_button(
+                        octarium_ui_component::button::ButtonTone::Secondary,
+                        octarium_ui_component::button::ButtonSize::Default,
+                        "close",
+                    )
+                    .on_press(close)
                         .child(text(move || {
                             tr(copy, MessageId::ComposerAttachmentClosePreview, &[])
                         })),
@@ -358,11 +362,17 @@ pub(super) fn add_button(
     label: MessageId,
     unavailable: Memo<bool>,
 ) -> nsh_base::ButtonElement {
-    style::icon_action_with_availability("paperclip", unavailable)
+    octarium_ui_component::button::with_availability(
+        octarium_ui_component::button::icon_button(
+            octarium_ui_component::button::ButtonTone::Ghost,
+            octarium_ui_component::button::ButtonSize::Dense,
+            "paperclip",
+        )
         .size(px(dimension::COMPOSER_ACCESSORY))
-        .rounded(px(style::shape::COMPOSER_CONTROL))
-        .bg(AdaptiveColor::TRANSPARENT)
-        .accessibility_label(move || Some(tr(copy, label, &[]).into()))
+        .rounded(px(style::shape::COMPOSER_CONTROL)),
+        unavailable,
+    )
+    .accessibility_label(move || Some(tr(copy, label, &[]).into()))
 }
 
 pub(super) fn add<M: ComposerModel>(state: Composer<M>, copy: Translations) -> impl IntoElement {

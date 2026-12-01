@@ -111,13 +111,24 @@ fn model() -> Model {
 }
 thread_local! {
     static MODEL: RefCell<Option<Signal<Model>>> = const { RefCell::new(None) };
+    static TILE: RefCell<Option<Signal<Option<tiled::GitTile>>>> = const { RefCell::new(None) };
     static COPY: RefCell<Option<Signal<Rc<RefCell<I18n>>>>> = const { RefCell::new(None) };
     static STEP: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
     static FEEDBACK: RefCell<Vec<octarium_i18n::message::UiText>> = const { RefCell::new(Vec::new()) };
     static INTENTS: RefCell<Vec<GitIntent>> = const { RefCell::new(Vec::new()) };
+    static REFUSE_NEXT: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 #[component]
 fn Fixture() -> impl IntoElement {
+    build_fixture(false)
+}
+
+#[component]
+fn TiledFixture() -> impl IntoElement {
+    build_fixture(true)
+}
+
+fn build_fixture(tiled: bool) -> impl IntoElement {
     provide_context(super::super::FilesFeedback(Rc::new(|message, _level| {
         FEEDBACK.with(|slot| slot.borrow_mut().push(message));
     })));
@@ -130,8 +141,49 @@ fn Fixture() -> impl IntoElement {
     COPY.with(|slot| *slot.borrow_mut() = Some(copy));
     let submit: Submit = Rc::new(|intent| {
         INTENTS.with(|slot| slot.borrow_mut().push(intent));
-        Ok(())
+        REFUSE_NEXT
+            .with(|slot| slot.borrow_mut().take())
+            .map_or(Ok(()), Err)
     });
+    let surface = if tiled {
+        let tile = signal(None::<tiled::GitTile>);
+        TILE.with(|slot| *slot.borrow_mut() = Some(tile));
+        tiled::pane(
+            model,
+            computed(move || tile.get()),
+            submit,
+            computed(|| true),
+            signal(false),
+            tiled::TileControls {
+                open: Rc::new(move |scope, target| {
+                    tile.set(Some(tiled::GitTile { scope, target }))
+                }),
+                worktree_workspace: Rc::new(|_, _| None),
+                open_workspace: Rc::new(|_| {}),
+                toggle_maximized: Rc::new(|| {}),
+                close: Rc::new(move || tile.set(None)),
+            },
+            copy.read_only(),
+        )
+        .into_element()
+    } else {
+        drawer_fixture(model, submit, copy.read_only())
+    };
+    view().flex_col().w_full().h_full().child(surface).child(
+        style::action()
+            .label("Fixture step")
+            .on_press(|| {
+                STEP.with(|slot| {
+                    if let Some(step) = slot.borrow_mut().take() {
+                        step();
+                    }
+                })
+            })
+            .child(text("Fixture step")),
+    )
+}
+
+fn drawer_fixture(model: Signal<Model>, submit: Submit, copy: GitCopy) -> AnyElement {
     let mut pages = octarium_ui_surface::Registry::default();
     let blocked = computed(move || model.with(|m| m.blocked));
     let visible = computed(|| true);
@@ -141,29 +193,680 @@ fn Fixture() -> impl IntoElement {
             submit: submit.clone(),
             blocked,
             visible,
-            copy: copy.read_only(),
+            copy,
         })
         .unwrap();
     let drawer = octarium_ui_surface::Surface::Drawer;
     assert_eq!(pages.descriptor(drawer, GIT_DRAWER.id), Some(GIT_DRAWER));
-    view()
-        .flex_col()
-        .w_full()
-        .h_full()
-        .child(pages.mount(drawer, GIT_DRAWER.id).unwrap())
-        .child(
-            style::action()
-                .label("Fixture step")
-                .on_press(|| {
-                    STEP.with(|slot| {
-                        if let Some(step) = slot.borrow_mut().take() {
-                            step();
-                        }
-                    })
-                })
-                .child(text("Fixture step")),
-        )
+    pages.mount(drawer, GIT_DRAWER.id).unwrap().into_element()
 }
+#[test]
+fn mounted_sidebar_shows_admission_failure_until_retry_or_scope_change() {
+    const BUSY: &str = "Fixture Git mailbox unavailable";
+    let mut ui = Mounted::new();
+    let refresh = ui.target("Refresh");
+    REFUSE_NEXT.with(|slot| *slot.borrow_mut() = Some(BUSY.into()));
+    ui.press(refresh);
+    assert!(ui.has(BUSY));
+    ui.press(refresh);
+    assert!(!ui.has(BUSY));
+    INTENTS.with(|slot| {
+        assert!(
+            slot.borrow()
+                .iter()
+                .rev()
+                .take(2)
+                .all(|i| matches!(i.action, GitAction::Observe))
+        );
+    });
+
+    REFUSE_NEXT.with(|slot| *slot.borrow_mut() = Some(BUSY.into()));
+    ui.press(refresh);
+    assert!(ui.has(BUSY));
+    ui.update(|| {
+        MODEL.with(|slot| {
+            slot.borrow()
+                .unwrap()
+                .update(|m| m.git.scope.as_mut().unwrap().incarnation += 1);
+        })
+    });
+    assert!(!ui.has(BUSY));
+}
+
+#[test]
+fn tiled_graph_reloads_once_after_repository_authority_returns() {
+    let mut ui = Mounted::mount(true);
+    ui.update(|| {
+        let model = MODEL.with(|slot| slot.borrow().unwrap());
+        let scope = model.with_untracked(|m| m.git.scope.clone().unwrap());
+        TILE.with(|slot| {
+            slot.borrow().unwrap().set(Some(tiled::GitTile {
+                scope,
+                target: None,
+            }))
+        });
+    });
+    assert_eq!(
+        INTENTS.with(|slot| std::mem::take(&mut *slot.borrow_mut()).len()),
+        1
+    );
+    ui.update(|| {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                m.git.generation += 1;
+                m.git.overview = None;
+                m.git.presence = GitPresence::Failed;
+            })
+        })
+    });
+    assert!(INTENTS.with(|slot| slot.borrow().is_empty()));
+    ui.update(|| {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                m.git.presence = GitPresence::Repository;
+                m.git.overview = model().git.overview;
+            })
+        })
+    });
+    INTENTS.with(|slot| {
+        let intents = std::mem::take(&mut *slot.borrow_mut());
+        assert_eq!(intents.len(), 1);
+        assert_eq!(intents[0].generation, 8);
+        assert!(matches!(&intents[0].action, GitAction::Graph(query) if query.cursor.is_none()));
+    });
+    ui.update(|| {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                m.git.generation += 1;
+                m.git.graph_error = Some("Fixture graph failure".into());
+            })
+        })
+    });
+    assert!(INTENTS.with(|slot| slot.borrow().is_empty()));
+}
+
+#[test]
+fn tiled_topology_waits_for_the_reader_and_recovers_with_repository_authority() {
+    let mut ui = Mounted::mount(true);
+    let update_git = |change: fn(&mut GitView)| {
+        move || MODEL.with(|slot| slot.borrow().unwrap().update(|m| change(&mut m.git)))
+    };
+    ui.update(|| {
+        let model = MODEL.with(|slot| slot.borrow().unwrap());
+        let scope = model.with_untracked(|m| m.git.scope.clone().unwrap());
+        model.update(|m| m.git.loading = true);
+        TILE.with(|slot| {
+            slot.borrow().unwrap().set(Some(tiled::GitTile {
+                scope,
+                target: None,
+            }))
+        });
+    });
+    ui.press(ui.target("Branch ancestry"));
+    assert!(INTENTS.with(|slot| slot.borrow().is_empty()));
+
+    let expect_topology = |generation| {
+        INTENTS.with(|slot| {
+            let intents = std::mem::take(&mut *slot.borrow_mut());
+            assert_eq!(intents.len(), 1);
+            assert_eq!(intents[0].generation, generation);
+            assert!(matches!(&intents[0].action, GitAction::Graph(query) if query.topology));
+        })
+    };
+    ui.update(update_git(|git| {
+        git.loading = false;
+        git.generation = 8;
+    }));
+    expect_topology(8);
+    ui.update(update_git(|git| {
+        git.topology_error = Some("Fixture topology failure".into());
+        git.generation = 9;
+    }));
+    assert!(INTENTS.with(|slot| slot.borrow().is_empty()));
+    ui.press(ui.target("Refresh"));
+    expect_topology(9);
+
+    ui.update(update_git(|git| {
+        git.overview = None;
+        git.presence = GitPresence::Failed;
+        git.generation = 10;
+    }));
+    assert!(INTENTS.with(|slot| slot.borrow().is_empty()));
+    ui.update(update_git(|git| {
+        git.overview = model().git.overview;
+        git.presence = GitPresence::Repository;
+    }));
+    expect_topology(10);
+}
+
+#[test]
+fn tiled_graph_continuation_failure_requires_explicit_retry() {
+    let mut ui = Mounted::mount(true);
+    ui.update(|| {
+        MODEL.with(|slot| {
+            let scope = slot
+                .borrow()
+                .unwrap()
+                .with_untracked(|m| m.git.scope.clone().unwrap());
+            TILE.with(|tile| {
+                tile.borrow().unwrap().set(Some(tiled::GitTile {
+                    scope,
+                    target: None,
+                }))
+            });
+        })
+    });
+    let cursor = INTENTS.with(|slot| {
+        let mut intents = slot.borrow_mut();
+        assert_eq!(intents.len(), 1);
+        let GitAction::Graph(query) = intents.pop().unwrap().action else {
+            panic!("expected graph query")
+        };
+        GitGraphCursor {
+            filter: query.filter,
+            tips: vec!["a".repeat(40)],
+            offset: 1,
+        }
+    });
+    let fixture_cursor = cursor.clone();
+    ui.update(move || {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                let snapshot = m.git.snapshot.as_ref().unwrap();
+                let commit = GitCommit {
+                    oid: fixture_cursor.tips[0].clone(),
+                    subject: "retained graph page".into(),
+                    ..snapshot.value.log[0].clone()
+                };
+                m.git.graph_filter = Some(fixture_cursor.filter.clone());
+                m.git.graph = Some(Arc::new(GitObservation {
+                    workspace: snapshot.workspace.clone(),
+                    service: snapshot.service.clone(),
+                    repository: snapshot.repository.clone(),
+                    revision: 2,
+                    observed_at: snapshot.observed_at,
+                    value: GitGraphPage {
+                        branches: vec![],
+                        commits: vec![commit],
+                        next: Some(fixture_cursor),
+                        topology: None,
+                    },
+                }));
+            })
+        })
+    });
+    let list = *ui.load_more_lists.last().expect("graph list");
+    let more = ui.target("Load more commits");
+    let expect_continuation = || {
+        INTENTS.with(|slot| {
+        let mut intents = slot.borrow_mut();
+        assert_eq!(intents.len(), 1);
+        assert!(matches!(intents.pop().unwrap().action, GitAction::Graph(q) if q.cursor.as_ref() == Some(&cursor) && q.filter == cursor.filter));
+    })
+    };
+    let _ = ui
+        .core
+        .component_event(list, EventKind::LoadMore, &EventPayload::None);
+    ui.commit();
+    expect_continuation();
+    ui.update(|| {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                m.git.generation += 1;
+                m.git.graph_error = Some("Fixture page failure".into());
+            })
+        })
+    });
+    let _ = ui
+        .core
+        .component_event(list, EventKind::LoadMore, &EventPayload::None);
+    ui.commit();
+    assert!(ui.has("retained graph page"));
+    assert!(ui.has("Fixture page failure"));
+    assert!(INTENTS.with(|slot| slot.borrow().is_empty()));
+    ui.press(more);
+    expect_continuation();
+}
+
+#[test]
+fn tiled_graph_row_previews_then_opens_exact_commit() {
+    let mut ui = Mounted::mount(true);
+    ui.update(|| {
+        let scope = MODEL.with(|slot| {
+            slot.borrow()
+                .unwrap()
+                .with_untracked(|m| m.git.scope.clone().unwrap())
+        });
+        TILE.with(|slot| {
+            slot.borrow().unwrap().set(Some(tiled::GitTile {
+                scope,
+                target: None,
+            }))
+        });
+    });
+    let tabs = ["Commit details", "Commit graph", "Branch ancestry"]
+        .map(|label| ui.core.measure(ui.target(label)).expect("tab layout").frame);
+    let total_span = tabs[2].origin.x.0 + tabs[2].size.width.0 - tabs[0].origin.x.0;
+    assert!(total_span <= dimension::GIT_VIEW_SELECTOR_WIDTH);
+    for tab in tabs {
+        assert!(tab.size.width.0 >= 100.0 && tab.size.height.0 >= 28.0);
+    }
+    for pair in tabs.windows(2) {
+        assert!((pair[0].size.width.0 - pair[1].size.width.0).abs() <= 1.0);
+        assert!(pair[0].origin.x.0 < pair[1].origin.x.0);
+    }
+    let query = INTENTS.with(|slot| {
+        let mut intents = slot.borrow_mut();
+        assert_eq!(intents.len(), 1);
+        let GitAction::Graph(query) = intents.pop().unwrap().action else {
+            panic!("expected graph query")
+        };
+        query
+    });
+    ui.update(move || {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                let snapshot = m.git.snapshot.as_ref().unwrap();
+                let older = GitCommit {
+                    oid: "b".repeat(40),
+                    subject: "other commit".into(),
+                    ..snapshot.value.log[0].clone()
+                };
+                let commit = GitCommit {
+                    oid: "a".repeat(40),
+                    parents: vec![older.oid.clone()],
+                    subject: "graph-only commit".into(),
+                    ..older.clone()
+                };
+                m.git.graph_filter = Some(query.filter);
+                m.git.graph = Some(Arc::new(GitObservation {
+                    workspace: snapshot.workspace.clone(),
+                    service: snapshot.service.clone(),
+                    repository: snapshot.repository.clone(),
+                    revision: 2,
+                    observed_at: snapshot.observed_at,
+                    value: GitGraphPage {
+                        branches: vec![],
+                        commits: vec![commit, older],
+                        next: None,
+                        topology: None,
+                    },
+                }));
+            })
+        })
+    });
+    let header = ui.text_bounds("Commit & refs");
+    let subject = ui.text_bounds("graph-only commit");
+    assert!((header.page.x.0 - subject.page.x.0).abs() <= 1.0);
+    assert!(header.page.y.0 < subject.page.y.0);
+    let row_label = format!("graph-only commit · {}", head::short_oid(&"a".repeat(40)));
+    let row = ui.target(&row_label);
+    ui.press_with_clicks(row, 1);
+    let target = INTENTS.with(|slot| {
+        let mut intents = slot.borrow_mut();
+        assert_eq!(intents.len(), 1);
+        let GitAction::Changes(target) = intents.pop().unwrap().action else {
+            panic!("expected preview read")
+        };
+        assert_eq!(target.commit.oid, "a".repeat(40));
+        target
+    });
+    let file = GitCommitFile {
+        path: GitPath::new(b"src/git/preview.rs").unwrap(),
+        original_path: None,
+        change: GitChange::Modified,
+        old_mode: "100644".into(),
+        new_mode: "100644".into(),
+        old_oid: "c".repeat(40),
+        new_oid: "d".repeat(40),
+    };
+    let manifest_file = file.clone();
+    let preview_target = target.clone();
+    ui.update(move || {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                m.git.changes = Some(Arc::new(GitCommitChanges {
+                    commit: preview_target.commit.clone(),
+                    base: preview_target.comparison_base(),
+                    files: vec![manifest_file],
+                    parent_commits: Vec::new(),
+                    author_email: String::new(),
+                    body: "mounted fixture commit body".into(),
+                    refs: Vec::new(),
+                    lines: Vec::new(),
+                }));
+                m.git.target = Some(preview_target);
+            })
+        })
+    });
+    ui.press(ui.target("Modified · src/git/preview.rs"));
+    INTENTS.with(|slot| {
+        let mut intents = slot.borrow_mut();
+        assert_eq!(intents.len(), 1);
+        assert!(matches!(&intents.pop().unwrap().action, GitAction::Diff(t, f, false) if t == &target && f == &file));
+    });
+    ui.update(move || {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                m.git.diff = Some(Arc::new(GitCommitDiff {
+                    base: target.comparison_base(),
+                    oid: target.commit.oid,
+                    file,
+                    content: GitDiffContent::Text(
+                        "@@ -1 +1 @@\n-old\n+exact_preview_patch\n".into(),
+                    ),
+                }));
+            })
+        })
+    });
+    assert!(ui.has("+exact_preview_patch"));
+    let summary = ui.text_bounds("mounted fixture commit body");
+    let close = ui.core.measure(ui.target("Close commit preview")).unwrap();
+    assert!(close.page.x.0 > summary.page.x.0 + summary.frame.size.width.0);
+    ui.press(ui.target("Toggle file list"));
+    assert!(ui.has("mounted fixture commit body"));
+    assert!(ui.has("+exact_preview_patch"));
+    ui.press(ui.target("Toggle file list"));
+    ui.core
+        .set_viewport(Size::new(Points(360.0), Points(700.0)));
+    ui.commit();
+    let summary = ui.text_bounds("mounted fixture commit body");
+    let close = ui.core.measure(ui.target("Close commit preview")).unwrap();
+    assert!(close.page.y.0 > summary.page.y.0);
+    assert!(close.page.x.0 + close.frame.size.width.0 <= 361.0);
+
+    // Reflow the same mounted preview, with an accepted patch and all actions.
+    // At this width the path gets its own line; icon hit areas do not shrink.
+    ui.core
+        .set_viewport(Size::new(Points(280.0), Points(700.0)));
+    ui.commit();
+    let identity = ui.text_bounds("src/git/preview.rs");
+    let actions = [
+        "Copy file path",
+        "Ignore whitespace",
+        "Wrap lines",
+        "Toggle side-by-side diff",
+        "Open commit details",
+        "Close commit preview",
+    ]
+    .map(|label| {
+        ui.labels
+            .iter()
+            .filter(|(_, value)| value.as_str() == label)
+            .filter_map(|(id, _)| ui.core.measure(*id))
+            .find(|bounds| bounds.frame.size.width.0 > 0.0 && bounds.frame.size.height.0 > 0.0)
+            .unwrap_or_else(|| panic!("missing laid-out action {label}"))
+    });
+    assert!(
+        actions[0].page.y.0 >= identity.page.y.0 + identity.frame.size.height.0,
+        "identity {identity:?}, actions {actions:?}"
+    );
+    for action in actions {
+        assert!(action.frame.size.width.0 >= 24.0 && action.frame.size.height.0 >= 24.0);
+        assert!(action.page.x.0 >= 0.0 && action.page.x.0 + action.frame.size.width.0 <= 281.0);
+    }
+    for pair in actions.windows(2) {
+        assert!(pair[0].page.x.0 + pair[0].frame.size.width.0 <= pair[1].page.x.0);
+    }
+    ui.press(ui.target("Close commit preview"));
+    assert!(!ui.has("exact_preview_patch"));
+    assert!(INTENTS.with(|slot| slot.borrow().is_empty()));
+    ui.press_with_clicks(ui.target(&row_label), 1);
+    ui.update(|| {
+        TILE.with(|slot| {
+            assert!(
+                slot.borrow().unwrap().with_untracked(|tile| tile
+                    .as_ref()
+                    .unwrap()
+                    .target
+                    .is_none())
+            );
+        })
+    });
+    ui.press_with_clicks(ui.target(&row_label), 2);
+    assert!(ui.has("mounted fixture commit body"));
+    assert!(
+        INTENTS.with(|slot| slot.borrow().is_empty()),
+        "opening cached preview must not issue another read"
+    );
+}
+
+#[test]
+fn graph_preserves_subject_space_and_observed_refs_at_the_table_breakpoint() {
+    let mut ui = Mounted::mount(true);
+    ui.update(|| {
+        let model = MODEL.with(|slot| slot.borrow().unwrap());
+        let scope = model.with_untracked(|m| m.git.scope.clone().unwrap());
+        TILE.with(|slot| {
+            slot.borrow().unwrap().set(Some(tiled::GitTile {
+                scope,
+                target: None,
+            }))
+        });
+    });
+    let filter = INTENTS.with(|slot| match slot.borrow_mut().pop().unwrap().action {
+        GitAction::Graph(query) => query.filter,
+        _ => panic!("expected graph query"),
+    });
+    let subject = "A long graph row that leaves room for the title while displaying branch labels";
+    ui.update(move || {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                let snapshot = m.git.snapshot.as_ref().unwrap();
+                let oid = snapshot.value.log[0].oid.clone();
+                let mut commit = snapshot.value.log[0].clone();
+                commit.subject = subject.into();
+                m.git.graph_filter = Some(filter);
+                m.git.graph = Some(Arc::new(GitObservation {
+                    workspace: snapshot.workspace.clone(),
+                    service: snapshot.service.clone(),
+                    repository: snapshot.repository.clone(),
+                    revision: 2,
+                    observed_at: snapshot.observed_at,
+                    value: GitGraphPage {
+                        branches: ["refs/heads/main", "refs/remotes/origin/main"]
+                            .map(|reference| GitBranch {
+                                reference: reference.into(),
+                                oid: oid.clone(),
+                                current: reference.starts_with("refs/heads/"),
+                                upstream: None,
+                                symbolic_target: None,
+                                remote: reference.starts_with("refs/remotes/"),
+                            })
+                            .into(),
+                        commits: vec![commit],
+                        next: None,
+                        topology: None,
+                    },
+                }));
+            })
+        });
+    });
+    for width in [620.0, 680.0, 740.0, 800.0] {
+        ui.core
+            .set_viewport(Size::new(Points(width), Points(700.0)));
+        ui.commit();
+        let heading = ui.text_bounds("Commit & refs");
+        let refs = ui.text_bounds("HEAD → main · origin/main");
+        let title = ui.text_bounds(subject);
+        let author_heading = ui.text_bounds("Author");
+        let author = ui.text_bounds("Ada Lovelace");
+        assert!((refs.page.x.0 - heading.page.x.0).abs() <= 1.0);
+        assert!((author.page.x.0 - author_heading.page.x.0).abs() <= 1.0);
+        assert!(title.page.x.0 + title.frame.size.width.0 <= author.page.x.0);
+        assert!(title.frame.size.width.0 >= 175.0, "{title:?} at {width}");
+    }
+    ui.core
+        .set_viewport(Size::new(Points(619.0), Points(700.0)));
+    ui.commit();
+    assert!(ui.text_bounds(subject).frame.size.width.0 > 250.0);
+    ui.update(|| {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                if let octarium_api::observe::resources::GitOverview::Repository {
+                    status, ..
+                } = Arc::make_mut(m.git.overview.as_mut().unwrap())
+                {
+                    status.head.branch = None;
+                }
+            })
+        })
+    });
+    assert!(
+        ui.text_bounds("HEAD · main · origin/main")
+            .frame
+            .size
+            .width
+            .0
+            > 0.0
+    );
+    assert!(INTENTS.with(|slot| slot.borrow().is_empty()));
+}
+
+#[test]
+fn tiled_detail_stacks_at_narrow_width_without_losing_its_file_controls() {
+    let mut ui = Mounted::mount(true);
+    let file_path = "packages/one-very-long-section/src/an-unusually-long-file-for-diff-layout.rs";
+    ui.update(move || {
+        let model = MODEL.with(|slot| slot.borrow().unwrap());
+        let tile = model.with_untracked(|m| {
+            let page = m.git.snapshot.as_ref().unwrap();
+            tiled::GitTile {
+                scope: m.git.scope.clone().unwrap(),
+                target: Some(GitCommitTarget {
+                    workspace: page.workspace.clone(),
+                    service: page.service.clone(),
+                    repository: page.repository.clone(),
+                    commit: page.value.log[0].clone(),
+                    range_base: None,
+                }),
+            }
+        });
+        let target = tile.target.clone().unwrap();
+        let file = GitCommitFile {
+            path: GitPath::new(file_path.as_bytes()).unwrap(),
+            original_path: None,
+            change: GitChange::Modified,
+            old_mode: "100644".into(),
+            new_mode: "100644".into(),
+            old_oid: "b".repeat(40),
+            new_oid: "c".repeat(40),
+        };
+        model.update(|m| {
+            m.git.changes = Some(Arc::new(GitCommitChanges {
+                commit: target.commit.clone(),
+                base: None,
+                files: vec![file.clone()],
+                parent_commits: Vec::new(),
+                author_email: String::new(),
+                body: String::new(),
+                refs: Vec::new(),
+                lines: vec![Some(GitLineStats {
+                    added: 12,
+                    removed: 4,
+                })],
+            }));
+            m.git.diff = Some(Arc::new(GitCommitDiff {
+                oid: target.commit.oid.clone(),
+                base: None,
+                file,
+                content: GitDiffContent::Text("@@ -1 +1 @@\n-old\n+new\n".into()),
+            }));
+            m.git.target = Some(target);
+        });
+        TILE.with(|slot| slot.borrow().unwrap().set(Some(tile)));
+    });
+    let measure_action = |ui: &Mounted, label: &str| ui.core.measure(ui.target(label)).unwrap();
+    let wide_file = measure_action(&ui, "Toggle flat file list");
+    let wide_patch = measure_action(&ui, "Toggle file list");
+    assert!(wide_patch.page.x.0 > wide_file.page.x.0);
+    assert!((wide_patch.page.y.0 - wide_file.page.y.0).abs() < 4.0);
+
+    ui.core
+        .set_viewport(Size::new(Points(360.0), Points(700.0)));
+    ui.commit();
+    let stacked_file = measure_action(&ui, "Toggle flat file list");
+    let stacked_patch = measure_action(&ui, "Toggle file list");
+    assert!(stacked_patch.page.y.0 > stacked_file.page.y.0 + stacked_file.frame.size.height.0);
+    let file = measure_action(&ui, &format!("Modified · {file_path}"));
+    let text_on_file_row = |value: &str| {
+        ui.texts
+            .iter()
+            .filter(|(_, text)| text.as_str() == value)
+            .filter_map(|(id, _)| ui.core.measure(*id))
+            .find(|text| {
+                text.frame.size.width.0 > 0.0
+                    && text.page.y.0 >= file.page.y.0
+                    && text.page.y.0 < file.page.y.0 + file.frame.size.height.0
+            })
+            .unwrap_or_else(|| panic!("missing {value} on file row {file:?}"))
+    };
+    let leaf = text_on_file_row("an-unusually-long-file-for-diff-layout.rs");
+    let add = text_on_file_row("+12");
+    let remove = text_on_file_row("−4");
+    assert!(leaf.page.x.0 >= file.page.x.0 + dimension::FILE_TREE_ICON);
+    assert!(leaf.page.x.0 + leaf.frame.size.width.0 <= add.page.x.0 + 1.0);
+    assert!(add.page.x.0 + add.frame.size.width.0 <= remove.page.x.0 + 1.0);
+    assert!(remove.page.x.0 + remove.frame.size.width.0 <= file.page.x.0 + file.frame.size.width.0);
+    let path = ui.text_bounds(file_path);
+    let copy = measure_action(&ui, "Copy file path");
+    assert!(path.page.x.0 + path.frame.size.width.0 <= copy.page.x.0 + 1.0);
+    ui.press(ui.target("Toggle file list"));
+    let expanded = measure_action(&ui, "Toggle file list");
+    assert!(expanded.page.y.0 < stacked_patch.page.y.0);
+    assert!(INTENTS.with(|slot| slot.borrow().is_empty()));
+}
+
+#[test]
+fn tiled_inspector_reads_latest_target_when_competing_read_settles() {
+    let mut ui = Mounted::mount(true);
+    ui.update(|| {
+        let model = MODEL.with(|slot| slot.borrow().unwrap());
+        let tile = TILE.with(|slot| slot.borrow().unwrap());
+        let (scope, older, latest) = model.with_untracked(|m| {
+            let page = m.git.snapshot.as_ref().unwrap();
+            let older = GitCommitTarget {
+                workspace: page.workspace.clone(),
+                service: page.service.clone(),
+                repository: page.repository.clone(),
+                commit: page.value.log[0].clone(),
+                range_base: None,
+            };
+            let mut latest = older.clone();
+            latest.commit.oid = "a".repeat(40);
+            latest.commit.subject = "latest selection".into();
+            (m.git.scope.clone().unwrap(), older, latest)
+        });
+        model.update(|m| {
+            m.git.loading = true;
+            m.git.generation = 8;
+            m.git.target = Some(older.clone());
+            Arc::make_mut(m.git.snapshot.as_mut().unwrap())
+                .value
+                .log
+                .push(latest.commit.clone());
+        });
+        tile.set(Some(tiled::GitTile {
+            scope: scope.clone(),
+            target: Some(older),
+        }));
+        tile.set(Some(tiled::GitTile {
+            scope,
+            target: Some(latest),
+        }));
+    });
+    assert!(INTENTS.with(|slot| slot.borrow().is_empty()));
+    ui.update(|| MODEL.with(|slot| slot.borrow().unwrap().update(|m| m.git.loading = false)));
+    INTENTS.with(|slot| {
+        let intents = slot.borrow();
+        assert_eq!(intents.len(), 1);
+        assert_eq!(intents[0].generation, 8);
+        assert!(matches!(&intents[0].action, GitAction::Changes(target) if target.commit.subject == "latest selection"));
+    });
+    ui.update(|| MODEL.with(|slot| slot.borrow().unwrap().update(|m| m.blocked = true)));
+    assert_eq!(INTENTS.with(|slot| slot.borrow().len()), 1);
+}
+
 struct Mounted {
     core: Core<ApproxTextEngine>,
     labels: HashMap<NodeId, String>,
@@ -173,14 +876,22 @@ struct Mounted {
 }
 impl Mounted {
     fn new() -> Self {
+        Self::mount(false)
+    }
+    fn mount(tiled: bool) -> Self {
         INTENTS.with(|slot| slot.borrow_mut().clear());
+        REFUSE_NEXT.with(|slot| slot.borrow_mut().take());
         FEEDBACK.with(|slot| slot.borrow_mut().clear());
         let mut core = Core::new(
             ApproxTextEngine,
             nsh_core::Size::new(Points(800.0), Points(700.0)),
         );
         core.set_components(nsh_base::registry());
-        core.mount_root(&Root::new::<Fixture>(|| ()));
+        if tiled {
+            core.mount_root(&Root::new::<TiledFixture>(|| ()));
+        } else {
+            core.mount_root(&Root::new::<Fixture>(|| ()));
+        }
         let mut ui = Self {
             core,
             labels: HashMap::new(),
@@ -276,6 +987,17 @@ impl Mounted {
             .component_event(id, EventKind::Press, &EventPayload::None);
         self.commit();
     }
+    fn press_with_clicks(&mut self, id: NodeId, clicks: u32) {
+        assert!(self.core.component_event(
+            id,
+            EventKind::Press,
+            &EventPayload::Press(nsh_core::PressEvent {
+                clicks,
+                ..Default::default()
+            })
+        ));
+        self.commit();
+    }
     fn update(&mut self, f: impl FnOnce() + 'static) {
         STEP.with(|slot| *slot.borrow_mut() = Some(Box::new(f)));
         self.press(self.target("Fixture step"));
@@ -288,10 +1010,11 @@ impl Mounted {
         let id = self
             .texts
             .iter()
-            .find(|(_, value)| value.contains(text))
-            .unwrap_or_else(|| panic!("missing text {text}"))
-            .0;
-        self.core.measure(*id).expect("text layout")
+            .filter(|(_, value)| value.contains(text))
+            .filter_map(|(id, _)| self.core.measure(*id))
+            .find(|bounds| bounds.frame.size.width.0 > 0.0 && bounds.frame.size.height.0 > 0.0)
+            .unwrap_or_else(|| panic!("missing laid-out text {text}"));
+        id
     }
 }
 #[test]
@@ -324,6 +1047,25 @@ fn mounted_tabs_switch_auto_refresh_and_resize_commit_detail_split() {
     INTENTS.with(|slot| slot.borrow_mut().clear());
 
     let log_tab = ui.target("Log");
+    let changes_tab = ui.target("Changes");
+    let wide_changes = ui.core.measure(changes_tab).unwrap();
+    let wide_log = ui.core.measure(log_tab).unwrap();
+    let wide_span = wide_log.page.x.0 + wide_log.frame.size.width.0 - wide_changes.page.x.0;
+    assert!(wide_span <= dimension::GIT_SIDEBAR_SELECTOR_WIDTH);
+    ui.core
+        .set_viewport(Size::new(Points(218.0), Points(700.0)));
+    ui.commit();
+    let changes = ui.core.measure(changes_tab).unwrap();
+    let log = ui.core.measure(log_tab).unwrap();
+    assert!(log.frame.size.width.0 < wide_log.frame.size.width.0);
+    assert!((changes.frame.size.width.0 - log.frame.size.width.0).abs() <= 1.0);
+    assert!(changes.frame.size.height.0 >= dimension::GIT_FIELD_HEIGHT);
+    assert_eq!(changes.frame.size.height, log.frame.size.height);
+    assert!(changes.page.x.0 + changes.frame.size.width.0 <= log.page.x.0);
+    assert!(log.page.x.0 + log.frame.size.width.0 <= 218.0);
+    ui.core
+        .set_viewport(Size::new(Points(800.0), Points(700.0)));
+    ui.commit();
     ui.press(log_tab);
     assert!(!ui.has("Latest 100"));
     INTENTS.with(|slot| {
@@ -345,12 +1087,18 @@ fn mounted_tabs_switch_auto_refresh_and_resize_commit_detail_split() {
                     workspace: snapshot.workspace.clone(),
                     repository: snapshot.repository.clone(),
                     commit: snapshot.value.log[0].clone(),
+                    range_base: None,
                 };
                 m.git.target = Some(target);
                 m.git.changes = Some(Arc::new(GitCommitChanges {
                     commit: snapshot.value.log[0].clone(),
                     base: None,
                     files: Vec::new(),
+                    parent_commits: Vec::new(),
+                    author_email: String::new(),
+                    body: String::new(),
+                    refs: Vec::new(),
+                    lines: Vec::new(),
                 }));
             })
         })
@@ -370,6 +1118,10 @@ fn mounted_tabs_switch_auto_refresh_and_resize_commit_detail_split() {
     ui.commit();
     let after_y = ui.core.measure(grip).expect("divider geometry").page.y.0;
     assert!(after_y > before_y, "upper commit list must grow");
+    ui.press_with_clicks(grip, 1);
+    assert_eq!(ui.core.measure(grip).unwrap().page.y.0, after_y);
+    ui.press_with_clicks(grip, 2);
+    assert_eq!(ui.core.measure(grip).unwrap().page.y.0, before_y);
 
     // When scrolled into an older window, "Latest" jumps back and refreshes.
     ui.update(|| {

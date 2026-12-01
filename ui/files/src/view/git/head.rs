@@ -10,7 +10,7 @@ use super::*;
 const SHORT_OID: usize = 8;
 
 /// The live overview wins; the last observation stands in until it arrives.
-fn head_of(view: &GitView) -> Option<&GitHead> {
+pub(super) fn head_of(view: &GitView) -> Option<&GitHead> {
     view.status()
         .map(|status| &status.head)
         .or_else(|| view.snapshot.as_ref().map(|s| &s.value.status.head))
@@ -67,13 +67,21 @@ pub(super) fn is_head<M: FilesModel>(model: Signal<M>, oid: &str) -> bool {
 
 /// `a1b2c3d4 · texas · 2 hours ago`.
 pub(super) fn commit_meta(copy: GitCopy, oid: &str, author: &str, committed_at: i64) -> String {
+    format!(
+        "{} · {author} · {}",
+        short_oid(oid),
+        commit_time(copy, committed_at)
+    )
+}
+
+pub(super) fn commit_time(copy: GitCopy, committed_at: i64) -> String {
     let offset = Duration::from_secs(committed_at.unsigned_abs());
     let instant = if committed_at < 0 {
         UNIX_EPOCH.checked_sub(offset)
     } else {
         UNIX_EPOCH.checked_add(offset)
     };
-    let when = instant.map_or_else(
+    instant.map_or_else(
         || tr(copy, MessageId::TimeUnavailable),
         |instant| {
             copy.with(|i18n| {
@@ -81,8 +89,7 @@ pub(super) fn commit_meta(copy: GitCopy, oid: &str, author: &str, committed_at: 
                     .relative_time(instant, SystemTime::now(), &SystemTimeZone)
             })
         },
-    );
-    format!("{} · {author} · {when}", short_oid(oid))
+    )
 }
 
 pub(super) fn clean<M: FilesModel>(model: Signal<M>) -> bool {

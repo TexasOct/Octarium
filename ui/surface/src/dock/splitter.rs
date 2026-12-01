@@ -51,7 +51,7 @@ pub fn splitter(
     label: impl Fn() -> String + 'static,
     resize: impl Fn(f32) + 'static,
 ) -> impl IntoElement {
-    build_splitter(axis, layout, blocked, label, resize, false)
+    build_splitter(axis, layout, blocked, label, resize, None::<fn()>)
 }
 
 /// The same interactive grip with a one-point resting divider.
@@ -60,9 +60,10 @@ pub fn hairline_splitter(
     layout: Memo<SplitterLayout>,
     blocked: Memo<bool>,
     label: impl Fn() -> String + 'static,
+    reset: impl Fn() + 'static,
     resize: impl Fn(f32) + 'static,
 ) -> impl IntoElement {
-    build_splitter(axis, layout, blocked, label, resize, true)
+    build_splitter(axis, layout, blocked, label, resize, Some(reset))
 }
 
 fn build_splitter(
@@ -71,8 +72,9 @@ fn build_splitter(
     blocked: Memo<bool>,
     label: impl Fn() -> String + 'static,
     resize: impl Fn(f32) + 'static,
-    hairline: bool,
+    reset: Option<impl Fn() + 'static>,
 ) -> impl IntoElement {
+    let hairline = reset.is_some();
     let gesture = signal(Gesture::default());
     let resize = Rc::new(resize);
     let drag_resize = resize.clone();
@@ -181,6 +183,14 @@ fn build_splitter(
         .h(move || px(grip().1))
         .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
         .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
+        .on_press(move |event: &nsh_core::element::PressEvent| {
+            if event.clicks == 2
+                && !blocked.get_untracked()
+                && let Some(reset) = &reset
+            {
+                reset();
+            }
+        })
         .child(
             // The stroke stays centered in the wider grip: one point at rest,
             // a few while the pointer is on it.

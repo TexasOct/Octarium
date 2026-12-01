@@ -1,9 +1,10 @@
 //! Real worker/Unix/daemon failure seam, without mounting a native window.
+use std::thread;
+
 use octarium_wire::{catalog::WireWorkspaceDefinition, ids::WirePath};
 
 use super::*;
 use crate::LocalDaemon;
-use std::thread;
 
 mod native_history_pages;
 
@@ -830,13 +831,15 @@ fn git_overview_drives_visible_clients_without_fetching_history() {
         );
     };
     git(&["init", "-b", "main"]);
+    std::fs::write(root.join("tracked.txt"), "base\n").unwrap();
+    git(&["add", "tracked.txt"]);
     git(&[
         "-c",
         "user.name=Fixture",
         "-c",
         "user.email=fixture@example.test",
         "commit",
-        "--allow-empty",
+        "--no-gpg-sign",
         "-m",
         "initial",
     ]);
@@ -924,6 +927,195 @@ fn git_overview_drives_visible_clients_without_fetching_history() {
     assert_eq!(snapshot.value.log.len(), 1);
     assert_eq!(snapshot.value.log[0].subject, "initial");
 
+    // Graph history is a negotiated operation on the same leased daemon lane,
+    // but must never populate or replace the right drawer's HEAD history.
+    use octarium_api::git::{GitCommitTarget, GitDiffContent, GitGraphFilter, GitGraphQuery};
+    use octarium_ui_files::git::reader::GitAction;
+    std::fs::write(root.join("tracked.txt"), "  base  \n").unwrap();
+    git(&["add", "tracked.txt"]);
+    git(&[
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.test",
+        "commit",
+        "--no-gpg-sign",
+        "-m",
+        "graph-only",
+        "-m",
+        "Graph body",
+    ]);
+    let filter = GitGraphFilter {
+        branch: Some("refs/heads/next".into()),
+        ..Default::default()
+    };
+    let graph_page = |generation, cursor| {
+        other
+            .git_intent(GitIntent {
+                scope: history.git.scope.clone().unwrap(),
+                generation,
+                action: GitAction::Graph(GitGraphQuery {
+                    limit: 1,
+                    filter: filter.clone(),
+                    cursor,
+                    topology: false,
+                }),
+            })
+            .unwrap();
+        let model = wait_model(&other, |m| m.git.generation > generation && !m.git.loading);
+        assert!(
+            model.git.graph_error.is_none(),
+            "{:?}",
+            model.git.graph_error
+        );
+        model.git
+    };
+    let first = graph_page(history.git.generation, None);
+    let page = first.graph.unwrap();
+    assert_eq!(page.value.commits[0].subject, "graph-only");
+    assert!(page.value.next.is_some());
+    let second = graph_page(first.generation, page.value.next.clone());
+    let page = second.graph.unwrap();
+    assert_eq!(
+        page.value
+            .commits
+            .iter()
+            .map(|c| c.subject.as_str())
+            .collect::<Vec<_>>(),
+        ["graph-only", "initial"]
+    );
+    assert!(page.value.next.is_none());
+    assert_eq!(second.snapshot.unwrap(), snapshot);
+    let target = GitCommitTarget {
+        service: page.service.clone(),
+        workspace: page.workspace.clone(),
+        repository: page.repository.clone(),
+        commit: page.value.commits[0].clone(),
+        range_base: None,
+    };
+    assert!(!snapshot.value.log.contains(&target.commit));
+    other
+        .git_intent(GitIntent {
+            scope: second.scope.unwrap(),
+            generation: second.generation,
+            action: GitAction::Changes(target.clone()),
+        })
+        .unwrap();
+    let detail = wait_model(&other, |m| {
+        m.git.generation > second.generation && !m.git.loading
+    });
+    assert!(detail.git.error.is_none(), "{:?}", detail.git.error);
+    let changes = detail.git.changes.as_ref().unwrap();
+    assert_eq!(changes.commit, target.commit);
+    assert_eq!(changes.body, "Graph body");
+    assert_eq!(changes.author_email, "fixture@example.test");
+    assert_eq!(changes.lines[0].unwrap().added, 1);
+    let submit = |view: &octarium_ui_files::git::reader::GitView, action| {
+        other
+            .git_intent(GitIntent {
+                scope: view.scope.clone().unwrap(),
+                generation: view.generation,
+                action,
+            })
+            .unwrap();
+        let model = wait_model(&other, |m| {
+            m.git.generation > view.generation && !m.git.loading
+        });
+        assert!(model.git.error.is_none(), "{:?}", model.git.error);
+        model.git
+    };
+    let topology = submit(
+        &detail.git,
+        GitAction::Graph(GitGraphQuery {
+            limit: 1,
+            filter: GitGraphFilter::default(),
+            cursor: None,
+            topology: true,
+        }),
+    );
+    let node = topology
+        .topology
+        .as_ref()
+        .unwrap()
+        .value
+        .nodes
+        .iter()
+        .find(|node| node.branch.reference == "refs/heads/next")
+        .unwrap();
+    let range = GitCommitTarget {
+        range_base: Some(node.base.as_ref().unwrap().oid.clone()),
+        ..target
+    };
+    let manifest = submit(&topology, GitAction::Changes(range.clone()));
+    let file = manifest.changes.as_ref().unwrap().files[0].clone();
+    let mut view = manifest;
+    for ignore in [false, true, false] {
+        view = submit(&view, GitAction::Diff(range.clone(), file.clone(), ignore));
+        let diff = view.diff.as_ref().unwrap();
+        assert_eq!(diff.base, range.range_base);
+        assert_eq!(diff.file, file);
+        assert_eq!(view.diff_ignores_whitespace, ignore);
+        assert!(
+            matches!(&diff.content, GitDiffContent::Sides { patch, .. } if patch.contains("@@") != ignore)
+        );
+    }
+    assert_eq!(view.snapshot.as_ref().unwrap(), &snapshot);
+
+    // The drawer follows HEAD, but the tile still owns an independently
+    // observed immutable comparison on next after HEAD moves back to main.
+    git(&["switch", "main"]);
+    wait_model(&other, |m| {
+        m.git.status().and_then(|s| s.head.branch.as_deref()) == Some("main")
+    });
+    for action in [
+        GitAction::Log(octarium_ui_files::git::reader::GitLogPage::Latest(1)),
+        GitAction::Observe,
+    ] {
+        let reloaded = submit(&view, action);
+        assert!(
+            !reloaded
+                .snapshot
+                .as_ref()
+                .unwrap()
+                .value
+                .log
+                .contains(&range.commit)
+        );
+        assert_eq!(reloaded.target, view.target);
+        assert_eq!(reloaded.changes, view.changes);
+        assert_eq!(reloaded.diff, view.diff);
+        view = reloaded;
+    }
+
+    let accepted = view.graph.as_ref().unwrap();
+    let rejected = other.git_intent(GitIntent {
+        scope: view.scope.clone().unwrap(),
+        generation: view.generation,
+        action: GitAction::Graph(GitGraphQuery {
+            limit: 1,
+            filter: GitGraphFilter {
+                branch: Some("refs/heads/does-not-exist".into()),
+                ..Default::default()
+            },
+            cursor: None,
+            topology: false,
+        }),
+    });
+    assert!(rejected.is_ok());
+    let failed = wait_model(&other, |m| m.git.graph_error.is_some());
+    assert_eq!(failed.git.graph.as_ref(), Some(accepted));
+    assert_eq!(failed.git.graph_filter.as_ref(), Some(&filter));
+    other.set_git_demand(b.request, None);
+    let hidden = wait_model(&other, |m| {
+        m.git.overview.is_none() && !m.git.overview_pending
+    });
+    assert_eq!(hidden.git.graph.as_ref(), Some(accepted));
+    assert_eq!(hidden.git.topology, view.topology);
+    other.set_git_demand(b.request, b.service.clone());
+    let shown = wait_model(&other, |m| m.git.overview.is_some());
+    assert_eq!(shown.git.graph.as_ref(), Some(accepted));
+    assert_eq!(shown.git.topology, view.topology);
+
     // A third connection can't attach to the pooled source by supplying the
     // public workspace and service identities. Once authorized, its old
     // subscription must not survive release and reacquisition of that lease.
@@ -969,6 +1161,16 @@ fn git_overview_drives_visible_clients_without_fetching_history() {
         );
         thread::sleep(Duration::from_millis(10));
     }
+    std::fs::rename(root.join(".git"), directory.path().join("removed-git")).unwrap();
+    let lost = wait_model(&other, |m| {
+        matches!(m.git.presence, GitPresence::Failed | GitPresence::Absent)
+    });
+    assert!(lost.git.generation > shown.git.generation);
+    assert!(lost.git.graph.is_none());
+    assert!(lost.git.topology.is_none());
+    assert!(lost.git.changes.is_none());
+    assert!(lost.git.diff.is_none());
+    assert!(!lost.git.knows_commit(&range));
 }
 
 fn observed_workspace_fixture() -> (Connection, DaemonGuard, WorkspaceKey, tempfile::TempDir) {

@@ -1,6 +1,6 @@
 use octarium_api::{
     error::ErrorCode,
-    git::{GitChange, GitMutation},
+    git::{GitChange, GitCommitTarget, GitGraphFilter, GitGraphQuery, GitMutation},
 };
 use octarium_git::GitCancellation;
 
@@ -66,6 +66,256 @@ fn observes_overlapping_layers_and_reads_leave_index_and_refs_unchanged() {
             .revision
             > snapshot.revision
     );
+}
+
+#[test]
+fn graph_pages_and_searches_beyond_the_sidebar_head() {
+    let repo = Repository::committed();
+    git(&repo.root, &["switch", "-c", "feature"]);
+    git(
+        &repo.root,
+        &[
+            "commit",
+            "--allow-empty",
+            "-m",
+            "leaf",
+            "-m",
+            "Body [Literal]",
+        ],
+    );
+    git(&repo.root, &["switch", "main"]);
+    git(&repo.root, &["commit", "--allow-empty", "-m", "main-only"]);
+    let controller = repo.controller();
+    let read = |filter, cursor| {
+        controller.graph(
+            &GitGraphQuery {
+                filter,
+                limit: 1,
+                cursor,
+                topology: false,
+            },
+            &GitCancellation::default(),
+        )
+    };
+    let filter = GitGraphFilter::default();
+    let mut cursor = None;
+    let mut subjects = Vec::new();
+    loop {
+        let page = read(filter.clone(), cursor).unwrap().value;
+        subjects.extend(page.commits.into_iter().map(|c| c.subject));
+        cursor = page.next;
+        if cursor.is_none() {
+            break;
+        }
+        assert!(subjects.len() < 4, "cursor must make progress");
+    }
+    subjects.sort();
+    assert_eq!(subjects, ["initial", "leaf", "main-only"]);
+    assert!(
+        !controller
+            .observe(&GitCancellation::default())
+            .unwrap()
+            .value
+            .log
+            .iter()
+            .any(|c| c.subject == "leaf")
+    );
+    let searched = read(
+        GitGraphFilter {
+            search: Some("[LITERAL]".into()),
+            ..filter.clone()
+        },
+        None,
+    )
+    .unwrap();
+    let [commit] = searched.value.commits.as_slice() else {
+        panic!("expected one literal body match")
+    };
+    assert_eq!(commit.subject, "leaf");
+    let target = GitCommitTarget {
+        commit: commit.clone(),
+        range_base: None,
+        service: searched.service,
+        workspace: searched.workspace,
+        repository: searched.repository,
+    };
+    assert_eq!(
+        controller
+            .commit_changes(&target, &GitCancellation::default())
+            .unwrap()
+            .value
+            .commit,
+        target.commit
+    );
+
+    let branch = GitGraphFilter {
+        branch: Some("refs/heads/main".into()),
+        first_parent: true,
+        ..filter
+    };
+    let before = read(branch.clone(), None).unwrap();
+    assert_eq!(before.value.commits[0].subject, "main-only");
+    git(&repo.root, &["merge", "--no-ff", "feature", "-m", "merge"]);
+    assert_eq!(
+        read(branch.clone(), before.value.next).unwrap_err().code,
+        ErrorCode::Rejected
+    );
+    let page = read(branch.clone(), None).unwrap().value;
+    assert_eq!(page.commits[0].parents.len(), 2);
+    assert_eq!(
+        read(branch, page.next).unwrap().value.commits[0].subject,
+        "main-only"
+    );
+}
+
+#[test]
+fn topology_infers_nested_branch_and_uses_its_merge_base_for_a_range_diff() {
+    let repo = Repository::committed();
+    git(&repo.root, &["switch", "-c", "feature"]);
+    git(
+        &repo.root,
+        &["commit", "--allow-empty", "-m", "feature base"],
+    );
+    git(&repo.root, &["switch", "-c", "nested"]);
+    repo.write("one", "first\n");
+    git(&repo.root, &["add", "one"]);
+    git(&repo.root, &["commit", "-m", "first change"]);
+    repo.write("two", "second\n");
+    git(&repo.root, &["add", "two"]);
+    git(&repo.root, &["commit", "-m", "second change"]);
+    let controller = repo.controller();
+    let cancel = GitCancellation::default();
+    let page = controller
+        .graph(
+            &GitGraphQuery {
+                filter: GitGraphFilter::default(),
+                limit: 100,
+                cursor: None,
+                topology: true,
+            },
+            &cancel,
+        )
+        .unwrap();
+    let topology = page.value.topology.unwrap();
+    assert_eq!(topology.baseline.as_deref(), Some("refs/heads/main"));
+    let nested = topology
+        .nodes
+        .into_iter()
+        .find(|n| n.branch.reference == "refs/heads/nested")
+        .unwrap();
+    assert_eq!(nested.parent.as_deref(), Some("refs/heads/feature"));
+    assert_eq!((nested.ahead, nested.behind), (Some(2), Some(0)));
+    let base = nested.base.unwrap();
+    assert_eq!(base.subject, "feature base");
+    let target = GitCommitTarget {
+        service: page.service,
+        workspace: page.workspace,
+        repository: page.repository,
+        commit: nested.tip,
+        range_base: Some(base.oid.clone()),
+    };
+    let manifest = controller.commit_changes(&target, &cancel).unwrap().value;
+    assert_eq!(
+        manifest
+            .files
+            .iter()
+            .map(|f| f.path.as_bytes())
+            .collect::<Vec<_>>(),
+        [b"one", b"two"]
+    );
+    let diff = controller
+        .commit_diff(&target, &manifest.files[0], &cancel)
+        .unwrap()
+        .value;
+    assert_eq!(diff.base, Some(base.oid));
+    assert!(
+        matches!(diff.content, octarium_api::git::GitDiffContent::Sides { after, .. } if after == "first\n")
+    );
+}
+
+#[test]
+fn topology_uses_remote_default_and_reports_linked_worktree_by_full_ref() {
+    let repo = Repository::committed();
+    let linked = tempfile::tempdir().unwrap();
+    let checkout = linked.path().join("checkout");
+    git(
+        &repo.root,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "feature",
+            checkout.to_str().unwrap(),
+        ],
+    );
+    git(
+        &repo.root,
+        &["update-ref", "refs/remotes/origin/trunk", "HEAD"],
+    );
+    git(
+        &repo.root,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/trunk",
+        ],
+    );
+    let controller = repo.controller();
+    let graph = controller
+        .graph(
+            &GitGraphQuery {
+                filter: GitGraphFilter::default(),
+                limit: 10,
+                cursor: None,
+                topology: true,
+            },
+            &GitCancellation::default(),
+        )
+        .unwrap();
+    let topology = graph.value.topology.unwrap();
+    assert_eq!(
+        topology.baseline.as_deref(),
+        Some("refs/remotes/origin/trunk")
+    );
+    assert!(topology.worktrees.iter().any(|worktree| {
+        worktree.branch.as_deref() == Some("refs/heads/feature")
+            && worktree.exists
+            && !worktree.main
+            && worktree.path == checkout.canonicalize().unwrap()
+    }));
+}
+
+#[test]
+fn graph_handles_unborn_and_detached_head() {
+    let repo = Repository::new();
+    let controller = repo.controller();
+    let graph = || {
+        controller
+            .graph(
+                &GitGraphQuery {
+                    filter: GitGraphFilter::default(),
+                    limit: 10,
+                    cursor: None,
+                    topology: false,
+                },
+                &GitCancellation::default(),
+            )
+            .unwrap()
+            .value
+    };
+    assert!(graph().commits.is_empty());
+    git(&repo.root, &["commit", "--allow-empty", "-m", "root"]);
+    git(&repo.root, &["switch", "--detach"]);
+    git(&repo.root, &["commit", "--allow-empty", "-m", "detached"]);
+    let page = graph();
+    assert_eq!(
+        page.commits
+            .iter()
+            .map(|c| c.subject.as_str())
+            .collect::<Vec<_>>(),
+        ["detached", "root"]
+    );
+    assert!(page.next.is_none());
 }
 
 #[test]

@@ -21,7 +21,28 @@ pub(crate) fn projection(
         let blocked = state.navigation_blocked();
         let next = state.topology.with(|tree| {
             let (width, height) = size.get();
-            tree.display(width, height, gap.get(), minimum)
+            if state.git_maximized.get()
+                && let Some((id, tile)) = state.git_tile.get()
+                && tree.active() == id
+                && state
+                    .model
+                    .with(|m| m.git.scope.as_ref() == Some(&tile.scope))
+            {
+                Projection {
+                    leaves: vec![(
+                        id,
+                        Rect {
+                            x: 0.0,
+                            y: 0.0,
+                            width,
+                            height,
+                        },
+                    )],
+                    boundaries: vec![],
+                }
+            } else {
+                tree.display(width, height, gap.get(), minimum)
+            }
         });
         let mut previous = admitted.borrow_mut();
         if blocked && let Some(previous) = previous.as_ref() {

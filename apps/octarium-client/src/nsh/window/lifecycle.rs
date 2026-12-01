@@ -183,6 +183,8 @@ impl ViewState {
             session_awaiting,
             leaves: signal_with(Vec::new(), SignalEquals::Never),
             topology: signal(Tiling::default()),
+            git_tile: signal(None),
+            git_maximized: signal(false),
             placements: signal(Placements::default()),
             closed_tabs: signal(Vec::new()),
             naming: signal_with(None, SignalEquals::Never),

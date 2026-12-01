@@ -327,8 +327,12 @@ pub fn terminal_body(
                 .flex_row()
                 .gap(px(space::SM))
                 .child(
-                    style::label_action("close")
-                        .accessibility_label({
+                    octarium_ui_component::button::labeled_button(
+                        octarium_ui_component::button::ButtonTone::Secondary,
+                        octarium_ui_component::button::ButtonSize::Default,
+                        "close",
+                    )
+                    .accessibility_label({
                             let copy = copy.clone();
                             move || Some(copy(TerminalPageText::Cancel).into())
                         })
@@ -439,8 +443,12 @@ pub fn terminal_body(
                     .modern_secondary(),
                 )
                 .child(
-                    style::label_action("refresh-cw")
-                        .accessibility_label({
+                    octarium_ui_component::button::labeled_button(
+                        octarium_ui_component::button::ButtonTone::Secondary,
+                        octarium_ui_component::button::ButtonSize::Default,
+                        "refresh-cw",
+                    )
+                    .accessibility_label({
                             let copy = copy.clone();
                             move || Some(copy(TerminalPageText::Resume).into())
                         })
@@ -497,10 +505,16 @@ pub fn terminal_body(
             Some((copy(title), copy(detail)))
         }
     });
-    let notice = dynamic(move || match notice_text.get() {
-        Some((title, detail)) => style::empty_state("terminal", &title, &detail),
-        None => view(),
-    });
+    let notice = when(
+        move || notice_text.get().is_some(),
+        move || {
+            octarium_ui_component::surface::empty_state(
+                "terminal",
+                move || notice_text.get().map_or_else(String::new, |(title, _)| title),
+                move || notice_text.get().map_or_else(String::new, |(_, detail)| detail),
+            )
+        },
+    );
     // Entry operations live only in PaneOptions. No duplicate page/header/tab.
     view()
         .flex_col()

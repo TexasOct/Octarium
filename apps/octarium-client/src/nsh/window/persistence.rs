@@ -408,7 +408,11 @@ impl ViewState {
             .expect("all retained terminal owners available")
     }
     fn try_dock_snapshot(&self, workspace: &WorkspaceKey) -> Option<DesktopLayout> {
-        let mut layout = self.topology.with_untracked(topology::snapshot);
+        let mut tree = self.topology.get_untracked();
+        if let Some((id, _)) = self.git_tile.get_untracked() {
+            tree.retire(id);
+        }
+        let mut layout = topology::snapshot(&tree);
         fn fill(
             state: &ViewState,
             node: &mut LayoutNode,
@@ -691,6 +695,12 @@ impl ViewState {
             if tree.leaves().len() <= 1 {
                 break;
             }
+            if self
+                .git_tile
+                .with_untracked(|tile| tile.as_ref().is_some_and(|(leaf, _)| *leaf == id))
+            {
+                continue;
+            }
             if placements
                 .destinations
                 .get(&(workspace.clone(), id))
@@ -786,9 +796,11 @@ impl ViewState {
     }
 
     fn reconcile_observed_dock_tabs(&self, model: &Model, workspace: &WorkspaceKey) {
-        let (active, leaves) = self
-            .topology
-            .with_untracked(|tree| (tree.active(), tree.leaves()));
+        let mut tree = self.topology.get_untracked();
+        if let Some((id, _)) = self.git_tile.get_untracked() {
+            tree.retire(id);
+        }
+        let (active, leaves) = (tree.active(), tree.leaves());
         let next = self.placements.with_untracked(|current| {
             if let Some(connection) = &self.connection {
                 self.request_selected_session_restores(

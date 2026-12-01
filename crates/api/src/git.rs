@@ -112,6 +112,56 @@ pub struct GitCommit {
     pub subject: String,
 }
 
+/// Independent history query. A branch is an exact full local or tracking ref.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct GitGraphFilter {
+    pub branch: Option<String>,
+    pub search: Option<String>,
+    pub first_parent: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GitGraphQuery {
+    pub filter: GitGraphFilter,
+    pub limit: u32,
+    pub cursor: Option<GitGraphCursor>,
+    pub topology: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GitGraphCursor {
+    pub filter: GitGraphFilter,
+    pub tips: Vec<String>,
+    pub offset: u32,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GitGraphPage {
+    pub branches: Vec<GitBranch>,
+    pub commits: Vec<GitCommit>,
+    pub next: Option<GitGraphCursor>,
+    pub topology: Option<GitBranchTopology>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GitBranchTopology {
+    pub baseline: Option<String>,
+    pub nodes: Vec<GitBranchNode>,
+    pub worktrees: Vec<GitWorktree>,
+    pub limited: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GitBranchNode {
+    pub branch: GitBranch,
+    pub tip: GitCommit,
+    pub parent: Option<String>,
+    pub base: Option<GitCommit>,
+    pub ahead: Option<u64>,
+    pub behind: Option<u64>,
+    pub commits: Vec<GitCommit>,
+}
+
 /// Immutable commit selected from a particular controller incarnation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GitCommitTarget {
@@ -119,6 +169,16 @@ pub struct GitCommitTarget {
     pub workspace: WorkspaceKey,
     pub repository: GitRepository,
     pub commit: GitCommit,
+    /// Explicit immutable ancestor for a cumulative comparison.
+    pub range_base: Option<String>,
+}
+
+impl GitCommitTarget {
+    pub fn comparison_base(&self) -> Option<String> {
+        self.range_base
+            .clone()
+            .or_else(|| self.commit.parents.first().cloned())
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -139,6 +199,13 @@ pub struct GitCommitChanges {
     pub base: Option<String>,
     /// Repository-wide, not limited to a selected workspace subdirectory.
     pub files: Vec<GitCommitFile>,
+    /// Available direct parents, in commit order.
+    pub parent_commits: Vec<GitCommit>,
+    pub author_email: String,
+    pub body: String,
+    pub refs: Vec<String>,
+    /// Aligned with `files`; absent entries are binary or unavailable.
+    pub lines: Vec<Option<GitLineStats>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

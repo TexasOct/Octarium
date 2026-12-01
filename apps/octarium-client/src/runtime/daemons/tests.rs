@@ -172,8 +172,9 @@ fn secondary_dial_does_not_publish_after_registration_is_replaced() {
 
 #[test]
 fn stalled_secondary_dial_does_not_block_other_hosts_or_publish_after_disconnect() {
-    use octarium_wire::ids::{WireBackendId, WireServiceId};
     use std::sync::mpsc::sync_channel;
+
+    use octarium_wire::ids::{WireBackendId, WireServiceId};
 
     let root = tempfile::tempdir().unwrap();
     let client_directory = root.path().join("client");
@@ -773,6 +774,31 @@ fn remote_url_daemon_connects_over_tcp_and_serves_workspace_without_auth() {
     let project_b = directory.path().join("project-b");
     std::fs::create_dir_all(&project_b).unwrap();
     let canonical_b = project_b.canonicalize().unwrap();
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .current_dir(&canonical_b)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    git(&["init", "-b", "main"]);
+    std::fs::write(canonical_b.join("remote.txt"), "from backend B\n").unwrap();
+    git(&["add", "remote.txt"]);
+    git(&[
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.test",
+        "commit",
+        "--no-gpg-sign",
+        "-m",
+        "remote git fixture",
+    ]);
 
     let probe_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = probe_listener.local_addr().unwrap().port();
@@ -896,5 +922,55 @@ fn remote_url_daemon_connects_over_tcp_and_serves_workspace_without_auth() {
     });
     assert_eq!(observing_b.service.as_ref().unwrap().backend, ws_b.backend);
     assert!(observing_b.link_health.is_some());
+
+    use octarium_api::git::{GitCommitTarget, GitDiffContent, GitGraphQuery};
+    use octarium_ui_files::git::reader::{GitAction, GitIntent, GitView};
+    connection.set_git_demand(select_req, observing_b.service);
+    let ready = wait_snapshot(&connection, |m| {
+        m.git.scope.is_some() && m.git.status().is_some()
+    });
+    let read = |view: &GitView, action| {
+        connection
+            .git_intent(GitIntent {
+                scope: view.scope.clone().unwrap(),
+                generation: view.generation,
+                action,
+            })
+            .unwrap();
+        let result = wait_snapshot(&connection, |m| {
+            m.git.generation > view.generation && !m.git.loading
+        })
+        .git;
+        assert!(result.error.is_none(), "{:?}", result.error);
+        assert!(result.graph_error.is_none(), "{:?}", result.graph_error);
+        result
+    };
+    let graph = read(
+        &ready.git,
+        GitAction::Graph(GitGraphQuery {
+            filter: Default::default(),
+            cursor: None,
+            limit: 10,
+            topology: false,
+        }),
+    );
+    let page = graph.graph.as_ref().unwrap();
+    assert_eq!(page.workspace, ws_b);
+    assert_eq!(page.service.backend, ws_b.backend);
+    assert_eq!(page.value.commits[0].subject, "remote git fixture");
+    let target = GitCommitTarget {
+        workspace: page.workspace.clone(),
+        service: page.service.clone(),
+        repository: page.repository.clone(),
+        commit: page.value.commits[0].clone(),
+        range_base: None,
+    };
+    let details = read(&graph, GitAction::Changes(target.clone()));
+    let file = details.changes.as_ref().unwrap().files[0].clone();
+    assert_eq!(file.path.as_bytes(), b"remote.txt");
+    let diff = read(&details, GitAction::Diff(target, file, false));
+    assert!(
+        matches!(&diff.diff.unwrap().content, GitDiffContent::Sides { patch, .. } if patch.contains("+from backend B"))
+    );
     connection.stop();
 }

@@ -226,8 +226,12 @@ pub(super) fn mode_bar(
             move || preview_available.get(),
             move || {
                 let toggle = move |icon: &'static str, target: MessageId| {
-                    style::icon_action(icon)
-                        .accessibility_label(move || {
+                    octarium_ui_component::button::icon_button(
+                        octarium_ui_component::button::ButtonTone::Ghost,
+                        octarium_ui_component::button::ButtonSize::Default,
+                        icon,
+                    )
+                    .accessibility_label(move || {
                             Some(copy.with(|i18n| i18n.borrow_mut().tr(target, &[])).into())
                         })
                         .disabled(move || composing.get() || !current())
