@@ -10,14 +10,21 @@ use crate::git::{
     reader::{GitAction, GitIntent},
 };
 
-pub(super) fn patch_view<M: FilesModel>(
+pub(super) struct PatchHeader {
+    pub ready: Memo<bool>,
+    pub actions: AnyElement,
+}
+
+pub(super) fn patch_parts<M: FilesModel>(
     model: Signal<M>,
     copy: GitCopy,
     maximized: Option<Signal<bool>>,
     submit: Submit,
     show_files: Signal<bool>,
-    preview: bool,
-) -> impl IntoElement {
+    attached: Option<PatchHeader>,
+) -> (View, View, Memo<bool>) {
+    let preview = attached.is_some();
+    let ready = attached.as_ref().map(|header| header.ready);
     let wrap = signal(false);
     let layout = signal(None::<bool>);
     let split = computed(move || {
@@ -36,7 +43,26 @@ pub(super) fn patch_view<M: FilesModel>(
             bool,
         )>,
     );
-    let input = computed(move || model.with(|m| m.git().diff.clone()));
+    let input = computed(move || {
+        model.with(|m| {
+            let git = m.git();
+            let diff = git.diff.as_ref()?;
+            if let Some(ready) = ready {
+                let target = git.target.as_ref()?;
+                if !ready.get()
+                    || diff.oid != target.commit.oid
+                    || diff.base != target.comparison_base()
+                    || !git
+                        .changes
+                        .as_ref()
+                        .is_some_and(|c| c.files.contains(&diff.file))
+                {
+                    return None;
+                }
+            }
+            Some(diff.clone())
+        })
+    });
     let key = computed(move || {
         input.with(|diff| {
             model.with(|m| {
@@ -65,8 +91,11 @@ pub(super) fn patch_view<M: FilesModel>(
             && !expanded.get()
             && parsed.with(|p| p.as_ref().is_some_and(|p| !p.limited && !p.rows.is_empty()))
     });
+    let has_patch = computed(move || input.with(Option::is_some));
     let toolbar = view()
         .flex_row()
+        .flex_none()
+        .min_w(px(0.0))
         .items_center()
         .gap(px(space::XS))
         .child(when(
@@ -74,6 +103,7 @@ pub(super) fn patch_view<M: FilesModel>(
             move || {
                 icon_action("panel-left", copy, MessageId::GitToggleFileList)
                     .selected(move || show_files.get())
+                    .disabled(move || ready.is_some_and(|ready| !ready.get()))
                     .on_press(move || show_files.update(|v| *v = !*v))
             },
         ))
@@ -86,57 +116,68 @@ pub(super) fn patch_view<M: FilesModel>(
                 })
             })
             .truncate()
+            .min_w(px(0.0))
             .flex_1()
             .modern_secondary(),
         )
         .child(
-            icon_action("copy", copy, MessageId::GitDiffCopyPath).on_press(move || {
-                if let Some(diff) = input.get_untracked() {
-                    let _ = nsh_core::element::set_clipboard(
-                        String::from_utf8_lossy(diff.file.path.as_bytes()).into_owned(),
-                    );
-                }
-            }),
+            view()
+                .flex_row()
+                .flex_none()
+                .gap(px(space::XS))
+                .style_when(move || preview && !has_patch.get(), |s| s.hidden())
+                .child(
+                    icon_action("copy", copy, MessageId::GitDiffCopyPath).on_press(move || {
+                        if let Some(diff) = input.get_untracked() {
+                            let _ = nsh_core::element::set_clipboard(
+                                String::from_utf8_lossy(diff.file.path.as_bytes()).into_owned(),
+                            );
+                        }
+                    }),
+                )
+                .child(
+                    icon_action("code", copy, MessageId::GitDiffIgnoreWhitespace)
+                        .selected(move || ignore.get())
+                        .disabled(move || !has_patch.get() || model.with(|m| m.git().loading))
+                        .on_press(move || {
+                            if !has_patch.get_untracked() {
+                                return;
+                            }
+                            let request = model.with_untracked(|m| {
+                                let git = m.git();
+                                Some((
+                                    git.scope.clone()?,
+                                    git.generation,
+                                    git.target.clone()?,
+                                    git.diff.as_ref()?.file.clone(),
+                                ))
+                            });
+                            if let Some((scope, generation, target, file)) = request {
+                                let next = !ignore.get_untracked();
+                                let _ = submit(GitIntent {
+                                    scope,
+                                    generation,
+                                    action: GitAction::Diff(target, file, next),
+                                });
+                            }
+                        }),
+                )
+                .child(
+                    icon_action("list", copy, MessageId::GitDiffWrap)
+                        .selected(move || wrap.get())
+                        .on_press(move || wrap.update(|v| *v = !*v)),
+                )
+                .child(
+                    icon_action("columns-2", copy, MessageId::GitDiffSplit)
+                        .selected(move || split.get())
+                        .on_press(move || layout.set(Some(!split.get_untracked()))),
+                ),
         )
-        .child(
-            icon_action("code", copy, MessageId::GitDiffIgnoreWhitespace)
-                .selected(move || ignore.get())
-                .disabled(move || model.with(|m| m.git().loading || m.git().diff.is_none()))
-                .on_press(move || {
-                    let request = model.with_untracked(|m| {
-                        let git = m.git();
-                        Some((
-                            git.scope.clone()?,
-                            git.generation,
-                            git.target.clone()?,
-                            git.diff.as_ref()?.file.clone(),
-                        ))
-                    });
-                    if let Some((scope, generation, target, file)) = request {
-                        let next = !ignore.get_untracked();
-                        let _ = submit(GitIntent {
-                            scope,
-                            generation,
-                            action: GitAction::Diff(target, file, next),
-                        });
-                    }
-                }),
-        )
-        .child(
-            icon_action("list", copy, MessageId::GitDiffWrap)
-                .selected(move || wrap.get())
-                .on_press(move || wrap.update(|v| *v = !*v)),
-        )
-        .child(
-            icon_action("columns-2", copy, MessageId::GitDiffSplit)
-                .selected(move || split.get())
-                .on_press(move || layout.set(Some(!split.get_untracked()))),
-        );
-    view()
+        .children(attached.map(|header| header.actions));
+    let body = view()
         .flex_col()
         .min_w(px(0.0))
         .gap(px(space::XS))
-        .child(toolbar)
         .child(when(
             move || native.get() && expanded.get(),
             move || text(move || tr(copy, MessageId::GitDiffUnifiedFallback)).modern_secondary(),
@@ -256,7 +297,8 @@ pub(super) fn patch_view<M: FilesModel>(
             .viewport(ListViewport::Parent)
             .estimated_item_size(px(22.0))
             .w_full(),
-        )
+        );
+    (toolbar, body, has_patch)
 }
 
 fn patch_row(row: &Row) -> impl IntoElement + use<> {
@@ -280,38 +322,40 @@ fn patch_row(row: &Row) -> impl IntoElement + use<> {
             .w(px(40.0))
             .flex_none()
     };
-    let mut contents = view().flex_row().flex_1().min_w(px(0.0)).overflow_hidden();
+    let mut pieces = Vec::new();
     let prefix = match row.kind {
         Kind::Add => "+",
         Kind::Delete => "-",
         Kind::Context => " ",
         _ => "",
     };
+    // Shape one paragraph so whitespace at the boundary of an inline highlight
+    // retains its advance, rather than becoming trailing space of a flex child.
     let piece = |value: &str, changed: bool| {
-        let word = text(value.replace('\t', "    "))
-            .modern_type(style::typography::CODE)
-            .font_family("monospace")
-            .text_color(style::color(ink))
-            .flex_none();
-        view()
-            .flex_none()
-            .bg(style::tint(ink, if changed { 0.22 } else { 0.0 }))
-            .child(word)
+        text(value.replace('\t', "    ")).when(changed, |s| s.bg(style::tint(ink, 0.22)))
     };
     if !prefix.is_empty() {
-        contents = contents.child(piece(prefix, false));
+        pieces.push(piece(prefix, false));
     }
     let mut position = 0;
     for span in &row.inline {
         if position < span.start {
-            contents = contents.child(piece(&row.text[position..span.start], false));
+            pieces.push(piece(&row.text[position..span.start], false));
         }
-        contents = contents.child(piece(&row.text[span.clone()], true));
+        pieces.push(piece(&row.text[span.clone()], true));
         position = span.end;
     }
     if position < row.text.len() {
-        contents = contents.child(piece(&row.text[position..], false));
+        pieces.push(piece(&row.text[position..], false));
     }
+    let contents = view().flex_1().min_w(px(0.0)).overflow_hidden().child(
+        text("")
+            .modern_type(style::typography::CODE)
+            .font_family("monospace")
+            .text_color(style::color(ink))
+            .whitespace_nowrap()
+            .children(pieces),
+    );
     view()
         .flex_row()
         .items_center()

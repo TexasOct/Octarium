@@ -1354,21 +1354,33 @@ pub fn git_panel_localized<M: FilesModel>(
         )
 }
 
+struct AttachedCommit {
+    summary: AnyElement,
+    header: patch_view::PatchHeader,
+}
+
 fn commit_detail<M: FilesModel>(
     model: Signal<M>,
     files: Submit,
     disabled: Memo<bool>,
     copy: GitCopy,
     maximized: Option<Signal<bool>>,
-    summary: Option<AnyElement>,
+    attached: Option<AttachedCommit>,
 ) -> impl IntoElement {
-    let preview = summary.is_some();
+    let preview = attached.is_some();
+    let (summary, header) = attached.map_or((None, None), |attached| {
+        (Some(attached.summary), Some(attached.header))
+    });
+    let ready = header.as_ref().map(|header| header.ready);
     let retry_diff = files.clone();
     let show_files = signal(true);
     let flat = signal(false);
     let file_query = signal(String::new());
     let folded = signal(std::collections::BTreeSet::<String>::new());
     let commit_file_rows = computed(move || {
+        if ready.is_some_and(|ready| !ready.get()) {
+            return Vec::new();
+        }
         model.with(|m| {
             m.git()
                 .scope
@@ -1571,21 +1583,66 @@ fn commit_detail<M: FilesModel>(
                 .collect::<Vec<_>>()
         })
     });
+    let (toolbar, patch, has_diff) =
+        patch_view::patch_parts(model, copy, maximized, retry_diff, show_files, header);
     let diff = view()
+        .flex_col()
         .min_w(px(0.0))
         .modern_inset()
         .border(px(dimension::BORDER))
         .border_color(style::color(style::ColorRole::SoftBorder))
         .rounded(px(style::shape::CODE))
         .p(px(space::SM))
-        .style_when(move || preview, |s| s.rounded(px(0.0)))
-        .style_when(
-            move || model.with(|m| m.git().diff.is_none()),
-            |s| s.hidden(),
-        )
-        .child(patch_view::patch_view(
-            model, copy, maximized, retry_diff, show_files, preview,
-        ));
+        .style_when(move || !preview && !has_diff.get(), |s| s.hidden());
+    let diff = if preview {
+        diff.flex_1()
+            .min_h(px(0.0))
+            .rounded(px(0.0))
+            .p(px(0.0))
+            .child(
+                toolbar
+                    .px(px(space::SM))
+                    .py(px(space::XS))
+                    .border_b(px(dimension::BORDER))
+                    .border_color(style::color(style::ColorRole::SoftBorder)),
+            )
+            .child(
+                style::quiet_scroll()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .child(when(
+                        move || !has_diff.get(),
+                        move || {
+                            text(move || {
+                                tr(
+                                    copy,
+                                    if model.with(|m| m.git().loading) {
+                                        MessageId::GitLoading
+                                    } else if model.with(|m| {
+                                        m.git().changes.as_ref().is_some_and(|c| c.files.is_empty())
+                                    }) && ready.is_some_and(|ready| ready.get())
+                                    {
+                                        MessageId::GitNoCommitChanges
+                                    } else if ready.is_some_and(|ready| ready.get()) {
+                                        MessageId::GitGraphPickFile
+                                    } else {
+                                        MessageId::GitCommitSelectionExpired
+                                    },
+                                )
+                            })
+                            .modern_secondary()
+                            .p(px(space::MD))
+                        },
+                    ))
+                    .child(
+                        patch
+                            .px(px(space::SM))
+                            .style_when(move || !has_diff.get(), |s| s.hidden()),
+                    ),
+            )
+    } else {
+        diff.gap(px(space::XS)).child(toolbar).child(patch)
+    };
     if maximized.is_some() {
         let body_width = signal(0.0_f32);
         let stacked = computed(move || body_width.get() < dimension::GIT_DETAIL_STACK_AT);
@@ -1642,47 +1699,59 @@ fn commit_detail<M: FilesModel>(
                             })
                         },
                     )
-                    .style_when(move || !show_files.get(), |s| s.hidden())
+                    .style_when(move || !preview && !show_files.get(), |s| s.hidden())
                     .modern_inset()
                     .border(px(dimension::BORDER))
                     .border_color(style::color(style::ColorRole::SoftBorder))
                     .p(px(space::SM))
                     .style_when(move || preview, |s| s.rounded(px(0.0)))
-                    .children(summary)
                     .child(
-                        view().flex_row().items_center().child(filter).child(
-                            tiled::icon_action("list", copy, MessageId::GitFlatFiles)
-                                .selected(move || flat.get())
-                                .on_press(move || flat.update(|v| *v = !*v)),
+                        style::quiet_scroll().min_h(px(0.0)).flex_1().child(
+                            view().flex_col().min_w(px(0.0)).children(summary).child(
+                                view()
+                                    .flex_col()
+                                    .min_w(px(0.0))
+                                    .style_when(
+                                        move || {
+                                            !show_files.get()
+                                                || ready.is_some_and(|ready| !ready.get())
+                                        },
+                                        |s| s.hidden(),
+                                    )
+                                    .child(
+                                        view().flex_row().items_center().child(filter).child(
+                                            tiled::icon_action(
+                                                "list",
+                                                copy,
+                                                MessageId::GitFlatFiles,
+                                            )
+                                            .selected(move || flat.get())
+                                            .on_press(move || flat.update(|v| *v = !*v)),
+                                        ),
+                                    )
+                                    .child(tree),
+                            ),
                         ),
-                    )
-                    .child(style::quiet_scroll().min_h(px(0.0)).flex_1().child(tree)),
+                    ),
             )
-            .child(
+            .child(if preview {
+                view()
+                    .test_id("git-detail-patch")
+                    .flex_col()
+                    .min_w(px(0.0))
+                    .min_h(px(0.0))
+                    .flex_1()
+                    .child(diff)
+                    .into_element()
+            } else {
                 style::quiet_scroll()
                     .test_id("git-detail-patch")
                     .min_w(px(0.0))
                     .min_h(px(0.0))
                     .flex_1()
-                    .child(when(
-                        move || preview && model.with(|m| m.git().diff.is_none()),
-                        move || {
-                            text(move || {
-                                tr(
-                                    copy,
-                                    if model.with(|m| m.git().loading) {
-                                        MessageId::GitLoading
-                                    } else {
-                                        MessageId::GitGraphPickFile
-                                    },
-                                )
-                            })
-                            .modern_secondary()
-                            .p(px(space::MD))
-                        },
-                    ))
-                    .child(diff),
-            )
+                    .child(diff)
+                    .into_element()
+            })
             .into_element()
     } else {
         view()

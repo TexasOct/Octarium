@@ -1509,11 +1509,50 @@ fn preview_panel<M: FilesModel>(
     });
     let disabled =
         computed(move || !ready.get() || blocked.get() || model.with(|m| m.git().loading));
-    let heading = move || {
-        text(move || preview.get().map(|t| t.commit.subject).unwrap_or_default())
-            .modern_type(style::typography::HEADING)
-            .truncate()
-    };
+    let summary = view()
+        .flex_col()
+        .min_w(px(0.0))
+        .gap(px(space::XS))
+        .pb(px(space::SM))
+        .child(
+            text(move || preview.get().map(|t| t.commit.subject).unwrap_or_default())
+                .modern_type(style::typography::HEADING),
+        )
+        .child(
+            text(move || {
+                preview
+                    .get()
+                    .map(|t| {
+                        head::commit_meta(
+                            copy,
+                            &t.commit.oid,
+                            &t.commit.author,
+                            t.commit.committed_at,
+                        )
+                    })
+                    .unwrap_or_default()
+            })
+            .modern_secondary()
+            .truncate(),
+        )
+        .child(when(
+            move || {
+                ready.get()
+                    && model.with(|m| m.git().changes.as_ref().is_some_and(|c| !c.body.is_empty()))
+            },
+            move || {
+                text(move || {
+                    model.with(|m| {
+                        m.git()
+                            .changes
+                            .as_ref()
+                            .map(|c| c.body.clone())
+                            .unwrap_or_default()
+                    })
+                })
+                .modern_secondary()
+            },
+        ));
     let dismiss = move || {
         selected.set(None);
         graph_focus.focus();
@@ -1532,87 +1571,39 @@ fn preview_panel<M: FilesModel>(
         .min_h(px(0.0))
         .overflow_hidden()
         .bg(style::color(ColorRole::Chrome))
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .flex_none()
-                .gap(px(space::XS))
-                .px(px(space::SM))
-                .border_b(px(dimension::BORDER))
-                .border_color(style::color(ColorRole::SoftBorder))
-                .child(heading().flex_1().min_w(px(0.0)))
-                .child(
-                    icon_action("external-link", copy, MessageId::GitOpenCommitDetails)
-                        .disabled(move || blocked.get())
-                        .on_press(move || {
-                            if let Some((tile, target)) =
-                                tile.get_untracked().zip(preview.get_untracked())
-                            {
-                                open(tile.scope, Some(target));
-                            }
-                        }),
-                )
-                .child(
-                    icon_action("close", copy, MessageId::GitGraphClosePreview).on_press(dismiss),
-                ),
-        )
-        .child(when(
-            move || !ready.get() && model.with(|m| m.git().loading),
-            move || {
-                text(move || tr(copy, MessageId::GitLoading))
-                    .modern_secondary()
-                    .p(px(space::SM))
-            },
-        ))
-        .child(when(
-            move || ready.get(),
-            move || {
-                let summary = view()
-                    .flex_col()
-                    .flex_none()
-                    .gap(px(space::XS))
-                    .pb(px(space::XS))
-                    .child(
-                        text(move || {
-                            preview
-                                .get()
-                                .map(|t| {
-                                    head::commit_meta(
-                                        copy,
-                                        &t.commit.oid,
-                                        &t.commit.author,
-                                        t.commit.committed_at,
-                                    )
-                                })
-                                .unwrap_or_default()
-                        })
-                        .modern_secondary()
-                        .truncate(),
-                    )
-                    .child(
-                        style::quiet_scroll().max_h(px(52.0)).child(
-                            text(move || {
-                                model.with(|m| {
-                                    m.git()
-                                        .changes
-                                        .as_ref()
-                                        .map(|changes| changes.body.clone())
-                                        .unwrap_or_default()
-                                })
-                            })
-                            .modern_secondary(),
-                        ),
-                    );
-                commit_detail(
-                    model,
-                    submit.clone(),
-                    disabled,
-                    copy,
-                    Some(maximized),
-                    Some(summary.into_element()),
-                )
-            },
+        .child(commit_detail(
+            model,
+            submit,
+            disabled,
+            copy,
+            Some(maximized),
+            Some(super::AttachedCommit {
+                summary: summary.into_element(),
+                header: super::patch_view::PatchHeader {
+                    ready,
+                    actions: view()
+                        .flex_row()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(space::XS))
+                        .child(
+                            icon_action("external-link", copy, MessageId::GitOpenCommitDetails)
+                                .disabled(move || blocked.get())
+                                .on_press(move || {
+                                    if let Some((tile, target)) =
+                                        tile.get_untracked().zip(preview.get_untracked())
+                                    {
+                                        open(tile.scope, Some(target));
+                                    }
+                                }),
+                        )
+                        .child(
+                            icon_action("close", copy, MessageId::GitGraphClosePreview)
+                                .on_press(dismiss),
+                        )
+                        .into_element(),
+                },
+            }),
         ))
 }
 

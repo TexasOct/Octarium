@@ -555,7 +555,21 @@ fn tiled_graph_row_previews_then_opens_exact_commit() {
             })
         })
     });
-    assert!(ui.has("exact_preview_patch"));
+    assert!(ui.has("+exact_preview_patch"));
+    let summary = ui.text_bounds("mounted fixture commit body");
+    let close = ui.core.measure(ui.target("Close commit preview")).unwrap();
+    assert!(close.page.x.0 > summary.page.x.0 + summary.frame.size.width.0);
+    ui.press(ui.target("Toggle file list"));
+    assert!(ui.has("mounted fixture commit body"));
+    assert!(ui.has("+exact_preview_patch"));
+    ui.press(ui.target("Toggle file list"));
+    ui.core
+        .set_viewport(Size::new(Points(360.0), Points(700.0)));
+    ui.commit();
+    let summary = ui.text_bounds("mounted fixture commit body");
+    let close = ui.core.measure(ui.target("Close commit preview")).unwrap();
+    assert!(close.page.y.0 > summary.page.y.0);
+    assert!(close.page.x.0 + close.frame.size.width.0 <= 361.0);
     ui.press(ui.target("Close commit preview"));
     assert!(!ui.has("exact_preview_patch"));
     assert!(INTENTS.with(|slot| slot.borrow().is_empty()));
@@ -846,10 +860,11 @@ impl Mounted {
         let id = self
             .texts
             .iter()
-            .find(|(_, value)| value.contains(text))
-            .unwrap_or_else(|| panic!("missing text {text}"))
-            .0;
-        self.core.measure(*id).expect("text layout")
+            .filter(|(_, value)| value.contains(text))
+            .filter_map(|(id, _)| self.core.measure(*id))
+            .find(|bounds| bounds.frame.size.width.0 > 0.0 && bounds.frame.size.height.0 > 0.0)
+            .unwrap_or_else(|| panic!("missing laid-out text {text}"));
+        id
     }
 }
 #[test]
