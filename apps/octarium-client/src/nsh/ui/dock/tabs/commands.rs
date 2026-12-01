@@ -68,7 +68,7 @@ impl Target {
         } else {
             // Logical restored files can close without mounting an editor, but
             // must not acquire the authority of a subsequently opened document.
-            let PaneItem::File(file) = &self.row.item else {
+            let Some(file) = self.row.item.as_file() else {
                 return false;
             };
             if !state.placements.with(|p| {
@@ -302,7 +302,7 @@ pub(super) fn inventory(
                     .on_select(move || {
                         if enabled.get()
                             && target.present(&origin, &pane)
-                            && let Some(next) = pane.plan_navigation(PaneItem::Terminal(id))
+                            && let Some(next) = pane.plan_navigation(PaneItem::terminal(id))
                         {
                             pane.publish_navigation(next);
                             if let Some(exit) = popup.exit()
