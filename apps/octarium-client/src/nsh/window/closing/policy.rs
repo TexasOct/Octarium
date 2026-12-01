@@ -124,32 +124,6 @@ fn session_title(state: &ViewState, key: &SessionKey) -> String {
     raw
 }
 
-fn terminal_title(state: &ViewState, request: u64) -> Option<String> {
-    state.terminal_projection.with_untracked(|projection| {
-        let entry = projection.get(&request)?;
-        entry
-            .agent
-            .get_untracked()
-            .and_then(|snapshot| {
-                snapshot
-                    .session_name
-                    .clone()
-                    .filter(|name| !name.trim().is_empty())
-                    .or_else(|| {
-                        Some(
-                            octarium_ui_terminal::view::agent_product_name(snapshot.kind)
-                                .to_owned(),
-                        )
-                    })
-            })
-            .or_else(|| {
-                entry
-                    .agent_kind
-                    .map(|kind| octarium_ui_terminal::view::agent_product_name(kind).to_owned())
-            })
-    })
-}
-
 fn file_name(file: &WorkspaceFileId) -> String {
     let path = file.as_path();
     path.file_name()
@@ -181,22 +155,11 @@ impl ClosePolicy for TerminalTab {
         if !terminal_is_running(state, self.0) {
             return CloseRequirement::Direct;
         }
-        let title = match terminal_title(state, self.0) {
-            Some(title) if !title.trim().is_empty() => {
-                UiText::message(MessageId::TerminalConfirmCloseNamedTitle)
-                    .with_arg("title", UiValue::Text(title))
-            }
-            _ => UiText::message(MessageId::TerminalConfirmCloseTitle),
-        };
-        CloseRequirement::Confirm(
-            ClosePrompt::new(
-                title,
-                UiText::message(MessageId::TerminalConfirmCloseDetail),
-            )
-            .with_confirm_label(UiText::message(MessageId::TerminalCloseAction))
-            .with_danger(true)
-            .with_icon("terminal"),
-        )
+        // The feature owns the prompt copy and its naming rule.
+        let prompt = state.terminal_projection.with_untracked(|projection| {
+            octarium_ui_terminal::view::terminal_close_prompt(projection.get(&self.0))
+        });
+        CloseRequirement::Confirm(prompt)
     }
 }
 
