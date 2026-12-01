@@ -16,8 +16,8 @@ pub use resources::{Delete, Rename, ResourceMutators, ResourceTarget};
 mod tab;
 pub use tab::{
     CLOSE_SOURCE, CloseHost, CloseSnapshot, CloseSource, CommitRename, FileTab, KIND, Kind,
-    RenameDraft, SUMMARY, Summary, TabHost, file_close_prompt, rename_caret_end, unsaved_documents,
-    validate_entry_name, validate_entry_rename,
+    RenameDraft, RenameStatus, SUMMARY, Summary, TabHost, file_close_prompt, rename_caret_end,
+    unsaved_documents, validate_entry_name, validate_entry_rename,
 };
 mod toolbar;
 

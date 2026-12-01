@@ -390,14 +390,17 @@ pub(crate) fn inline_file_rename(
                             dismiss: Rc::new(move || cancel.dismiss_file_mutation()),
                             check: Rc::new(|| {}),
                             status: Rc::new(move || {
-                                if pending.get() {
-                                    return (
-                                        tr(MessageId::FileResourceRenamePending),
-                                        ColorRole::Muted,
-                                    );
-                                }
-                                if let Some(reason) = error.get() {
-                                    return (
+                                let draft = octarium_ui_files::view::files::RenameDraft {
+                                    current: &current_name,
+                                    candidate: &value.get(),
+                                };
+                                match draft.status(pending.get(), error.get().as_deref()) {
+                                    octarium_ui_files::view::files::RenameStatus::Pending => {
+                                        (tr(MessageId::FileResourceRenamePending), ColorRole::Muted)
+                                    }
+                                    octarium_ui_files::view::files::RenameStatus::Failed(
+                                        reason,
+                                    ) => (
                                         copy.with(|i| {
                                             i.borrow_mut().tr(
                                                 MessageId::FileResourceRenameFailed,
@@ -408,16 +411,14 @@ pub(crate) fn inline_file_rename(
                                             )
                                         }),
                                         ColorRole::Danger,
-                                    );
+                                    ),
+                                    octarium_ui_files::view::files::RenameStatus::Invalid => {
+                                        (tr(MessageId::FileCreateInvalid), ColorRole::Danger)
+                                    }
+                                    octarium_ui_files::view::files::RenameStatus::Idle => {
+                                        (String::new(), ColorRole::Muted)
+                                    }
                                 }
-                                let draft = octarium_ui_files::view::files::RenameDraft {
-                                    current: &current_name,
-                                    candidate: &value.get(),
-                                };
-                                if draft.shows_invalid() {
-                                    return (tr(MessageId::FileCreateInvalid), ColorRole::Danger);
-                                }
-                                (String::new(), ColorRole::Muted)
                             }),
                         },
                         move || tr(MessageId::NavigatorRenameNewName),

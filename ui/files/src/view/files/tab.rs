@@ -196,6 +196,31 @@ impl RenameDraft<'_> {
     }
 }
 
+/// What the inline rename form's status line should show.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RenameStatus {
+    Pending,
+    Failed(String),
+    Invalid,
+    Idle,
+}
+
+impl RenameDraft<'_> {
+    /// Host state first (pending, failure), then the name rules.
+    pub fn status(&self, pending: bool, error: Option<&str>) -> RenameStatus {
+        if pending {
+            return RenameStatus::Pending;
+        }
+        if let Some(reason) = error {
+            return RenameStatus::Failed(reason.to_owned());
+        }
+        if self.shows_invalid() {
+            return RenameStatus::Invalid;
+        }
+        RenameStatus::Idle
+    }
+}
+
 /// Where the inline rename form puts its caret: the extension stays out of
 /// the selection for files, and the whole directory name is selected.
 pub fn rename_caret_end(name: &str, is_directory: bool) -> u32 {
@@ -390,6 +415,29 @@ mod draft_tests {
                 candidate: "a.rs"
             }
             .shows_invalid()
+        );
+    }
+
+    #[test]
+    fn host_state_wins_over_name_rules_in_the_status_line() {
+        use super::RenameStatus;
+        let draft = RenameDraft {
+            current: "a.rs",
+            candidate: "dir/b.rs",
+        };
+        assert_eq!(draft.status(true, Some("boom")), RenameStatus::Pending);
+        assert_eq!(
+            draft.status(false, Some("boom")),
+            RenameStatus::Failed("boom".into())
+        );
+        assert_eq!(draft.status(false, None), RenameStatus::Invalid);
+        assert_eq!(
+            RenameDraft {
+                current: "a.rs",
+                candidate: "b.rs"
+            }
+            .status(false, None),
+            RenameStatus::Idle
         );
     }
 }
