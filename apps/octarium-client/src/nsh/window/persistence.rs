@@ -559,46 +559,14 @@ impl ViewState {
                         let PanelSnapshotInfo::Panel(value) = &tab.info else {
                             continue;
                         };
-                        let item = match decode_panel_payload(value).map_err(|e| e.to_string())? {
-                            DecodedPanelPayload::Known(WorkspacePanelPayload::Session(session)) => {
-                                PaneItem::Session(SessionKey {
-                                    workspace: workspace.clone(),
-                                    session,
-                                })
-                            }
-                            DecodedPanelPayload::Known(WorkspacePanelPayload::File(file)) => {
-                                placements
-                                    .unopened_files
-                                    .insert((workspace.clone(), file.clone()));
-                                PaneItem::File(file)
-                            }
-                            DecodedPanelPayload::Known(WorkspacePanelPayload::Terminal(
-                                terminal,
-                            )) => {
-                                let binding = state
-                                    .connection
-                                    .as_ref()
-                                    .ok_or("Terminal workspace unavailable")?
-                                    .ensure_terminal(terminal)?;
-                                PaneItem::Terminal(binding.request)
-                            }
-                            DecodedPanelPayload::Known(
-                                WorkspacePanelPayload::ManagedTerminal { id, restore },
-                            ) => {
-                                let binding = state
-                                    .connection
-                                    .as_ref()
-                                    .ok_or("Terminal workspace unavailable")?
-                                    .ensure_managed_terminal(id, restore)?;
-                                PaneItem::Terminal(binding.request)
-                            }
-                            DecodedPanelPayload::Unknown { .. } => continue,
-                            DecodedPanelPayload::Known(_) => {
-                                return Err(
-                                    "Saved desktop contains unsupported tabs; original layout retained"
-                                        .into(),
-                                );
-                            }
+                        let item = match super::kinds::persistence::decode(
+                            state,
+                            workspace,
+                            decode_panel_payload(value).map_err(|e| e.to_string())?,
+                            &mut placements.unopened_files,
+                        )? {
+                            Some(item) => item,
+                            None => continue,
                         };
                         if destination.items.contains(&item) {
                             return Err("duplicate saved desktop tab".into());

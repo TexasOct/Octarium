@@ -50,3 +50,53 @@ pub(crate) fn encode(
         None => WorkspacePanelPayload::Terminal(id),
     })
 }
+
+/// The live tab for one stored payload.
+///
+/// Unknown kinds are dropped (`Ok(None)`); known kinds this host cannot render
+/// still block the restore so the original layout is retained.
+pub(crate) fn decode(
+    state: &ViewState,
+    workspace: &WorkspaceKey,
+    decoded: octarium_domain::workspace::DecodedPanelPayload,
+    unopened: &mut std::collections::HashSet<(
+        WorkspaceKey,
+        octarium_domain::workspace::WorkspaceFileId,
+    )>,
+) -> Result<Option<PaneItem>, String> {
+    use octarium_domain::workspace::{DecodedPanelPayload, WorkspacePanelPayload};
+
+    let payload = match decoded {
+        DecodedPanelPayload::Unknown { .. } => return Ok(None),
+        DecodedPanelPayload::Known(payload) => payload,
+    };
+    match payload {
+        WorkspacePanelPayload::Session(session) => {
+            Ok(Some(PaneItem::session(octarium_api::SessionKey {
+                workspace: workspace.clone(),
+                session,
+            })))
+        }
+        WorkspacePanelPayload::File(file) => {
+            unopened.insert((workspace.clone(), file.clone()));
+            Ok(Some(PaneItem::file(file)))
+        }
+        WorkspacePanelPayload::Terminal(terminal) => {
+            let binding = state
+                .connection
+                .as_ref()
+                .ok_or("Terminal workspace unavailable")?
+                .ensure_terminal(terminal)?;
+            Ok(Some(PaneItem::terminal(binding.request)))
+        }
+        WorkspacePanelPayload::ManagedTerminal { id, restore } => {
+            let binding = state
+                .connection
+                .as_ref()
+                .ok_or("Terminal workspace unavailable")?
+                .ensure_managed_terminal(id, restore)?;
+            Ok(Some(PaneItem::terminal(binding.request)))
+        }
+        _ => Err("Saved desktop contains unsupported tabs; original layout retained".into()),
+    }
+}
