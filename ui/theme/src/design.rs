@@ -722,6 +722,16 @@ pub mod dimension {
     /// BSP boundary keyboard/accessibility step in proportional units.
     pub const TILE_RATIO_STEP: f32 = 0.05;
     pub const SPLIT_PANE_MIN: f32 = 360.0;
+    pub const GIT_ANCHOR_SHARE: f32 = 0.55;
+    /// Git history needs more room for the subject, metadata and SHA together.
+    pub const GIT_INSPECTOR_IDEAL_MIN: f32 = 280.0;
+    pub const GIT_INSPECTOR_IDEAL_MAX: f32 = 380.0;
+    pub const GIT_INSPECTOR_SHARE: f32 = 0.26;
+    pub const GIT_DETAIL_STACK_AT: f32 = 460.0;
+    pub const GIT_FILES_RAIL_MIN: f32 = 144.0;
+    pub const GIT_FILES_RAIL_MAX: f32 = 210.0;
+    pub const GIT_FILES_STACK_HEIGHT: f32 = 128.0;
+    pub const GIT_GRAPH_FILTER_MAX: f32 = 144.0;
     pub const TAB_MAX: f32 = 290.0;
     pub const TAB_INSET_X: f32 = 8.0;
     pub const TAB_INSET_Y: f32 = 5.25;

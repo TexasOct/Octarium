@@ -32,9 +32,28 @@ fn git_inspector_reuses_one_leaf_and_does_not_change_saved_topology() {
         assert!(state.open_git_tile(tile.clone()));
         let leaf = state.topology.with(|tree| tree.active());
         assert!(state.is_git_leaf(leaf));
-        assert_ne!(state.active_content().leaf_id(), leaf);
+        let anchor = state.active_content().leaf_id();
+        assert_ne!(anchor, leaf);
+        let (split, before) = state.topology.with(|tree| {
+            assert_eq!(tree.leaves(), vec![anchor, leaf]);
+            let wide = tree.display(1120.0, 700.0, 1.0, 360.0);
+            assert_eq!(wide.leaves.len(), 2);
+            assert!(wide.leaves[0].1.width > wide.leaves[1].1.width);
+            let boundary = wide.boundaries[0];
+            assert!((boundary.ratio - 0.55).abs() < 0.001);
+            let narrow = tree.display(720.0, 700.0, 1.0, 360.0);
+            assert_eq!(narrow.leaves[0].0, leaf);
+            assert_eq!(narrow.leaves.len(), 1);
+            (boundary.id, wide)
+        });
+        state.topology.update(|tree| tree.resize(split, 0.60));
         assert!(state.open_git_tile(tile));
-        assert_eq!(state.topology.with(|tree| tree.leaves().len()), 2);
+        state.topology.with(|tree| {
+            let after = tree.display(1120.0, 700.0, 1.0, 360.0);
+            assert_eq!(tree.leaves(), vec![anchor, leaf]);
+            assert_eq!(after.boundaries[0].id, split);
+            assert!(after.leaves[0].1.width > before.leaves[0].1.width);
+        });
         assert_eq!(state.dock_snapshot(&workspace), original);
         Pane::new(&state.for_leaf(leaf.0)).close_leaf();
         assert!(state.git_tile.get().is_none());

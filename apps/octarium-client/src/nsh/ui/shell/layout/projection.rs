@@ -89,6 +89,12 @@ pub(super) fn project_layout(width: f32) -> ShellLayout {
 // Some(available.min(dimension::navigation_width(width)))
 // }
 
+#[derive(Clone, Copy)]
+pub(super) enum InspectorWidth {
+    Standard,
+    Git { split: bool },
+}
+
 /// Constrain the live projection, never the user's retained desktop width.
 /// The unsized workspace absorbs a smaller window before either drawer does.
 pub(super) fn drawer_widths(
@@ -97,6 +103,7 @@ pub(super) fn drawer_widths(
     inspector: Option<f32>,
     navigation_visible: bool,
     inspector_visible: bool,
+    inspector_width: InspectorWidth,
 ) -> (f32, f32) {
     let width = if width.is_finite() {
         width.max(0.0)
@@ -139,6 +146,20 @@ pub(super) fn drawer_widths(
         right = right.min((width - base.gap * 2.0).max(0.0));
     } else if inspector_visible && !base.compact {
         let left_docked = if navigation_visible { left } else { 0.0 };
+        if let InspectorWidth::Git { split } = inspector_width
+            && inspector.is_none()
+        {
+            right = (host::shell_geometry(width) * dimension::GIT_INSPECTOR_SHARE).clamp(
+                dimension::GIT_INSPECTOR_IDEAL_MIN,
+                dimension::GIT_INSPECTOR_IDEAL_MAX,
+            );
+            if split {
+                // Reserve room for both leaves only while they share the canvas.
+                let split_min = dimension::SPLIT_PANE_MIN * 2.0 + dimension::BORDER;
+                let budget = width - left_docked - split_min - base.gap * 3.0;
+                right = right.min(budget.max(dimension::INSPECTOR_MIN));
+            }
+        }
         let available = (width - dimension::WORKSPACE_MIN - base.gap * 3.0).max(0.0);
         let excess = (left_docked + right - available).max(0.0);
         let left_room = if navigation_visible {
@@ -202,17 +223,72 @@ mod tests {
     }
 
     #[test]
+    fn git_dock_reserves_split_space_and_honors_saved_and_overlay_widths() {
+        let git = InspectorWidth::Git { split: true };
+        let (_, right) = drawer_widths(1600.0, None, None, true, true, git);
+        assert_eq!(right, dimension::GIT_INSPECTOR_IDEAL_MAX);
+        let (left, right) = drawer_widths(1180.0, None, None, true, true, git);
+        let full = drawer_widths(
+            1180.0,
+            None,
+            None,
+            true,
+            true,
+            InspectorWidth::Git { split: false },
+        )
+        .1;
+        assert!(full > right);
+        assert!(full >= dimension::GIT_INSPECTOR_IDEAL_MIN);
+        assert!(
+            1180.0 - left - right - 3.0 * dimension::CANVAS_INSET
+                >= 2.0 * dimension::SPLIT_PANE_MIN + dimension::BORDER
+        );
+        assert_eq!(
+            drawer_widths(1600.0, None, Some(300.0), true, true, git).1,
+            300.0
+        );
+        assert_eq!(
+            drawer_widths(800.0, None, None, true, false, git).1,
+            dimension::INSPECTOR_OVERLAY_WIDTH
+        );
+    }
+
+    #[test]
     fn desired_drawer_widths_survive_shrink_expand_and_leave_reading_space() {
         let desired = (Some(350.0), Some(460.0));
-        let narrow = drawer_widths(1081.0, desired.0, desired.1, true, true);
+        let narrow = drawer_widths(
+            1081.0,
+            desired.0,
+            desired.1,
+            true,
+            true,
+            InspectorWidth::Standard,
+        );
         assert!(1081.0 - narrow.0 - narrow.1 - 18.0 >= dimension::WORKSPACE_MIN - 0.01);
         assert_eq!(
-            drawer_widths(1600.0, desired.0, desired.1, true, true),
+            drawer_widths(
+                1600.0,
+                desired.0,
+                desired.1,
+                true,
+                true,
+                InspectorWidth::Standard
+            ),
             (350.0, 460.0)
         );
-        assert_eq!(drawer_widths(500.0, None, None, true, true), (500.0, 500.0));
         assert_eq!(
-            drawer_widths(f32::NAN, Some(f32::INFINITY), None, true, true),
+            drawer_widths(500.0, None, None, true, true, InspectorWidth::Standard),
+            (500.0, 500.0)
+        );
+        assert_eq!(
+            drawer_widths(
+                f32::NAN,
+                Some(f32::INFINITY),
+                None,
+                true,
+                true,
+                InspectorWidth::Standard
+            ),
             (0.0, 0.0)
         );
     }
@@ -220,11 +296,38 @@ mod tests {
     #[test]
     fn left_desktop_drawer_clamps_saved_width_but_compact_ignores_it() {
         assert_eq!(
-            drawer_widths(1440.0, Some(80.0), None, true, false).0,
+            drawer_widths(
+                1440.0,
+                Some(80.0),
+                None,
+                true,
+                false,
+                InspectorWidth::Standard
+            )
+            .0,
             220.0
         );
-        assert_eq!(drawer_widths(500.0, Some(80.0), None, true, false).0, 500.0);
-        let left = drawer_widths(561.0, Some(360.0), None, true, false).0;
+        assert_eq!(
+            drawer_widths(
+                500.0,
+                Some(80.0),
+                None,
+                true,
+                false,
+                InspectorWidth::Standard
+            )
+            .0,
+            500.0
+        );
+        let left = drawer_widths(
+            561.0,
+            Some(360.0),
+            None,
+            true,
+            false,
+            InspectorWidth::Standard,
+        )
+        .0;
         assert!(561.0 - left - 12.0 >= dimension::WORKSPACE_MIN);
     }
 

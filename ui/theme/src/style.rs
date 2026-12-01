@@ -745,21 +745,25 @@ pub fn settings_nav() -> nsh_base::ButtonElement {
                 .font_weight(weight::EMPHASIS)
         })
 }
-/// Settings selectors share popup geometry and focus/selection treatment.
-/// The feature still supplies its catalog, value and all event ownership.
+/// Settings selectors use the shared menu with settings-specific field geometry.
 pub fn settings_select() -> nsh_base::SelectElement {
-    crate::occlusion::animated_select()
+    menu_select()
         .w(px(dimension::SETTINGS_FONT_SELECT))
         .max_w(percentage(1.0))
         .min_w(px(0.0))
-        .align(Align::End)
-        .placement(Placement::Bottom)
-        .offset(px(space::XS))
         .margin(px(space::MD))
         .style_when(
             || window().width.0 <= dimension::SETTINGS_STACK_WINDOW,
             |s| s.w_full(),
         )
+}
+
+/// Shared select popup and option treatment; callers own the trigger and field geometry.
+pub fn menu_select() -> nsh_base::SelectElement {
+    crate::occlusion::animated_select()
+        .align(Align::End)
+        .placement(Placement::Bottom)
+        .offset(px(space::XS))
         .popup_style(|s| {
             s.modern_menu_card()
                 .w(px(dimension::SETTINGS_PICKER_POPUP))

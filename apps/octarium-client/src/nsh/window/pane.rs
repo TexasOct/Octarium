@@ -204,10 +204,11 @@ impl ViewState {
             tree.focus(id);
             (id, false)
         } else {
-            let Some(id) = tree.split_at(
+            let Some(id) = tree.split_at_with_ratio(
                 tree.active(),
                 Edge::Right,
                 octarium_domain::workspace::MAX_LAYOUT_NODES,
+                octarium_ui_theme::design::dimension::GIT_ANCHOR_SHARE,
             ) else {
                 return false;
             };

@@ -144,6 +144,8 @@ impl Layout {
         });
         let navigation_resize = signal(ResizeState::default());
         let inspector_resize = signal(ResizeState::default());
+        let git_tile = state.git_tile;
+        let git_maximized = state.git_maximized;
         let widths = computed(move || {
             drawer_widths(
                 size.get().0,
@@ -151,6 +153,12 @@ impl Layout {
                 inspector_resize.with(ResizeState::wanted),
                 navigation_visible.get(),
                 auxiliary.get().is_some() && !inspector_overlay.get(),
+                match auxiliary.get() {
+                    Some(AuxiliaryPage::Git) => projection::InspectorWidth::Git {
+                        split: git_tile.with(Option::is_some) && !git_maximized.get(),
+                    },
+                    _ => projection::InspectorWidth::Standard,
+                },
             )
         });
         let selected = pane.selected();

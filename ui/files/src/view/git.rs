@@ -60,7 +60,7 @@ pub type Submit = Rc<dyn Fn(GitIntent) -> Result<(), String>>;
 
 /// Diameter of a commit's rail mark.
 const RAIL_DOT: f32 = 9.0;
-const HISTORY_ROW_HEIGHT: f32 = 44.0;
+const HISTORY_ROW_HEIGHT: f32 = 50.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum GitTab {
@@ -630,6 +630,18 @@ pub fn git_panel_localized<M: FilesModel>(
                         let identity = Rc::new(HistoryIdentity(row.0, row.2));
                         let enabled_identity = identity.clone();
                         let head_commit = move || head::is_head(model, &commit.get().2.commit.oid);
+                        let selected = move || {
+                            model.with(|m| m.git().target.as_ref() == Some(&commit.get().2))
+                        };
+                        let totals = computed(move || {
+                            model.with(|m| {
+                                let git = m.git();
+                                if git.scope.as_ref() != Some(&commit.get().0) || !selected() {
+                                    return None;
+                                }
+                                commit_line_totals(git.changes.as_deref()?)
+                            })
+                        });
                         read_button()
                             .h(px(HISTORY_ROW_HEIGHT))
                             .flex_none()
@@ -650,14 +662,10 @@ pub fn git_panel_localized<M: FilesModel>(
                                     || !model
                                         .with(|m| history_available(m.git(), &enabled_identity))
                             })
-                            .selected(move || {
-                                model.with(|m| {
-                                    m.git()
-                                        .target
-                                        .as_ref()
-                                        .is_some_and(|t| *t == commit.get().2)
-                                })
-                            })
+                            .px(px(0.0))
+                            .selected(selected)
+                            .selected_style(|s| s.bg(style::color(style::ColorRole::Inset)))
+                            .focus_visible(|s| s.bg(style::tint(style::ColorRole::Focus, 0.15)))
                             .on_press(move || {
                                 let row = commit.get_untracked();
                                 let current = model.with_untracked(|m| m.git().clone());
@@ -728,13 +736,31 @@ pub fn git_panel_localized<M: FilesModel>(
                                                     }),
                                             ),
                                     )
-                                    // Two lines: what the commit says, then who wrote it
-                                    // and when.
+                                    // Keep the rail outside the card; each card shares the
+                                    // same two baselines even when detail stats arrive later.
                                     .child(
                                         view()
                                             .flex_col()
                                             .flex_1()
                                             .min_w(px(0.0))
+                                            .px(px(space::SM))
+                                            .py(px(space::XS))
+                                            .rounded(px(style::shape::CONTROL))
+                                            .bg(move || {
+                                                style::color(if selected() {
+                                                    style::ColorRole::Selection
+                                                } else {
+                                                    style::ColorRole::Inset
+                                                })
+                                            })
+                                            .border(px(dimension::BORDER))
+                                            .border_color(move || {
+                                                style::color(if selected() {
+                                                    style::ColorRole::SelectionBorder
+                                                } else {
+                                                    style::ColorRole::SoftBorder
+                                                })
+                                            })
                                             .child(
                                                 view()
                                                     .flex_row()
@@ -764,19 +790,44 @@ pub fn git_panel_localized<M: FilesModel>(
                                                     })),
                                             )
                                             .child(
-                                                text(move || {
-                                                    let c = commit.get().2.commit;
-                                                    head::commit_meta(
-                                                        copy,
-                                                        &c.oid,
-                                                        &c.author,
-                                                        c.committed_at,
+                                                view()
+                                                    .flex_row()
+                                                    .items_center()
+                                                    .min_w(px(0.0))
+                                                    .gap(px(space::XS))
+                                                    .child(
+                                                        text(move || {
+                                                            let c = commit.get().2.commit;
+                                                            format!(
+                                                                "{} · {}",
+                                                                c.author,
+                                                                head::commit_time(
+                                                                    copy,
+                                                                    c.committed_at
+                                                                )
+                                                            )
+                                                        })
+                                                        .modern_secondary()
+                                                        .min_w(px(0.0))
+                                                        .flex_1()
+                                                        .truncate(),
                                                     )
-                                                })
-                                                .modern_type(style::typography::SECONDARY)
-                                                .text_color(style::color(style::ColorRole::Quiet))
-                                                .min_w(px(0.0))
-                                                .truncate(),
+                                                    .child(dynamic(move || {
+                                                        totals.get().map(line_counts)
+                                                    }))
+                                                    .child(
+                                                        text(move || {
+                                                            head::short_oid(
+                                                                &commit.get().2.commit.oid,
+                                                            )
+                                                        })
+                                                        .modern_type(style::typography::SECONDARY)
+                                                        .text_color(style::color(
+                                                            style::ColorRole::Accent,
+                                                        ))
+                                                        .tabular_nums()
+                                                        .flex_none(),
+                                                    ),
                                             ),
                                     ),
                             )
@@ -883,7 +934,7 @@ pub fn git_panel_localized<M: FilesModel>(
                 move || text(move || tr(copy, MessageId::GitEmptyLog)).modern_secondary(),
             )),
     );
-    let commit_content = commit_detail(model, files, disabled, copy, None);
+    let commit_content = commit_detail(model, files, disabled, copy, None, None);
     let admission_error = computed(move || {
         let (scope, error) = refused.get()?;
         model.with(|m| (m.git().scope.as_ref() == Some(&scope)).then_some(error))
@@ -1073,7 +1124,8 @@ pub fn git_panel_localized<M: FilesModel>(
                                     .flex_row()
                                     .items_center()
                                     .gap(px(dimension::SEGMENTED_GROUP_GAP))
-                                    .w_full()
+                                    .flex_1()
+                                    .min_w(px(0.0))
                                     .p(px(style::space::XXS))
                                     .rounded(px(style::shape::CONTROL))
                                     .bg(style::color(style::ColorRole::Inset))
@@ -1092,9 +1144,10 @@ pub fn git_panel_localized<M: FilesModel>(
                                                     pending_log_refresh.set(false);
                                                 }
                                             })
-                                            .child(text(move || {
-                                                tr(copy, MessageId::GitTabChanges)
-                                            })),
+                                            .child(
+                                                text(move || tr(copy, MessageId::GitTabChanges))
+                                                    .truncate(),
+                                            ),
                                     )
                                     .child(
                                         style::equal_segment("clock")
@@ -1138,10 +1191,12 @@ pub fn git_panel_localized<M: FilesModel>(
                                                     pending_log_refresh.set(true);
                                                 }
                                             })
-                                            .child(text(move || tr(copy, MessageId::GitLog))),
+                                            .child(
+                                                text(move || tr(copy, MessageId::GitLog))
+                                                    .truncate(),
+                                            ),
                                     ),
                             )
-                            .child(view().flex_1().min_w(px(0.0)))
                             .child(when(
                                 move || {
                                     active_tab.get() == GitTab::Log
@@ -1305,7 +1360,9 @@ fn commit_detail<M: FilesModel>(
     disabled: Memo<bool>,
     copy: GitCopy,
     maximized: Option<Signal<bool>>,
+    summary: Option<AnyElement>,
 ) -> impl IntoElement {
+    let preview = summary.is_some();
     let retry_diff = files.clone();
     let show_files = signal(true);
     let flat = signal(false);
@@ -1521,17 +1578,21 @@ fn commit_detail<M: FilesModel>(
         .border_color(style::color(style::ColorRole::SoftBorder))
         .rounded(px(style::shape::CODE))
         .p(px(space::SM))
+        .style_when(move || preview, |s| s.rounded(px(0.0)))
         .style_when(
-            move || maximized.is_none() && model.with(|m| m.git().diff.is_none()),
+            move || model.with(|m| m.git().diff.is_none()),
             |s| s.hidden(),
         )
         .child(patch_view::patch_view(
-            model, copy, maximized, retry_diff, show_files,
+            model, copy, maximized, retry_diff, show_files, preview,
         ));
     if maximized.is_some() {
+        let body_width = signal(0.0_f32);
+        let stacked = computed(move || body_width.get() < dimension::GIT_DETAIL_STACK_AT);
         let filter = nsh_base::input()
             .label(move || tr(copy, MessageId::GitFilterFiles))
             .placeholder(move || tr(copy, MessageId::GitFilterFiles))
+            .h(px(dimension::COMPACT_CONTROL_HEIGHT))
             .value(move || file_query.get())
             .on_change(move |query: &str| file_query.set(query.to_owned()))
             .flex_1()
@@ -1541,14 +1602,53 @@ fn commit_detail<M: FilesModel>(
             .flex_1()
             .min_h(px(0.0))
             .min_w(px(0.0))
+            .px(px(space::MD))
+            .pb(px(space::MD))
             .gap(px(space::SM))
+            .style_when(move || preview, |s| s.p(px(0.0)).gap(px(0.0)))
+            .on_layout(move |frame: &Bounds<Points>| body_width.set(frame.size.width.0))
+            .style_when(move || stacked.get(), |s| s.flex_col())
             .child(
                 view()
+                    .test_id("git-detail-files")
                     .flex_col()
-                    .w(px(210.0))
-                    .min_w(px(96.0))
+                    .flex_none()
                     .min_h(px(0.0))
+                    .w(move || {
+                        if stacked.get() {
+                            px(
+                                (body_width.get() - if preview { 0.0 } else { space::MD * 2.0 })
+                                    .max(0.0),
+                            )
+                        } else if preview {
+                            px((body_width.get() * 0.36).clamp(160.0, 300.0))
+                        } else {
+                            px((body_width.get() * 0.28).clamp(
+                                dimension::GIT_FILES_RAIL_MIN,
+                                dimension::GIT_FILES_RAIL_MAX,
+                            ))
+                        }
+                    })
+                    .style_when(
+                        move || stacked.get(),
+                        |s| {
+                            s.h(move || {
+                                let rows = commit_file_rows.with(|rows| rows.len().max(1));
+                                px((dimension::COMPACT_CONTROL_HEIGHT
+                                    + (space::SM + dimension::BORDER) * 2.0
+                                    + dimension::FILE_TREE_ROW_HEIGHT * rows as f32)
+                                    .min(dimension::GIT_FILES_STACK_HEIGHT)
+                                    + if preview { 76.0 } else { 0.0 })
+                            })
+                        },
+                    )
                     .style_when(move || !show_files.get(), |s| s.hidden())
+                    .modern_inset()
+                    .border(px(dimension::BORDER))
+                    .border_color(style::color(style::ColorRole::SoftBorder))
+                    .p(px(space::SM))
+                    .style_when(move || preview, |s| s.rounded(px(0.0)))
+                    .children(summary)
                     .child(
                         view().flex_row().items_center().child(filter).child(
                             tiled::icon_action("list", copy, MessageId::GitFlatFiles)
@@ -1560,9 +1660,27 @@ fn commit_detail<M: FilesModel>(
             )
             .child(
                 style::quiet_scroll()
+                    .test_id("git-detail-patch")
                     .min_w(px(0.0))
                     .min_h(px(0.0))
                     .flex_1()
+                    .child(when(
+                        move || preview && model.with(|m| m.git().diff.is_none()),
+                        move || {
+                            text(move || {
+                                tr(
+                                    copy,
+                                    if model.with(|m| m.git().loading) {
+                                        MessageId::GitLoading
+                                    } else {
+                                        MessageId::GitGraphPickFile
+                                    },
+                                )
+                            })
+                            .modern_secondary()
+                            .p(px(space::MD))
+                        },
+                    ))
                     .child(diff),
             )
             .into_element()
@@ -1574,6 +1692,20 @@ fn commit_detail<M: FilesModel>(
             .child(diff)
             .into_element()
     }
+}
+
+fn commit_line_totals(
+    changes: &octarium_api::git::GitCommitChanges,
+) -> Option<octarium_api::git::GitLineStats> {
+    changes
+        .lines
+        .iter()
+        .flatten()
+        .copied()
+        .reduce(|a, b| octarium_api::git::GitLineStats {
+            added: a.added.saturating_add(b.added),
+            removed: a.removed.saturating_add(b.removed),
+        })
 }
 
 fn line_counts(lines: octarium_api::git::GitLineStats) -> impl IntoElement {

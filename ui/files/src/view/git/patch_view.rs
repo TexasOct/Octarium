@@ -16,13 +16,15 @@ pub(super) fn patch_view<M: FilesModel>(
     maximized: Option<Signal<bool>>,
     submit: Submit,
     show_files: Signal<bool>,
+    preview: bool,
 ) -> impl IntoElement {
     let wrap = signal(false);
     let layout = signal(None::<bool>);
     let split = computed(move || {
-        layout
-            .get()
-            .unwrap_or_else(|| maximized.is_some_and(|m| m.get()))
+        layout.get().unwrap_or_else(|| {
+            // An attached preview stays unified by default, even in a maximized tile.
+            !preview && maximized.is_some_and(|m| m.get())
+        })
     });
     let native = computed(move || split.get() || wrap.get());
     let ignore = computed(move || model.with(|m| m.git().diff_ignores_whitespace));
@@ -169,7 +171,7 @@ pub(super) fn patch_view<M: FilesModel>(
                         })
                     })
                     .soft_wrap(move || wrap.get())
-                    .h(px(420.0))
+                    .h(px(if preview { 200.0 } else { 420.0 }))
                     .w_full()
             },
         ))

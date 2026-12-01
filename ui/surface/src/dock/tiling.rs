@@ -215,14 +215,28 @@ impl Tiling {
 
     /// Split only when the next leaf index is below the host's exclusive limit.
     pub fn split_at(&mut self, leaf: LeafId, edge: Edge, leaf_limit: usize) -> Option<LeafId> {
-        if !self.contains(leaf) || self.next_leaf >= leaf_limit {
+        self.split_at_with_ratio(leaf, edge, leaf_limit, 0.5)
+    }
+
+    /// Seed the leading child's share without changing drag or resize behavior.
+    pub fn split_at_with_ratio(
+        &mut self,
+        leaf: LeafId,
+        edge: Edge,
+        leaf_limit: usize,
+        leading_ratio: f32,
+    ) -> Option<LeafId> {
+        if !self.contains(leaf)
+            || self.next_leaf >= leaf_limit
+            || !(0.0..=1.0).contains(&leading_ratio)
+        {
             return None;
         }
         let next = LeafId(self.next_leaf);
         let next_leaf = self.next_leaf.checked_add(1)?;
         let next_split = self.next_split.checked_add(1)?;
         let mut root = self.root.clone();
-        root.insert(leaf, next, SplitId(self.next_split), edge);
+        root.insert(leaf, next, SplitId(self.next_split), edge, leading_ratio);
         self.root = root;
         self.next_leaf = next_leaf;
         self.next_split = next_split;
@@ -240,7 +254,7 @@ impl Tiling {
         };
         let mut root = self.root.clone();
         root.remove(source, &mut None);
-        root.insert(target, source, SplitId(self.next_split), edge);
+        root.insert(target, source, SplitId(self.next_split), edge, 0.5);
         self.root = root;
         self.next_split = next_split;
         self.focus(source);
@@ -322,7 +336,7 @@ fn finite_extent(value: f32) -> f32 {
 }
 
 impl Node {
-    fn insert(&mut self, target: LeafId, source: LeafId, split: SplitId, edge: Edge) {
+    fn insert(&mut self, target: LeafId, source: LeafId, split: SplitId, edge: Edge, ratio: f32) {
         let (first, second) = if edge.before() {
             (source, target)
         } else {
@@ -333,7 +347,7 @@ impl Node {
             Node::Split {
                 id: split,
                 axis: edge.axis(),
-                ratio: 0.5,
+                ratio,
                 first: Box::new(Node::Leaf(first)),
                 second: Box::new(Node::Leaf(second)),
             },

@@ -491,6 +491,10 @@ fn tiled_graph_row_previews_then_opens_exact_commit() {
             })
         })
     });
+    let header = ui.text_bounds("Commit & refs");
+    let subject = ui.text_bounds("graph-only commit");
+    assert!((header.page.x.0 - subject.page.x.0).abs() <= 1.0);
+    assert!(header.page.y.0 < subject.page.y.0);
     let row_label = format!("graph-only commit · {}", head::short_oid(&"a".repeat(40)));
     let row = ui.target(&row_label);
     ui.press_with_clicks(row, 1);
@@ -503,23 +507,59 @@ fn tiled_graph_row_previews_then_opens_exact_commit() {
         assert_eq!(target.commit.oid, "a".repeat(40));
         target
     });
+    let file = GitCommitFile {
+        path: GitPath::new(b"preview.rs").unwrap(),
+        original_path: None,
+        change: GitChange::Modified,
+        old_mode: "100644".into(),
+        new_mode: "100644".into(),
+        old_oid: "c".repeat(40),
+        new_oid: "d".repeat(40),
+    };
+    let manifest_file = file.clone();
+    let preview_target = target.clone();
     ui.update(move || {
         MODEL.with(|slot| {
             slot.borrow().unwrap().update(|m| {
                 m.git.changes = Some(Arc::new(GitCommitChanges {
-                    commit: target.commit.clone(),
-                    base: target.commit.parents.first().cloned(),
-                    files: Vec::new(),
+                    commit: preview_target.commit.clone(),
+                    base: preview_target.comparison_base(),
+                    files: vec![manifest_file],
                     parent_commits: Vec::new(),
                     author_email: String::new(),
                     body: "mounted fixture commit body".into(),
                     refs: Vec::new(),
                     lines: Vec::new(),
                 }));
-                m.git.target = Some(target);
+                m.git.target = Some(preview_target);
             })
         })
     });
+    ui.press(ui.target("Modified · preview.rs"));
+    INTENTS.with(|slot| {
+        let mut intents = slot.borrow_mut();
+        assert_eq!(intents.len(), 1);
+        assert!(matches!(&intents.pop().unwrap().action, GitAction::Diff(t, f, false) if t == &target && f == &file));
+    });
+    ui.update(move || {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                m.git.diff = Some(Arc::new(GitCommitDiff {
+                    base: target.comparison_base(),
+                    oid: target.commit.oid,
+                    file,
+                    content: GitDiffContent::Text(
+                        "@@ -1 +1 @@\n-old\n+exact_preview_patch\n".into(),
+                    ),
+                }));
+            })
+        })
+    });
+    assert!(ui.has("exact_preview_patch"));
+    ui.press(ui.target("Close commit preview"));
+    assert!(!ui.has("exact_preview_patch"));
+    assert!(INTENTS.with(|slot| slot.borrow().is_empty()));
+    ui.press_with_clicks(ui.target(&row_label), 1);
     ui.update(|| {
         TILE.with(|slot| {
             assert!(
@@ -537,6 +577,80 @@ fn tiled_graph_row_previews_then_opens_exact_commit() {
         INTENTS.with(|slot| slot.borrow().is_empty()),
         "opening cached preview must not issue another read"
     );
+}
+
+#[test]
+fn tiled_detail_stacks_at_narrow_width_without_losing_its_file_controls() {
+    let mut ui = Mounted::mount(true);
+    let file_path = "packages/one-very-long-section/src/an-unusually-long-file-for-diff-layout.rs";
+    ui.update(move || {
+        let model = MODEL.with(|slot| slot.borrow().unwrap());
+        let tile = model.with_untracked(|m| {
+            let page = m.git.snapshot.as_ref().unwrap();
+            tiled::GitTile {
+                scope: m.git.scope.clone().unwrap(),
+                target: Some(GitCommitTarget {
+                    workspace: page.workspace.clone(),
+                    service: page.service.clone(),
+                    repository: page.repository.clone(),
+                    commit: page.value.log[0].clone(),
+                    range_base: None,
+                }),
+            }
+        });
+        let target = tile.target.clone().unwrap();
+        let file = GitCommitFile {
+            path: GitPath::new(file_path.as_bytes()).unwrap(),
+            original_path: None,
+            change: GitChange::Modified,
+            old_mode: "100644".into(),
+            new_mode: "100644".into(),
+            old_oid: "b".repeat(40),
+            new_oid: "c".repeat(40),
+        };
+        model.update(|m| {
+            m.git.changes = Some(Arc::new(GitCommitChanges {
+                commit: target.commit.clone(),
+                base: None,
+                files: vec![file.clone()],
+                parent_commits: Vec::new(),
+                author_email: String::new(),
+                body: String::new(),
+                refs: Vec::new(),
+                lines: vec![Some(GitLineStats {
+                    added: 12,
+                    removed: 4,
+                })],
+            }));
+            m.git.diff = Some(Arc::new(GitCommitDiff {
+                oid: target.commit.oid.clone(),
+                base: None,
+                file,
+                content: GitDiffContent::Text("@@ -1 +1 @@\n-old\n+new\n".into()),
+            }));
+            m.git.target = Some(target);
+        });
+        TILE.with(|slot| slot.borrow().unwrap().set(Some(tile)));
+    });
+    let measure_action = |ui: &Mounted, label| ui.core.measure(ui.target(label)).unwrap();
+    let wide_file = measure_action(&ui, "Toggle flat file list");
+    let wide_patch = measure_action(&ui, "Toggle file list");
+    assert!(wide_patch.page.x.0 > wide_file.page.x.0);
+    assert!((wide_patch.page.y.0 - wide_file.page.y.0).abs() < 4.0);
+
+    ui.core
+        .set_viewport(Size::new(Points(360.0), Points(700.0)));
+    ui.commit();
+    let stacked_file = measure_action(&ui, "Toggle flat file list");
+    let stacked_patch = measure_action(&ui, "Toggle file list");
+    assert!(stacked_patch.page.y.0 > stacked_file.page.y.0 + stacked_file.frame.size.height.0);
+    let path = ui.text_bounds(file_path);
+    let copy = measure_action(&ui, "Copy file path");
+    assert!(path.page.x.0 + path.frame.size.width.0 <= copy.page.x.0 + 1.0);
+    ui.press(ui.target("Toggle file list"));
+    let expanded = measure_action(&ui, "Toggle file list");
+    assert!(expanded.page.y.0 < stacked_patch.page.y.0);
+    assert!(INTENTS.with(|slot| slot.borrow().is_empty()));
 }
 
 #[test]
