@@ -39,11 +39,11 @@ crates/store                单 crate，内部分层
   files/operations.rs
   files/watch.rs
 
-apps/octarium-client/src/persistence/   (client-local)
-  layout/       桌面布局 DTO + codec
-  dock/         面板 encode/decode
-  drafts/       编辑器草稿
-  preferences/  本地偏好
+apps/octarium-client/src/persistence/   (client-local, IO only)
+  layout/       调用 ui/surface 的布局类型做落盘
+  dock/         调用 ui/surface 的面板 encode/decode
+  drafts/       调用 ui/sessions 的草稿类型（按 session 归属）
+  preferences/  调用 ui-settings 的偏好类型
 
 ui/files, ui/sessions      只导出“数据类型 + 规则的 codec 接口”，不碰 IO
 ```
@@ -63,7 +63,7 @@ ui/files, ui/sessions      只导出“数据类型 + 规则的 codec 接口”�
   naming/              workspace_naming.json (v1)  # 工作区命名
   files/               tree.json, watchers.json
   client-layout/       <backend>/<workspace>/layout.json
-  client-drafts/       <backend>/<workspace>/drafts/<file>.json
+  client-drafts/       <backend>/<workspace>/<session>/<file>.json
   client-prefs/        prefs.json
 ```
 
@@ -89,7 +89,7 @@ ui/files, ui/sessions      只导出“数据类型 + 规则的 codec 接口”�
 | `workspaces/layout.rs`（DesktopLayout/FocusTarget） | `apps/octarium-client/src/persistence/layout` | DTO + codec；`ui/surface` 只提供 `FocusTarget` 语义接口 |
 | `workspaces/dock.rs` 面板 encode/decode | client `persistence/dock` | `PanelSnapshot` 结构保留在 `octarium-domain`（wire 需要） |
 | `client_store.rs` / `client_state.rs` | client `persistence` | 文件头 + 版本 + 迁移 |
-| `drafts.rs` / `draft_io.rs` | `ui/files` 导出 `Draft` 类型与校验；client 负责 IO | UI 规则在 crate，IO 在 client |
+| `drafts.rs` / `draft_io.rs` | `ui/sessions` 导出草稿类型与校验（按 session 归属）；client 负责 IO | 草稿不再属于 workspace |
 | `preferences.rs` | `ui-settings` 导出偏好结构与迁移；client 写盘 | 同上 |
 | `files` 业务封装 | `ui/files`（树规则/名称/类型）与 `store::files`（IO/watch）分离 | UI 不依赖 backend store |
 
@@ -184,11 +184,19 @@ ui/files, ui/sessions      只导出“数据类型 + 规则的 codec 接口”�
 
 这样既满足“模块自治存储”，又避免为了低价值数据引入全局数据库。
 
-## 九、待你确认
+## 九、已确认的决策
 
-1. 单 crate 已确认；`store::base` 子模块是否可以依赖 `rusqlite`（若后续草稿切
-   SQLite，依赖只出现在 client 的 persistence，不进 store）？
-2. client 持久化放 `apps/octarium-client/src/persistence/`，还是新建
-   `crates/client-store`？（我建议先放 client 内）
-3. `octarium-domain::PanelSnapshot` 保留为 wire 类型、UI 语义移入 client？
-4. drafts 权威在 client？（我建议是：backend 只保存显式导出的文件）
+1. **单个 `crates/store`**；`store::base` 作为内部子模块，不再新 crate。
+2. client 持久化放 `apps/octarium-client/src/persistence/`；其中**领域类型与
+   规则回到对应 crate 并由其内部直接调用**：
+   - 布局/面板语义 → `ui/surface`；
+   - 草稿 → `ui/sessions`；
+   - 偏好 → `ui-settings`；
+   client 的 persistence 只负责命名空间、原子写与迁移。
+3. `octarium-domain::PanelSnapshot` 保留为 wire 类型，UI 语义移入 client/UI crate。
+4. **草稿归属 session，不再与 workspace 绑定**：
+   - 存储 key 为 `(backend, workspace, session, file)`；
+   - 类型、校验、序列化由 `ui/sessions` 提供；
+   - 旧 workspace 草稿迁移策略：优先归入该 workspace 最近活动的 session；
+     无法归属的草稿保留只读一个版本周期并记录诊断，不做静默删除。
+   - 若草稿达到阈值切 SQLite，库名为 `client-drafts.db`，仍按 session 归属。

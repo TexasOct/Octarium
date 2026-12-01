@@ -39,14 +39,13 @@ impl SessionCapture {
         octarium_ui_sessions::tab::validate_session_title(name).is_ok()
     }
     pub(crate) fn rename(self, name: String) -> Result<Command, String> {
-        if !Self::validate_title(&name) {
-            return Err("Use a nonempty session name".into());
-        }
-        Ok(Command::RenameSession {
+        octarium_ui_sessions::tab::RenameCapture {
+            request: self.request,
+            service: self.service,
             session: self.session,
-            name,
-            expected_service: self.service,
-            expected_opening_incarnation: self.opening_incarnation,
-        })
+            opening_incarnation: self.opening_incarnation,
+            agent: self.agent,
+        }
+        .command(name)
     }
 }

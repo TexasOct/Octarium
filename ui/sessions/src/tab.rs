@@ -327,6 +327,19 @@ pub struct RenameCapture {
 }
 
 impl RenameCapture {
+    /// The rename command this capture may still submit.
+    pub fn command(&self, name: String) -> Result<octarium_api::Command, String> {
+        if validate_session_title(&name).is_err() {
+            return Err("Use a nonempty session name".into());
+        }
+        Ok(octarium_api::Command::RenameSession {
+            session: self.session.clone(),
+            name,
+            expected_service: self.service.clone(),
+            expected_opening_incarnation: self.opening_incarnation,
+        })
+    }
+
     /// The menu's captured admission is still the one live row.
     pub fn is_current(
         &self,
