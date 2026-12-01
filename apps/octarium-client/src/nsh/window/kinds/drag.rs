@@ -34,39 +34,37 @@ pub(crate) fn last_session(items: &[PaneItem]) -> Option<octarium_api::SessionKe
 pub(crate) fn capture(state: &ViewState, item: &PaneItem) -> Option<ResourcePlacementId> {
     state.model.with(|m| {
         let workspace = m.selected.clone()?;
-        let identity = match item {
-            PaneItem::Session(key) => {
-                if key.workspace != workspace {
-                    return None;
-                }
-                let row = m.sessions.iter().find(|row| &row.key == key)?;
-                ResourceIdentity::Session {
-                    authority_request: m.request,
-                    key: key.clone(),
-                    service: m.service.clone(),
-                    incarnation: row.incarnation,
-                    generation: row.generation,
-                    revision: row.revision,
-                }
+        let identity = if let Some(key) = item.as_session() {
+            if key.workspace != workspace {
+                return None;
             }
-            PaneItem::File(file) => {
-                let view = state.file_editor(&workspace)?.view();
-                let scope = view.scope.as_ref()?;
-                if scope.workspace != workspace
-                    || scope.request != m.request
-                    || m.files.scope.as_ref() != Some(scope)
-                {
-                    return None;
-                }
-                let document = view.documents.iter().find(|d| &d.file == file)?;
-                ResourceIdentity::File {
-                    file: file.clone(),
-                    incarnation: document.incarnation,
-                }
+            let row = m.sessions.iter().find(|row| &row.key == key)?;
+            ResourceIdentity::Session {
+                authority_request: m.request,
+                key: key.clone(),
+                service: m.service.clone(),
+                incarnation: row.incarnation,
+                generation: row.generation,
+                revision: row.revision,
             }
-            PaneItem::Terminal(request) => ResourceIdentity::Terminal {
-                binding_request: *request,
-            },
+        } else if let Some(file) = item.as_file() {
+            let view = state.file_editor(&workspace)?.view();
+            let scope = view.scope.as_ref()?;
+            if scope.workspace != workspace
+                || scope.request != m.request
+                || m.files.scope.as_ref() != Some(scope)
+            {
+                return None;
+            }
+            let document = view.documents.iter().find(|d| &d.file == file)?;
+            ResourceIdentity::File {
+                file: file.clone(),
+                incarnation: document.incarnation,
+            }
+        } else {
+            ResourceIdentity::Terminal {
+                binding_request: item.as_terminal()?,
+            }
         };
         Some(ResourcePlacementId {
             workspace,
