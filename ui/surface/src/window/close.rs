@@ -296,6 +296,10 @@ pub enum CloseProgress {
 pub trait CloseJob: 'static {
     fn poll(&self) -> CloseProgress;
     fn decide(&self, decision: CloseDecision) -> Result<(), String>;
+    /// Whether the host must collect a save/discard decision before polling on.
+    fn needs_decision(&self) -> bool {
+        false
+    }
 }
 
 /// The host's handle to an admitted close operation.
@@ -312,6 +316,10 @@ impl CloseHandle {
 
     pub fn decide(&self, decision: CloseDecision) -> Result<(), String> {
         self.0.decide(decision)
+    }
+
+    pub fn needs_decision(&self) -> bool {
+        self.0.needs_decision()
     }
 }
 

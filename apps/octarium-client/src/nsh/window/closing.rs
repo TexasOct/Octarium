@@ -7,7 +7,9 @@ use std::{cell::RefCell, rc::Rc};
 use octarium_api::WorkspaceKey;
 use octarium_sync::PoisonExt;
 use octarium_ui_files::editor::{CloseStatus, Editor, EditorAction, FileClose};
-use octarium_ui_surface::window::close::CloseOrder;
+use octarium_ui_surface::window::close::{
+    CloseDecision, CloseHandle, CloseJob, CloseOrder, CloseProgress,
+};
 use octarium_ui_terminal::controller::TerminalState;
 use queue::CloseCapture;
 
@@ -34,58 +36,84 @@ pub(super) struct Job {
     id: u64,
     capture: CloseCapture,
     remaining: Vec<(WorkspaceKey, ResourceIdentity)>,
-    active: Option<Operation>,
+    active: Option<CloseHandle>,
     active_identity: Option<ResourcePlacementId>,
     completed: Vec<ResourcePlacementId>,
     terminal: bool,
 }
 #[cfg(test)]
 mod tests;
-enum Operation {
-    Session(SessionCloseResult),
-    File(Editor, FileClose),
-    Terminal(Box<TerminalBinding>, u64, u64),
-}
-enum Progress {
-    Pending,
-    Closed,
-    Cancelled,
-    Failed(String, bool),
-}
-impl Operation {
-    fn poll(&self) -> Progress {
-        match self {
-            Self::Session(result) => match result.lock_or_recover().as_ref() {
-                None => Progress::Pending,
-                Some(Ok(())) => Progress::Closed,
-                Some(Err((error, unknown))) => Progress::Failed(error.clone(), *unknown),
+struct SessionJob(SessionCloseResult);
+impl CloseJob for SessionJob {
+    fn poll(&self) -> CloseProgress {
+        match self.0.lock_or_recover().as_ref() {
+            None => CloseProgress::Pending,
+            Some(Ok(())) => CloseProgress::Closed,
+            Some(Err((error, unknown))) => CloseProgress::Failed {
+                error: error.clone(),
+                unknown: *unknown,
             },
-            Self::File(_, receipt) => match receipt.status() {
-                CloseStatus::Closed => Progress::Closed,
-                CloseStatus::Failed(error) => Progress::Failed(error, false),
-                CloseStatus::Cancelled => Progress::Cancelled,
-                CloseStatus::Pending | CloseStatus::DecisionRequired => Progress::Pending,
-            },
-            Self::Terminal(binding, request, generation) => {
-                match binding
-                    .controller
-                    .receipts()
-                    .close
-                    .filter(|r| r.request == *request && r.generation == *generation)
-                {
-                    None => Progress::Pending,
-                    Some(receipt) => match receipt.result {
-                        Ok(()) => {
-                            binding
-                                .retired
-                                .store(true, std::sync::atomic::Ordering::Release);
-                            Progress::Closed
-                        }
-                        Err(error) => Progress::Failed(error, true),
-                    },
-                }
-            }
         }
+    }
+    fn decide(&self, _: CloseDecision) -> Result<(), String> {
+        Err("A session close takes no file decision".into())
+    }
+}
+struct FileJob {
+    editor: Editor,
+    receipt: FileClose,
+}
+impl CloseJob for FileJob {
+    fn poll(&self) -> CloseProgress {
+        match self.receipt.status() {
+            CloseStatus::Closed => CloseProgress::Closed,
+            CloseStatus::Failed(error) => CloseProgress::Failed {
+                error,
+                unknown: false,
+            },
+            CloseStatus::Cancelled => CloseProgress::Cancelled,
+            CloseStatus::Pending | CloseStatus::DecisionRequired => CloseProgress::Pending,
+        }
+    }
+    fn needs_decision(&self) -> bool {
+        self.receipt.status() == CloseStatus::DecisionRequired
+    }
+    fn decide(&self, decision: CloseDecision) -> Result<(), String> {
+        let action = match decision {
+            CloseDecision::Save => EditorAction::SaveAndClose,
+            CloseDecision::Discard => EditorAction::DiscardAndClose,
+            CloseDecision::KeepOpen => EditorAction::CancelClose,
+        };
+        self.receipt.decide(&self.editor, action)
+    }
+}
+struct TerminalJob {
+    binding: Box<TerminalBinding>,
+    request: u64,
+    generation: u64,
+}
+impl CloseJob for TerminalJob {
+    fn poll(&self) -> CloseProgress {
+        match self.binding.controller.receipts().close.filter(|receipt| {
+            receipt.request == self.request && receipt.generation == self.generation
+        }) {
+            None => CloseProgress::Pending,
+            Some(receipt) => match receipt.result {
+                Ok(()) => {
+                    self.binding
+                        .retired
+                        .store(true, std::sync::atomic::Ordering::Release);
+                    CloseProgress::Closed
+                }
+                Err(error) => CloseProgress::Failed {
+                    error,
+                    unknown: true,
+                },
+            },
+        }
+    }
+    fn decide(&self, _: CloseDecision) -> Result<(), String> {
+        Err("A terminal close takes no file decision".into())
     }
 }
 impl ViewState {
@@ -121,18 +149,23 @@ impl ViewState {
         self.poll_close_jobs();
     }
     pub(crate) fn close_needs_decision(&self, id: u64) -> bool {
-        self.close_jobs.borrow().iter().any(|job| {
-            job.id == id
-                && matches!(&job.active,
-            Some(Operation::File(_, receipt)) if receipt.status() == CloseStatus::DecisionRequired)
-        })
+        self.close_jobs
+            .borrow()
+            .iter()
+            .any(|job| job.id == id && job.active.as_ref().is_some_and(CloseHandle::needs_decision))
     }
     pub(crate) fn decide_file_close(&self, id: u64, action: EditorAction) {
+        let decision = match action {
+            EditorAction::SaveAndClose => CloseDecision::Save,
+            EditorAction::DiscardAndClose => CloseDecision::Discard,
+            EditorAction::CancelClose => CloseDecision::KeepOpen,
+            _ => return,
+        };
         let mut failed = false;
         for job in self.close_jobs.borrow().iter().filter(|job| job.id == id) {
-            if let Some(Operation::File(editor, receipt)) = &job.active
-                && receipt.status() == CloseStatus::DecisionRequired
-                && let Err(error) = receipt.decide(editor, action)
+            if let Some(active) = &job.active
+                && active.needs_decision()
+                && let Err(error) = active.decide(decision)
             {
                 failed = true;
                 Pane::new(&self.for_leaf(job.capture.leaf.0)).fail_close(
@@ -163,8 +196,8 @@ impl ViewState {
             }
             if let Some(active) = &job.active {
                 match active.poll() {
-                    Progress::Pending => return true,
-                    Progress::Cancelled => {
+                    CloseProgress::Pending => return true,
+                    CloseProgress::Cancelled => {
                         if job.completed.is_empty()
                             && pane.cancel_active_close(job.id, &job.capture)
                         {
@@ -174,7 +207,7 @@ impl ViewState {
                         job.terminal = true;
                         return true;
                     }
-                    Progress::Failed(error, unknown) => {
+                    CloseProgress::Failed { error, unknown } => {
                         pane.fail_close(job.id, &job.capture, error, unknown);
                         // Keep the original active receipt and completed/not-yet
                         // admitted ledger. Unknown is non-dismissible; definitive
@@ -182,7 +215,7 @@ impl ViewState {
                         job.terminal = true;
                         return true;
                     }
-                    Progress::Closed => {
+                    CloseProgress::Closed => {
                         let resource = job.active_identity.as_ref().expect("active close identity");
                         if !pane.settle_close_resource(job.id, &job.capture, resource) {
                             return true;
@@ -210,7 +243,7 @@ impl ViewState {
                 workspace: workspace.clone(),
                 identity: identity.clone(),
             };
-            let admitted: Result<Option<Operation>, String> = (|| {
+            let admitted: Result<Option<CloseHandle>, String> = (|| {
                 match identity {
                     ResourceIdentity::Session {
                         key,
@@ -221,23 +254,25 @@ impl ViewState {
                         ..
                     } => {
                         let incarnation = incarnation.ok_or("Session opening is unavailable")?;
-                        Ok(Some(Operation::Session(connection.close_session(
-                            workspace,
-                            key,
-                            incarnation,
-                            generation,
-                            (
-                                authority_request,
-                                service.ok_or("Session service is unavailable")?,
-                            ),
-                        )?)))
+                        Ok(Some(CloseHandle::new(SessionJob(
+                            connection.close_session(
+                                workspace,
+                                key,
+                                incarnation,
+                                generation,
+                                (
+                                    authority_request,
+                                    service.ok_or("Session service is unavailable")?,
+                                ),
+                            )?,
+                        ))))
                     }
                     ResourceIdentity::File { file, incarnation } => {
                         let editor = connection
                             .editor(&workspace)
                             .ok_or("File owner is unavailable")?;
                         let receipt = editor.close_retained(file, incarnation)?;
-                        Ok(Some(Operation::File(editor, receipt)))
+                        Ok(Some(CloseHandle::new(FileJob { editor, receipt })))
                     }
                     ResourceIdentity::Terminal { binding_request } => {
                         let binding = connection
@@ -261,11 +296,11 @@ impl ViewState {
                             return Ok(None);
                         }
                         binding.controller.close(job.id, generation)?;
-                        Ok(Some(Operation::Terminal(
-                            Box::new(binding),
-                            job.id,
+                        Ok(Some(CloseHandle::new(TerminalJob {
+                            binding: Box::new(binding),
+                            request: job.id,
                             generation,
-                        )))
+                        })))
                     }
                 }
             })();
@@ -377,8 +412,8 @@ mod order_tests {
             close_order(&ResourceIdentity::Terminal { binding_request: 1 }),
             CloseOrder::Process
         );
-        assert!(close_order(&file) < close_order(&ResourceIdentity::Terminal {
-            binding_request: 1
-        }));
+        assert!(
+            close_order(&file) < close_order(&ResourceIdentity::Terminal { binding_request: 1 })
+        );
     }
 }
