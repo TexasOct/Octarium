@@ -734,7 +734,7 @@ impl ViewState {
         // after the complete validated layout has been published. The controller
         // retains original launch/attach custody across hydration/reconciliation.
         for tab in seen {
-            if let PaneItem::Terminal(request) = tab
+            if let Some(request) = tab.as_terminal()
                 && let Some(binding) = self
                     .connection
                     .as_ref()
@@ -788,19 +788,18 @@ impl ViewState {
                     .get(&(workspace.clone(), id))
                     .and_then(|d| d.selected.clone())
             });
-            owner.selected.set(match &item {
-                Some(PaneItem::Session(key))
-                    if self
-                        .model
-                        .with_untracked(|m| m.sessions.iter().any(|row| &row.key == key)) =>
-                {
-                    Some(key.clone())
-                }
-                _ => None,
-            });
+            owner.selected.set(
+                item.as_ref()
+                    .and_then(PaneItem::as_session)
+                    .filter(|key| {
+                        self.model
+                            .with_untracked(|m| m.sessions.iter().any(|row| &row.key == *key))
+                    })
+                    .cloned(),
+            );
             owner
                 .session_surface
-                .set(matches!(item, Some(PaneItem::Session(_))));
+                .set(item.as_ref().and_then(PaneItem::as_session).is_some());
         }
     }
 
@@ -810,7 +809,7 @@ impl ViewState {
     pub(super) fn select_unobserved_session_tab(&self, key: &SessionKey) -> bool {
         let leaf = self.leaf_id();
         let workspace = &key.workspace;
-        let item = PaneItem::Session(key.clone());
+        let item = PaneItem::session(key.clone());
         if self.navigation_blocked()
             || self.leaf_close_locked()
             || !self.topology.with_untracked(|tree| tree.contains(leaf))
@@ -917,7 +916,7 @@ impl ViewState {
         for ((owner, leaf), tabs) in &placements.destinations {
             if owner == workspace
                 && leaves.contains(leaf)
-                && let Some(PaneItem::Session(key)) = &tabs.selected
+                && let Some(key) = tabs.selected.as_ref().and_then(PaneItem::as_session)
                 && &key.workspace == workspace
                 && !model.sessions.iter().any(|row| &row.key == key)
                 && !self.dock_session_closed(workspace, key)
@@ -944,8 +943,7 @@ impl ViewState {
         // first observed row, chooses which session owns the handoff.
         let select_default = !self.first_send_waiting_for_session(model);
         for row in &model.sessions {
-            let is_tab =
-                |item: &PaneItem| matches!(item, PaneItem::Session(key) if key == &row.key);
+            let is_tab = |item: &PaneItem| item.as_session() == Some(&row.key);
             // Only the adapter's exact-source verdict can remove a stale tab.
             // NotOpen, a missing snapshot, disconnect and read failures cannot.
             if &row.key.workspace == workspace
@@ -992,7 +990,7 @@ impl ViewState {
                 }
                 if !self.dock_session_closed(workspace, &row.key) {
                     self.closed_tabs.update(|closed| {
-                        closed.push((workspace.clone(), PaneItem::Session(row.key.clone())));
+                        closed.push((workspace.clone(), PaneItem::session(row.key.clone())));
                     });
                 }
                 self.close_session_host(&row.key, row.incarnation);
@@ -1023,11 +1021,11 @@ impl ViewState {
                     .entry((workspace.clone(), leaf))
                     .or_default();
                 if !tabs.items.iter().any(is_tab) {
-                    tabs.items.push(PaneItem::Session(row.key.clone()));
+                    tabs.items.push(PaneItem::session(row.key.clone()));
                     changed = true;
                 }
                 if select_default && tabs.selected.is_none() {
-                    tabs.selected = Some(PaneItem::Session(row.key.clone()));
+                    tabs.selected = Some(PaneItem::session(row.key.clone()));
                     changed = true;
                 }
             }
@@ -1058,9 +1056,9 @@ impl ViewState {
         session: &SessionKey,
     ) -> bool {
         self.closed_tabs.with_untracked(|closed| {
-            closed.iter().any(|(key, item)| {
-                key == workspace && matches!(item, PaneItem::Session(known) if known == session)
-            })
+            closed
+                .iter()
+                .any(|(key, item)| key == workspace && item.as_session() == Some(session))
         })
     }
 
@@ -1069,15 +1067,21 @@ impl ViewState {
         for id in leaves {
             let owner = self.for_leaf(id.0);
             match Pane::snapshot_selection(&owner) {
-                Some(PaneItem::Session(key))
-                    if model.sessions.iter().any(|row| row.key == key)
+                Some(item)
+                    if item.as_session().is_some()
+                        && model
+                            .sessions
+                            .iter()
+                            .any(|row| item.as_session() == Some(&row.key))
                         && owner.selected_host().is_none() =>
                 {
+                    let key = item.as_session().cloned().unwrap();
                     let active = self.topology.with_untracked(|tree| tree.active());
                     owner.admit_session(key);
                     self.topology.update(|tree| tree.focus(active));
                 }
-                Some(PaneItem::File(file)) => {
+                Some(item) if item.as_file().is_some() => {
+                    let file = item.as_file().cloned().unwrap();
                     if let Some(editor) = owner.file_editor(workspace) {
                         let view = editor.view();
                         let placed = self.placements.with_untracked(|p| p.resources.iter().any(|(r, leaf)| &r.workspace == workspace && *leaf == id && matches!(&r.identity, ResourceIdentity::File { file: known, incarnation } if known == &file && view.documents.iter().any(|d| d.file == file && d.incarnation == *incarnation))));
@@ -1086,7 +1090,8 @@ impl ViewState {
                         }
                     }
                 }
-                Some(PaneItem::Terminal(request)) => {
+                Some(item) if item.as_terminal().is_some() => {
+                    let request = item.as_terminal().unwrap();
                     let placed = self.placements.with_untracked(|p| {
                         p.resources.iter().any(|(r, leaf)| {
                             &r.workspace == workspace
@@ -1096,7 +1101,7 @@ impl ViewState {
                     });
                     if !placed {
                         let active = self.topology.with_untracked(|tree| tree.active());
-                        owner.restore_pane_item(PaneItem::Terminal(request));
+                        owner.restore_pane_item(PaneItem::terminal(request));
                         self.topology.update(|tree| tree.focus(active));
                     }
                 }
