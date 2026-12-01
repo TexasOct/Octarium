@@ -31,16 +31,19 @@ pub struct TabProjection {
 }
 
 /// One terminal tab's presentation and close policy.
-pub struct TerminalTab<'a> {
-    pub projection: Option<&'a TabProjection>,
-    pub status: Memo<StatusLight>,
+pub struct TerminalTab {
+    /// Owned so the Dock can project a tab without borrowing the observation map.
+    pub projection: Option<TabProjection>,
+    /// The activity light, absent when the host only projects labels.
+    pub status: Option<Memo<StatusLight>>,
     pub copy: ReadSignal<Rc<RefCell<I18n>>>,
 }
 
-impl TerminalTab<'_> {
+impl TerminalTab {
     fn label(&self) -> TerminalTabLabel {
         let (state, intent, observed) =
             self.projection
+                .as_ref()
                 .map_or((TerminalTabState::NotStarted, None, None), |projection| {
                     (
                         projection.state.get(),
@@ -54,17 +57,25 @@ impl TerminalTab<'_> {
         })
     }
 
+    /// The identity mark this tab shows: the observed agent, else its intent.
+    pub fn agent(&self) -> Option<&'static octarium_ui_theme::brand::AgentMark> {
+        self.label()
+            .agent
+            .map(octarium_ui_theme::brand::adapted_mark)
+    }
+
     /// A terminal is asked about while a process may still be running; a
     /// never-started or exited terminal closes directly.
     pub fn close_kind(&self) -> CloseKind {
         let state = self
             .projection
+            .as_ref()
             .map_or(TerminalTabState::NotStarted, |projection| {
                 projection.state.get()
             });
         match state {
             TerminalTabState::Starting | TerminalTabState::Running | TerminalTabState::Closing => {
-                CloseKind::Confirm(terminal_close_prompt(self.projection))
+                CloseKind::Confirm(terminal_close_prompt(self.projection.as_ref()))
             }
             TerminalTabState::NotStarted | TerminalTabState::Exited | TerminalTabState::Failed => {
                 CloseKind::Direct
@@ -73,7 +84,7 @@ impl TerminalTab<'_> {
     }
 }
 
-impl Tab for TerminalTab<'_> {
+impl Tab for TerminalTab {
     fn title(&self) -> String {
         self.label().title
     }
@@ -97,7 +108,10 @@ impl Tab for TerminalTab<'_> {
             .flex_row()
             .items_center()
             .gap(px(dimension::TAB_MARK_GAP))
-            .child(status_glyph(self.status, "terminal"))
+            .child(match self.status {
+                Some(status) => status_glyph(status, "terminal").into_element(),
+                None => style::icon("terminal").into_element(),
+            })
             .child(when(
                 move || mark.is_some(),
                 move || match mark {
