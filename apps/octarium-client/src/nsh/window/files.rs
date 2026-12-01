@@ -5,6 +5,7 @@
 //! publish placement. Superseded, locked, retired or stale preparations are
 //! discarded (not replayed); dropping them does not close shared buffers.
 pub(crate) mod create;
+pub(crate) mod mutate;
 
 use octarium_api::WorkspaceKey;
 use octarium_domain::workspace::WorkspaceFileId;

@@ -7,7 +7,7 @@ use octarium_ui_theme::style::{self, ColorRole, ModernStyled, space};
 use crate::dialog;
 
 mod inline;
-pub use inline::inline_naming;
+pub use inline::{InlineNamingOptions, inline_naming};
 
 #[cfg(test)]
 mod tests;

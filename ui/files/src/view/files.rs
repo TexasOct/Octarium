@@ -10,7 +10,7 @@ pub(crate) mod icons;
 pub use drawer::{FILES_DRAWER, FilesDrawerPage};
 mod resources;
 pub use octarium_api::files::operations::FileCreateKind;
-pub use resources::ResourceTarget;
+pub use resources::{Delete, Rename, ResourceMutators, ResourceTarget};
 mod toolbar;
 
 use std::rc::Rc;
@@ -100,6 +100,14 @@ pub struct InlineCreate(pub Rc<InlineCreateSlot>);
 pub type InlineCreateSlot =
     dyn Fn(Option<(FilesScope, crate::TreeProjectionKey, usize)>) -> AnyElement;
 
+/// Client-owned inline rename state, replacing the target row in-place at its depth.
+#[derive(Clone)]
+pub struct InlineRename {
+    pub active: Rc<dyn Fn(&FilesScope, &crate::TreeProjectionKey) -> bool>,
+    pub slot: Rc<InlineRenameSlot>,
+}
+pub type InlineRenameSlot = dyn Fn(FilesScope, crate::TreeProjectionKey, usize) -> AnyElement;
+
 fn contents<M: FilesModel>(
     model: Signal<M>,
     submit: Submit,
@@ -119,7 +127,9 @@ fn contents<M: FilesModel>(
     };
     let toolbar_submit = submit.clone();
     let row_create = create.clone();
+    let row_mutators = use_context::<ResourceMutators>();
     let inline = use_context::<InlineCreate>();
+    let inline_rename = use_context::<InlineRename>();
     let root_input = inline.as_ref().map(|inline| (inline.0)(None));
     let selected_target = signal(None::<ResourceTarget>);
     let menus = resources::Menus::new(model);
@@ -208,33 +218,55 @@ fn contents<M: FilesModel>(
                             |(scope, item, _, _)| (scope.clone(), item.key.clone()),
                             move |row, _| {
                                 let (scope, item, depth, _) = row.get_untracked();
+                                let rename_scope = scope.clone();
+                                let rename_key = item.key.clone();
+                                let rename_probe = inline_rename.clone();
+                                let is_renaming = computed(move || {
+                                    rename_probe
+                                        .as_ref()
+                                        .is_some_and(|rename| (rename.active)(&rename_scope, &rename_key))
+                                });
+                                let rename_slot = inline_rename.clone().map(|rename| {
+                                    let slot_scope = scope.clone();
+                                    let slot_key = item.key.clone();
+                                    when(
+                                        move || is_renaming.get(),
+                                        move || (rename.slot)(slot_scope.clone(), slot_key.clone(), row.get().2),
+                                    )
+                                });
                                 let input = inline.as_ref().and_then(|inline| {
                                     (item.kind == TreeProjectionKind::Directory)
                                         .then(|| (inline.0)(Some((scope, item.key, depth + 1))))
                                 });
                                 view()
                                     .flex_col()
-                                    .child(resources::context(
-                                        row_menus.clone(),
-                                        row,
-                                        view().child(tree_row(
-                                            row,
-                                            model,
-                                            submit.clone(),
-                                            open.clone(),
-                                            selected_target,
-                                            refused,
-                                            copy,
-                                        )),
-                                        model,
-                                        resources::Actions {
-                                            submit: submit.clone(),
-                                            open_file: open.clone(),
-                                            create: row_create.clone(),
-                                        },
-                                        refused,
-                                        copy,
-                                    ))
+                                    .child(
+                                        view()
+                                            .style_when(move || is_renaming.get(), |s| s.hidden())
+                                            .child(resources::context(
+                                                row_menus.clone(),
+                                                row,
+                                                view().child(tree_row(
+                                                    row,
+                                                    model,
+                                                    submit.clone(),
+                                                    open.clone(),
+                                                    selected_target,
+                                                    refused,
+                                                    copy,
+                                                )),
+                                                model,
+                                                resources::Actions {
+                                                    submit: submit.clone(),
+                                                    open_file: open.clone(),
+                                                    create: row_create.clone(),
+                                                    mutators: row_mutators.clone(),
+                                                },
+                                                refused,
+                                                copy,
+                                            )),
+                                    )
+                                    .children(rename_slot)
                                     .children(input)
                             },
                         ))),

@@ -1,0 +1,324 @@
+//! Window-owned rename and delete custody for captured workspace file-tree entries.
+use std::rc::Rc;
+
+use nsh_core::prelude::*;
+use octarium_domain::workspace::WorkspaceFileId;
+use octarium_i18n::message::{MessageId, UiText};
+use octarium_store::files::valid_entry_name;
+use octarium_ui_files::{
+    FilesTreePath, TreeProjectionKey, TreeProjectionKind,
+    browser::{FilesAction, FilesIntent, FilesScope},
+    editor::EditorAction,
+    view::files::{ResourceMutators, ResourceTarget},
+};
+
+use super::super::*;
+
+#[derive(Clone)]
+pub(crate) enum FileMutation {
+    Rename {
+        token: Rc<()>,
+        key: TreeProjectionKey,
+        scope: FilesScope,
+        parent_key: TreeProjectionKey,
+        file_id: WorkspaceFileId,
+        is_directory: bool,
+        current_name: String,
+        value: Signal<String>,
+        composing: Signal<bool>,
+        pending: Signal<bool>,
+        error: Signal<Option<String>>,
+        restore_focus: Rc<dyn Fn()>,
+    },
+    Delete {
+        token: Rc<()>,
+        scope: FilesScope,
+        parent_key: TreeProjectionKey,
+        file_id: WorkspaceFileId,
+        entry_name: String,
+        is_directory: bool,
+        pending: Signal<bool>,
+        error: Signal<Option<String>>,
+        restore_focus: Rc<dyn Fn()>,
+    },
+}
+
+impl FileMutation {
+    pub(crate) fn token(&self) -> &Rc<()> {
+        match self {
+            Self::Rename { token, .. } | Self::Delete { token, .. } => token,
+        }
+    }
+}
+
+impl ViewState {
+    pub(crate) fn files_mutate_callbacks(&self) -> ResourceMutators {
+        let renaming = self.clone();
+        let deleting = self.clone();
+        ResourceMutators {
+            rename: Rc::new(move |target, trigger| renaming.begin_file_rename(target, trigger)),
+            delete: Rc::new(move |target, trigger| deleting.begin_file_delete(target, trigger)),
+        }
+    }
+
+    pub(crate) fn file_mutation_is_current(&self, token: &Rc<()>) -> bool {
+        self.file_mutation
+            .with_untracked(|m| m.as_ref().is_some_and(|m| Rc::ptr_eq(m.token(), token)))
+    }
+
+    pub(crate) fn begin_file_rename(
+        &self,
+        target: ResourceTarget,
+        trigger: ElementRef,
+    ) -> Result<(), UiText> {
+        let (file_id, parent_key, entry_name) = self.admit_tree_mutation(&target)?;
+        self.dismiss_file_name();
+        self.file_mutation.set(Some(FileMutation::Rename {
+            token: Rc::new(()),
+            key: target.key,
+            scope: target.scope,
+            parent_key,
+            file_id,
+            is_directory: target.kind == TreeProjectionKind::Directory,
+            current_name: entry_name.clone(),
+            value: signal(entry_name),
+            composing: signal(false),
+            pending: signal(false),
+            error: signal(None),
+            restore_focus: Rc::new(move || trigger.focus()),
+        }));
+        Ok(())
+    }
+
+    pub(crate) fn begin_file_delete(
+        &self,
+        target: ResourceTarget,
+        trigger: ElementRef,
+    ) -> Result<(), UiText> {
+        let (file_id, parent_key, entry_name) = self.admit_tree_mutation(&target)?;
+        self.dismiss_file_name();
+        self.file_mutation.set(Some(FileMutation::Delete {
+            token: Rc::new(()),
+            scope: target.scope,
+            parent_key,
+            file_id,
+            entry_name,
+            is_directory: target.kind == TreeProjectionKind::Directory,
+            pending: signal(false),
+            error: signal(None),
+            restore_focus: Rc::new(move || trigger.focus()),
+        }));
+        Ok(())
+    }
+
+    fn admit_tree_mutation(
+        &self,
+        target: &ResourceTarget,
+    ) -> Result<(WorkspaceFileId, TreeProjectionKey, String), UiText> {
+        if self.navigation_blocked() {
+            return Err(UiText::message(MessageId::ShellFinishComposing));
+        }
+        if target.path == FilesTreePath::Root {
+            return Err(UiText::message(MessageId::FileResourceStale));
+        }
+        let current = self.model.with_untracked(|m| {
+            m.connected
+                && m.request == target.scope.request
+                && m.selected.as_ref() == Some(&target.scope.workspace)
+                && m.files.scope.as_ref() == Some(&target.scope)
+        });
+        if !current {
+            return Err(UiText::message(MessageId::FileResourceStale));
+        }
+        let relative = target.path.as_relative_path();
+        let file_id =
+            WorkspaceFileId::new(relative).map_err(|_| UiText::message(MessageId::FileResourceStale))?;
+        let entry_name = relative
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| !name.is_empty())
+            .ok_or_else(|| UiText::message(MessageId::FileResourcePathEncoding))?
+            .to_owned();
+        let parent_key = match relative.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => {
+                let parent_path = FilesTreePath::entry(parent)
+                    .map_err(|_| UiText::message(MessageId::FileResourceStale))?;
+                TreeProjectionKey::Node(parent_path)
+            }
+            _ => TreeProjectionKey::Node(FilesTreePath::Root),
+        };
+        Ok((file_id, parent_key, entry_name))
+    }
+
+    pub(crate) fn dismiss_file_mutation(&self) {
+        let Some(current) = self.file_mutation.with_untracked(|m| m.clone()) else {
+            return;
+        };
+        match &current {
+            FileMutation::Rename {
+                composing,
+                pending,
+                restore_focus,
+                ..
+            } => {
+                if composing.get_untracked() || pending.get_untracked() {
+                    return;
+                }
+                self.file_mutation.set(None);
+                restore_focus();
+            }
+            FileMutation::Delete {
+                pending,
+                restore_focus,
+                ..
+            } => {
+                if pending.get_untracked() {
+                    return;
+                }
+                self.file_mutation.set(None);
+                restore_focus();
+            }
+        }
+    }
+
+    pub(crate) fn confirm_file_rename(&self) {
+        let Some(FileMutation::Rename {
+            token,
+            scope,
+            parent_key,
+            file_id,
+            is_directory,
+            current_name,
+            value,
+            composing,
+            pending,
+            error,
+            restore_focus,
+            ..
+        }) = self.file_mutation.with_untracked(|m| m.clone())
+        else {
+            return;
+        };
+        if composing.get_untracked() || pending.get_untracked() {
+            return;
+        }
+        let new_name = value.get_untracked();
+        if !valid_entry_name(&new_name) || new_name == current_name {
+            return;
+        }
+        let Some(connection) = self.connection.clone() else {
+            error.set(Some("Files connection unavailable".into()));
+            return;
+        };
+        pending.set(true);
+        error.set(None);
+        let state = self.clone();
+        spawn(async move {
+            let result = connection
+                .rename_workspace_entry(&scope.workspace, &file_id, &new_name)
+                .await;
+            state.finish_tree_mutation(
+                token,
+                scope,
+                parent_key,
+                file_id,
+                is_directory,
+                pending,
+                error,
+                restore_focus,
+                result.map(|_| ()),
+            );
+        });
+    }
+
+    pub(crate) fn confirm_file_delete(&self) {
+        let Some(FileMutation::Delete {
+            token,
+            scope,
+            parent_key,
+            file_id,
+            is_directory,
+            pending,
+            error,
+            restore_focus,
+            ..
+        }) = self.file_mutation.with_untracked(|m| m.clone())
+        else {
+            return;
+        };
+        if pending.get_untracked() {
+            return;
+        }
+        let Some(connection) = self.connection.clone() else {
+            error.set(Some("Files connection unavailable".into()));
+            return;
+        };
+        pending.set(true);
+        error.set(None);
+        let state = self.clone();
+        spawn(async move {
+            let result = connection
+                .delete_workspace_entry(&scope.workspace, &file_id)
+                .await;
+            state.finish_tree_mutation(
+                token,
+                scope,
+                parent_key,
+                file_id,
+                is_directory,
+                pending,
+                error,
+                restore_focus,
+                result,
+            );
+        });
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finish_tree_mutation(
+        &self,
+        token: Rc<()>,
+        scope: FilesScope,
+        parent_key: TreeProjectionKey,
+        file_id: WorkspaceFileId,
+        is_directory: bool,
+        pending: Signal<bool>,
+        error: Signal<Option<String>>,
+        restore_focus: Rc<dyn Fn()>,
+        result: Result<(), octarium_store::files::FileOperationError>,
+    ) {
+        let _ = pending.try_set(false);
+        match result {
+            Ok(()) => {
+                if self.file_mutation_is_current(&token) {
+                    let _ = self.file_mutation.try_set(None);
+                    restore_focus();
+                }
+                if let Some(connection) = &self.connection {
+                    let _ = connection.files(FilesIntent {
+                        scope: scope.clone(),
+                        key: parent_key,
+                        action: FilesAction::Refresh,
+                    });
+                    if let Some(editor) = connection.editor(&scope.workspace) {
+                        for doc in editor.view().documents {
+                            let affected = doc.file == file_id
+                                || (is_directory && doc.file.as_path().starts_with(file_id.as_path()));
+                            if affected {
+                                let _ = editor.submit(octarium_ui_files::editor::EditorIntent {
+                                    scope: scope.clone(),
+                                    file: doc.file,
+                                    incarnation: doc.incarnation,
+                                    action: EditorAction::CheckDisk,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            Err(err) => {
+                let _ = error.try_set(Some(err.to_string()));
+            }
+        }
+    }
+}
