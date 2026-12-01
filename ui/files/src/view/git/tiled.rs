@@ -569,7 +569,18 @@ fn graph<M: FilesModel>(
         search: Some(settled_search.get().trim().to_owned()).filter(|text| !text.is_empty()),
         first_parent: linear.get(),
     });
-    let last_query = signal(None::<(_, _, u64)>);
+    // Live overview proves the repository belongs to this attachment. A
+    // retained tile can outlive a repository disappearing and reappearing.
+    let repository = computed(move || {
+        model.with(|m| {
+            m.git()
+                .overview
+                .as_deref()
+                .and_then(|overview| overview.repository())
+                .cloned()
+        })
+    });
+    let last_query = signal(None::<(_, _, _, u64)>);
     let graph_ready = computed(move || {
         model.with(|m| {
             m.git().graph.is_some() && m.git().graph_filter.as_ref() == Some(&desired.get())
@@ -579,16 +590,23 @@ fn graph<M: FilesModel>(
     effect({
         let read = read.clone();
         move || {
-            let query = desired.get();
-            let scope = tile.with(|tile| tile.as_ref().map(|t| t.scope.clone()));
-            let reload = reload.get();
-            if detail.get() || scope.is_none() || model.with(|m| m.git().loading) {
+            let Some(repo) = repository.get() else {
+                last_query.set(None);
+                return;
+            };
+            let Some(scope) = tile.with(|tile| tile.as_ref().map(|t| t.scope.clone())) else {
+                last_query.set(None);
+                return;
+            };
+            if detail.get() || model.with(|m| m.git().loading) {
                 return;
             }
-            let identity = (scope, query.clone(), reload);
+            let query = desired.get();
+            let reload = reload.get();
+            let identity = (scope, repo, query.clone(), reload);
             let previous = last_query.get_untracked();
             if previous.as_ref() != Some(&identity) {
-                let explicit = previous.is_some_and(|(_, _, last_reload)| last_reload != reload);
+                let explicit = previous.is_some_and(|(_, _, _, last_reload)| last_reload != reload);
                 last_query.set(Some(identity));
                 if explicit || !graph_ready.get_untracked() {
                     asked.set(None);

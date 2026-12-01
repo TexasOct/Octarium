@@ -234,6 +234,58 @@ fn mounted_sidebar_shows_admission_failure_until_retry_or_scope_change() {
 }
 
 #[test]
+fn tiled_graph_reloads_once_after_repository_authority_returns() {
+    let mut ui = Mounted::mount(true);
+    ui.update(|| {
+        let model = MODEL.with(|slot| slot.borrow().unwrap());
+        let scope = model.with_untracked(|m| m.git.scope.clone().unwrap());
+        TILE.with(|slot| {
+            slot.borrow().unwrap().set(Some(tiled::GitTile {
+                scope,
+                target: None,
+            }))
+        });
+    });
+    assert_eq!(
+        INTENTS.with(|slot| std::mem::take(&mut *slot.borrow_mut()).len()),
+        1
+    );
+    ui.update(|| {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                m.git.generation += 1;
+                m.git.overview = None;
+                m.git.presence = GitPresence::Failed;
+            })
+        })
+    });
+    assert!(INTENTS.with(|slot| slot.borrow().is_empty()));
+    ui.update(|| {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                m.git.presence = GitPresence::Repository;
+                m.git.overview = model().git.overview;
+            })
+        })
+    });
+    INTENTS.with(|slot| {
+        let intents = std::mem::take(&mut *slot.borrow_mut());
+        assert_eq!(intents.len(), 1);
+        assert_eq!(intents[0].generation, 8);
+        assert!(matches!(&intents[0].action, GitAction::Graph(query) if query.cursor.is_none()));
+    });
+    ui.update(|| {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                m.git.generation += 1;
+                m.git.graph_error = Some("Fixture graph failure".into());
+            })
+        })
+    });
+    assert!(INTENTS.with(|slot| slot.borrow().is_empty()));
+}
+
+#[test]
 fn tiled_graph_continuation_failure_requires_explicit_retry() {
     let mut ui = Mounted::mount(true);
     ui.update(|| {
