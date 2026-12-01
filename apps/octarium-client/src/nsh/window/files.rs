@@ -18,7 +18,10 @@ use octarium_ui_files::{
     },
 };
 use octarium_ui_surface::dock::tiling::LeafId;
-use octarium_ui_text::markdown::FileTarget;
+use octarium_ui_text::{
+    image::ImageRequest,
+    markdown::{FileTarget, ImageLoadSink, ImageSourceHost, parse_file_link},
+};
 use octarium_ui_theme::design::FeedbackLevel;
 
 use crate::nsh::window::{ViewState, pane::item::PaneItem};
@@ -43,6 +46,83 @@ enum Stage {
     },
 }
 impl ViewState {
+    pub(crate) fn image_source_host(&self, workspace: &WorkspaceKey) -> ImageSourceHost {
+        let target = workspace.clone();
+        ImageSourceHost::new(
+            workspace_image_scope(workspace),
+            self.image_load_sink(move || Some(target.clone())),
+        )
+    }
+
+    pub(crate) fn image_source_host_dynamic(
+        &self,
+        resolve_workspace: impl Fn() -> Option<WorkspaceKey> + 'static,
+    ) -> ImageSourceHost {
+        let resolve = std::rc::Rc::new(resolve_workspace);
+        let scope_resolve = resolve.clone();
+        ImageSourceHost::with_dynamic_scope(
+            "",
+            std::rc::Rc::new(move || {
+                scope_resolve()
+                    .as_ref()
+                    .map(workspace_image_scope)
+                    .unwrap_or_default()
+            }),
+            self.image_load_sink(move || resolve()),
+        )
+    }
+
+    fn image_load_sink(
+        &self,
+        resolve_workspace: impl Fn() -> Option<WorkspaceKey> + 'static,
+    ) -> ImageLoadSink {
+        let connection = self.connection.clone();
+        let model = self.model;
+        std::rc::Rc::new(move |src, alt| {
+            let connection = connection.clone();
+            let workspace = resolve_workspace();
+            let src = src.to_owned();
+            let alt = alt.to_owned();
+            let root = workspace.as_ref().and_then(|workspace| {
+                model.with_untracked(|m| {
+                    m.workspaces
+                        .iter()
+                        .find(|row| &row.key == workspace)
+                        .map(|row| row.root().to_path_buf())
+                })
+            });
+            Box::pin(async move {
+                let Some(connection) = connection else {
+                    return Err("Daemon connection is unavailable".to_owned());
+                };
+                let Some(workspace) = workspace else {
+                    return Err("Workspace is unavailable".to_owned());
+                };
+                let target = parse_file_link(&src)
+                    .filter(|target| target.line.is_none() && target.column.is_none())
+                    .ok_or_else(|| "Invalid image path".to_owned())?;
+                let file = resolve_image_file_id(&target.path, root.as_deref())?;
+                let loaded = connection
+                    .load_workspace_image(&workspace, &file)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                let label = if alt.trim().is_empty() {
+                    loaded
+                        .file_id()
+                        .as_path()
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or_default()
+                        .to_owned()
+                } else {
+                    alt
+                };
+                let mime = mime_for_image_path(loaded.file_id().as_path());
+                Ok(ImageRequest::new(loaded.bytes(), mime, label))
+            })
+        })
+    }
+
     pub(crate) fn file_editor(&self, workspace: &WorkspaceKey) -> Option<Editor> {
         #[cfg(test)]
         if let Some(editor) = self.fixture_editors.borrow().get(workspace) {
@@ -376,5 +456,57 @@ impl ViewState {
                 }
             }
         }
+    }
+}
+
+fn workspace_image_scope(workspace: &WorkspaceKey) -> nsh_core::element::SharedString {
+    format!(
+        "{}:{}",
+        workspace.backend.as_str(),
+        workspace.workspace.as_str()
+    )
+    .into()
+}
+
+pub(super) fn resolve_image_file_id(
+    path: &std::path::Path,
+    workspace_root: Option<&std::path::Path>,
+) -> Result<WorkspaceFileId, String> {
+    if path.is_absolute() {
+        return WorkspaceFileId::from_absolute_path(path).map_err(|error| error.to_string());
+    }
+    if let Ok(relative) = WorkspaceFileId::new(path) {
+        return Ok(relative);
+    }
+    let root = workspace_root.ok_or_else(|| "Workspace root is unavailable".to_owned())?;
+    let mut normalized = std::path::PathBuf::new();
+    for component in root.join(path).components() {
+        match component {
+            std::path::Component::ParentDir => {
+                if !normalized.pop() {
+                    return Err("Invalid image path".to_owned());
+                }
+            }
+            std::path::Component::CurDir => {}
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    WorkspaceFileId::from_absolute_path(normalized).map_err(|error| error.to_string())
+}
+
+fn mime_for_image_path(path: &std::path::Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        Some("bmp") => "image/bmp",
+        Some("tif" | "tiff") => "image/tiff",
+        _ => "application/octet-stream",
     }
 }

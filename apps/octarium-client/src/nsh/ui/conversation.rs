@@ -472,6 +472,7 @@ pub(crate) fn conversation_reading(
                 let link_source = captured.get_untracked();
                 let link_feedback = link_feedback.clone();
                 let window = link_window.clone();
+                provide_context(window.image_source_host(&link_source.0.workspace));
                 provide_context(octarium_ui_text::markdown::FileOpenHost {
                     label: "session".into(),
                     anchor: None,

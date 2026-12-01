@@ -228,6 +228,11 @@ fn inspector_contents(
     register_files(&mut pages, state.clone(), copy);
     register_subagents(&mut pages, state.clone(), copy);
     register_git(&mut pages, state.clone(), layout.clone(), copy);
+    let image_state = state.clone();
+    let image_model = state.model;
+    provide_context(image_state.image_source_host_dynamic(move || {
+        image_model.with_untracked(|model| model.selected.clone())
+    }));
 
     use octarium_ui_theme::style::ModernStyled;
     inspector::inspector_frame(state, layout, open, blocked, slide, copy)
