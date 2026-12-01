@@ -6,7 +6,6 @@ use octarium_i18n::message::{MessageId, UiText};
 use super::queue::ClosePhase;
 use crate::nsh::window::{ViewState, pane::item::PaneItem};
 
-use octarium_ui_surface::window::close::Closeable;
 pub(crate) use octarium_ui_surface::window::close::{ClosePrompt, ClosePromptItem};
 
 /// Whether a close target may proceed immediately or requires user confirmation.
@@ -122,17 +121,21 @@ impl ClosePolicy for PaneItem {
     }
 }
 
-fn build_summary_items(
-    state: &ViewState,
-    running_sessions: usize,
-    running_terminals: usize,
-    dirty_files: usize,
-) -> Vec<ClosePromptItem> {
-    state.close_groups.rows(&[
-        ("session", running_sessions),
-        ("terminal", running_terminals),
-        ("file", dirty_files),
-    ])
+struct WindowSnapshots {
+    sessions: octarium_ui_sessions::tab::CloseSnapshot,
+    terminals: octarium_ui_terminal::view::CloseSnapshot,
+    files: octarium_ui_files::view::files::CloseSnapshot,
+}
+
+impl octarium_ui_surface::window::close::CloseSnapshots for WindowSnapshots {
+    fn snapshot(&self, kind: &'static str) -> Option<&dyn std::any::Any> {
+        match kind {
+            "session" => Some(&self.sessions),
+            "terminal" => Some(&self.terminals),
+            "file" => Some(&self.files),
+            _ => None,
+        }
+    }
 }
 
 impl WindowCloseKind {
@@ -201,7 +204,12 @@ pub(crate) fn assess_leaf_close(state: &ViewState, items: &[PaneItem]) -> CloseR
             _ => {}
         }
     }
-    let summary = build_summary_items(state, running_sessions, running_terminals, dirty_files);
+    let summary = state.close_groups.rows_for(|id| match id {
+        "session" => running_sessions,
+        "terminal" => running_terminals,
+        "file" => dirty_files,
+        _ => 0,
+    });
     if summary.is_empty() {
         return CloseRequirement::Direct;
     }
@@ -227,81 +235,78 @@ pub(crate) struct WindowCloseCopy {
 /// Assesses a window-wide close without knowing which window action asked:
 /// the caller supplies the prompt copy, the tabs supply the live state.
 pub(crate) fn assess_window_close(state: &ViewState, copy: WindowCloseCopy) -> CloseRequirement {
-    let running_sessions = state.model.with_untracked(|model| {
-        let saved = state.saved_session_tab_labels.get_untracked();
-        model
-            .sessions
-            .iter()
-            .filter(|row| {
-                let cached = saved
-                    .as_ref()
-                    .filter(|(workspace, _)| workspace == &row.key.workspace)
-                    .and_then(|(_, labels)| labels.get(&row.key.session.0))
-                    .cloned();
-                octarium_ui_sessions::tab::SessionTab {
-                    facts: model.session_tab_facts(&row.key, cached.as_ref()),
-                    state: Some(row.state.clone()),
-                    status: None,
-                    copy: None,
-                    commit_rename: None,
-                }
-                .active()
-            })
-            .count()
-    });
-    let running_terminals = if let Some(connection) = &state.connection {
-        if let Some(bindings) = connection.terminal_bindings() {
+    let sessions = octarium_ui_sessions::tab::CloseSnapshot {
+        states: state
+            .model
+            .with_untracked(|model| model.sessions.iter().map(|row| row.state.clone()).collect()),
+    };
+    let controllers = state.connection.as_ref().and_then(|connection| {
+        connection.terminal_bindings().map(|bindings| {
             bindings
                 .iter()
-                .filter(|binding| match binding.controller.latest() {
-                    Some(view) => {
-                        octarium_ui_terminal::view::TerminalTab::is_active_controller(view.state)
-                    }
-                    None => binding.controller.generation() != 0,
+                .map(|binding| octarium_ui_terminal::view::ControllerSnapshot {
+                    state: binding.controller.latest().map(|view| view.state),
+                    generation: binding.controller.generation(),
                 })
-                .count()
-        } else {
-            state.terminal_projection.with_untracked(|projection| {
+                .collect::<Vec<_>>()
+        })
+    });
+    let terminals = match controllers {
+        Some(controllers) => octarium_ui_terminal::view::CloseSnapshot {
+            tabs: Vec::new(),
+            controllers,
+        },
+        None => octarium_ui_terminal::view::CloseSnapshot {
+            tabs: state.terminal_projection.with_untracked(|projection| {
                 projection
                     .values()
-                    .filter(|entry| {
-                        octarium_ui_terminal::view::TerminalTab::is_active(
-                            entry.state.get_untracked(),
-                        )
-                    })
-                    .count()
-            })
-        }
-    } else {
-        state.terminal_projection.with_untracked(|projection| {
-            projection
-                .values()
-                .filter(|entry| {
-                    octarium_ui_terminal::view::TerminalTab::is_active(entry.state.get_untracked())
-                })
-                .count()
-        })
+                    .map(|entry| entry.state.get_untracked())
+                    .collect()
+            }),
+            controllers: Vec::new(),
+        },
     };
-
-    let mut dirty_files = 0usize;
-    if let Some(connection) = &state.connection {
-        if let Some(editors) = connection.retained_editors() {
-            dirty_files = editors
-                .iter()
-                .map(|editor| octarium_ui_files::view::files::unsaved_documents(&editor.view()))
-                .sum();
-        }
+    let documents = if let Some(editors) = state
+        .connection
+        .as_ref()
+        .and_then(|connection| connection.retained_editors())
+    {
+        editors
+            .iter()
+            .flat_map(|editor| {
+                let view = editor.view();
+                view.documents
+                    .iter()
+                    .map(|document| document.dirty)
+                    .collect::<Vec<_>>()
+            })
+            .collect()
     } else {
         #[cfg(test)]
         {
-            dirty_files = state
+            state
                 .fixture_editors
                 .borrow()
                 .values()
-                .map(|editor| octarium_ui_files::view::files::unsaved_documents(&editor.view()))
-                .sum();
+                .flat_map(|editor| {
+                    let view = editor.view();
+                    view.documents
+                        .iter()
+                        .map(|document| document.dirty)
+                        .collect::<Vec<_>>()
+                })
+                .collect()
         }
-    }
+        #[cfg(not(test))]
+        {
+            Vec::new()
+        }
+    };
+    let snapshots = WindowSnapshots {
+        sessions,
+        terminals,
+        files: octarium_ui_files::view::files::CloseSnapshot { documents },
+    };
 
     let pending_close = state.closes.with_untracked(|q| {
         q.requests
@@ -311,7 +316,7 @@ pub(crate) fn assess_window_close(state: &ViewState, copy: WindowCloseCopy) -> C
     let creating_workspace =
         state.first_send_pending() || state.workspace_creation.with_untracked(|c| c.is_some());
 
-    let mut items = build_summary_items(state, running_sessions, running_terminals, dirty_files);
+    let mut items = state.close_groups.rows(&snapshots);
     if creating_workspace {
         items.push(ClosePromptItem {
             icon: "loader-circle",

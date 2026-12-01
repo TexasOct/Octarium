@@ -177,9 +177,23 @@ pub fn validate_entry_rename(current: &str, candidate: &str) -> Result<(), Renam
 
 /// This kind's row in a window close summary.
 pub struct Summary;
+/// One flag per retained document: whether it has unsaved edits.
+#[derive(Default)]
+pub struct CloseSnapshot {
+    pub documents: Vec<bool>,
+}
 impl octarium_ui_surface::window::close::CloseSummary for Summary {
     fn id(&self) -> &'static str {
         "file"
+    }
+
+    fn count(&self, snapshots: &dyn octarium_ui_surface::window::close::CloseSnapshots) -> usize {
+        snapshots
+            .snapshot(self.id())
+            .and_then(|snapshot| snapshot.downcast_ref::<CloseSnapshot>())
+            .map_or(0, |snapshot| {
+                snapshot.documents.iter().filter(|dirty| **dirty).count()
+            })
     }
 
     fn row(&self, count: usize) -> Option<octarium_ui_surface::window::close::ClosePromptItem> {

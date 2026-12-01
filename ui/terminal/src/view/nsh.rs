@@ -8,7 +8,11 @@
 //! still owns status, title and OSC 52; none of that is duplicated here.
 mod touch_keys;
 
-use std::{cell::Cell, rc::Rc, sync::{Arc, Mutex}};
+use std::{
+    cell::Cell,
+    rc::Rc,
+    sync::{Arc, Mutex},
+};
 
 use alacritty_terminal::term::TermMode;
 use nsh_base::{Terminal, TerminalApi, TerminalEmulatorFactory, TerminalEvent, TerminalProps};

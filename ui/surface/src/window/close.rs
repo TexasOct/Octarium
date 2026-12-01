@@ -272,6 +272,19 @@ pub trait CloseSummary {
     /// Stable kind id, so counts and rows match without relying on order.
     fn id(&self) -> &'static str;
     fn row(&self, count: usize) -> Option<ClosePromptItem>;
+    /// Live instances of this kind, counted from the host's typed snapshot.
+    fn count(&self, snapshots: &dyn CloseSnapshots) -> usize {
+        let _ = snapshots;
+        0
+    }
+}
+
+/// Typed snapshots the window can hand to each resource kind.
+///
+/// The host stores one snapshot per kind id; a kind downcasts to its own
+/// snapshot type, so `CloseSummary` never exposes domain types to the surface.
+pub trait CloseSnapshots {
+    fn snapshot(&self, kind: &'static str) -> Option<&dyn std::any::Any>;
 }
 
 /// The registered kinds that contribute rows to a window close summary.
@@ -285,14 +298,20 @@ impl CloseGroups {
         self.groups.push((group.id(), group));
     }
 
-    /// Rows in registration order, using the count registered for each id.
-    pub fn rows(&self, counts: &[(&'static str, usize)]) -> Vec<ClosePromptItem> {
+    /// Rows in registration order, using caller-supplied counts (a pane sees
+    /// only its own items, not window-wide snapshots).
+    pub fn rows_for(&self, count: impl Fn(&'static str) -> usize) -> Vec<ClosePromptItem> {
         self.groups
             .iter()
-            .filter_map(|(id, group)| {
-                let (_, count) = counts.iter().find(|(key, _)| key == id)?;
-                group.row(*count)
-            })
+            .filter_map(|(id, group)| group.row(count(id)))
+            .collect()
+    }
+
+    /// Rows in registration order, each counted by its own kind.
+    pub fn rows(&self, snapshots: &dyn CloseSnapshots) -> Vec<ClosePromptItem> {
+        self.groups
+            .iter()
+            .filter_map(|(_, group)| group.row(group.count(snapshots)))
             .collect()
     }
 }

@@ -15,7 +15,7 @@ pub use octarium_api::files::operations::FileCreateKind;
 pub use resources::{Delete, Rename, ResourceMutators, ResourceTarget};
 mod tab;
 pub use tab::{
-    CommitRename, FileTab, SUMMARY, Summary, file_close_prompt, unsaved_documents,
+    CloseSnapshot, CommitRename, FileTab, SUMMARY, Summary, file_close_prompt, unsaved_documents,
     validate_entry_name, validate_entry_rename,
 };
 mod toolbar;

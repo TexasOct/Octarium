@@ -228,9 +228,26 @@ pub fn validate_session_title(name: &str) -> Result<(), RenameError> {
 
 /// This kind's row in a window close summary.
 pub struct Summary;
+/// What the window knows about sessions, for counting.
+pub struct CloseSnapshot {
+    pub states: Vec<RuntimeState>,
+}
 impl octarium_ui_surface::window::close::CloseSummary for Summary {
     fn id(&self) -> &'static str {
         "session"
+    }
+
+    fn count(&self, snapshots: &dyn octarium_ui_surface::window::close::CloseSnapshots) -> usize {
+        snapshots
+            .snapshot(self.id())
+            .and_then(|snapshot| snapshot.downcast_ref::<CloseSnapshot>())
+            .map_or(0, |snapshot| {
+                snapshot
+                    .states
+                    .iter()
+                    .filter(|state| state.blocks_archive())
+                    .count()
+            })
     }
 
     fn row(&self, count: usize) -> Option<octarium_ui_surface::window::close::ClosePromptItem> {

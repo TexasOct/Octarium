@@ -154,9 +154,44 @@ impl Tab for TerminalTab {
 
 /// This kind's row in a window close summary.
 pub struct Summary;
+/// What the window knows about terminals, for counting.
+#[derive(Default)]
+pub struct CloseSnapshot {
+    pub tabs: Vec<TerminalTabState>,
+    pub controllers: Vec<ControllerSnapshot>,
+}
+/// One retained controller: its last view, if any, plus its generation.
+pub struct ControllerSnapshot {
+    pub state: Option<crate::controller::TerminalState>,
+    pub generation: u64,
+}
 impl octarium_ui_surface::window::close::CloseSummary for Summary {
     fn id(&self) -> &'static str {
         "terminal"
+    }
+
+    fn count(&self, snapshots: &dyn octarium_ui_surface::window::close::CloseSnapshots) -> usize {
+        snapshots
+            .snapshot(self.id())
+            .and_then(|snapshot| snapshot.downcast_ref::<CloseSnapshot>())
+            .map_or(0, |snapshot| {
+                snapshot
+                    .tabs
+                    .iter()
+                    .filter(|state| TerminalTab::is_active(**state))
+                    .count()
+                    + snapshot
+                        .controllers
+                        .iter()
+                        .filter(|controller| {
+                            controller
+                                .state
+                                .map_or(controller.generation != 0, |state| {
+                                    TerminalTab::is_active_controller(state)
+                                })
+                        })
+                        .count()
+            })
     }
 
     fn row(&self, count: usize) -> Option<octarium_ui_surface::window::close::ClosePromptItem> {
