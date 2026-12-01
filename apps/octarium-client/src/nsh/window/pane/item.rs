@@ -3,8 +3,18 @@
 use octarium_domain::workspace::WorkspaceFileId;
 use octarium_ui_surface::window::resource::ResourceKey;
 
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(crate) struct PaneItem(Payload);
+
+impl std::fmt::Debug for PaneItem {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{:?}", self.0)
+    }
+}
+
+/// The kind-owned payload; never exposed outside this module.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
-pub(crate) enum PaneItem {
+enum Payload {
     Session(octarium_api::SessionKey),
     File(WorkspaceFileId),
     Terminal(u64),
@@ -12,72 +22,72 @@ pub(crate) enum PaneItem {
 
 impl PaneItem {
     pub(crate) fn session(key: octarium_api::SessionKey) -> Self {
-        Self::Session(key)
+        Self(Payload::Session(key))
     }
 
     pub(crate) fn file(file: WorkspaceFileId) -> Self {
-        Self::File(file)
+        Self(Payload::File(file))
     }
 
     pub(crate) fn terminal(request: u64) -> Self {
-        Self::Terminal(request)
+        Self(Payload::Terminal(request))
     }
 
     pub(crate) fn is_session(&self) -> bool {
-        matches!(self, Self::Session(_))
+        matches!(self.0, Payload::Session(_))
     }
 
     /// The registered kind id for this identity.
     pub(crate) fn kind(&self) -> &'static str {
-        match self {
-            Self::Session(_) => "session",
-            Self::File(_) => "file",
-            Self::Terminal(_) => "terminal",
+        match self.0 {
+            Payload::Session(_) => "session",
+            Payload::File(_) => "file",
+            Payload::Terminal(_) => "terminal",
         }
     }
 
     /// The session payload, when this is a session item.
     pub(crate) fn as_session(&self) -> Option<&octarium_api::SessionKey> {
-        match self {
-            Self::Session(key) => Some(key),
+        match &self.0 {
+            Payload::Session(key) => Some(key),
             _ => None,
         }
     }
 
     /// The file payload, when this is a file item.
     pub(crate) fn as_file(&self) -> Option<&WorkspaceFileId> {
-        match self {
-            Self::File(file) => Some(file),
+        match &self.0 {
+            Payload::File(file) => Some(file),
             _ => None,
         }
     }
 
     /// The terminal payload, when this is a terminal item.
     pub(crate) fn as_terminal(&self) -> Option<u64> {
-        match self {
-            Self::Terminal(request) => Some(*request),
+        match self.0 {
+            Payload::Terminal(request) => Some(request),
             _ => None,
         }
     }
 
     /// The kind-specific identity, opaque to registries.
     pub(crate) fn resource_key(&self) -> ResourceKey {
-        match self {
-            Self::Session(key) => ResourceKey::new(
+        match &self.0 {
+            Payload::Session(key) => ResourceKey::new(
                 "session",
                 serde_json::to_string(key).expect("session identity is serializable"),
             ),
-            Self::File(file) => ResourceKey::new("file", file.as_path().to_string_lossy()),
-            Self::Terminal(request) => ResourceKey::new("terminal", request.to_string()),
+            Payload::File(file) => ResourceKey::new("file", file.as_path().to_string_lossy()),
+            Payload::Terminal(request) => ResourceKey::new("terminal", request.to_string()),
         }
     }
 
     /// The kind-specific identity, opaque to registries.
     pub(crate) fn identity(&self) -> &dyn std::any::Any {
-        match self {
-            Self::Session(key) => key,
-            Self::File(file) => file,
-            Self::Terminal(request) => request,
+        match &self.0 {
+            Payload::Session(key) => key,
+            Payload::File(file) => file,
+            Payload::Terminal(request) => request,
         }
     }
 }

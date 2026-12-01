@@ -43,7 +43,7 @@ impl ViewState {
             let active = state.active();
             let workspace = state.model.with(|m| m.selected.clone());
             let item = if active.session_surface.get() {
-                active.selected.get().map(PaneItem::Session)
+                active.selected.get().map(PaneItem::session)
             } else {
                 workspace.as_ref().and_then(|workspace| {
                     state.placements.with(|p| {
