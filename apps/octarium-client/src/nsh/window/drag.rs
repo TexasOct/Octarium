@@ -283,7 +283,7 @@ impl ViewState {
         self.file_activating.set(false);
         match result {
             Ok(()) => {
-                if let Some(PaneItem::File(file)) = &activation.capture.item
+                if let Some(file) = activation.capture.item.as_ref().and_then(PaneItem::as_file)
                     && activation.editor.view().active.as_ref() == Some(file)
                 {
                     self.commit_drag(

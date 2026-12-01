@@ -24,6 +24,30 @@ impl PaneItem {
         }
     }
 
+    /// The session payload, when this is a session item.
+    pub(crate) fn as_session(&self) -> Option<&octarium_api::SessionKey> {
+        match self {
+            Self::Session(key) => Some(key),
+            _ => None,
+        }
+    }
+
+    /// The file payload, when this is a file item.
+    pub(crate) fn as_file(&self) -> Option<&WorkspaceFileId> {
+        match self {
+            Self::File(file) => Some(file),
+            _ => None,
+        }
+    }
+
+    /// The terminal payload, when this is a terminal item.
+    pub(crate) fn as_terminal(&self) -> Option<u64> {
+        match self {
+            Self::Terminal(request) => Some(*request),
+            _ => None,
+        }
+    }
+
     /// The kind-specific identity, opaque to registries.
     pub(crate) fn resource_key(&self) -> ResourceKey {
         match self {
