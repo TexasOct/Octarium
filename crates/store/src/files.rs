@@ -18,9 +18,9 @@ pub use resource::{
 pub use service::FileCreateGrant;
 pub use service::{
     DEFAULT_HISTORY_PREVIEW_BYTES, EditableText, FileConflict, FileFingerprint, FileImage,
-    FileOperationError, LineEnding, MAX_IMAGE_BYTES, MAX_PREVIEW_BYTES, PreviewState,
-    WorkspaceError, WorkspaceNode, WorkspaceService, encode_line_endings, is_image_path,
-    valid_entry_name,
+    FileImageSnapshotExt, FileOperationError, LineEnding, MAX_IMAGE_BYTES, MAX_PREVIEW_BYTES,
+    PreviewState, WorkspaceError, WorkspaceNode, WorkspaceService, encode_line_endings,
+    is_image_path, valid_entry_name,
 };
 pub use tree::{
     FileNode, FileNodeKind, FileNodeState, FilesTreeModel, FilesTreePath, TreeLoadRequest,

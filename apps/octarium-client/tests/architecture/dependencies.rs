@@ -339,7 +339,6 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "octarium-api",
                 "octarium-domain",
                 "octarium-i18n",
-                "octarium-store",
                 "octarium-sync",
                 "octarium-ui-component",
                 "octarium-ui-surface",

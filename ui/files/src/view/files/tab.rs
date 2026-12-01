@@ -5,9 +5,8 @@
 use std::{cell::RefCell, rc::Rc};
 
 use nsh_core::prelude::*;
-use octarium_domain::workspace::WorkspaceFileId;
+use octarium_domain::{files::valid_entry_name, workspace::WorkspaceFileId};
 use octarium_i18n::message::{MessageId, UiText, UiValue};
-use octarium_store::files::valid_entry_name;
 use octarium_ui_surface::window::{
     close::{CloseKind, ClosePrompt, Closeable},
     rename::{Renamable, RenameError, RenameLabel},

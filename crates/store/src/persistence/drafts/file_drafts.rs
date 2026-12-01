@@ -19,43 +19,7 @@ use super::{
 };
 use crate::persistence::SplitStorePaths;
 
-/// Synchronous, client-local file-draft persistence contract.
-///
-/// Callers run these storage operations off the foreground thread. The scoped
-/// adapter exposes neither a server document nor arbitrary filesystem paths to
-/// a feature. Composer payloads and import receipts use the separate
-/// `octarium_api::SessionDraftPersistence` port.
-pub trait FilesClientPersistence: Send + Sync {
-    /// Enumerate retained drafts in the exact captured workspace. Invalid
-    /// records are reported independently so one corrupt file cannot hide the
-    /// remaining recoverable buffers. Older adapters must opt into restoration.
-    fn load_workspace(
-        &self,
-        _workspace: &octarium_api::WorkspaceKey,
-    ) -> Result<(Vec<FileDraft>, Vec<String>), DraftAdapterError> {
-        Err(DraftAdapterError::Storage(
-            "Workspace draft restoration is unavailable".into(),
-        ))
-    }
-
-    /// Load one scoped file draft, if the client namespace has one.
-    fn load_file(
-        &self,
-        key: &octarium_api::identity::FileKey,
-    ) -> Result<Option<FileDraft>, DraftAdapterError>;
-    /// Store one scoped file draft. Returns the persisted revision.
-    fn store_file(
-        &self,
-        key: &octarium_api::identity::FileKey,
-        draft: FileDraft,
-    ) -> Result<u64, DraftAdapterError>;
-    /// Remove one scoped file draft through a revision bound.
-    fn remove_file(
-        &self,
-        key: &octarium_api::identity::FileKey,
-        revision: u64,
-    ) -> Result<(), DraftAdapterError>;
-}
+pub use octarium_api::files::FilesClientPersistence;
 
 /// A file draft adapter that reads and writes the generation's client
 /// namespace. Writes to the original `drafts-v1` are not performed; the

@@ -4,14 +4,16 @@
 //! through the injected [`SourceFiles`].
 use std::sync::Arc;
 
-use octarium_api::identity::FileKey;
-use octarium_domain::workspace::WorkspaceFileId;
-use octarium_store::{
+use octarium_api::{
+    files::{FileDraft, FilesClientPersistence},
+    identity::FileKey,
+};
+use octarium_domain::{
     files::{
         EditableText, FileFingerprint, FileImage, FileLoadRequest, FileOperationError,
         FileSaveRequest, FileStatRequest, is_image_path,
     },
-    persistence::{FileDraft, FilesClientPersistence},
+    workspace::WorkspaceFileId,
 };
 
 use super::source::SourceFiles;
@@ -85,12 +87,9 @@ pub(super) fn execute(source: Arc<dyn SourceFiles>) -> super::Execute {
             request.generation,
             source.load_image(&request.file_id),
         )),
-        Operation::Reload(request) if is_image_path(request.file_id.as_path()) => {
-            Ok(Reply::ImageLoaded(
-                request.generation,
-                source.load_image(&request.file_id),
-            ))
-        }
+        Operation::Reload(request) if is_image_path(request.file_id.as_path()) => Ok(
+            Reply::ImageLoaded(request.generation, source.load_image(&request.file_id)),
+        ),
         Operation::Reload(request) => Ok(Reply::Loaded(
             request.generation,
             source.load(&request.file_id),

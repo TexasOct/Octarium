@@ -23,21 +23,15 @@ mod read;
 mod snapshot;
 mod text;
 
-pub use image::{FileImage, MAX_IMAGE_BYTES, is_image_path};
+pub use image::{FileImage, FileImageSnapshotExt, MAX_IMAGE_BYTES, is_image_path};
 pub use mutate::valid_entry_name;
 #[cfg(unix)]
 use snapshot::same_file;
 pub use text::encode_line_endings;
-pub(crate) use text::validate_text_for_save;
 #[cfg(unix)]
 mod live_create;
 #[cfg(unix)]
 pub use live_create::FileCreateGrant;
-
-pub const MAX_PREVIEW_BYTES: u64 = 1024 * 1024;
-pub const MAX_EDITABLE_BYTES: u64 = 1024 * 1024;
-pub const MAX_EDITABLE_LOGICAL_LINES: usize = 50_000;
-pub const DEFAULT_HISTORY_PREVIEW_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorkspaceError {
@@ -46,86 +40,12 @@ pub enum WorkspaceError {
     Unreadable(String),
 }
 
-pub use octarium_domain::files::{FileFingerprint, LineEnding};
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct EditableText {
-    pub file_id: WorkspaceFileId,
-    pub text: String,
-    pub fingerprint: FileFingerprint,
-    pub line_ending: LineEnding,
-    pub logical_lines: usize,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct FileConflict {
-    pub expected: FileFingerprint,
-    pub actual: FileFingerprint,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum FileOperationError {
-    Denied,
-    Missing,
-    NotRegularFile,
-    UnsupportedEncoding,
-    Binary,
-    Oversized {
-        size: u64,
-        limit: u64,
-    },
-    TooManyLines {
-        lines: usize,
-        limit: usize,
-    },
-    /// The on-disk file no longer matches the expected fingerprint.
-    ///
-    /// Boxed so a `Result<_, FileOperationError>` stays small enough for the
-    /// compiler to pass by value without a heap-allocated error path.
-    Conflict(Box<FileConflict>),
-    ChangedDuringOperation,
-    ReadFailed(String),
-    WriteFailed(String),
-}
-
-impl FileOperationError {
-    /// Builds a [`Self::Conflict`] from the expected and observed fingerprints.
-    pub fn conflict(expected: FileFingerprint, actual: FileFingerprint) -> Self {
-        Self::Conflict(Box::new(FileConflict { expected, actual }))
-    }
-}
-
-impl std::fmt::Display for FileOperationError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Denied => formatter.write_str("workspace file access was denied"),
-            Self::Missing => formatter.write_str("workspace file is missing"),
-            Self::NotRegularFile => formatter.write_str("workspace path is not a regular file"),
-            Self::UnsupportedEncoding => formatter.write_str("workspace file is not UTF-8"),
-            Self::Binary => formatter.write_str("workspace file contains binary data"),
-            Self::Oversized { size, limit } => {
-                write!(
-                    formatter,
-                    "workspace file is {size} bytes; limit is {limit}"
-                )
-            }
-            Self::TooManyLines { lines, limit } => {
-                write!(
-                    formatter,
-                    "workspace file has {lines} lines; limit is {limit}"
-                )
-            }
-            Self::Conflict(_) => formatter.write_str("workspace file changed on disk"),
-            Self::ChangedDuringOperation => {
-                formatter.write_str("workspace path changed during operation")
-            }
-            Self::ReadFailed(reason) => write!(formatter, "workspace file read failed: {reason}"),
-            Self::WriteFailed(reason) => write!(formatter, "workspace file write failed: {reason}"),
-        }
-    }
-}
-
-impl std::error::Error for FileOperationError {}
+pub use octarium_domain::files::{
+    DEFAULT_HISTORY_PREVIEW_BYTES, EditableText, FileConflict, FileFingerprint, FileOperationError,
+    LineEnding, MAX_EDITABLE_BYTES, MAX_PREVIEW_BYTES,
+};
+#[cfg(test)]
+pub use octarium_domain::files::MAX_EDITABLE_LOGICAL_LINES;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceNode {

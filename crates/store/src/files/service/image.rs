@@ -7,57 +7,28 @@ use super::{
     *,
 };
 
-pub const MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
+pub use octarium_domain::files::{FileImage, MAX_IMAGE_BYTES, is_image_path};
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct FileImage {
-    file_id: WorkspaceFileId,
-    bytes: Arc<[u8]>,
-    fingerprint: FileFingerprint,
-}
-impl FileImage {
+pub trait FileImageSnapshotExt: Sized {
     /// Reconstructs a daemon-provided immutable snapshot without touching the
     /// client filesystem. Size and digest must describe the exact received bytes.
-    pub fn from_snapshot(
+    fn from_snapshot(
+        file_id: WorkspaceFileId,
+        bytes: Arc<[u8]>,
+        fingerprint: FileFingerprint,
+    ) -> Result<Self, FileOperationError>;
+}
+
+impl FileImageSnapshotExt for FileImage {
+    fn from_snapshot(
         file_id: WorkspaceFileId,
         bytes: Arc<[u8]>,
         fingerprint: FileFingerprint,
     ) -> Result<Self, FileOperationError> {
-        if bytes.len() as u64 > MAX_IMAGE_BYTES {
-            return Err(FileOperationError::Oversized {
-                size: bytes.len() as u64,
-                limit: MAX_IMAGE_BYTES,
-            });
-        }
-        let digest: [u8; 32] = Sha256::digest(&bytes).into();
-        if fingerprint.size != bytes.len() as u64 || fingerprint.content_digest != digest {
-            return Err(FileOperationError::ChangedDuringOperation);
-        }
-        Ok(Self {
-            file_id,
-            bytes,
-            fingerprint,
+        Self::from_snapshot_with_digest(file_id, bytes, fingerprint, |bytes| {
+            Sha256::digest(bytes).into()
         })
     }
-    pub fn file_id(&self) -> &WorkspaceFileId {
-        &self.file_id
-    }
-    pub fn bytes(&self) -> Arc<[u8]> {
-        self.bytes.clone()
-    }
-    pub fn fingerprint(&self) -> &FileFingerprint {
-        &self.fingerprint
-    }
-}
-
-pub fn is_image_path(path: &Path) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| {
-            ["png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff"]
-                .iter()
-                .any(|candidate| ext.eq_ignore_ascii_case(candidate))
-        })
 }
 
 impl WorkspaceService {
@@ -71,9 +42,8 @@ impl WorkspaceService {
         self.validate_workspace(workspace)?;
         if file.as_path().is_absolute() {
             let (service, relative) = self.external_file_service(file)?;
-            let mut loaded = service.load_image(workspace, &relative)?;
-            loaded.file_id = file.clone();
-            return Ok(loaded);
+            let loaded = service.load_image(workspace, &relative)?;
+            return Ok(loaded.with_file_id(file.clone()));
         }
         self.load_image_with(workspace, file, || {})
     }
@@ -109,11 +79,12 @@ impl WorkspaceService {
         if !same_snapshot(&before, &after) || !same_file(&before, &after) {
             return Err(FileOperationError::ChangedDuringOperation);
         }
-        Ok(FileImage {
+        let fingerprint = fingerprint(&after, &bytes);
+        Ok(FileImage::from_verified(
             file_id,
-            fingerprint: fingerprint(&after, &bytes),
-            bytes: bytes.into(),
-        })
+            bytes.into(),
+            fingerprint,
+        ))
     }
 }
 
