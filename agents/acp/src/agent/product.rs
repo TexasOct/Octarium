@@ -7,6 +7,57 @@
 //! commands. Launch defaults, display names and capabilities stay with the
 //! registration that composes this descriptor.
 
+use octarium_agent_protocol::AutoApproveMode;
+
+/// Static product descriptor for a host-enforced unrestricted approval mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AutoApproveSpec {
+    pub value: &'static str,
+    pub label: &'static str,
+    pub description: Option<&'static str>,
+    pub companion_mode: Option<&'static str>,
+    pub restricted_modes: &'static [&'static str],
+}
+
+impl AutoApproveSpec {
+    pub const fn new(value: &'static str, label: &'static str) -> Self {
+        Self {
+            value,
+            label,
+            description: None,
+            companion_mode: None,
+            restricted_modes: &[],
+        }
+    }
+
+    pub const fn with_description(mut self, description: &'static str) -> Self {
+        self.description = Some(description);
+        self
+    }
+
+    pub const fn with_companion_mode(mut self, mode: &'static str) -> Self {
+        self.companion_mode = Some(mode);
+        self
+    }
+
+    pub const fn with_restricted_modes(mut self, modes: &'static [&'static str]) -> Self {
+        self.restricted_modes = modes;
+        self
+    }
+
+    pub fn into_mode(self) -> AutoApproveMode {
+        let mut mode = AutoApproveMode::new(self.value, self.label)
+            .with_restricted_modes(self.restricted_modes.iter().copied());
+        if let Some(description) = self.description {
+            mode = mode.with_description(description);
+        }
+        if let Some(companion) = self.companion_mode {
+            mode = mode.with_companion_mode(companion);
+        }
+        mode
+    }
+}
+
 /// One ACP-backed product as seen by discovery, storage and provenance.
 #[derive(Clone, Copy, Debug)]
 pub struct Product {
@@ -21,6 +72,9 @@ pub struct Product {
     /// product store. The search path contributes its *resolved* command, not
     /// its own value: reinstalling a toolchain must not orphan stored locators.
     authority_environment: &'static [&'static str],
+    /// Optional host-enforced unrestricted approval choice appended to the
+    /// session's normal mode selector.
+    auto_approve: Option<AutoApproveSpec>,
 }
 
 impl Product {
@@ -35,13 +89,27 @@ impl Product {
             home,
             home_variable,
             authority_environment,
+            auto_approve: None,
         }
+    }
+
+    pub const fn with_auto_approve(mut self, spec: AutoApproveSpec) -> Self {
+        self.auto_approve = Some(spec);
+        self
     }
 
     /// Native namespace and provenance identity. Registration must use the
     /// same value as its agent key.
     pub const fn key(&self) -> &'static str {
         self.key
+    }
+
+    pub const fn auto_approve_spec(&self) -> Option<AutoApproveSpec> {
+        self.auto_approve
+    }
+
+    pub fn auto_approve_mode(&self) -> Option<AutoApproveMode> {
+        self.auto_approve.map(AutoApproveSpec::into_mode)
     }
 
     pub(super) const fn home(&self) -> &'static str {

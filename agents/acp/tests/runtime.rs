@@ -749,3 +749,220 @@ fn unadvertised_launch_selection_keeps_the_agents_own_choice() {
     );
     assert!(matches!(host.status(&local), AgentStatus::Running { .. }));
 }
+
+#[test]
+fn host_auto_approve_turbo_mode_exits_plan_and_bypasses_permission_prompts() {
+    use octarium_domain::session::{permission::PermissionConsumer, settings::SessionOptionChange};
+
+    let directory = tempfile::tempdir().unwrap();
+    let method_log = directory.path().join("methods.jsonl");
+    let config = config("auto-approve").env(
+        "OCTARIUM_ACP_FIXTURE_METHOD_LOG",
+        method_log.to_string_lossy(),
+    );
+    let mut host = agent::registration_with_auto_approve(config).factory.host();
+    let consumer = PermissionConsumer::default();
+    host.set_permission_consumer(consumer.clone());
+    let local = SessionId::new("local-acp-auto-approve");
+    let (tx, rx) = mpsc::channel();
+    host.set_event_ready_wake(Some(Arc::new(move || {
+        let _ = tx.send(());
+    })));
+    host.start(AgentLaunchRequest::new(local.clone(), directory.path()))
+        .unwrap();
+
+    // Initial selection exposes "turbo" appended to the normal Mode option.
+    let read = host.send(&local, SessionIntent::ReadSelection).unwrap();
+    let events = pump(host.as_mut(), &rx, |events| {
+        events.iter().any(|event| {
+            matches!(
+                &event.kind,
+                AgentEvent::Response(response) if response.id.as_deref() == Some(read.as_str())
+            )
+        })
+    });
+    let ResponsePayload::Selection(Ok(selection)) = response_for(&events, &read).payload else {
+        panic!("selection missing");
+    };
+    let mode = selection
+        .settings
+        .unwrap()
+        .options
+        .into_iter()
+        .find(|o| o.id == "config:mode")
+        .unwrap();
+    assert_eq!(mode.current, "plan");
+    assert_eq!(
+        mode.choices
+            .iter()
+            .map(|c| c.value.as_str())
+            .collect::<Vec<_>>(),
+        ["default", "auto", "plan", "turbo"]
+    );
+
+    // Enter Turbo from restricted "plan": transitions remote mode to "auto".
+    let enter = host
+        .send(
+            &local,
+            SessionIntent::SetOption(SessionOptionChange::new("config:mode", "turbo")),
+        )
+        .unwrap();
+    let events = pump(host.as_mut(), &rx, |events| {
+        events.iter().any(|event| {
+            matches!(
+                &event.kind,
+                AgentEvent::Response(response) if response.id.as_deref() == Some(enter.as_str())
+            )
+        })
+    });
+    assert!(response_for(&events, &enter).success);
+    assert!(events.iter().any(|event| matches!(
+        &event.kind,
+        AgentEvent::SelectionChanged(selection)
+            if selection
+                .settings
+                .as_ref()
+                .and_then(|s| s.options.iter().find(|o| o.id == "config:mode"))
+                .is_some_and(|o| o.current == "turbo")
+    )));
+
+    // Switching model while in Turbo retains Turbo.
+    let model = host
+        .send(
+            &local,
+            SessionIntent::SetModel {
+                model: ModelIdentity::new(agent::KEY, "model-a"),
+            },
+        )
+        .unwrap();
+    let events = pump(host.as_mut(), &rx, |events| {
+        events.iter().any(|event| {
+            matches!(
+                &event.kind,
+                AgentEvent::Response(response) if response.id.as_deref() == Some(model.as_str())
+            )
+        })
+    });
+    assert!(response_for(&events, &model).success);
+    let read = host.send(&local, SessionIntent::ReadSelection).unwrap();
+    let ResponsePayload::Selection(Ok(selection)) = response_for(&host.poll(), &read).payload
+    else {
+        panic!("selection missing");
+    };
+    assert_eq!(selection.settings.unwrap().options[0].current, "turbo");
+
+    // Prompt runs in Turbo WITHOUT any PermissionConsumer or PermissionRequested.
+    let prompt = host
+        .send(
+            &local,
+            SessionIntent::Prompt {
+                text: "run tool in turbo".into(),
+                images: vec![],
+                delivery: PromptDelivery::Now,
+            },
+        )
+        .unwrap();
+    let events = pump(host.as_mut(), &rx, |events| {
+        events.iter().any(|event| {
+            matches!(
+                &event.kind,
+                AgentEvent::Session(octarium_domain::session::event::SessionEvent::AgentSettled)
+            )
+        })
+    });
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(&event.kind, AgentEvent::PermissionRequested(_))),
+        "turbo must auto-approve without emitting a permission prompt"
+    );
+    let mut state = ConversationState::default();
+    for event in &events {
+        if let AgentEvent::Session(session_event) = &event.kind {
+            state.apply(session_event.clone());
+        }
+    }
+    assert!(
+        state
+            .activities
+            .values()
+            .any(|activity| activity.state == ActivityState::Succeeded),
+        "tool call completed after auto-approval"
+    );
+    let _ = prompt;
+
+    // Exit Turbo to "auto" and acquire a PermissionConsumer guard: next prompt asks normally.
+    let _guard = consumer.acquire();
+    let exit = host
+        .send(
+            &local,
+            SessionIntent::SetOption(SessionOptionChange::new("config:mode", "auto")),
+        )
+        .unwrap();
+    let events = pump(host.as_mut(), &rx, |events| {
+        events.iter().any(|event| {
+            matches!(
+                &event.kind,
+                AgentEvent::Response(response) if response.id.as_deref() == Some(exit.as_str())
+            )
+        })
+    });
+    assert!(response_for(&events, &exit).success);
+
+    let _prompt2 = host
+        .send(
+            &local,
+            SessionIntent::Prompt {
+                text: "ask after exiting turbo".into(),
+                images: vec![],
+                delivery: PromptDelivery::Now,
+            },
+        )
+        .unwrap();
+    let events = pump(host.as_mut(), &rx, |events| {
+        events
+            .iter()
+            .any(|event| matches!(&event.kind, AgentEvent::PermissionRequested(_)))
+    });
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(&event.kind, AgentEvent::PermissionRequested(_)))
+    );
+
+    // Switching to Turbo mid-turn immediately settles the already-pending
+    // permission request and lets the running turn finish.
+    let mid_turn_turbo = host
+        .send(
+            &local,
+            SessionIntent::SetOption(SessionOptionChange::new("config:mode", "turbo")),
+        )
+        .unwrap();
+    let events = pump(host.as_mut(), &rx, |events| {
+        events.iter().any(|event| matches!(
+            &event.kind,
+            AgentEvent::Session(octarium_domain::session::event::SessionEvent::AgentSettled)
+        ))
+    });
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(&event.kind, AgentEvent::PermissionSettled { timed_out: false, .. })),
+        "switching to turbo mid-turn must settle pending permission prompt"
+    );
+    assert!(
+        events.iter().any(|event| matches!(
+            &event.kind,
+            AgentEvent::Response(response) if response.id.as_deref() == Some(mid_turn_turbo.as_str()) && response.success
+        )),
+        "mid-turn turbo switch must succeed while turn completes"
+    );
+
+    assert!(host.stop(&local, Duration::from_secs(3)).is_terminal());
+
+    let log = std::fs::read_to_string(&method_log).unwrap();
+    assert!(
+        log.contains("\"configId\": \"mode\", \"value\": \"auto\""),
+        "entering turbo from plan must switch remote mode to companion auto: {log}"
+    );
+}

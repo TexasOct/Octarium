@@ -57,10 +57,13 @@ pub enum Capability {
     CommandTargets,
     /// Explicitly revalidate and resume a paused known-unsent queue.
     QueueResume,
+    /// Host-enforced unrestricted approval mode exposed alongside the session's
+    /// normal mode options (`SessionOption` with `category = "mode"`).
+    AutoApproveMode,
 }
 
 impl Capability {
-    pub const ALL: [Capability; 20] = [
+    pub const ALL: [Capability; 21] = [
         Self::StreamingDeltas,
         Self::ToolEvents,
         Self::QueueSteering,
@@ -81,6 +84,7 @@ impl Capability {
         Self::SessionOptions,
         Self::CommandTargets,
         Self::QueueResume,
+        Self::AutoApproveMode,
     ];
 
     const fn bit(self) -> u64 {

@@ -37,7 +37,8 @@ fn capabilities_match_behaviour_and_admit_explicit_gaps() {
     assert!(!capabilities.supports(Capability::SessionOptions));
     assert!(!capabilities.supports(Capability::CommandTargets));
     assert!(!capabilities.supports(Capability::QueueResume));
-    assert_eq!(capabilities.iter().count(), Capability::ALL.len() - 4);
+    assert!(!capabilities.supports(Capability::AutoApproveMode));
+    assert_eq!(capabilities.iter().count(), Capability::ALL.len() - 5);
 }
 
 #[test]

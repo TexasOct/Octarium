@@ -9,7 +9,7 @@ mod runtime;
 
 pub use catalog::Catalog;
 pub use host::AcpHost;
-pub use product::Product;
+pub use product::{AutoApproveSpec, Product};
 
 /// Product key of the Codex ACP registration (see [`Product`]).
 pub const KEY: &str = "codex-acp";

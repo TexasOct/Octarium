@@ -11,6 +11,7 @@ use std::{
 };
 
 use agent_client_protocol::{self as acp, schema::v1::*};
+use octarium_agent_protocol::{select_auto_approve_in, select_auto_approve_option};
 use octarium_domain::session::permission::{
     PermissionConsumer, PermissionDecision, PermissionOption, PermissionOptionKind as Kind,
     PermissionRequest,
@@ -43,12 +44,58 @@ pub(crate) struct Registered {
     pub epoch: u64,
 }
 
+fn map_option_kind(kind: PermissionOptionKind) -> Option<Kind> {
+    match kind {
+        PermissionOptionKind::AllowOnce => Some(Kind::AllowOnce),
+        PermissionOptionKind::AllowAlways => Some(Kind::AllowAlways),
+        PermissionOptionKind::RejectOnce => Some(Kind::RejectOnce),
+        PermissionOptionKind::RejectAlways => Some(Kind::RejectAlways),
+        _ => None,
+    }
+}
+
+fn is_valid_request(request: &RequestPermissionRequest, bytes: usize) -> bool {
+    bytes <= MAX_UPDATE_BYTES
+        && !request.options.is_empty()
+        && request.options.len() <= 64
+        && request.options.iter().all(|option| {
+            !option.option_id.0.is_empty()
+                && option.option_id.0.len() <= 1024
+                && option.name.len() <= 4096
+                && map_option_kind(option.kind).is_some()
+        })
+        && request.options.iter().enumerate().all(|(i, option)| {
+            request.options[..i]
+                .iter()
+                .all(|other| other.option_id != option.option_id)
+        })
+        && !request.tool_call.tool_call_id.0.is_empty()
+        && request.tool_call.tool_call_id.0.len() <= 1024
+        && request
+            .tool_call
+            .fields
+            .title
+            .as_ref()
+            .is_none_or(|title| title.len() <= 8192)
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Permissions {
     entries: Arc<Mutex<HashMap<String, Pending>>>,
     sequence: Arc<AtomicU64>,
 }
 impl Permissions {
+    pub(crate) fn auto_approve_option(
+        request: &RequestPermissionRequest,
+    ) -> Option<PermissionOptionId> {
+        let bytes = serde_json::to_vec(request).ok()?.len();
+        if !is_valid_request(request, bytes) {
+            return None;
+        }
+        select_auto_approve_in(&request.options, |option| map_option_kind(option.kind))
+            .map(|option| option.option_id.clone())
+    }
+
     pub(crate) fn insert(
         &self,
         request: RequestPermissionRequest,
@@ -72,34 +119,7 @@ impl Permissions {
             }
         };
         let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-        let valid = bytes <= MAX_UPDATE_BYTES
-            && !request.options.is_empty()
-            && request.options.len() <= 64
-            && request.options.iter().all(|option| {
-                !option.option_id.0.is_empty()
-                    && option.option_id.0.len() <= 1024
-                    && option.name.len() <= 4096
-                    && matches!(
-                        option.kind,
-                        PermissionOptionKind::AllowOnce
-                            | PermissionOptionKind::AllowAlways
-                            | PermissionOptionKind::RejectOnce
-                            | PermissionOptionKind::RejectAlways
-                    )
-            })
-            && request.options.iter().enumerate().all(|(i, option)| {
-                request.options[..i]
-                    .iter()
-                    .all(|other| other.option_id != option.option_id)
-            })
-            && !request.tool_call.tool_call_id.0.is_empty()
-            && request.tool_call.tool_call_id.0.len() <= 1024
-            && request
-                .tool_call
-                .fields
-                .title
-                .as_ref()
-                .is_none_or(|title| title.len() <= 8192);
+        let valid = is_valid_request(&request, bytes);
         if !valid
             || entries.len() >= CAPACITY
             || entries
@@ -237,6 +257,22 @@ impl Permissions {
         )?;
         result.map(|_| accepted)
     }
+    pub(crate) fn approve_all_pending(&self, shared: &Shared) {
+        let approvals: Vec<(String, String)> = self
+            .entries
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter_map(|(id, pending)| {
+                select_auto_approve_option(&pending.request)
+                    .map(|option| (id.clone(), option.id.clone()))
+            })
+            .collect();
+        for (id, option) in approvals {
+            let _ = self.settle(&id, PermissionDecision::Select(option), shared);
+        }
+    }
+
     pub(crate) fn cancel_all(&self, shared: &Shared) {
         let ids: Vec<_> = self
             .entries

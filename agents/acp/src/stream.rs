@@ -815,6 +815,9 @@ impl AcpStream {
     pub(crate) fn set_mode(&self, mode: acp::SessionModeId) -> Result<u64, ConnectionError> {
         self.connection.set_mode(mode)
     }
+    pub(crate) fn set_auto_approve(&self, enabled: bool) -> Result<(), ConnectionError> {
+        self.connection.set_auto_approve(enabled)
+    }
     pub(crate) fn decide_permission(
         &self,
         request: String,

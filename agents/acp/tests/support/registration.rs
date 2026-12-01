@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 pub use octarium_acp::agent::KEY;
 use octarium_acp::{
-    agent::{AcpHost, Catalog, Product},
+    agent::{AcpHost, AutoApproveSpec, Catalog, Product},
     protocol::AcpAgentConfig,
 };
 use octarium_agent_protocol::*;
@@ -54,6 +54,22 @@ impl AgentFactory for Factory {
 }
 pub fn registration(config: AcpAgentConfig) -> AgentRegistration {
     let catalog = Catalog::new(PRODUCT, config.clone());
+    AgentRegistration::new(
+        Arc::new(Profile),
+        Arc::new(Factory(config, catalog.clone())),
+    )
+    .with_catalog(Arc::new(catalog))
+}
+
+#[allow(dead_code)]
+pub fn registration_with_auto_approve(config: AcpAgentConfig) -> AgentRegistration {
+    let product = PRODUCT.with_auto_approve(
+        AutoApproveSpec::new("turbo", "Turbo")
+            .with_description("Run all commands without restrictions.")
+            .with_companion_mode("auto")
+            .with_restricted_modes(&["plan"]),
+    );
+    let catalog = Catalog::new(product, config.clone());
     AgentRegistration::new(
         Arc::new(Profile),
         Arc::new(Factory(config, catalog.clone())),

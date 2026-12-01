@@ -17,6 +17,7 @@
 //! * Live-session orchestration, catalog and optional active subagent control consume this
 //!   vocabulary. Implementations own codecs; raw evidence is never a capability source.
 
+pub mod approval;
 pub mod capability;
 pub mod catalog;
 pub mod custody;
@@ -37,6 +38,7 @@ pub mod subagents;
 #[cfg(test)]
 mod tests;
 
+pub use approval::{AutoApproveMode, select_auto_approve_in, select_auto_approve_option};
 pub use capability::{
     AgentAvailability, AgentCapabilities, AgentUnavailable, Capability, UnavailableReason,
 };
