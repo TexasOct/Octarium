@@ -15,6 +15,7 @@ mod tests;
 use super::{
     DraftStore, FileDraft,
     draft_scope::{DraftAdapterError, DraftScope},
+    redb_drafts::RedbDraftStore,
 };
 use crate::persistence::SplitStorePaths;
 
@@ -83,27 +84,26 @@ impl GenerationDraftStore {
         )
     }
 
-    fn draft_store(&self) -> DraftStore {
-        DraftStore::new(self.workspace_dir())
+    fn draft_store(&self) -> RedbDraftStore {
+        RedbDraftStore::new(self.workspace_dir().join("drafts.redb"))
     }
 
     /// Copy one validated draft from a legacy draft store into the generation
     /// namespace without touching the source. Existing destination records are
     /// preserved, so repeated activation is idempotent.
     pub fn import_draft(&self, draft: &FileDraft) -> Result<(), DraftAdapterError> {
-        if &draft.workspace_id != self.scope.workspace() {
-            return Err(DraftAdapterError::WrongWorkspace);
+        self.import_drafts(std::slice::from_ref(draft))
+    }
+
+    /// Copy multiple validated drafts in one database write transaction.
+    pub fn import_drafts(&self, drafts: &[FileDraft]) -> Result<(), DraftAdapterError> {
+        for draft in drafts {
+            if &draft.workspace_id != self.scope.workspace() {
+                return Err(DraftAdapterError::WrongWorkspace);
+            }
         }
-        let destination = self.draft_store();
-        if destination
-            .load(&draft.workspace_id, &draft.file_id)
-            .map_err(|error| DraftAdapterError::Storage(error.to_string()))?
-            .is_some()
-        {
-            return Ok(());
-        }
-        destination
-            .save(draft)
+        self.draft_store()
+            .import_batch_if_absent(drafts)
             .map_err(|error| DraftAdapterError::Storage(error.to_string()))
     }
 }
@@ -170,9 +170,7 @@ pub fn copy_workspace_drafts(
     workspace: &WorkspaceId,
 ) -> Result<Vec<String>, DraftAdapterError> {
     let (drafts, errors) = source.load_workspace(workspace);
-    for draft in &drafts {
-        destination.import_draft(draft)?;
-    }
+    destination.import_drafts(&drafts)?;
     Ok(errors)
 }
 

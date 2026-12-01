@@ -6,6 +6,7 @@
 
 pub(super) mod draft_scope;
 pub(super) mod file_drafts;
+mod redb_drafts;
 pub(super) mod session_drafts;
 
 use std::{
@@ -118,15 +119,8 @@ impl DraftStore {
     }
 
     pub fn save(&self, draft: &FileDraft) -> Result<()> {
-        draft.validate(&draft.workspace_id)?;
         let path = self.path(&draft.workspace_id, &draft.file_id);
-        let bytes = serde_json::to_vec(&Record {
-            version: VERSION,
-            draft: draft.clone(),
-        })?;
-        if bytes.len() as u64 > MAX_RECORD_BYTES {
-            bail!("draft record exceeds {MAX_RECORD_BYTES} bytes");
-        }
+        let bytes = encode_record(draft)?;
         fs::create_dir_all(path.parent().expect("draft directory"))?;
         // Reuse the metadata store's synced temporary-file and atomic rename protocol.
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -158,19 +152,9 @@ impl DraftStore {
             .by_ref()
             .take(MAX_RECORD_BYTES + 1)
             .read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > MAX_RECORD_BYTES {
-            bail!("draft record is oversized: {}", path.display());
-        }
-        let record: Record = serde_json::from_slice(&bytes).context("invalid draft record")?;
-        if record.version != VERSION {
-            bail!("unsupported draft version");
-        }
-        let draft = record.draft;
-        draft.validate(workspace)?;
-        if &draft.file_id != file {
-            bail!("draft file identity mismatch");
-        }
-        Ok(Some(draft))
+        decode_record_checked(workspace, &bytes, |id| id == file)
+            .with_context(|| format!("invalid draft record at {}", path.display()))
+            .map(Some)
     }
 
     /// Invalid records do not block mounting the remaining tabs.
@@ -211,19 +195,9 @@ impl DraftStore {
         file.by_ref()
             .take(MAX_RECORD_BYTES + 1)
             .read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > MAX_RECORD_BYTES {
-            bail!("oversized draft");
-        }
-        let record: Record = serde_json::from_slice(&bytes)?;
-        if record.version != VERSION {
-            bail!("unsupported draft version");
-        }
-        let draft = record.draft;
-        draft.validate(workspace)?;
-        if hex_digest(draft.file_id.to_string().as_bytes()) != name {
-            bail!("draft filename does not match file identity");
-        }
-        Ok(draft)
+        decode_record_checked(workspace, &bytes, |file_id| {
+            hex_digest(file_id.to_string().as_bytes()) == name
+        })
     }
 
     /// A clean save may include edits made after the last persisted snapshot.
@@ -243,6 +217,38 @@ impl DraftStore {
         }
         Ok(())
     }
+}
+
+pub(super) fn encode_record(draft: &FileDraft) -> Result<Vec<u8>> {
+    draft.validate(&draft.workspace_id)?;
+    let bytes = serde_json::to_vec(&Record {
+        version: VERSION,
+        draft: draft.clone(),
+    })?;
+    if bytes.len() as u64 > MAX_RECORD_BYTES {
+        bail!("draft record exceeds {MAX_RECORD_BYTES} bytes");
+    }
+    Ok(bytes)
+}
+
+pub(super) fn decode_record_checked(
+    workspace: &WorkspaceId,
+    bytes: &[u8],
+    key_matches: impl FnOnce(&WorkspaceFileId) -> bool,
+) -> Result<FileDraft> {
+    if bytes.len() as u64 > MAX_RECORD_BYTES {
+        bail!("draft record is oversized");
+    }
+    let record: Record = serde_json::from_slice(bytes).context("invalid draft record")?;
+    if record.version != VERSION {
+        bail!("unsupported draft version");
+    }
+    let draft = record.draft;
+    draft.validate(workspace)?;
+    if !key_matches(&draft.file_id) {
+        bail!("draft file identity mismatch");
+    }
+    Ok(draft)
 }
 
 fn hex_digest(bytes: &[u8]) -> String {
