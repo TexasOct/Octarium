@@ -11,6 +11,18 @@ pub(crate) enum PaneItem {
 }
 
 impl PaneItem {
+    pub(crate) fn session(key: octarium_api::SessionKey) -> Self {
+        Self::Session(key)
+    }
+
+    pub(crate) fn file(file: WorkspaceFileId) -> Self {
+        Self::File(file)
+    }
+
+    pub(crate) fn terminal(request: u64) -> Self {
+        Self::Terminal(request)
+    }
+
     pub(super) fn is_session(&self) -> bool {
         matches!(self, Self::Session(_))
     }
