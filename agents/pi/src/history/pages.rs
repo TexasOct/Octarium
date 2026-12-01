@@ -247,7 +247,27 @@ impl SavedHistoryPages {
         let (returned, scanned) = limits.byte_budget().unwrap_or((usize::MAX, usize::MAX));
         let mut scan = Reverse::new(&mut self.file, self.start, end, scanned);
         let result = anchor
-            .map_or(Ok(()), |anchor| scan.seek_before(anchor))
+            .map_or(Ok(()), |anchor| scan.seek_entry(anchor, false))
+            .and_then(|()| scan.page(limits.max_entries(), returned, &self.owner));
+        self.check_source()?;
+        result
+    }
+
+    /// Recover around an exact record, retaining the scan budget across both
+    /// searches and the returned page. A newer exclusive boundary, when
+    /// supplied by the service, must still precede the target in reverse order.
+    fn read_bookmark(
+        &mut self,
+        target: &str,
+        boundary: Option<&str>,
+        limits: HistoryPageLimits,
+    ) -> Result<HistoryPage, PageError> {
+        self.check_source()?;
+        let (returned, scanned) = limits.byte_budget().unwrap_or((usize::MAX, usize::MAX));
+        let mut scan = Reverse::new(&mut self.file, self.start, self.stamp.len, scanned);
+        let result = boundary
+            .map_or(Ok(()), |anchor| scan.seek_entry(anchor, false))
+            .and_then(|()| scan.seek_entry(target, true))
             .and_then(|()| scan.page(limits.max_entries(), returned, &self.owner));
         self.check_source()?;
         result
@@ -284,13 +304,14 @@ impl<'a, R: Read + Seek> Reverse<'a, R> {
         }
     }
 
-    /// Locate an exclusive boundary without changing reader or scan budget.
-    fn seek_before(&mut self, anchor: &str) -> Result<(), PageError> {
+    /// Locate a record without changing readers or resetting the scan budget.
+    fn seek_entry(&mut self, anchor: &str, inclusive: bool) -> Result<(), PageError> {
         let needle = anchor.as_bytes();
         if needle.is_empty() {
             return Err(PageError::AnchorNotFound);
         }
         while self.position > self.start {
+            let end = self.position;
             let (raw, _) = self.line(usize::MAX)?;
             if !raw.windows(needle.len()).any(|window| window == needle) {
                 continue;
@@ -300,6 +321,9 @@ impl<'a, R: Read + Seek> Reverse<'a, R> {
             if serde_json::from_slice::<Value>(&raw).is_ok_and(|value| {
                 value["type"] != "session" && value["id"].as_str() == Some(anchor)
             }) {
+                if inclusive {
+                    self.position = end;
+                }
                 return Ok(());
             }
         }
@@ -313,6 +337,7 @@ impl<'a, R: Read + Seek> Reverse<'a, R> {
         owner: &std::sync::Arc<()>,
     ) -> Result<HistoryPage, PageError> {
         let mut entries = Vec::new();
+        let mut certified = Vec::new();
         let mut ids = std::collections::HashSet::new();
         let mut bytes = 0usize;
         while self.position > self.start && entries.len() < max_entries {
@@ -332,18 +357,24 @@ impl<'a, R: Read + Seek> Reverse<'a, R> {
                 serde_json::from_slice(&raw).map_err(|_| PageError::InvalidRecord)?;
             // Stable native IDs/parents are essential for deduplication; keep unknown
             // record bodies untouched. Do not infer ancestry from page membership.
-            super::entry::validate_child_history_records(std::slice::from_ref(&value), None)
-                .map_err(|_| PageError::InvalidRecord)?;
-            if value["type"] == "session" || !ids.insert(value["id"].as_str().unwrap().to_owned()) {
+            let (entry, proven) = decode_certified_entry(value)?;
+            if entry
+                .meta
+                .id
+                .as_ref()
+                .is_none_or(|id| !ids.insert(id.clone()))
+            {
                 return Err(PageError::InvalidRecord);
             }
-            entries.push(decode_session_entry(value));
+            entries.push(entry);
+            certified.push(proven);
             bytes += size;
         }
         entries.reverse();
+        certified.reverse();
         Ok(HistoryPage {
             entries,
-            continuity: None,
+            continuity: Some(HistoryPageContinuity::from_mask(&certified)),
             next_older: (self.position > self.start).then(|| OlderCursor {
                 owner: owner.clone(),
                 before: self.position,
@@ -404,6 +435,21 @@ impl<'a, R: Read + Seek> Reverse<'a, R> {
             usize::try_from(end - self.position).unwrap_or(usize::MAX),
         ))
     }
+}
+
+fn decode_certified_entry(raw: Value) -> Result<(SessionEntry, bool), PageError> {
+    let identity = super::entry::saved_record_identity(&raw)
+        .map_err(|_| PageError::InvalidRecord)?
+        .ok_or(PageError::InvalidRecord)?;
+    let expected_id = identity.id.to_owned();
+    let expected_parent = identity.parent.map(str::to_owned);
+    let entry = decode_session_entry(raw);
+    let certified = !matches!(
+        entry.kind,
+        SessionEntryKind::Unknown { .. } | SessionEntryKind::SessionHeader
+    ) && entry.meta.id.as_deref() == Some(expected_id.as_str())
+        && entry.meta.parent_id.as_deref() == expected_parent.as_deref();
+    Ok((entry, certified))
 }
 
 mod port;

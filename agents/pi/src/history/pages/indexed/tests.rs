@@ -634,6 +634,14 @@ fn indexed_pages_certify_known_native_links_and_exclude_unknown_records() {
         None,
     )
     .unwrap();
-    let uncertified = regular.read(None, HistoryPageLimits::default()).unwrap();
-    assert_eq!(uncertified.continuity, None);
+    let page = regular.read(None, HistoryPageLimits::default()).unwrap();
+    let continuity = page.continuity.as_ref().expect("reverse page evidence");
+    let certified_ids: Vec<_> = page
+        .entries
+        .iter()
+        .enumerate()
+        .filter(|(idx, _)| continuity.is_certified(*idx))
+        .map(|(_, entry)| entry.meta.id.as_deref().unwrap())
+        .collect();
+    assert_eq!(certified_ids, ["e0", "e1", "e2"]);
 }

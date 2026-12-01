@@ -230,6 +230,24 @@ impl HistoryPageSource for Source {
             .map_err(|error| native_error(self.logger.as_ref(), "anchor", error))?;
         publish(&self.cursors, page)
     }
+
+    fn read_bookmark(
+        &mut self,
+        entry: &str,
+        boundary: Option<&str>,
+        limits: HistoryPageLimits,
+    ) -> Result<HistoryPage, HistoryPageError> {
+        let limits = if limits.byte_budget().is_none() {
+            limits.with_byte_budget(PAGE_SOURCE_BYTES, PAGE_SCAN_BYTES)?
+        } else {
+            limits
+        };
+        let page = self
+            .reader
+            .read_bookmark(entry, boundary, limits)
+            .map_err(|error| native_error(self.logger.as_ref(), "anchor", error))?;
+        publish(&self.cursors, page)
+    }
 }
 
 fn decode_cursor(

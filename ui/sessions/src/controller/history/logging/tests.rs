@@ -2270,6 +2270,8 @@ fn detached_history_recovers_the_exact_missing_ids_only_from_one_verified_view()
         (true, "uncertified sidechain"),
         (true, "changed view"),
         (true, "retry after append"),
+        (true, "watermark advanced"),
+        (true, "watermark branched"),
         (true, "source reset"),
         (true, "stale generation"),
         (true, "missing link"),
@@ -2278,14 +2280,16 @@ fn detached_history_recovers_the_exact_missing_ids_only_from_one_verified_view()
         (true, "uncertified link"),
         (false, "uncertified page"),
     ] {
-        let succeeds =
-            fault.is_empty() || fault == "retry after append" || fault == "uncertified sidechain";
+        let succeeds = matches!(
+            fault,
+            "" | "retry after append" | "uncertified sidechain" | "watermark advanced"
+        );
         let (service, key) = identity();
         let backend = TestBackend::start(&service);
         let handle: BackendHandle = backend.clone();
         let mut pager = HistoryPager::default();
         let ticks = install_clock(&mut pager);
-        let mut records: Vec<_> = (0..=360)
+        let mut records: Vec<_> = (0..=361)
             .map(|n| {
                 let id = format!("msg-{n:03}");
                 let parent = (n > 0).then(|| format!("msg-{:03}", n - 1));
@@ -2409,7 +2413,7 @@ fn detached_history_recovers_the_exact_missing_ids_only_from_one_verified_view()
             let generation = if fault == "stale generation" { 2 } else { 1 };
             assert_eq!(
                 pager.poll_current(&key, generation),
-                succeeds || fault == "source reset",
+                succeeds || matches!(fault, "source reset" | "watermark branched"),
                 "{fault}"
             );
         } else {
@@ -2420,6 +2424,20 @@ fn detached_history_recovers_the_exact_missing_ids_only_from_one_verified_view()
             // even when the replacement has exactly the same visible IDs.
             detail.read_state.latest.as_mut().unwrap().source_epoch += 1;
         }
+        let end = if matches!(fault, "watermark advanced" | "watermark branched") {
+            detail = snapshot(361);
+            if fault == "watermark branched" {
+                detail
+                    .conversation
+                    .history_entries
+                    .last_mut()
+                    .unwrap()
+                    .parent_id = Some("other-branch".into());
+            }
+            361
+        } else {
+            360
+        };
         let (rows, _) = pager.project(&key, &service, &detail).unwrap();
         if succeeds {
             let ids: Vec<_> = pager.sessions[&key]
@@ -2429,7 +2447,7 @@ fn detached_history_recovers_the_exact_missing_ids_only_from_one_verified_view()
                 .collect();
             assert_eq!(
                 ids,
-                (0..=360).map(|n| format!("msg-{n:03}")).collect::<Vec<_>>()
+                (0..=end).map(|n| format!("msg-{n:03}")).collect::<Vec<_>>()
             );
             assert!(matches!(pager.join(&key), Some(HistoryJoin::Joined { .. })));
             let rendered = format!("{rows:?}");

@@ -237,10 +237,78 @@ fn pi_deep_bookmark_opens_independent_views_over_unix_until_the_source_changes()
 }
 
 #[test]
-fn two_unix_clients_own_independent_history_cursors_and_negotiate_strict_anchors() {
-    let (connection, daemon, workspace, directory) = observed_workspace_fixture();
-    wait_model(&connection, |model| model.service.is_some());
-    let root = directory.path().join("project").canonicalize().unwrap();
+fn two_unix_clients_page_pi_history_in_a_linked_checkout() {
+    let (connection, daemon, primary, directory) = registered_workspace_fixture(|project| {
+        let git = |args: &[&str]| {
+            let output = std::process::Command::new("git")
+                .current_dir(project)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{args:?}: {:?}", output.stderr);
+        };
+        git(&["init", "-b", "main"]);
+        git(&[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "seed",
+        ]);
+    });
+    let project = directory.path().join("project").canonicalize().unwrap();
+    let control = daemon.0.as_ref().unwrap().control();
+    let service = control.daemon_service_id().unwrap();
+    let model = wait_model(&connection, |model| {
+        model.workspaces.iter().any(|row| row.key == primary)
+            && model
+                .daemons
+                .iter()
+                .any(|row| row.service.as_ref() == Some(&service) && row.connected)
+    });
+    let project_id = model
+        .workspaces
+        .iter()
+        .find(|row| row.key == primary)
+        .unwrap()
+        .project_id
+        .clone();
+    let base = std::process::Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(&project)
+        .output()
+        .unwrap();
+    assert!(base.status.success());
+    let base = String::from_utf8(base.stdout).unwrap().trim().to_owned();
+    let pending = connection
+        .create_workspace(
+            model.request,
+            service,
+            project_id,
+            "Linked history".into(),
+            Some(base),
+        )
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let (workspace, _) = loop {
+        if let Some(result) = pending.lock().unwrap().take() {
+            break result.expect("daemon creates and registers the linked checkout");
+        }
+        assert!(
+            Instant::now() < deadline,
+            "linked workspace creation deadline"
+        );
+        thread::sleep(Duration::from_millis(10));
+    };
+    let first = control.open_workspace_key(workspace.clone()).unwrap();
+    let root = first.workspace_root().to_path_buf();
+    assert_ne!(root, project);
+    assert!(root.join(".git").is_file());
     let key = SessionKey {
         workspace: workspace.clone(),
         session: octarium_domain::SessionId::new("two-history-readers"),
@@ -262,18 +330,12 @@ fn two_unix_clients_own_independent_history_cursors_and_negotiate_strict_anchors
     writer.flush().unwrap();
     drop(writer);
 
-    let first = daemon
-        .0
-        .as_ref()
-        .unwrap()
-        .control()
-        .open_workspace_key(workspace.clone())
-        .unwrap();
     let second =
         ClientControl::connect_socket(directory.path().join("d.sock"), "history-second", "test")
             .unwrap()
             .open_workspace_key(workspace)
             .unwrap();
+    assert_eq!(second.workspace_root(), root.as_path());
     let a = first.backend();
     let b = second.backend();
     assert_eq!(

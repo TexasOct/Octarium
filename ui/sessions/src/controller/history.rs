@@ -293,17 +293,47 @@ impl PagedSession {
         else {
             unreachable!()
         };
-        // A provider reply can race another publication or branch change. Only
-        // commit when the fixed endpoint still matches the current reading and
-        // every visible committed record agrees with the candidate at the seam.
+        let Some(latest) = snapshot.read_state.latest.as_ref() else {
+            return;
+        };
         if self.revision != revision
-            || snapshot.read_state.latest.as_ref() != Some(&upper)
             || !self.same_recovery_source(&upper)
+            || !self.same_recovery_source(latest)
             || opening_incarnation(snapshot) != self.incarnation
         {
             return;
         }
-        let Ok(merged) = checked_entries(self.entries.iter().chain(&entries)) else {
+        if published.last().and_then(|entry| entry.meta.id.as_deref())
+            != Some(latest.entry_id.as_str())
+        {
+            return;
+        }
+        // A live turn may advance after the read starts. Keep the certified
+        // endpoint fixed and extend it only over directly linked committed
+        // messages from this detail publication. Never infer a link from order.
+        let (visible_prefix, suffix) = if latest == &upper {
+            (published, &[][..])
+        } else {
+            let Some(at) = published
+                .iter()
+                .position(|entry| entry.meta.id.as_deref() == Some(&upper.entry_id))
+            else {
+                return;
+            };
+            let (prefix, suffix) = published.split_at(at + 1);
+            let mut parent = upper.entry_id.as_str();
+            for entry in suffix {
+                let Some(id) = entry.meta.id.as_deref() else {
+                    return;
+                };
+                if entry.meta.parent_id.as_deref() != Some(parent) {
+                    return;
+                }
+                parent = id;
+            }
+            (prefix, suffix)
+        };
+        let Ok(merged) = checked_entries(self.entries.iter().chain(&entries).chain(suffix)) else {
             return;
         };
         use octarium_domain::session::history::CanonicalEntryKind;
@@ -328,7 +358,7 @@ impl PagedSession {
             .filter_map(|(index, entry)| Some((entry.meta.id.as_deref()?, (index, &entry.meta))))
             .collect();
         let mut previous = None;
-        for entry in published {
+        for entry in visible_prefix {
             let Some(&(index, meta)) = entry.meta.id.as_deref().and_then(|id| positions.get(id))
             else {
                 return;
@@ -345,11 +375,6 @@ impl PagedSession {
                 return;
             }
             previous = Some(index);
-        }
-        if published.last().and_then(|entry| entry.meta.id.as_deref())
-            != Some(upper.entry_id.as_str())
-        {
-            return;
         }
         self.entries = merged;
         self.revision = self.revision.saturating_add(1);

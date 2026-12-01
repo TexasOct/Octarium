@@ -382,21 +382,6 @@ impl SavedHistoryIndex {
     }
 }
 
-fn decode_certified_entry(raw: Value) -> Result<(SessionEntry, bool), PageError> {
-    let identity = super::super::entry::saved_record_identity(&raw)
-        .map_err(|_| PageError::InvalidRecord)?
-        .ok_or(PageError::InvalidRecord)?;
-    let expected_id = identity.id.to_owned();
-    let expected_parent = identity.parent.map(str::to_owned);
-    let entry = decode_session_entry(raw);
-    let certified = !matches!(
-        entry.kind,
-        SessionEntryKind::Unknown { .. } | SessionEntryKind::SessionHeader
-    ) && entry.meta.id.as_deref() == Some(expected_id.as_str())
-        && entry.meta.parent_id.as_deref() == expected_parent.as_deref();
-    Ok((entry, certified))
-}
-
 fn check_source(reader: &SavedHistoryPages, locator: &Path) -> Result<(), PageError> {
     reader.check_source()?;
     let meta = std::fs::metadata(locator).map_err(|_| PageError::SourceChanged)?;

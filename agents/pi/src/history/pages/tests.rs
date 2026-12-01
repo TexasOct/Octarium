@@ -60,6 +60,35 @@ fn pages_cover_every_record_without_duplicates_and_preserve_raw_and_parents() {
 }
 
 #[test]
+fn unindexed_bookmark_and_continuation_prove_native_links() {
+    let mut records: Vec<_> = (0..8).map(record).collect();
+    records[2] = json!({"type":"future","id":"e2","parentId":"e1"});
+    let (_dir, path) = write_file(&records, false);
+    let mut reader = open_port(
+        &path,
+        &SessionId::new("s"),
+        Path::new("/workspace"),
+        octarium_agent_protocol::HistoryOpenLimits::default(),
+        None,
+    )
+    .unwrap();
+    let limits = HistoryPageLimits::new(3).unwrap();
+    // The target doesn't fit in the ordinary page before the upper boundary.
+    let page = reader.read_bookmark("e4", Some("e7"), limits).unwrap();
+    assert_eq!(page.entries.last().unwrap().meta.id.as_deref(), Some("e4"));
+    let proof = page.continuity.as_ref().expect("native link evidence");
+    assert!(!proof.is_certified(0), "unknown records cannot prove links");
+    assert!(proof.is_certified(1) && proof.is_certified(2));
+    let older = reader.read(page.next_older.as_ref(), limits).unwrap();
+    assert_eq!(older.entries.last().unwrap().meta.id.as_deref(), Some("e1"));
+    assert!(older.continuity.as_ref().unwrap().is_certified(1));
+    assert!(matches!(
+        reader.read_bookmark("e7", Some("e6"), limits),
+        Err(octarium_agent_protocol::HistoryPageError::AnchorNotFound)
+    ));
+}
+
+#[test]
 fn empty_file_header_only_and_blank_lines_have_explicit_results() {
     let (_dir, path) = write_file(&[], false);
     let mut reader = open(&path);
@@ -291,7 +320,7 @@ fn exclusive_anchor_lookup_and_older_page_spend_one_physical_scan_budget() {
     // Find the anchor, but run out of bytes before reading a complete older line.
     let cap = end as usize - 1;
     let mut scan = Reverse::new(&mut source, 0, end, cap);
-    scan.seek_before("e1").unwrap();
+    scan.seek_entry("e1", false).unwrap();
     assert!(matches!(
         scan.page(2, 2 * BLOCK, &owner),
         Err(PageError::ScanLimit)
@@ -300,7 +329,7 @@ fn exclusive_anchor_lookup_and_older_page_spend_one_physical_scan_budget() {
 
     source.read = 0;
     let mut scan = Reverse::new(&mut source, 0, end, end as usize);
-    scan.seek_before("e1").unwrap();
+    scan.seek_entry("e1", false).unwrap();
     let page = scan.page(2, 2 * BLOCK, &owner).unwrap();
     assert_eq!(page.entries[0].meta.raw, small);
     assert!(page.next_older.is_none());
