@@ -11,10 +11,10 @@ pub use octarium_domain::workspace::DOCK_STATE_VERSION;
 use octarium_domain::{
     SessionId,
     workspace::{
-        DecodedPanelPayload, IdentityError, MAX_EXPANDED_PATHS, MAX_LAYOUT_DEPTH, MAX_LAYOUT_NODES,
-        MAX_OPEN_TABS, PanelPayloadError, ProjectId, RestorePathError, RestoredPathStatus,
-        UnavailableResourceReason, WorkspaceFileId, WorkspaceId, WorkspacePanelPayload,
-        WorkspaceRestoreResolver, WorkspaceTabKey, decode_panel_payload,
+        DecodedPanelPayload, DesktopLayout, IdentityError, MAX_EXPANDED_PATHS, MAX_LAYOUT_DEPTH,
+        MAX_LAYOUT_NODES, MAX_OPEN_TABS, PanelPayloadError, ProjectId, RestorePathError,
+        RestoredPathStatus, UnavailableResourceReason, WorkspaceFileId, WorkspaceId,
+        WorkspacePanelPayload, WorkspaceRestoreResolver, WorkspaceTabKey, decode_panel_payload,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -94,7 +94,7 @@ pub struct WorkspaceSnapshot {
     pub dock: DockSnapshot,
     /// Device-local NSH desktop topology; legacy dock remains migration input.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub desktop_layout: Option<super::layout::DesktopLayout>,
+    pub desktop_layout: Option<DesktopLayout>,
     #[serde(default)]
     pub navigator_mode: NavigatorMode,
     pub navigator_width: f32,
