@@ -123,6 +123,7 @@ struct Slot {
     reader: Reader,
     source: Arc<Source>,
     connection: Option<HistoryPageOwner>,
+    bounded_bookmark: bool,
 }
 struct IndexSlot {
     touched: Instant,
@@ -173,6 +174,7 @@ pub(in crate::backend) struct ReadJob {
     anchor: Option<String>,
     strict_anchor: bool,
     pub(in crate::backend) required_entry: Option<String>,
+    bounded_bookmark: bool,
     pinned: Option<PinnedIndex>,
     service: ServiceId,
 }
@@ -385,6 +387,7 @@ impl PageReaders {
                 refusal(ErrorCode::QueueFull, "history read capacity exhausted"),
             ));
         }
+        let mut bounded_bookmark = false;
         let before = if let Some((view, cursor)) = before {
             let slot = state
                 .views
@@ -399,6 +402,7 @@ impl PageReaders {
             }
             // Retain the admitted view through queue delay, and carry its original authority.
             fence.authority = slot.source.fence.authority.clone();
+            bounded_bookmark = slot.bounded_bookmark;
             Some((view, cursor, slot.reader.clone(), slot.source.clone()))
         } else {
             None
@@ -412,6 +416,7 @@ impl PageReaders {
             anchor: anchor.map(str::to_owned),
             strict_anchor,
             required_entry: None,
+            bounded_bookmark,
             pinned: None,
         })
     }
@@ -555,6 +560,10 @@ impl ReadJob {
         Ok(PinnedIndex(source))
     }
 
+    fn bounded_bookmark(&self) -> bool {
+        self.required_entry.is_some() || self.bounded_bookmark
+    }
+
     fn open_view(
         &self,
         source: Arc<Source>,
@@ -568,6 +577,7 @@ impl ReadJob {
             && let Some((&id, slot)) = state.views.iter().find(|(_, slot)| {
                 Arc::ptr_eq(&slot.source, &source)
                     && slot.connection.is_none()
+                    && slot.bounded_bookmark == self.bounded_bookmark()
                     && !slot.expired(now)
             })
         {
@@ -605,6 +615,7 @@ impl ReadJob {
                 reader: reader.clone(),
                 source,
                 connection: self.fence.connection.clone(),
+                bounded_bookmark: self.bounded_bookmark(),
             },
         );
         drop(state);
@@ -898,7 +909,12 @@ impl ReadJob {
             .native
             .try_lock()
             .map_err(|_| read_error("busy", index_busy()))?;
-        let limits = HistoryPageLimits::default();
+        let mut limits = HistoryPageLimits::default();
+        if self.bounded_bookmark() {
+            limits = limits
+                .with_byte_budget(4 * 1024 * 1024, 8 * 1024 * 1024)
+                .expect("valid bookmark page limits");
+        }
         let page = match (
             before.as_ref(),
             self.anchor.as_deref(),
@@ -937,8 +953,13 @@ impl ReadJob {
                 ),
             ));
         }
-        // Validate the adapter's entry count, not its byte counters.
-        if page.entries.len() > HistoryPageLimits::default().max_entries() {
+        // Validate the adapter's entry count and continuity bounds, not its byte counters.
+        if page.entries.len() > HistoryPageLimits::default().max_entries()
+            || page
+                .continuity
+                .as_ref()
+                .is_some_and(|continuity| !continuity.is_valid_for(page.entries.len()))
+        {
             return Err(read_error(
                 "oversized",
                 refusal(
@@ -1003,6 +1024,7 @@ impl ReadJob {
             service: self.service.clone(),
             incarnation: self.fence.incarnation,
             view: format!("hp-{:x}-{id}", self.service.epoch),
+            continuity: page.continuity,
             entries: page.entries,
             next_older,
             source_bytes: page.source_bytes as u64,

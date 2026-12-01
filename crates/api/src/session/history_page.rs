@@ -1,5 +1,5 @@
 //! Read-only append-order pages. Not a full history, active branch or execution authority.
-use octarium_domain::session::history::SessionEntry;
+use octarium_domain::session::history::{HistoryPageContinuity, SessionEntry};
 
 use crate::identity::{ServiceId, SessionKey};
 
@@ -11,6 +11,7 @@ pub struct SessionHistoryPage {
     pub service: ServiceId,
     pub incarnation: u64,
     pub view: String,
+    pub continuity: Option<HistoryPageContinuity>,
     pub entries: Vec<SessionEntry>,
     pub next_older: Option<String>,
     /// Source input accounting, not decoded heap or serialized output size.

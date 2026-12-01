@@ -10,7 +10,7 @@ use std::{
 };
 
 use octarium_agent_protocol::HistoryPageLimits;
-use octarium_domain::session::history::SessionEntry;
+use octarium_domain::session::history::{HistoryPageContinuity, SessionEntry, SessionEntryKind};
 use serde_json::Value;
 
 use super::{SessionHeaderWire, entry::decode_session_entry};
@@ -97,6 +97,7 @@ pub struct HistoryPage {
     /// Physical append order, including hidden/future native records. Parent IDs
     /// may point outside this page. Never apply as a full-history replacement.
     pub entries: Vec<SessionEntry>,
+    pub continuity: Option<HistoryPageContinuity>,
     pub next_older: Option<OlderCursor>,
     /// Original record bytes, including delimiters; not an allocation estimate.
     pub source_bytes: usize,
@@ -342,6 +343,7 @@ impl<'a, R: Read + Seek> Reverse<'a, R> {
         entries.reverse();
         Ok(HistoryPage {
             entries,
+            continuity: None,
             next_older: (self.position > self.start).then(|| OlderCursor {
                 owner: owner.clone(),
                 before: self.position,

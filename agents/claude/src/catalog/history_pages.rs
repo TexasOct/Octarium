@@ -16,7 +16,7 @@ use octarium_agent_protocol::{
     HistoryPageError, HistoryPageLimits, HistoryPageSource,
 };
 use octarium_domain::session::{
-    history::{HistoryBatch, SessionEntry, SessionEntryKind},
+    history::{HistoryBatch, HistoryPageContinuity, SessionEntry, SessionEntryKind},
     tool::ToolPresentation,
 };
 use serde_json::Value;
@@ -129,6 +129,7 @@ impl PageSource {
         }
 
         let mut entries = Vec::new();
+        let mut certified = Vec::new();
         let mut source_bytes = 0usize;
         let mut next_cursor: Option<(u64, usize)> = None;
 
@@ -152,7 +153,11 @@ impl PageSource {
                 return Err(HistoryPageError::InvalidRecord);
             };
             let produced = history::record_entries(&parsed, &mut self.tools);
-            let total = produced.len();
+            // A record split into multiple entries (e.g. parallel tool_result
+            // blocks) has following records link to part 0 rather than the last
+            // sibling. Never certify split fragments across page boundaries.
+            let line_certifiable =
+                produced.len() == 1 && claude_entry_certified(&parsed, &produced[0]);
             let mut line_counted = false;
             let mut stopped_early = false;
             for (rev_idx, entry) in produced.into_iter().rev().enumerate() {
@@ -177,12 +182,12 @@ impl PageSource {
                     line_counted = true;
                 }
                 entries.push(entry);
+                certified.push(line_certifiable);
             }
             skip_from_end = 0;
             if stopped_early {
                 break;
             }
-            let _ = total;
         }
 
         if next_cursor.is_none() && scan.position > 0 {
@@ -191,8 +196,13 @@ impl PageSource {
 
         let earliest_offset = next_cursor.map_or(scan.position, |(offset, _)| offset);
         let scanned_bytes = scan.scanned;
-        self.resolve_unresolved_tools(&mut entries, earliest_offset)?;
+        let scanned_bytes = scanned_bytes.saturating_add(self.resolve_unresolved_tools(
+            &mut entries,
+            earliest_offset,
+            scan_limit.saturating_sub(scanned_bytes),
+        )?);
         entries.reverse();
+        certified.reverse();
         self.validate_view()?;
 
         let next_older = match next_cursor {
@@ -201,19 +211,18 @@ impl PageSource {
             }
             _ => None,
         };
-        Ok(HistoryPage::new(
-            entries,
-            next_older,
-            source_bytes,
-            scanned_bytes,
-        ))
+        Ok(
+            HistoryPage::new(entries, next_older, source_bytes, scanned_bytes)
+                .with_continuity(HistoryPageContinuity::from_mask(&certified)),
+        )
     }
 
     fn resolve_unresolved_tools(
         &mut self,
         entries: &mut [SessionEntry],
         from_offset: u64,
-    ) -> Result<(), HistoryPageError> {
+        scan_limit: usize,
+    ) -> Result<usize, HistoryPageError> {
         let mut missing: HashSet<String> = entries
             .iter()
             .filter_map(|entry| match &entry.kind {
@@ -224,7 +233,7 @@ impl PageSource {
             })
             .collect();
         if missing.is_empty() {
-            return Ok(());
+            return Ok(0);
         }
         // Apply any tool uses learned later in the reverse page pass first.
         for entry in entries.iter_mut() {
@@ -238,9 +247,9 @@ impl PageSource {
             }
         }
         if missing.is_empty() || from_offset == 0 {
-            return Ok(());
+            return Ok(0);
         }
-        let mut scan = Reverse::new(&mut self.file, from_offset, usize::MAX);
+        let mut scan = Reverse::new(&mut self.file, from_offset, scan_limit);
         while scan.position > 0 && !missing.is_empty() {
             let (raw, _) = scan.line(usize::MAX)?;
             if raw.iter().all(u8::is_ascii_whitespace) {
@@ -252,13 +261,39 @@ impl PageSource {
             history::collect_tool_uses(&parsed, &mut self.tools);
             missing.retain(|id| !self.tools.contains_key(id));
         }
+        let scanned = scan.scanned;
         for entry in entries.iter_mut() {
             if let SessionEntryKind::Message(message) = &mut entry.kind {
                 history::resolve_tool_result(message, &self.tools);
             }
         }
-        Ok(())
+        Ok(scanned)
     }
+}
+
+fn claude_entry_certified(raw: &Value, entry: &SessionEntry) -> bool {
+    if matches!(
+        entry.kind,
+        SessionEntryKind::Unknown { .. } | SessionEntryKind::SessionHeader
+    ) {
+        return false;
+    }
+    let Some(id) = entry.meta.id.as_deref().filter(|id| !id.is_empty()) else {
+        return false;
+    };
+    if raw.get("uuid").and_then(Value::as_str) != Some(id) {
+        return false;
+    }
+    let parent = match raw.get("parentUuid") {
+        Some(value) if !value.is_null() => {
+            let Some(parent) = value.as_str() else {
+                return false;
+            };
+            Some(parent)
+        }
+        _ => None,
+    };
+    parent == entry.meta.parent_id.as_deref()
 }
 
 fn seek_before(

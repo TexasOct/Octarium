@@ -1,5 +1,6 @@
 //! A bounded source-order page, never a complete-history or execution claim.
 use octarium_api::SessionHistoryPage;
+use octarium_domain::session::history::HistoryPageContinuity;
 use serde::{Deserialize, Serialize};
 
 use super::{BorrowedSessionEntries, WireSessionEntry};
@@ -17,6 +18,8 @@ pub struct WireSessionHistoryPage {
     pub service: WireServiceId,
     pub incarnation: u64,
     pub view: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continuity: Option<HistoryPageContinuity>,
     pub entries: Vec<WireSessionEntry>,
     pub next_older: Option<String>,
     pub source_bytes: u64,
@@ -29,6 +32,7 @@ impl From<&SessionHistoryPage> for WireSessionHistoryPage {
             service: (&value.service).into(),
             incarnation: value.incarnation,
             view: value.view.clone(),
+            continuity: value.continuity.clone(),
             entries: value.entries.iter().map(Into::into).collect(),
             next_older: value.next_older.clone(),
             source_bytes: value.source_bytes,
@@ -52,6 +56,10 @@ impl TryFrom<WireSessionHistoryPage> for SessionHistoryPage {
                 .as_ref()
                 .is_some_and(|token| token.len() > 128)
             || value.entries.len() > 512
+            || value
+                .continuity
+                .as_ref()
+                .is_some_and(|continuity| !continuity.is_valid_for(value.entries.len()))
         {
             return Err(WireBackendError::invalid("history page exceeds its limits"));
         }
@@ -60,6 +68,7 @@ impl TryFrom<WireSessionHistoryPage> for SessionHistoryPage {
             service,
             incarnation: value.incarnation,
             view: value.view,
+            continuity: value.continuity,
             entries: value.entries.into_iter().map(Into::into).collect(),
             next_older: value.next_older,
             source_bytes: value.source_bytes,
@@ -74,6 +83,8 @@ pub(crate) struct BorrowedSessionHistoryPage<'a> {
     service: BorrowedServiceId<'a>,
     incarnation: u64,
     view: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    continuity: Option<&'a HistoryPageContinuity>,
     entries: BorrowedSessionEntries<'a>,
     next_older: Option<&'a str>,
     source_bytes: u64,
@@ -87,6 +98,7 @@ impl<'a> From<&'a SessionHistoryPage> for BorrowedSessionHistoryPage<'a> {
             service: (&value.service).into(),
             incarnation: value.incarnation,
             view: value.view.as_str(),
+            continuity: value.continuity.as_ref(),
             entries: BorrowedSessionEntries(&value.entries),
             next_older: value.next_older.as_deref(),
             source_bytes: value.source_bytes,

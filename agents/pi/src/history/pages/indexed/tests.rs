@@ -583,3 +583,57 @@ fn cold_window_allows_tool_calls_results_compaction_and_matches_full_reducer() {
     assert_eq!(cold.context_tokens, full.context_tokens);
     assert_eq!(cold.activities, full.activities);
 }
+
+#[test]
+fn indexed_pages_certify_known_native_links_and_exclude_unknown_records() {
+    use octarium_agent_protocol::{HistoryIndexLimits, HistoryOpenLimits};
+
+    let records = [
+        json!({"type":"message","id":"e0","parentId":null,"message":{"role":"user","content":"hi"}}),
+        json!({"type":"future","id":"u1","parentId":"e0","raw":true}),
+        json!({"type":"usage","id":"e1","parentId":"e0"}),
+        json!({"type":"message","id":"e2","parentId":"e1","message":{"role":"assistant","provider":"p","model":"m","content":"ok"}}),
+    ];
+    let body = records
+        .iter()
+        .map(|entry| format!("{entry}\n"))
+        .collect::<String>();
+    let (_dir, path) = fixture(body.as_bytes());
+    let expected = SessionId::new("s");
+    let workspace = Path::new("/workspace");
+
+    let mut indexed = super::super::port::open_index(
+        &path,
+        &expected,
+        workspace,
+        HistoryIndexLimits::new(INDEX_BYTES, INDEX_RECORDS).unwrap(),
+        None,
+    )
+    .unwrap();
+    let page = indexed
+        .read_bookmark("e2", None, HistoryPageLimits::default())
+        .unwrap();
+    let continuity = page
+        .continuity
+        .as_ref()
+        .expect("indexed Pi pages certify native links");
+    let certified_ids: Vec<_> = page
+        .entries
+        .iter()
+        .enumerate()
+        .filter(|(idx, _)| continuity.is_certified(*idx))
+        .map(|(_, entry)| entry.meta.id.as_deref().unwrap())
+        .collect();
+    assert_eq!(certified_ids, ["e0", "e1", "e2"]);
+
+    let mut regular = super::super::port::open(
+        &path,
+        &expected,
+        workspace,
+        HistoryOpenLimits::new(64 * 1024).unwrap(),
+        None,
+    )
+    .unwrap();
+    let uncertified = regular.read(None, HistoryPageLimits::default()).unwrap();
+    assert_eq!(uncertified.continuity, None);
+}

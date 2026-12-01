@@ -61,6 +61,7 @@ fn page(
         view: "view".into(),
         entries,
         next_older: next_older.map(str::to_owned),
+        continuity: None,
         source_bytes: 0,
         scanned_bytes: 0,
     }

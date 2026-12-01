@@ -2,33 +2,60 @@
 //!
 //! An IM message list, not a join of two moving sources: the client keeps one
 //! ordered, id-keyed list that only grows at the front (older pages on demand)
-//! and at the back (published entries). Nothing proves adjacency per frame, and
-//! the budget trims the front only, so the tail a reader follows is never lost.
+//! and at the back (published entries with a verified overlap). The budget
+//! trims the front only.
 
 use octarium_domain::session::history::SessionEntry;
 
-/// Merge one publication into the retained committed list. Entries before the
-/// retained tail are already owned; only the part after the overlapping tail is
-/// appended. A publication that no longer names the retained tail proves no
-/// continuity and is ignored here rather than spliced.
-pub fn absorb(entries: &mut Vec<SessionEntry>, published: Vec<SessionEntry>, budget: usize) {
-    let Some(last) = entries.last().and_then(|entry| entry.meta.id.as_deref()) else {
-        // Nothing retained (fresh lane, JumpLatest, released window): the
-        // published window is the authoritative tail, so seed from it.
-        entries.extend(published);
-        let excess = entries.len().saturating_sub(budget.max(1));
-        entries.drain(..excess);
-        return;
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Absorption {
+    Joined,
+    NoEvidence,
+    Detached,
+}
+
+/// Merge one publication into the retained committed list. Only the part after
+/// the overlapping tail is appended. A publication that does not identify the
+/// same retained tail is reported without changing the retained history.
+pub fn absorb(
+    entries: &mut Vec<SessionEntry>,
+    published: Vec<SessionEntry>,
+    budget: usize,
+) -> Absorption {
+    if published.is_empty() {
+        return Absorption::NoEvidence;
+    }
+    let skip = if let Some(tail) = entries.last() {
+        let Some(position) = published.iter().position(|entry| {
+            tail.meta.id.is_some()
+                && entry.meta.id == tail.meta.id
+                && entry.meta.parent_id == tail.meta.parent_id
+        }) else {
+            return Absorption::Detached;
+        };
+        position + 1
+    } else {
+        0 // A fresh reading can seed an independent tail.
     };
-    let Some(position) = published
+    if skip == published.len() {
+        return Absorption::Joined;
+    }
+    let mut known: std::collections::HashSet<_> = entries
         .iter()
-        .position(|entry| entry.meta.id.as_deref() == Some(last))
-    else {
-        return;
-    };
-    entries.extend(published.into_iter().skip(position + 1));
+        .filter_map(|entry| entry.meta.id.as_deref())
+        .collect();
+    if published[skip..]
+        .iter()
+        .any(|entry| entry.meta.id.as_deref().is_none_or(|id| !known.insert(id)))
+    {
+        // Reusing a retained ID after the boundary does not prove forward
+        // progress. Reject the entire publication rather than dropping a row.
+        return Absorption::Detached;
+    }
+    entries.extend(published.into_iter().skip(skip));
     let excess = entries.len().saturating_sub(budget.max(1));
     entries.drain(..excess);
+    Absorption::Joined
 }
 
 /// Prepend one older page: duplicates are dropped, order is preserved, and the
@@ -97,10 +124,36 @@ mod tests {
     }
 
     #[test]
-    fn a_publication_without_the_retained_tail_is_ignored() {
+    fn a_publication_without_the_retained_tail_reports_detachment() {
         let mut entries = vec![entry("a"), entry("b")];
-        absorb(&mut entries, vec![entry("x")], 16);
-        assert_eq!(entries.len(), 2, "no adjacency, no splice");
+        assert_eq!(
+            absorb(&mut entries, vec![entry("x")], 16),
+            Absorption::Detached
+        );
+        assert_eq!(ids(&entries), ["a", "b"]);
+    }
+
+    #[test]
+    fn a_reused_tail_id_with_a_different_predecessor_is_not_overlap() {
+        let mut entries = vec![entry("a"), entry("b")];
+        let mut reused = entry("b");
+        reused.meta = EntryMeta::new(Some("b".into()), Some("other".into()), None, json!({}));
+        assert_eq!(
+            absorb(&mut entries, vec![reused, entry("c")], 16),
+            Absorption::Detached
+        );
+        assert_eq!(ids(&entries), ["a", "b"]);
+    }
+
+    #[test]
+    fn a_repeated_older_id_after_overlap_does_not_advance_the_boundary() {
+        // Projected histories need not provide a provider-native parent chain.
+        let mut entries = vec![entry("a"), entry("b")];
+        assert_eq!(
+            absorb(&mut entries, vec![entry("b"), entry("c"), entry("a")], 16),
+            Absorption::Detached
+        );
+        assert_eq!(ids(&entries), ["a", "b"]);
     }
 
     #[test]

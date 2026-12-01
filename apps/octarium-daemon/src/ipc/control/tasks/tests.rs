@@ -241,6 +241,7 @@ fn history_page_has_only_one_body_and_retains_a_refusal_to_replay() {
                     view: "test-view".into(),
                     entries: Vec::new(),
                     next_older: None,
+                    continuity: None,
                     source_bytes: 0,
                     scanned_bytes: 0,
                 }
@@ -415,6 +416,7 @@ fn history_around_keeps_only_status_or_the_actual_delivery_error() {
                 },
             }],
             next_older: None,
+            continuity: None,
             source_bytes: 2048,
             scanned_bytes: 2048,
         });

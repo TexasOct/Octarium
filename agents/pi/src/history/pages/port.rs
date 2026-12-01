@@ -260,12 +260,11 @@ fn publish(
         .next_older
         .map(|cursor| cursors.continuation(&cursor.before.to_be_bytes()))
         .transpose()?;
-    Ok(HistoryPage::new(
-        page.entries,
-        next,
-        page.source_bytes,
-        page.scanned_bytes,
-    ))
+    let mut published = HistoryPage::new(page.entries, next, page.source_bytes, page.scanned_bytes);
+    if let Some(continuity) = page.continuity {
+        published = published.with_continuity(continuity);
+    }
+    Ok(published)
 }
 fn native_error(
     logger: Option<&Logger>,

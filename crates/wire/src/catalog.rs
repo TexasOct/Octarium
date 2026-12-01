@@ -3969,6 +3969,7 @@ mod tests {
             view: "hp-view".into(),
             entries: entries.clone(),
             next_older: Some("hp-older".into()),
+            continuity: None,
             source_bytes: 123_456,
             scanned_bytes: 234_567,
         };
