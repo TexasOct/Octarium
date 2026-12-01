@@ -316,6 +316,37 @@ impl octarium_ui_surface::window::tab::TabKind for Kind {
 }
 pub const KIND: Kind = Kind;
 
+/// A captured session rename: the admission facts the window must still see.
+#[derive(Clone)]
+pub struct RenameCapture {
+    pub request: u64,
+    pub service: octarium_api::ServiceId,
+    pub session: octarium_api::SessionKey,
+    pub opening_incarnation: u64,
+    pub agent: String,
+}
+
+impl RenameCapture {
+    /// The menu's captured admission is still the one live row.
+    pub fn is_current(
+        &self,
+        request: u64,
+        scope: Option<(&octarium_api::ServiceId, &octarium_api::WorkspaceKey)>,
+        rows: &[(&octarium_api::SessionKey, Option<u64>)],
+        settings_agent: Option<&str>,
+    ) -> bool {
+        request == self.request
+            && scope == Some((&self.service, &self.session.workspace))
+            && self.service.backend == self.session.workspace.backend
+            && rows.iter().filter(|(key, _)| **key == self.session).count() == 1
+            && rows.iter().any(|(key, incarnation)| {
+                **key == self.session && *incarnation == Some(self.opening_incarnation)
+            })
+            && matches!(self.agent.as_str(), "pi" | "codex" | "claude")
+            && settings_agent == Some(self.agent.as_str())
+    }
+}
+
 /// Facts the window publishes for a session's close consent.
 pub struct CloseHost {
     /// The merged label the tab already shows.
