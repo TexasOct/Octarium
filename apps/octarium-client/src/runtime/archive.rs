@@ -1,6 +1,7 @@
 //! Background archive management for the authenticated daemon registry.
 use octarium_api::snapshots::RegistryVersion;
 use octarium_domain::workspace::{ProjectId, WorkspaceDefinition};
+use octarium_sync::PoisonExt;
 
 use super::*;
 
@@ -197,8 +198,12 @@ impl Worker {
         let selected = self.model.selected.clone().filter(|key| keys.contains(key));
         let lane = selected
             .as_ref()
-            .and_then(|key| self.workspace_lanes.get(key))
-            .and_then(std::sync::Weak::upgrade)
+            .and_then(|key| {
+                self.workspace_lanes
+                    .lock_or_recover()
+                    .get(key)
+                    .and_then(std::sync::Weak::upgrade)
+            })
             .filter(|lane| {
                 lane.invalidation().is_none()
                     && lane
@@ -219,7 +224,7 @@ impl Worker {
             guard.commit();
         }
         for key in &keys {
-            self.workspace_lanes.remove(key);
+            self.workspace_lanes.lock_or_recover().remove(key);
             self.retire_close_workspace(key);
         }
         if let Some(key) = selected {
@@ -434,6 +439,7 @@ impl Worker {
         let lane = archived
             .then(|| {
                 self.workspace_lanes
+                    .lock_or_recover()
                     .get(key)
                     .and_then(std::sync::Weak::upgrade)
                     .filter(|lane| {
@@ -459,7 +465,7 @@ impl Worker {
             guard.commit();
         }
         if archived {
-            self.workspace_lanes.remove(key);
+            self.workspace_lanes.lock_or_recover().remove(key);
             self.retire_close_workspace(key);
         }
         if archived && self.model.selected.as_ref() == Some(key) {

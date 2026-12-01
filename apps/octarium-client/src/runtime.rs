@@ -197,6 +197,9 @@ pub(crate) struct Connection {
     creations: SyncSender<(WorkspaceKey, u64, Option<session::FirstSession>)>,
     /// Workspace-owned file buffers survive session and workspace navigation.
     editors: Arc<Mutex<HashMap<WorkspaceKey, Editor>>>,
+    /// Active workspace lanes, keyed by backend + workspace so cross-daemon
+    /// image and file readers resolve the owning daemon directly.
+    workspace_lanes: Arc<Mutex<HashMap<WorkspaceKey, std::sync::Weak<RemoteWorkspace>>>>,
 }
 
 /// Stable bindings keep receipt identity; only the workspace index is revoked
@@ -377,7 +380,7 @@ struct Worker {
     session_renames: HashMap<SessionKey, rename::Ticket>,
     closing_sessions: Vec<session::closing::SessionClose>,
     close_workspaces: HashMap<u64, session::closing::CloseAuthority>,
-    workspace_lanes: HashMap<WorkspaceKey, std::sync::Weak<RemoteWorkspace>>,
+    workspace_lanes: Arc<Mutex<HashMap<WorkspaceKey, std::sync::Weak<RemoteWorkspace>>>>,
     // This weak handle carries no draft state or original request ownership.
     session: SessionHandle,
     draft_factory: Option<DraftFactory>,

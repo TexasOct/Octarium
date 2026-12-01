@@ -429,12 +429,11 @@ impl Worker {
         self.model.error = None;
         self.model.status = Status::OpeningWorkspace;
         self.publish();
-        self.workspace_lanes
-            .retain(|_, lane| lane.strong_count() > 0);
-        let retained = self
-            .workspace_lanes
-            .get(&key)
-            .and_then(std::sync::Weak::upgrade);
+        let retained = {
+            let mut lanes = self.workspace_lanes.lock_or_recover();
+            lanes.retain(|_, lane| lane.strong_count() > 0);
+            lanes.get(&key).and_then(std::sync::Weak::upgrade)
+        };
         self.retain_content = retain;
         self.retire_close_workspace(&key);
         if self.daemons.owns_backend(&key.backend) {
@@ -685,6 +684,7 @@ impl Worker {
         // control-lane bootstrap identity.
         let mut observation = Observation::subscribe(remote)?;
         self.workspace_lanes
+            .lock_or_recover()
             .insert(key.clone(), Arc::downgrade(&observation.workspace));
         self.close_workspaces.insert(
             request,
