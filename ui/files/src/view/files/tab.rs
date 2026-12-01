@@ -27,7 +27,7 @@ pub type CommitRename = Rc<dyn Fn(&str) -> Result<(), UiText>>;
 /// for files that are not the active document.
 pub struct FileTab<'a> {
     pub file: &'a WorkspaceFileId,
-    pub label: Option<&'a FileTabLabel>,
+    pub label: Option<FileTabLabel>,
     /// The workspace lane is connected: closing asks for a save decision.
     pub connected: bool,
     /// Localized copy, absent when the host only asks for close policy.
@@ -47,11 +47,12 @@ impl FileTab<'_> {
 
     fn title(&self) -> String {
         self.label
+            .as_ref()
             .map_or_else(|| self.entry_name(), |label| label.name.clone())
     }
 
     fn qualified(&self) -> String {
-        match self.label {
+        match &self.label {
             Some(label) if !label.directory.is_empty() => {
                 format!("{} · {}", self.title(), label.directory)
             }
@@ -60,7 +61,7 @@ impl FileTab<'_> {
     }
 
     fn dirty(&self) -> bool {
-        self.label.is_some_and(|label| label.dirty)
+        self.label.as_ref().is_some_and(|label| label.dirty)
     }
 
     /// Whether this buffer has unsaved edits.
@@ -216,6 +217,38 @@ pub fn unsaved_documents(view: &crate::editor::EditorView) -> usize {
         .count()
 }
 
+/// Facts the window publishes to build a file tab.
+pub struct TabHost {
+    pub label: Option<FileTabLabel>,
+    pub connected: bool,
+    pub copy: Option<Copy>,
+}
+
+/// This kind's tab construction.
+pub struct Kind;
+impl octarium_ui_surface::window::tab::TabKind for Kind {
+    fn id(&self) -> &'static str {
+        "file"
+    }
+
+    fn tab<'a>(
+        &self,
+        identity: &'a dyn std::any::Any,
+        host: Option<Box<dyn std::any::Any>>,
+    ) -> Option<Box<dyn Tab + 'a>> {
+        let file = identity.downcast_ref::<WorkspaceFileId>()?;
+        let host = *host?.downcast::<TabHost>().ok()?;
+        Some(Box::new(FileTab {
+            file,
+            label: host.label,
+            connected: host.connected,
+            copy: host.copy,
+            commit_rename: None,
+        }))
+    }
+}
+pub const KIND: Kind = Kind;
+
 /// Facts the window publishes for a file's close consent.
 pub struct CloseHost {
     pub label: Option<FileTabLabel>,
@@ -239,7 +272,7 @@ impl octarium_ui_surface::window::close::CloseKindSource for CloseSource {
         Some(
             FileTab {
                 file,
-                label: host.label.as_ref(),
+                label: host.label.clone(),
                 connected: host.connected,
                 copy: None,
                 commit_rename: None,

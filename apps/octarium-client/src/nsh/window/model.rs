@@ -125,16 +125,16 @@ impl Model {
 
     /// The exact facts one session tab merges, for callers that need the
     /// feature's presentation rather than just the merged title.
-    pub(in crate::nsh) fn session_tab_facts<'a>(
-        &'a self,
+    pub(in crate::nsh) fn session_tab_facts(
+        &self,
         key: &octarium_api::SessionKey,
-        cached: Option<&'a octarium_store::workspaces::layout::SessionTabLabel>,
-    ) -> octarium_ui_sessions::tab::SessionTabFacts<'a> {
+        cached: Option<&octarium_store::workspaces::layout::SessionTabLabel>,
+    ) -> octarium_ui_sessions::tab::SessionTabFacts {
         let settings =
             self.session_tabs
                 .get(key)
                 .map(|facts| octarium_ui_sessions::tab::SettingsFacts {
-                    agent: facts.settings_agent.as_deref(),
+                    agent: facts.settings_agent.clone(),
                     history_loading: facts.history_loading,
                 });
         octarium_ui_sessions::tab::SessionTabFacts {
@@ -142,10 +142,10 @@ impl Model {
                 .sessions
                 .iter()
                 .find(|row| &row.key == key)
-                .map(|row| row.title.as_str()),
+                .map(|row| row.title.clone()),
             settings,
             saved: cached.map(|label| octarium_ui_sessions::tab::SavedLabel {
-                title: label.title.as_str(),
+                title: label.title.clone(),
                 agent: label.agent,
             }),
         }

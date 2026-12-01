@@ -205,6 +205,38 @@ impl octarium_ui_surface::window::close::CloseSummary for Summary {
 }
 pub const SUMMARY: Summary = Summary;
 
+/// Facts the window publishes to build a terminal tab.
+pub struct TabHost {
+    pub projection: Option<TabProjection>,
+    pub agent_kind: Option<TerminalAgentKind>,
+    pub status: Option<Memo<StatusLight>>,
+    pub copy: Option<ReadSignal<Rc<RefCell<I18n>>>>,
+}
+
+/// This kind's tab construction.
+pub struct Kind;
+impl octarium_ui_surface::window::tab::TabKind for Kind {
+    fn id(&self) -> &'static str {
+        "terminal"
+    }
+
+    fn tab<'a>(
+        &self,
+        identity: &'a dyn std::any::Any,
+        host: Option<Box<dyn std::any::Any>>,
+    ) -> Option<Box<dyn Tab + 'a>> {
+        identity.downcast_ref::<u64>()?;
+        let host = *host?.downcast::<TabHost>().ok()?;
+        Some(Box::new(TerminalTab {
+            projection: host.projection,
+            agent_kind: host.agent_kind,
+            status: host.status,
+            copy: host.copy,
+        }))
+    }
+}
+pub const KIND: Kind = Kind;
+
 /// Facts the window publishes for a terminal's close consent.
 pub struct CloseHost {
     pub projection: Option<TabProjection>,

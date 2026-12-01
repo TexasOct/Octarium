@@ -19,6 +19,7 @@ pub(super) struct Context<'a> {
     )>,
     pub(super) file_label: Option<&'a FileTabLabel>,
     pub(super) terminals: Signal<HashMap<u64, Projection>>,
+    pub(super) tab_kinds: &'a octarium_ui_surface::window::tab::TabKinds,
 }
 
 #[derive(Clone, PartialEq)]
@@ -45,99 +46,49 @@ impl Target {
     }
 }
 
-/// One tab, still owned by the feature crate that knows how to draw it.
-///
-/// This is the single static dispatch: presentation, decoration and close
-/// policy all come from the variant, and no `dyn` crosses the tab boundary.
-pub(super) enum TabRef<'a> {
-    Session(octarium_ui_sessions::tab::SessionTab<'a>),
-    File(octarium_ui_files::view::files::FileTab<'a>),
-    Terminal(octarium_ui_terminal::view::TerminalTab),
-}
-
-impl Tab for TabRef<'_> {
-    fn title(&self) -> String {
-        match self {
-            Self::Session(tab) => tab.title(),
-            Self::File(tab) => tab.title(),
-            Self::Terminal(tab) => tab.title(),
-        }
-    }
-
-    fn close_title(&self) -> String {
-        match self {
-            Self::Session(tab) => tab.close_title(),
-            Self::File(tab) => tab.close_title(),
-            Self::Terminal(tab) => tab.close_title(),
-        }
-    }
-
-    fn accessibility(&self) -> String {
-        match self {
-            Self::Session(tab) => tab.accessibility(),
-            Self::File(tab) => tab.accessibility(),
-            Self::Terminal(tab) => tab.accessibility(),
-        }
-    }
-
-    fn dirty(&self) -> bool {
-        match self {
-            Self::Session(_) | Self::Terminal(_) => false,
-            Self::File(tab) => tab.dirty(),
-        }
-    }
-
-    fn decoration(&self) -> AnyElement {
-        match self {
-            Self::Session(tab) => tab.decoration(),
-            Self::File(tab) => tab.decoration(),
-            Self::Terminal(tab) => tab.decoration(),
-        }
-    }
-}
-
-/// Build the owning tab for one pane item. `status` is only needed by hosts
-/// that draw the activity light.
+/// Build the tab from the registered kind, then hand back only the `Tab`
+/// capability the Dock needs.
 pub(super) fn tab<'a>(
     item: &'a PaneItem,
-    cx: &'a Context<'_>,
+    cx: &Context<'_>,
     status: Option<Memo<StatusLight>>,
-) -> TabRef<'a> {
-    match item {
+) -> Option<Box<dyn Tab + 'a>> {
+    use octarium_ui_surface::window::tab::TabKind;
+
+    let host: Box<dyn std::any::Any> = match item {
         PaneItem::Session(key) => {
-            let model = cx.model;
-            let row = model.sessions.iter().find(|row| &row.key == key);
             let cached = cx
                 .saved_session_labels
                 .filter(|(workspace, _)| workspace == &key.workspace)
                 .and_then(|(_, labels)| labels.get(&key.session.0));
-            TabRef::Session(octarium_ui_sessions::tab::SessionTab {
-                facts: model.session_tab_facts(key, cached),
-                state: row.map(|row| row.state.clone()),
+            Box::new(octarium_ui_sessions::tab::TabHost {
+                facts: cx.model.session_tab_facts(key, cached),
+                state: cx
+                    .model
+                    .sessions
+                    .iter()
+                    .find(|row| &row.key == key)
+                    .map(|row| row.state.clone()),
                 status,
                 copy: Some(cx.copy),
-                commit_rename: None,
             })
         }
-        PaneItem::File(file) => {
-            let label = cx
+        PaneItem::File(file) => Box::new(octarium_ui_files::view::files::TabHost {
+            label: cx
                 .file_label
-                .filter(|_| cx.model.active_file.as_ref() == Some(file));
-            TabRef::File(octarium_ui_files::view::files::FileTab {
-                file,
-                label,
-                connected: cx.model.connected,
-                copy: Some(cx.copy),
-                commit_rename: None,
-            })
-        }
-        PaneItem::Terminal(request) => TabRef::Terminal(octarium_ui_terminal::view::TerminalTab {
+                .filter(|_| cx.model.active_file.as_ref() == Some(file))
+                .cloned(),
+            connected: cx.model.connected,
+            copy: Some(cx.copy),
+        }),
+        PaneItem::Terminal(request) => Box::new(octarium_ui_terminal::view::TabHost {
             projection: cx.terminals.with(|bindings| bindings.get(request).cloned()),
             agent_kind: None,
             status,
             copy: Some(cx.copy),
         }),
-    }
+    };
+    cx.tab_kinds.tab(item.kind(), item.identity(), Some(host))
 }
 
 /// The Dock row's data plus the command target for this item.
@@ -173,12 +124,21 @@ pub(super) fn project(item: &PaneItem, cx: &Context<'_>) -> (Presentation, Targe
         },
     };
     let tab = tab(item, cx, None);
+    let (title, close_title, accessibility, dirty) = match tab {
+        Some(tab) => (
+            tab.title(),
+            tab.close_title(),
+            tab.accessibility(),
+            tab.dirty(),
+        ),
+        None => (String::new(), String::new(), String::new(), false),
+    };
     (
         Presentation {
-            title: tab.title(),
-            close_title: tab.close_title(),
-            accessibility: tab.accessibility(),
-            dirty: tab.dirty(),
+            title,
+            close_title,
+            accessibility,
+            dirty,
         },
         target,
     )

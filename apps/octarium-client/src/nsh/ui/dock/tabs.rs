@@ -120,10 +120,12 @@ pub(crate) fn tabs(
     let connection = state.connection.clone();
     let terminal_projection = state.terminal_projection;
     let activity = state.clone();
+    let tab_kinds = state.tab_kinds.clone();
     let file_label = octarium_ui_files::view::editor::editor_tab_label(Rc::new(move || {
         let workspace = model.with_untracked(|model| model.selected.clone())?;
         connection.as_ref()?.editor(&workspace)
     }));
+    let row_kinds = tab_kinds.clone();
     let rows = computed(move || {
         let saved = activity.saved_session_tab_labels.get();
         items.with(|items| {
@@ -135,6 +137,7 @@ pub(crate) fn tabs(
                     file_label: label.as_ref(),
                     saved_session_labels: saved.as_ref(),
                     terminals: terminal_projection,
+                    tab_kinds: &row_kinds,
                 };
                 items
                     .iter()
@@ -275,6 +278,7 @@ pub(crate) fn tabs(
                                                 })
                                                 .child({
                                                     let status = computed(move || row.with(|r| r.indicator.status));
+                                                    let kinds = tab_kinds.clone();
                                                     dynamic({
                                                         let model = state.model;
                                                         let terminals = state.terminal_projection;
@@ -292,6 +296,7 @@ pub(crate) fn tabs(
                                                                         file_label: label.as_ref(),
                                                                         saved_session_labels: saved.as_ref(),
                                                                         terminals,
+                                                                        tab_kinds: &kinds,
                                                                     },
                                                                     status,
                                                                 )

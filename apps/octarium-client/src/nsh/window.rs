@@ -106,6 +106,7 @@ pub(crate) struct ViewState {
     pub(crate) close_kind_sources:
         Rc<octarium_ui_surface::window::close::CloseKindSources>,
     pub(crate) close_targets: crate::nsh::window::closing::CloseTargets,
+    pub(crate) tab_kinds: Rc<octarium_ui_surface::window::tab::TabKinds>,
     /// Dock navigation observes workspace changes, not transcript publications.
     pub(crate) selected_workspace: Memo<Option<octarium_api::WorkspaceKey>>,
     pub(crate) page: Signal<Page>,

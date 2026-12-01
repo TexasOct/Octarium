@@ -29,7 +29,7 @@ pub trait TabKind {
     fn tab<'a>(
         &self,
         identity: &'a dyn std::any::Any,
-        host: Option<&'a dyn std::any::Any>,
+        host: Option<Box<dyn std::any::Any>>,
     ) -> Option<Box<dyn Tab + 'a>>;
 }
 
@@ -48,7 +48,7 @@ impl TabKinds {
         &self,
         id: &'static str,
         identity: &'a dyn std::any::Any,
-        host: Option<&'a dyn std::any::Any>,
+        host: Option<Box<dyn std::any::Any>>,
     ) -> Option<Box<dyn Tab + 'a>> {
         self.kinds
             .iter()
@@ -96,10 +96,10 @@ mod tests {
         fn tab<'a>(
             &self,
             identity: &'a dyn Any,
-            host: Option<&'a dyn Any>,
+            host: Option<Box<dyn Any>>,
         ) -> Option<Box<dyn Tab + 'a>> {
             let identity = identity.downcast_ref::<Identity>()?;
-            let host = host?.downcast_ref::<Host>()?;
+            let host = *host?.downcast::<Host>().ok()?;
             assert_eq!(identity.0, "id");
             assert_eq!(host.0, "host");
             Some(Box::new(DemoTab("demo")))
@@ -113,9 +113,13 @@ mod tests {
         let identity = Identity("id");
         let host = Host("host");
         let tab = kinds
-            .tab("demo", &identity, Some(&host))
+            .tab("demo", &identity, Some(Box::new(host)))
             .expect("registered");
         assert_eq!(tab.title(), "demo");
-        assert!(kinds.tab("missing", &identity, Some(&host)).is_none());
+        assert!(
+            kinds
+                .tab("missing", &identity, Some(Box::new(Host("host"))))
+                .is_none()
+        );
     }
 }

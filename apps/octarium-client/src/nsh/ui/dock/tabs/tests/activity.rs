@@ -323,7 +323,7 @@ fn MarksFixture() -> impl IntoElement {
             octarium_ui_sessions::tab::SessionTab {
                 facts: octarium_ui_sessions::tab::SessionTabFacts {
                     saved: Some(octarium_ui_sessions::tab::SavedLabel {
-                        title: "marks",
+                        title: "marks".to_owned(),
                         agent: Some(TerminalAgentKind::Pi),
                     }),
                     ..Default::default()

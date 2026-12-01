@@ -25,49 +25,53 @@ pub type Copy = ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>;
 pub type CommitRename = Rc<dyn Fn(&str) -> Result<(), UiText>>;
 
 /// The session's observed settings entry, when the window has one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SettingsFacts<'a> {
-    pub agent: Option<&'a str>,
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SettingsFacts {
+    pub agent: Option<String>,
     pub history_loading: bool,
 }
 
 /// A persisted tab label: the window's saved title and adapted agent.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SavedLabel<'a> {
-    pub title: &'a str,
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SavedLabel {
+    pub title: String,
     pub agent: Option<TerminalAgentKind>,
 }
 
 /// What the window knows about one session at publication time.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct SessionTabFacts<'a> {
-    pub observed_title: Option<&'a str>,
-    pub settings: Option<SettingsFacts<'a>>,
-    pub saved: Option<SavedLabel<'a>>,
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SessionTabFacts {
+    pub observed_title: Option<String>,
+    pub settings: Option<SettingsFacts>,
+    pub saved: Option<SavedLabel>,
 }
 
-impl SessionTabFacts<'_> {
+impl SessionTabFacts {
     /// The close title and identity mark this session shows: an observed row
     /// wins unless it is still loading history, and a saved label fills a cold
     /// or unnamed session.
     pub fn merged(&self) -> (String, Option<&'static AgentMark>) {
-        let agent = match self.settings {
+        let agent = match &self.settings {
             Some(settings) if settings.agent.is_some() || !settings.history_loading => {
-                settings.agent.and_then(brand::agent_mark)
+                settings.agent.as_deref().and_then(brand::agent_mark)
             }
             _ => self
                 .saved
+                .as_ref()
                 .and_then(|label| label.agent)
                 .map(brand::adapted_mark),
         };
-        let observed = self.observed_title.unwrap_or_default();
+        let observed = self.observed_title.as_deref().unwrap_or_default();
         let loading = self
             .settings
+            .as_ref()
             .is_some_and(|settings| settings.history_loading);
         let waiting_for_title = self.observed_title.is_none()
             || (loading && (observed.trim().is_empty() || observed == "Untitled session"));
         let title = if waiting_for_title {
-            self.saved.map_or(observed, |label| label.title)
+            self.saved
+                .as_ref()
+                .map_or(observed, |label| label.title.as_str())
         } else {
             observed
         };
@@ -76,8 +80,8 @@ impl SessionTabFacts<'_> {
 }
 
 /// One session tab's presentation, close policy and rename rules.
-pub struct SessionTab<'a> {
-    pub facts: SessionTabFacts<'a>,
+pub struct SessionTab {
+    pub facts: SessionTabFacts,
     pub state: Option<RuntimeState>,
     /// The activity light, absent when the host only projects labels.
     pub status: Option<Memo<StatusLight>>,
@@ -86,7 +90,7 @@ pub struct SessionTab<'a> {
     pub commit_rename: Option<CommitRename>,
 }
 
-impl SessionTab<'_> {
+impl SessionTab {
     pub fn close_title(&self) -> String {
         self.facts.merged().0
     }
@@ -131,7 +135,7 @@ impl SessionTab<'_> {
     }
 }
 
-impl Tab for SessionTab<'_> {
+impl Tab for SessionTab {
     fn title(&self) -> String {
         Self::title(self)
     }
@@ -189,7 +193,7 @@ impl Tab for SessionTab<'_> {
     }
 }
 
-impl Closeable for SessionTab<'_> {
+impl Closeable for SessionTab {
     fn close_kind(&self) -> CloseKind {
         Self::close_kind(self)
     }
@@ -199,7 +203,7 @@ impl Closeable for SessionTab<'_> {
     }
 }
 
-impl Renamable for SessionTab<'_> {
+impl Renamable for SessionTab {
     fn label(&self) -> RenameLabel {
         RenameLabel {
             field: UiText::message(MessageId::NavigatorRenameNewName),
@@ -265,6 +269,39 @@ impl octarium_ui_surface::window::close::CloseSummary for Summary {
     }
 }
 pub const SUMMARY: Summary = Summary;
+
+/// Facts the window publishes to build a session tab.
+pub struct TabHost {
+    pub facts: SessionTabFacts,
+    pub state: Option<RuntimeState>,
+    pub status: Option<nsh_core::prelude::Memo<StatusLight>>,
+    pub copy: Option<Copy>,
+}
+
+/// This kind's tab construction.
+pub struct Kind;
+impl octarium_ui_surface::window::tab::TabKind for Kind {
+    fn id(&self) -> &'static str {
+        "session"
+    }
+
+    fn tab<'a>(
+        &self,
+        identity: &'a dyn std::any::Any,
+        host: Option<Box<dyn std::any::Any>>,
+    ) -> Option<Box<dyn Tab + 'a>> {
+        identity.downcast_ref::<octarium_api::SessionKey>()?;
+        let host = *host?.downcast::<TabHost>().ok()?;
+        Some(Box::new(SessionTab {
+            facts: host.facts,
+            state: host.state,
+            status: host.status,
+            copy: host.copy,
+            commit_rename: None,
+        }))
+    }
+}
+pub const KIND: Kind = Kind;
 
 /// Facts the window publishes for a session's close consent.
 pub struct CloseHost {

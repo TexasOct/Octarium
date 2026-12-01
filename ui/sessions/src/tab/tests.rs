@@ -2,11 +2,11 @@ use octarium_domain::workspace::TerminalAgentKind;
 
 use super::*;
 
-fn settled(title: &'static str) -> SessionTabFacts<'static> {
+fn settled(title: &'static str) -> SessionTabFacts {
     SessionTabFacts {
-        observed_title: Some(title),
+        observed_title: Some(title.to_owned()),
         settings: Some(SettingsFacts {
-            agent: Some("pi"),
+            agent: Some("pi".to_owned()),
             history_loading: false,
         }),
         saved: None,
@@ -16,7 +16,7 @@ fn settled(title: &'static str) -> SessionTabFacts<'static> {
 #[test]
 fn an_observed_row_wins_over_a_saved_label() {
     let saved = SavedLabel {
-        title: "cold",
+        title: "cold".to_owned(),
         agent: Some(TerminalAgentKind::Codex),
     };
     let facts = SessionTabFacts {
@@ -30,7 +30,7 @@ fn an_observed_row_wins_over_a_saved_label() {
 #[test]
 fn a_still_loading_session_keeps_its_saved_title_and_adapted_agent() {
     let saved = SavedLabel {
-        title: "saved name",
+        title: "saved name".to_owned(),
         agent: Some(TerminalAgentKind::Codex),
     };
     let facts = SessionTabFacts {
@@ -51,11 +51,11 @@ fn a_still_loading_session_keeps_its_saved_title_and_adapted_agent() {
 #[test]
 fn an_observed_row_without_a_known_agent_falls_back_to_the_saved_identity() {
     let saved = SavedLabel {
-        title: "saved",
+        title: "saved".to_owned(),
         agent: Some(TerminalAgentKind::Pi),
     };
     let facts = SessionTabFacts {
-        observed_title: Some("live"),
+        observed_title: Some("live".to_owned()),
         settings: Some(SettingsFacts {
             agent: None,
             history_loading: true,

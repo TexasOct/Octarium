@@ -20,14 +20,14 @@ fn fixture(
         SignalEquals::Never,
     );
     let file = Box::leak(Box::new(WorkspaceFileId::new("src/main.rs").unwrap()));
-    let label = Box::leak(Box::new(label.unwrap_or_else(|| FileTabLabel {
+    let label = label.unwrap_or_else(|| FileTabLabel {
         name: "main.rs".into(),
         directory: "src".into(),
         dirty: false,
-    })));
+    });
     FileTab {
         file,
-        label: Some(&*label),
+        label: Some(label),
         connected,
         copy: Some(copy.read_only()),
         commit_rename: commit,

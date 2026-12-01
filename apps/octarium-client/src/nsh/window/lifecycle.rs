@@ -135,11 +135,16 @@ impl ViewState {
         close_kind_sources.register(&octarium_ui_terminal::view::CLOSE_SOURCE);
         close_kind_sources.register(&octarium_ui_files::view::files::CLOSE_SOURCE);
         let close_kind_sources = Rc::new(close_kind_sources);
+        let mut tab_kinds = octarium_ui_surface::window::tab::TabKinds::default();
+        tab_kinds.register(&octarium_ui_sessions::tab::KIND);
+        tab_kinds.register(&octarium_ui_terminal::view::KIND);
+        tab_kinds.register(&octarium_ui_files::view::files::KIND);
         let state = Self {
             model,
             close_groups: Rc::new(close_groups),
             close_kind_sources: close_kind_sources.clone(),
             close_targets: crate::nsh::window::closing::CloseTargets::new(close_kind_sources),
+            tab_kinds: Rc::new(tab_kinds),
             selected_workspace,
             page: signal(Page::Workspace),
             explicit_workspace_navigation: signal(false),
