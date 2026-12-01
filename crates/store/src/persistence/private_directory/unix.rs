@@ -14,7 +14,7 @@ use std::{
 use super::{BackendError, ErrorCode, storage};
 
 #[derive(Debug)]
-pub(in crate::persistence) struct Directory(File);
+pub(crate) struct Directory(File);
 impl Directory {
     pub(in crate::persistence) fn open(path: &Path) -> Result<Self, BackendError> {
         super::super::draft_io::private_directory(path)

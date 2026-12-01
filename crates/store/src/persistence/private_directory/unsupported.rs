@@ -3,7 +3,7 @@ use std::{fs::File, path::Path};
 
 use super::{BackendError, ErrorCode, storage};
 #[derive(Debug)]
-pub(in crate::persistence) struct Directory;
+pub(crate) struct Directory;
 fn unavailable<T>() -> Result<T, BackendError> {
     Err(storage(
         ErrorCode::Unsupported,

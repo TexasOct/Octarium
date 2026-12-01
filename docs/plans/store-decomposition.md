@@ -98,6 +98,11 @@ ui/files, ui/sessions      只导出“数据类型 + 规则的 codec 接口”�
 - **S0 边界冻结**（0.5 天）：导出符号清单 + 消费者表；CI 禁止 `ui/* → store`。
 - **S1 分出 `store::base`**：迁移 private_dir/blob、原子写、版本 codec、CAS、
   instrumentation 到子模块，old 路径 re-export；行为不变；全量 store 测试。
+  - 已建立 `persistence::base` 门面（private dir/blob、原子写、锁函数）；
+    后续把文件逐个 `git mv` 进 `persistence/base/`。
+  - 审计结论：`SessionDraftStore` 已存在且按 `SessionKey` 存放 composer 草稿；
+    `FileDraft`（编辑器文件草稿）仍是 workspace 作用域，是 #4 需要改为
+    session 归属的部分。
 - **S2 后端 state 分片**：`BackendStateV6` → registry/bindings/naming 三个命名
   空间，带 V6→V7 迁移与备份；写路径先双写（旧文件只读），验证后切换。
 - **S3 client 域迁出**：layout/dock/client_store/client_state 移到 client；

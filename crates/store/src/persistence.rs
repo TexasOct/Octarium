@@ -1,4 +1,5 @@
 //! Client-local persistence domains and the split-store lifecycle.
+pub mod base;
 pub mod client_store;
 mod draft_io;
 mod drafts;
