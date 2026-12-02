@@ -1857,17 +1857,21 @@ fn commit_line_totals(
 }
 
 fn line_counts(lines: octarium_api::git::GitLineStats) -> impl IntoElement {
+    // Line totals sit beside names and secondary metadata, so they carry that
+    // same type role instead of inheriting whatever the row happens to use.
     view()
         .flex_row()
         .gap(px(space::XS))
         .flex_none()
         .child(
             text(format!("+{}", lines.added))
+                .modern_type(style::typography::SECONDARY)
                 .tabular_nums()
                 .text_color(style::color(style::ColorRole::GitAdded)),
         )
         .child(
             text(format!("−{}", lines.removed))
+                .modern_type(style::typography::SECONDARY)
                 .tabular_nums()
                 .text_color(style::color(style::ColorRole::GitDeleted)),
         )
