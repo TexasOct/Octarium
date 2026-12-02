@@ -1,21 +1,77 @@
-//! One static dispatch from a pane item to the feature tab that draws it.
-//!
-//! No `dyn` and no registry: the three feature crates own their decoration, and
-//! this is the only `match PaneItem` that builds a tab.
-use nsh_core::prelude::IntoElement;
-use nsh_core::prelude::{AnyElement, Memo};
+//! Build registered tabs from the pane item's identity and the host's current facts.
+use std::collections::HashMap;
+
+use octarium_ui_files::view::editor::FileTabLabel;
+use octarium_ui_surface::window::tab::Tab;
 use octarium_ui_theme::style::StatusLight;
 
-use super::resource::Context;
-use crate::nsh::window::pane::item::PaneItem;
+use super::*;
+use crate::nsh::window::pane::terminal::Projection;
+
+type Locale = ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>;
+
+pub(super) struct Context<'a> {
+    pub(super) copy: Locale,
+    pub(super) model: &'a Model,
+    pub(super) saved_session_labels: Option<&'a (
+        octarium_api::WorkspaceKey,
+        Rc<crate::nsh::window::SessionTabLabels>,
+    )>,
+    pub(super) file_label: Option<&'a FileTabLabel>,
+    pub(super) terminals: Signal<HashMap<u64, Projection>>,
+    pub(super) tab_kinds: &'a octarium_ui_surface::window::tab::TabKinds,
+}
+
+/// Build the tab from the registered kind, then hand back only the `Tab`
+/// capability the Dock needs.
+pub(super) fn tab<'a>(
+    item: &'a PaneItem,
+    cx: &Context<'_>,
+    status: Option<Memo<StatusLight>>,
+) -> Option<Box<dyn Tab + 'a>> {
+    let host: Box<dyn std::any::Any> = if let Some(key) = item.as_session() {
+        let cached = cx
+            .saved_session_labels
+            .filter(|(workspace, _)| workspace == &key.workspace)
+            .and_then(|(_, labels)| labels.get(&key.session.0));
+        Box::new(octarium_ui_sessions::tab::TabHost {
+            facts: cx.model.session_tab_facts(key, cached),
+            state: cx
+                .model
+                .sessions
+                .iter()
+                .find(|row| &row.key == key)
+                .map(|row| row.state.clone()),
+            status,
+            copy: Some(cx.copy),
+        })
+    } else if let Some(file) = item.as_file() {
+        Box::new(octarium_ui_files::view::files::TabHost {
+            label: cx
+                .file_label
+                .filter(|_| cx.model.active_file.as_ref() == Some(file))
+                .cloned(),
+            connected: cx.model.connected,
+            copy: Some(cx.copy),
+        })
+    } else {
+        let request = item.as_terminal()?;
+        Box::new(octarium_ui_terminal::view::TabHost {
+            projection: cx
+                .terminals
+                .with(|bindings| bindings.get(&request).cloned()),
+            agent_kind: None,
+            status,
+            copy: Some(cx.copy),
+        })
+    };
+    cx.tab_kinds.tab(item.kind(), item.identity(), Some(host))
+}
 
 pub(super) fn decoration(
     item: &PaneItem,
     cx: &Context<'_>,
     status: Memo<StatusLight>,
 ) -> AnyElement {
-    super::resource::tab(item, cx, Some(status)).map_or_else(
-        || nsh_core::prelude::view().into_element(),
-        |tab| tab.decoration(),
-    )
+    tab(item, cx, Some(status)).map_or_else(|| view().into_element(), |tab| tab.decoration())
 }

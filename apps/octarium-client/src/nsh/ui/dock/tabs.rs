@@ -25,6 +25,18 @@ struct Identity {
     incarnation: Option<u64>,
 }
 impl Identity {
+    fn capture(item: &PaneItem, model: &Model) -> Option<Self> {
+        let key = item.as_session()?;
+        let mut matches = model.sessions.iter().filter(|row| &row.key == key);
+        let row = matches.next()?;
+        matches.next().is_none().then(|| Self {
+            key: key.clone(),
+            request: model.request,
+            service: model.service.clone(),
+            incarnation: row.incarnation,
+        })
+    }
+
     fn present(&self, model: &Model) -> bool {
         model.connected
             && model.request == self.request
@@ -34,10 +46,13 @@ impl Identity {
                 .as_ref()
                 .is_some_and(|service| service.backend == self.key.workspace.backend)
             && model.selected.as_ref() == Some(&self.key.workspace)
-            && model
-                .sessions
-                .iter()
-                .any(|row| row.key == self.key && row.incarnation == self.incarnation)
+            && {
+                let mut matches = model.sessions.iter().filter(|row| row.key == self.key);
+                matches
+                    .next()
+                    .is_some_and(|row| row.incarnation == self.incarnation)
+                    && matches.next().is_none()
+            }
     }
 }
 // Menus can outlive the frame that opened them. Admission is fenced
@@ -67,8 +82,11 @@ impl MenuScope {
 struct TabRow {
     item: PaneItem,
     scope: MenuScope,
-    presentation: resource::Presentation,
-    target: resource::Target,
+    title: String,
+    close_title: String,
+    accessibility: String,
+    dirty: bool,
+    identity: Option<Identity>,
     indicator: Indicator,
 }
 
@@ -131,7 +149,7 @@ pub(crate) fn tabs(
         items.with(|items| {
             model.with(|model| {
                 let label = file_label.get();
-                let cx = resource::Context {
+                let cx = dispatch::Context {
                     copy,
                     model,
                     file_label: label.as_ref(),
@@ -142,7 +160,17 @@ pub(crate) fn tabs(
                 items
                     .iter()
                     .map(|item| {
-                        let (presentation, target) = resource::project(item, &cx);
+                        let (title, close_title, accessibility, dirty) =
+                            dispatch::tab(item, &cx, None)
+                                .map(|tab| {
+                                    (
+                                        tab.title(),
+                                        tab.close_title(),
+                                        tab.accessibility(),
+                                        tab.dirty(),
+                                    )
+                                })
+                                .unwrap_or_default();
                         let indicator = model
                             .selected
                             .as_ref()
@@ -152,8 +180,11 @@ pub(crate) fn tabs(
                         TabRow {
                             item: item.clone(),
                             scope: MenuScope::capture(model),
-                            presentation,
-                            target,
+                            title,
+                            close_title,
+                            accessibility,
+                            dirty,
+                            identity: Identity::capture(item, model),
                             indicator,
                         }
                     })
@@ -195,7 +226,7 @@ pub(crate) fn tabs(
                                 let unavailable = computed(move || {
                                     row.with(|row| {
                                         !model.with(|model| row.scope.present(model))
-                                            || row.target.identity.as_ref().is_some_and(|identity| {
+                                            || row.identity.as_ref().is_some_and(|identity| {
                                                 !model.with(|model| identity.present(model))
                                             })
                                     })
@@ -204,7 +235,7 @@ pub(crate) fn tabs(
                                 let select = pane.clone();
                                 let close = pane.clone();
                                 let close_disabled = computed(move || {
-                                    disabled.get() || row.with(|row| row.target.session && row.target.identity.is_none())
+                                    disabled.get() || row.with(|row| row.item.as_session().is_some() && row.identity.is_none())
                                 });
                                 let tab_ref = element_ref();
                                 state.dock_drag.register_tab(
@@ -290,7 +321,7 @@ pub(crate) fn tabs(
                                                                 let saved = saved.get();
                                                                 dispatch::decoration(
                                                                     &item,
-                                                                    &resource::Context {
+                                                                    &dispatch::Context {
                                                                         copy,
                                                                         model: m,
                                                                         file_label: label.as_ref(),
@@ -305,7 +336,7 @@ pub(crate) fn tabs(
                                                     })
                                                 })
                                                 .child(when(
-                                                    move || row.get().presentation.dirty,
+                                                    move || row.get().dirty,
                                                     || {
                                                         view()
                                                             .flex_none()
@@ -317,7 +348,7 @@ pub(crate) fn tabs(
                                                     },
                                                 ))
                                                 .child(
-                                                    text(move || row.get().presentation.title)
+                                                    text(move || row.get().title)
                                                         .min_w(px(0.0))
                                                         .flex_shrink(1.0)
                                                         .truncate(),
@@ -405,7 +436,7 @@ pub(crate) fn tabs(
                                                                         MessageId::WorkspaceCloseTabNamed,
                                                                         &[(
                                                                             "title",
-                                                                            UiValue::Text(row.presentation.close_title),
+                                                                            UiValue::Text(row.close_title),
                                                                         )],
                                                                     )
                                                                 })
@@ -576,7 +607,7 @@ fn tr(copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>, id: MessageId) -> Stri
     copy.with(|i18n| i18n.borrow_mut().tr(id, &[]))
 }
 fn tab_label(copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>, row: &TabRow) -> String {
-    let mut label = row.presentation.accessibility.clone();
+    let mut label = row.accessibility.clone();
     // Failure is announced; running is conveyed by the live light and the
     // conversation itself, so it does not stack onto every tab name.
     if row.indicator.status == StatusLight::Error {
@@ -597,6 +628,5 @@ fn tab_label(copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>, row: &TabRow) -
 }
 mod commands;
 mod dispatch;
-mod resource;
 #[cfg(test)]
 mod tests;
