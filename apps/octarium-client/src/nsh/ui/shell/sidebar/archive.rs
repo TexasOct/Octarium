@@ -252,12 +252,19 @@ pub(crate) fn modal(
                     dialog::card(620.0)
                         .test_id("archive-card")
                         .h(move || {
-                            let available = (viewport::size().height.0 - 2.0 * dialog::gutter()).max(0.0);
+                            // A host that draws the app in a window of its own
+                            // reports that window instead of the app's, so a
+                            // report that cannot hold the dialog bounds nothing.
                             let natural = header_height.get()
                                 + controls_height.get()
                                 + list_height.get()
                                 + 2.0 * dimension::BORDER;
-                            px(natural.min(available.min(600.0)))
+                            let bounded = viewport::room(
+                                viewport::size().height.0,
+                                2.0 * dialog::gutter(),
+                                dimension::VIEWPORT_BOUNDING_FLOOR,
+                            );
+                            px(natural.min(bounded.map_or(600.0, |room| room.min(600.0))))
                         })
                         .element_ref(&card_region)
                         .on_layout(move |_: &Bounds<Points>| {
