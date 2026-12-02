@@ -74,8 +74,17 @@ fn stack(items: Memo<Vec<Section>>, width: ReadSignal<Option<f32>>, copy: ViewCo
                 .margin(px(space::MD))
                 .popup_style(|s| {
                     s.modern_menu_card().w(move || {
-                        px(dimension::TRANSCRIPT_MEDIA_POPUP_WIDTH
-                            .min((viewport::size().width.0 - 2.0 * space::MD).max(0.0)))
+                        // A host that draws the app in a window of its own
+                        // reports that window instead of the app's; a report
+                        // that cannot hold the popup bounds nothing.
+                        px(viewport::room(
+                            viewport::size().width.0,
+                            2.0 * space::MD,
+                            dimension::MENU_MIN_WIDTH,
+                        )
+                        .map_or(dimension::TRANSCRIPT_MEDIA_POPUP_WIDTH, |room| {
+                            dimension::TRANSCRIPT_MEDIA_POPUP_WIDTH.min(room)
+                        }))
                     })
                 })
                 .trigger(
@@ -100,8 +109,14 @@ fn stack(items: Memo<Vec<Section>>, width: ReadSignal<Option<f32>>, copy: ViewCo
                         .w_full()
                         .min_h(px(0.0))
                         .max_h(move || {
-                            px(dimension::TRANSCRIPT_MEDIA_POPUP_HEIGHT
-                                .min(viewport::size().height.0 * 0.5))
+                            px(viewport::room(
+                                viewport::size().height.0,
+                                0.0,
+                                dimension::VIEWPORT_BOUNDING_FLOOR,
+                            )
+                            .map_or(dimension::TRANSCRIPT_MEDIA_POPUP_HEIGHT, |room| {
+                                dimension::TRANSCRIPT_MEDIA_POPUP_HEIGHT.min(room * 0.5)
+                            }))
                         })
                         .child(view().flex_col().w_full().child(each(
                             move || items.get(),
@@ -297,6 +312,16 @@ fn file_icon() -> AnyElement {
         .into_element()
 }
 
+/// The room the file preview may take from the reported window, when that
+/// report can bound a dialog at all.
+fn preview_room() -> Option<f32> {
+    viewport::room(
+        viewport::size().height.0,
+        0.0,
+        dimension::VIEWPORT_BOUNDING_FLOOR,
+    )
+}
+
 fn file_title(copy: ViewCopy, name: &str) -> String {
     copy.with(|i18n| {
         i18n.borrow_mut().tr(
@@ -399,8 +424,14 @@ fn file_preview(
                 .gap(px(space::MD))
                 .p(px(space::MD))
                 .w(move || {
-                    px((viewport::size().width.0 - 2.0 * space::MD)
-                        .clamp(0.0, dimension::READING_MAX))
+                    px(viewport::room(
+                        viewport::size().width.0,
+                        2.0 * space::MD,
+                        dimension::MENU_MIN_WIDTH,
+                    )
+                    .map_or(dimension::READING_MAX, |room| {
+                        room.clamp(0.0, dimension::READING_MAX)
+                    }))
                 })
                 .child(
                     view()
@@ -431,7 +462,11 @@ fn file_preview(
                     scroll()
                         .w_full()
                         .min_h(px(0.0))
-                        .max_h(move || px(viewport::size().height.0 * 0.65))
+                        // No cap when the report cannot bound the dialog.
+                        .style_when(
+                            move || preview_room().is_some(),
+                            |s| s.max_h(move || px(preview_room().unwrap_or_default() * 0.65)),
+                        )
                         .child(
                             text(SharedString::from(file.text))
                                 .w_full()
