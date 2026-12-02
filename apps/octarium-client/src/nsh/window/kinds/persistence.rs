@@ -1,6 +1,9 @@
 //! Persisted payload for each built-in kind: the only place that turns a live
 //! tab into its stored form.
-use octarium_api::WorkspaceKey;
+use std::rc::Rc;
+
+use octarium_api::{SessionKey, WorkspaceKey};
+use octarium_domain::SessionId;
 use octarium_domain::workspace::{SessionTabLabel, SessionTabLabels, WorkspacePanelPayload};
 
 use crate::nsh::window::{ViewState, model::Model, pane::item::PaneItem};
@@ -98,4 +101,69 @@ pub(crate) fn decode(
         }
         _ => Err("Saved desktop contains unsupported tabs; original layout retained".into()),
     }
+}
+
+/// Retain the latest label map across row-less publications, even before the
+/// debounced checkpoint reaches disk.
+pub(crate) fn remember_labels(
+    state: &ViewState,
+    workspace: &WorkspaceKey,
+    labels: &SessionTabLabels,
+) {
+    let unchanged = state.saved_session_tab_labels.with_untracked(|saved| {
+        saved
+            .as_ref()
+            .is_some_and(|(scope, previous)| scope == workspace && previous.as_ref() == labels)
+    });
+    if !unchanged {
+        state
+            .saved_session_tab_labels
+            .set(Some((workspace.clone(), Rc::new(labels.clone()))));
+    }
+}
+
+/// The saved labels for `workspace`, when the window still holds them.
+pub(crate) fn saved_labels(
+    state: &ViewState,
+    workspace: &WorkspaceKey,
+) -> Option<Rc<SessionTabLabels>> {
+    state.saved_session_tab_labels.with_untracked(|saved| {
+        saved
+            .as_ref()
+            .filter(|(scope, _)| scope == workspace)
+            .map(|(_, labels)| labels.clone())
+    })
+}
+
+/// Session tabs the reader explicitly closed, sorted and deduplicated.
+pub(crate) fn closed_session_tab_ids(
+    state: &ViewState,
+    workspace: &WorkspaceKey,
+) -> Vec<SessionId> {
+    let mut ids: Vec<_> = state.closed_tabs.with_untracked(|closed| {
+        closed
+            .iter()
+            .filter(|(key, _)| key == workspace)
+            .filter_map(|(_, item)| item.as_session().map(|session| session.session.clone()))
+            .collect()
+    });
+    ids.sort_by(|a, b| a.0.cmp(&b.0));
+    ids.dedup();
+    ids
+}
+
+/// Restore the explicit-close memory of a saved layout.
+pub(crate) fn restore_closed_tabs(state: &ViewState, workspace: &WorkspaceKey, ids: &[SessionId]) {
+    state.closed_tabs.update(|closed| {
+        closed.retain(|(key, _)| key != workspace);
+        closed.extend(ids.iter().map(|session| {
+            (
+                workspace.clone(),
+                PaneItem::session(SessionKey {
+                    workspace: workspace.clone(),
+                    session: session.clone(),
+                }),
+            )
+        }));
+    });
 }

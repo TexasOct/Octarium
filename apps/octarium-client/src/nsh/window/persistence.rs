@@ -122,7 +122,7 @@ impl Retained {
         let mut layout = state.try_dock_snapshot(workspace)?;
         // Retain the latest labels across row-less publications, even before
         // the debounced checkpoint reaches disk.
-        state.remember_session_tab_labels(workspace, &layout.session_tab_labels);
+        super::kinds::persistence::remember_labels(state, workspace, &layout.session_tab_labels);
         // Mounting a native target and its focus acknowledgement are asynchronous.
         // A temporary pane fallback must not overwrite the saved content target.
         if let Some(focus) = &self.focus_pending
@@ -154,18 +154,6 @@ impl Retained {
 }
 
 impl ViewState {
-    fn remember_session_tab_labels(&self, workspace: &WorkspaceKey, labels: &SessionTabLabels) {
-        let unchanged = self.saved_session_tab_labels.with_untracked(|saved| {
-            saved
-                .as_ref()
-                .is_some_and(|(scope, previous)| scope == workspace && previous.as_ref() == labels)
-        });
-        if !unchanged {
-            self.saved_session_tab_labels
-                .set(Some((workspace.clone(), Rc::new(labels.clone()))));
-        }
-    }
-
     /// Selection is not a workspace grant. Stage only the resource-neutral
     /// split geometry; never invoke restore_dock (which can admit opens) here.
     pub(super) fn stage_workspace_frame(&self, workspace: &WorkspaceKey) {
@@ -455,32 +443,19 @@ impl ViewState {
             }
             Some(())
         }
+        let saved = super::kinds::persistence::saved_labels(self, workspace);
         self.model.with_untracked(|model| {
-            self.saved_session_tab_labels.with_untracked(|saved| {
-                let saved = saved
-                    .as_ref()
-                    .filter(|(key, _)| key == workspace)
-                    .map(|(_, labels)| labels.as_ref());
-                fill(
-                    self,
-                    &mut layout.root,
-                    model,
-                    workspace,
-                    saved,
-                    &mut layout.session_tab_labels,
-                )
-            })
+            fill(
+                self,
+                &mut layout.root,
+                model,
+                workspace,
+                saved.as_deref(),
+                &mut layout.session_tab_labels,
+            )
         })?;
-        layout.closed_session_tab_ids = self.closed_tabs.with_untracked(|closed| {
-            let mut ids: Vec<_> = closed
-                .iter()
-                .filter(|(key, _)| key == workspace)
-                .filter_map(|(_, item)| item.as_session().map(|session| session.session.clone()))
-                .collect();
-            ids.sort_by(|a, b| a.0.cmp(&b.0));
-            ids.dedup();
-            ids
-        });
+        layout.closed_session_tab_ids =
+            super::kinds::persistence::closed_session_tab_ids(self, workspace);
         layout.focus = self
             .focused_content
             .with_untracked(|focused| {
@@ -656,19 +631,12 @@ impl ViewState {
         // Never recycle retired registry indices when restoring a smaller tree.
         tree.reserve_leaf_ids(self.leaves.with_untracked(Vec::len));
         batch(|| {
-            self.closed_tabs.update(|closed| {
-                closed.retain(|(key, _)| key != workspace);
-                closed.extend(layout.closed_session_tab_ids.iter().map(|session| {
-                    (
-                        workspace.clone(),
-                        PaneItem::session(SessionKey {
-                            workspace: workspace.clone(),
-                            session: session.clone(),
-                        }),
-                    )
-                }));
-            });
-            self.remember_session_tab_labels(workspace, &layout.session_tab_labels);
+            super::kinds::persistence::restore_closed_tabs(
+                self,
+                workspace,
+                &layout.closed_session_tab_ids,
+            );
+            super::kinds::persistence::remember_labels(self, workspace, &layout.session_tab_labels);
             self.placements.set(placements);
             self.topology.set(tree);
             self.restore_leaf_selections(workspace);
