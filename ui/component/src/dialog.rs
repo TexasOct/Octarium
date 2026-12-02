@@ -7,9 +7,13 @@ use octarium_ui_theme::{
     style::{
         self, ColorRole, ModernStyled, SurfaceRole, dimension, shape, space, typography, weight,
     },
+    viewport,
 };
 
 use crate::button::{ButtonSize, ButtonTone, icon_button, reactive_button};
+
+#[cfg(test)]
+mod tests;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DialogAction {
@@ -41,11 +45,19 @@ pub fn overlay(layer: i32) -> View {
 }
 
 pub fn gutter() -> f32 {
-    let viewport = window();
-    if viewport.width.0 <= breakpoint::COMPACT || viewport.height.0 <= breakpoint::COMPACT {
-        space::MD
-    } else {
-        space::LG
+    let window = window();
+    // A host that draws the dialog in a window of its own reports that window,
+    // which is not the one the gutter is chosen against: an unusable report
+    // keeps the desktop gutter.
+    let width = viewport::room(window.width.0, 0.0, dimension::VIEWPORT_BOUNDING_FLOOR);
+    let height = viewport::room(window.height.0, 0.0, dimension::VIEWPORT_BOUNDING_FLOOR);
+    match (width, height) {
+        (Some(width), Some(height))
+            if width <= breakpoint::COMPACT || height <= breakpoint::COMPACT =>
+        {
+            space::MD
+        }
+        _ => space::LG,
     }
 }
 

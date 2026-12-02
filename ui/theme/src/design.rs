@@ -911,6 +911,12 @@ pub mod dimension {
     pub const COMPOSER_POPUP_INSET: f32 = 5.25;
     pub const MENU_ICON: f32 = 14.0;
     pub const MENU_MIN_WIDTH: f32 = 216.0;
+    /// The smallest window extent that can bound a popup or dialog at all.
+    ///
+    /// A host that draws the app inside a window of its own reports *that*
+    /// window as the viewport, so a report below this is not the window the app
+    /// draws in and must not shrink anything that is placed against it.
+    pub const VIEWPORT_BOUNDING_FLOOR: f32 = 120.0;
     pub const PICKER_SEARCH_MARGIN_X: f32 = 2.25;
     pub const PICKER_SEARCH_MARGIN_TOP: f32 = 2.25;
     pub const PICKER_SEARCH_MARGIN_BOTTOM: f32 = 3.75;

@@ -66,6 +66,20 @@ pub fn size() -> Size<Points> {
     )
 }
 
+/// The window's extent along one axis, less `inset`, when the host's report can
+/// bound anything there.
+///
+/// A host that draws the app inside a window of its own reports *that* window
+/// as the viewport — the GPUI Fast host reports the invisible 1 × 1 point runner
+/// window it hosts the engine in, or nothing before that lays out — so geometry
+/// placed against the report collapses to its own padding. Room that no popup,
+/// dialog or image fits in bounds nothing: `None` leaves the caller's own limits
+/// in charge. `floor` is the smallest room the caller's content could use.
+pub fn room(axis: f32, inset: f32, floor: f32) -> Option<f32> {
+    let room = axis - inset;
+    (room.is_finite() && room >= floor).then_some(room)
+}
+
 /// Whether the window is being resized right now.
 ///
 /// Work that only has to land at the size the drag ends on can wait: a program's
