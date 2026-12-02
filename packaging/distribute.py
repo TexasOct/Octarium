@@ -18,6 +18,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "target/distribution/octarium-only"
 BINARIES = ("octarium", "octarium-daemon", "octarium-supervisor")
+# The macOS NSH client hosts: `gpui` (GPUI Fast) and `appkit`. They differ only
+# in the client binary; the daemon and supervisor are the same.
+CLIENT_HOSTS = ("gpui", "appkit")
 VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"][
     "version"
 ]
@@ -234,7 +237,7 @@ def notarize(dmg, stage, profile):
     run("xcrun", "stapler", "validate", dmg)
 
 
-def macos(stage, binary, daemon, supervisor, release=None):
+def macos(stage, binary, daemon, supervisor, release=None, host="gpui"):
     app = stage / "Octarium.app"
     c = app / "Contents"
     (c / "MacOS").mkdir(parents=True)
@@ -300,7 +303,7 @@ def macos(stage, binary, daemon, supervisor, release=None):
     shutil.copytree(app, image / app.name, symlinks=True)
     (image / "Applications").symlink_to("/Applications")
     label = "signed" if identity else "unsigned"
-    dmg = stage / f"Octarium-{VERSION}-macos-arm64-{label}.dmg"
+    dmg = stage / f"Octarium-{VERSION}-macos-arm64-{host}-{label}.dmg"
     run(
         "hdiutil",
         "create",
@@ -476,12 +479,15 @@ def verify_layout(root):
     print(f"Octarium-only layout passed: {root}", flush=True)
 
 
-def build_binaries():
-    """Use Cargo artifact paths for all companions, including target-dir overrides."""
+def build_binaries(host):
+    """Use Cargo artifact paths for all companions, including target-dir overrides.
+
+    `host` picks the macOS NSH client host: `gpui` (GPUI Fast) or `appkit`.
+    """
     names = BINARIES
     messages = run(
         "cargo", "build", "--profile", "dist", "--locked",
-        *(["--no-default-features", "--features", "octarium-client/gpui"]
+        *(["--no-default-features", "--features", f"octarium-client/{host}"]
           if platform.system() == "Darwin" else []),
         "-p", "octarium-client", "-p", "octarium-daemon", "-p", "octarium-supervisor",
         "--bin", names[0], "--bin", names[1], "--bin", names[2], "--message-format=json",
@@ -513,6 +519,11 @@ def main():
         help="Internal build output parent (a fresh platform subdirectory is required)",
     )
     parser.add_argument(
+        "--client-host",
+        choices=CLIENT_HOSTS,
+        help="macOS NSH client host to package (default: gpui, the packaged host)",
+    )
+    parser.add_argument(
         "--formal-release",
         action="store_true",
         help="Require macOS Developer ID, expected publisher and notarization",
@@ -522,6 +533,8 @@ def main():
         args.verify or args.output_dir or platform.system() != "Darwin" or platform.machine() != "arm64"
     ):
         parser.error("--formal-release requires a native macOS arm64 build")
+    if args.client_host and platform.system() != "Darwin":
+        parser.error("--client-host picks a macOS NSH host")
     release = release_config() if args.formal_release else None
     if args.verify:
         verify_layout(args.verify)
@@ -529,23 +542,24 @@ def main():
     native = {("Darwin", "arm64"): "darwin-arm64", ("Linux", "x86_64"): "linux-x64"}[
         (platform.system(), platform.machine())
     ]
+    host = args.client_host or "gpui"
     stage = Path(args.output_dir or OUT) / native
     if stage.exists():
         parser.error(f"Output already exists: {stage}; use a fresh --output-dir")
     stage.mkdir(parents=True, exist_ok=False)
-    binary, daemon, supervisor = build_binaries()
+    binary, daemon, supervisor = build_binaries(host)
     provenance = {
         "source_commit": run("git", "rev-parse", "HEAD", cwd=ROOT),
         "source_dirty": bool(run("git", "status", "--porcelain", cwd=ROOT)),
         "rust": run("rustc", "--version"),
         "target": native,
-        "client_host": "gpui" if native == "darwin-arm64" else "appkit",
+        "client_host": host if native == "darwin-arm64" else "appkit",
         "cargo_lock_sha256": sha(ROOT / "Cargo.lock"),
         "payload": "Octarium client, daemon and local supervisor only; user-managed Node/Pi/plugins",
     }
     collect_notices(stage, native)
     artifacts = (
-        macos(stage, binary, daemon, supervisor, release)
+        macos(stage, binary, daemon, supervisor, release, host)
         if native == "darwin-arm64"
         else linux(stage, binary, daemon, supervisor)
     )

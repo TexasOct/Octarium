@@ -128,7 +128,7 @@ class ReleaseGates(unittest.TestCase):
         self.addCleanup(os.chdir, previous)
         path = Path("release-candidate")
         path.mkdir()
-        dmg = "Octarium-0.1.0-macos-arm64-signed.dmg"
+        dmg = "Octarium-0.1.0-macos-arm64-gpui-signed.dmg"
         (path / dmg).write_bytes(b"fixture")
         digest = hashlib.sha256(b"fixture").hexdigest()
         provenance = {
@@ -136,6 +136,7 @@ class ReleaseGates(unittest.TestCase):
             "source_dirty": False,
             "target": "darwin-arm64",
             "mode": "formal-release",
+            "client_host": "gpui",
             "artifacts": {dmg: digest},
             "team_id": "TEAM",
             "bundle_id": "example.app",
@@ -150,6 +151,15 @@ class ReleaseGates(unittest.TestCase):
         ):
             ci.candidate()
             self.assertTrue(Path("release-notes.md").exists())
+            # A candidate whose provenance names no packaged host cannot decide
+            # which artifact the release publishes.
+            restated = path / "build-provenance.json"
+            restated.write_text(
+                json.dumps({k: v for k, v in provenance.items() if k != "client_host"})
+            )
+            with self.assertRaises(RuntimeError):
+                ci.candidate()
+            restated.write_text(json.dumps(provenance))
             (path / "notary-submit.json").write_text('{"status":"Invalid","id":"id"}')
             with self.assertRaises(RuntimeError):
                 ci.candidate()

@@ -466,7 +466,25 @@ class FormalReleaseTests(unittest.TestCase):
             patch.object(distribute, "run", return_value=artifacts),
             self.assertRaisesRegex(RuntimeError, "octarium-supervisor"),
         ):
-            distribute.build_binaries()
+            distribute.build_binaries("gpui")
+
+    def test_each_client_host_builds_its_own_feature_set(self):
+        for host in distribute.CLIENT_HOSTS:
+            calls = []
+
+            def fake(*a, **kw):
+                calls.append(a)
+                return ""
+
+            with (
+                patch.object(distribute.platform, "system", return_value="Darwin"),
+                patch.object(distribute, "run", side_effect=fake),
+                self.assertRaisesRegex(RuntimeError, "current Octarium executable"),
+            ):
+                distribute.build_binaries(host)
+            build = next(a for a in calls if a[:2] == ("cargo", "build"))
+            self.assertIn("--no-default-features", build)
+            self.assertIn(f"octarium-client/{host}", build)
 
     def test_staple_retries_are_bounded(self):
         with tempfile.TemporaryDirectory() as temp:

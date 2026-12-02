@@ -13,6 +13,10 @@ import sys
 import tomllib
 from pathlib import Path
 
+# The macOS NSH client hosts `packaging/distribute.py` can package. A formal
+# candidate names the one it was built with in its own artifact name.
+CLIENT_HOSTS = ("gpui", "appkit")
+
 
 def run(*args):
     if args[0] == "git" and os.environ.get("GH_TOKEN"):
@@ -199,8 +203,13 @@ def cleanup():
 
 def candidate():
     path = Path("release-candidate")
-    dmg = f"Octarium-{required('RELEASE_VERSION')}-macos-arm64-signed.dmg"
     provenance = json.loads((path / "build-provenance.json").read_text())
+    # The artifact carries the NSH client host it was packaged with; read it from
+    # the candidate's own provenance so the gate checks the name it was built for.
+    host = provenance.get("client_host")
+    if host not in CLIENT_HOSTS:
+        raise RuntimeError("Formal candidate names no packaged NSH client host")
+    dmg = f"Octarium-{required('RELEASE_VERSION')}-macos-arm64-{host}-signed.dmg"
     digest = hashlib.sha256((path / dmg).read_bytes()).hexdigest()
     expected = {
         "source_commit": required("RELEASE_COMMIT"),
