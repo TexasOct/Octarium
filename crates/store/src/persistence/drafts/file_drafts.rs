@@ -98,11 +98,27 @@ impl GenerationDraftStore {
             return Ok((0, Vec::new()));
         }
         let legacy_db_path = self.workspace_dir().join("drafts.redb");
-        if !legacy_db_path.exists() {
+        let legacy_json_dir = self.workspace_dir();
+        let legacy_store = self.legacy_workspace_store();
+        let (mut legacy_drafts, mut warnings) = if legacy_db_path.exists() {
+            legacy_store.load_workspace(self.scope.workspace(), None)
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        let (json_drafts, json_warnings) =
+            DraftStore::new(legacy_json_dir).load_workspace(self.scope.workspace());
+        warnings.extend(json_warnings);
+        for draft in json_drafts {
+            if !legacy_drafts
+                .iter()
+                .any(|existing| existing.file_id == draft.file_id)
+            {
+                legacy_drafts.push(draft);
+            }
+        }
+        if !legacy_db_path.exists() && legacy_drafts.is_empty() && warnings.is_empty() {
             return Ok((0, Vec::new()));
         }
-        let legacy_store = self.legacy_workspace_store();
-        let (legacy_drafts, warnings) = legacy_store.load_workspace(self.scope.workspace(), None);
         let attributed: Vec<FileDraft> = legacy_drafts
             .into_iter()
             .filter(|draft| {
