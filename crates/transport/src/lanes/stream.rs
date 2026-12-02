@@ -10,6 +10,9 @@ use octarium_protocol::{FrameHeader, HEADER_BYTES, Limits};
 
 use crate::{DuplexTransport, FrameLane, Transport, TransportError};
 
+const READ_CHUNK_BYTES: usize = 8192;
+const RETAINED_READ_CAPACITY: usize = 256 * 1024;
+
 /// OS socket stream capable of blocking handshakes and nonblocking readiness splitting.
 pub trait StreamSocket: Read + Write + AsRawFd + Send + Sized + 'static {
     fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()>;
@@ -203,14 +206,24 @@ impl<S: StreamSocket> Transport for StreamTransport<S> {
 }
 
 impl<S: StreamSocket> StreamTransport<S> {
+    fn take_frame(&mut self, length: usize) -> Vec<u8> {
+        if self.read_buffer.capacity() > RETAINED_READ_CAPACITY {
+            let mut frame = std::mem::take(&mut self.read_buffer);
+            self.read_buffer = frame.split_off(length);
+            frame
+        } else {
+            self.read_buffer.drain(..length).collect()
+        }
+    }
+
     fn try_next_frame(&mut self) -> Result<Option<Vec<u8>>, TransportError> {
         loop {
             if let Some(expected) = self.buffered_frame_len()?
                 && self.read_buffer.len() >= expected
             {
-                return Ok(Some(self.read_buffer.drain(..expected).collect()));
+                return Ok(Some(self.take_frame(expected)));
             }
-            let mut chunk = [0_u8; 8192];
+            let mut chunk = [0_u8; READ_CHUNK_BYTES];
             match self.stream.read(&mut chunk) {
                 Ok(0) if self.read_buffer.is_empty() => return Err(TransportError::Closed),
                 Ok(0) => {
@@ -261,7 +274,7 @@ impl<S: StreamSocket> StreamTransport<S> {
             if let Some(expected) = self.buffered_frame_len()?
                 && self.read_buffer.len() >= expected
             {
-                return Ok(self.read_buffer.drain(..expected).collect());
+                return Ok(self.take_frame(expected));
             }
             if self.split || deadline.is_some() {
                 let remaining =
@@ -273,7 +286,7 @@ impl<S: StreamSocket> StreamTransport<S> {
                     continue;
                 }
             }
-            let mut chunk = [0_u8; 8192];
+            let mut chunk = [0_u8; READ_CHUNK_BYTES];
             match self.stream.read(&mut chunk) {
                 Ok(0) if self.read_buffer.is_empty() => return Err(TransportError::Closed),
                 Ok(0) => {
