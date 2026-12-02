@@ -5,6 +5,9 @@
 //! window state.
 use octarium_i18n::message::{MessageId, UiText};
 
+#[cfg(test)]
+mod tests;
+
 /// One structured item rendered inside a close confirmation dialog (for
 /// example a count of running sessions or unsaved files).
 #[derive(Clone, Debug, PartialEq)]
