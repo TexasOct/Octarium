@@ -293,6 +293,7 @@ pub(crate) fn inline_file_rename(
                     Some(FileMutation::Rename {
                         scope: target_scope,
                         key: target_key,
+                        tab_guard: None,
                         ..
                     }) if target_scope == scope && target_key == key
                 )
@@ -313,6 +314,7 @@ pub(crate) fn inline_file_rename(
                             token,
                             scope: target_scope,
                             key: target_key,
+                            tab_guard: None,
                             ..
                         }) if target_scope == &scope && target_key == &key => {
                             vec![token.clone()]
@@ -322,105 +324,117 @@ pub(crate) fn inline_file_rename(
                 },
                 Rc::as_ptr,
                 move |_, _| {
-                    let Some(FileMutation::Rename {
-                        token,
-                        is_directory,
-                        current_name,
-                        value,
-                        composing,
-                        pending,
-                        error,
-                        ..
-                    }) = current.get_untracked()
-                    else {
+                    let Some(mutation) = current.get_untracked() else {
                         return view().into_element();
                     };
-                    let tr = move |id| copy.with(|i| i.borrow_mut().tr(id, &[]));
-                    let guarded = form_state.clone();
-                    let enter = form_state.clone();
-                    let cancel = form_state.clone();
-                    let unchanged_name = current_name.clone();
-                    let valid = computed(move || {
-                        octarium_ui_files::view::files::RenameDraft {
-                            current: &unchanged_name,
-                            candidate: &value.get(),
-                        }
-                        .confirmable()
-                    });
-                    let select_end = Some(octarium_ui_files::view::files::rename_caret_end(
-                        &current_name,
-                        is_directory,
-                    ));
-                    inline_naming(
-                        NamingForm {
-                            value,
-                            composing,
-                            title: Rc::new(move || tr(MessageId::FileResourceRename)),
-                            confirm_label: Rc::new(move || tr(MessageId::NavigatorSave)),
-                            dismiss_label: Rc::new(move || tr(MessageId::NoticeDismiss)),
-                            check_label: Rc::new(move || tr(MessageId::NavigatorRenameCheck)),
-                            editable: computed(move || !pending.get()),
-                            confirmable: computed(move || {
-                                !composing.get() && !pending.get() && valid.get()
-                            }),
-                            cancellable: computed(move || !composing.get() && !pending.get()),
-                            check_visible: computed(|| false),
-                            check_enabled: computed(|| false),
-                            current: Rc::new(move || guarded.file_mutation_is_current(&token)),
-                            changed: Rc::new(move |next| {
-                                batch(|| {
-                                    value.set(next);
-                                    if error.get_untracked().is_some() {
-                                        error.set(None);
-                                    }
-                                });
-                            }),
-                            confirm: Rc::new(move || enter.confirm_file_rename()),
-                            dismiss: Rc::new(move || cancel.dismiss_file_mutation()),
-                            check: Rc::new(|| {}),
-                            status: Rc::new(move || {
-                                let draft = octarium_ui_files::view::files::RenameDraft {
-                                    current: &current_name,
-                                    candidate: &value.get(),
-                                };
-                                match draft.status(pending.get(), error.get().as_deref()) {
-                                    octarium_ui_files::view::files::RenameStatus::Pending => {
-                                        (tr(MessageId::FileResourceRenamePending), ColorRole::Muted)
-                                    }
-                                    octarium_ui_files::view::files::RenameStatus::Failed(
-                                        reason,
-                                    ) => (
-                                        copy.with(|i| {
-                                            i.borrow_mut().tr(
-                                                MessageId::FileResourceRenameFailed,
-                                                &[(
-                                                    "reason",
-                                                    octarium_i18n::message::UiValue::Text(reason),
-                                                )],
-                                            )
-                                        }),
-                                        ColorRole::Danger,
-                                    ),
-                                    octarium_ui_files::view::files::RenameStatus::Invalid => {
-                                        (tr(MessageId::FileCreateInvalid), ColorRole::Danger)
-                                    }
-                                    octarium_ui_files::view::files::RenameStatus::Idle => {
-                                        (String::new(), ColorRole::Muted)
-                                    }
-                                }
-                            }),
-                        },
-                        move || tr(MessageId::NavigatorRenameNewName),
-                        if is_directory { "folder" } else { "file" },
-                        InlineNamingOptions { depth, select_end },
-                    )
-                    .into_element()
+                    file_rename_form(form_state.clone(), mutation, Some(depth), copy)
                 },
             )
             .into_element()
         },
     );
     octarium_ui_files::view::files::InlineRename { active, slot }
+}
+
+fn file_rename_form(
+    state: ViewState,
+    mutation: crate::nsh::window::files::mutate::FileMutation,
+    depth: Option<usize>,
+    copy: ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
+) -> AnyElement {
+    use crate::nsh::window::files::mutate::FileMutation;
+    let FileMutation::Rename {
+        token,
+        is_directory,
+        current_name,
+        value,
+        composing,
+        pending,
+        error,
+        ..
+    } = mutation
+    else {
+        return view().into_element();
+    };
+    let tr = move |id| copy.with(|i| i.borrow_mut().tr(id, &[]));
+    let guarded = state.clone();
+    let enter = state.clone();
+    let cancel = state.clone();
+    let unchanged_name = current_name.clone();
+    let valid = computed(move || {
+        octarium_ui_files::view::files::RenameDraft {
+            current: &unchanged_name,
+            candidate: &value.get(),
+        }
+        .confirmable()
+    });
+    let current_token = token.clone();
+    let select_end = octarium_ui_files::view::files::rename_caret_end(&current_name, is_directory);
+    let form = NamingForm {
+        value,
+        composing,
+        title: Rc::new(move || tr(MessageId::FileResourceRename)),
+        confirm_label: Rc::new(move || tr(MessageId::NavigatorSave)),
+        dismiss_label: Rc::new(move || tr(MessageId::NoticeDismiss)),
+        check_label: Rc::new(move || tr(MessageId::NavigatorRenameCheck)),
+        editable: computed(move || !pending.get()),
+        confirmable: computed(move || !composing.get() && !pending.get() && valid.get()),
+        cancellable: computed(move || !composing.get() && !pending.get()),
+        check_visible: computed(|| false),
+        check_enabled: computed(|| false),
+        current: Rc::new(move || guarded.file_mutation_is_current(&current_token)),
+        changed: Rc::new(move |next| {
+            batch(|| {
+                value.set(next);
+                if error.get_untracked().is_some() {
+                    error.set(None);
+                }
+            });
+        }),
+        confirm: Rc::new(move || enter.confirm_file_rename(&token)),
+        dismiss: Rc::new(move || cancel.dismiss_file_mutation()),
+        check: Rc::new(|| {}),
+        status: Rc::new(move || {
+            let draft = octarium_ui_files::view::files::RenameDraft {
+                current: &current_name,
+                candidate: &value.get(),
+            };
+            match draft.status(pending.get(), error.get().as_deref()) {
+                octarium_ui_files::view::files::RenameStatus::Pending => {
+                    (tr(MessageId::FileResourceRenamePending), ColorRole::Muted)
+                }
+                octarium_ui_files::view::files::RenameStatus::Failed(reason) => (
+                    copy.with(|i| {
+                        i.borrow_mut().tr(
+                            MessageId::FileResourceRenameFailed,
+                            &[("reason", octarium_i18n::message::UiValue::Text(reason))],
+                        )
+                    }),
+                    ColorRole::Danger,
+                ),
+                octarium_ui_files::view::files::RenameStatus::Invalid => {
+                    (tr(MessageId::FileCreateInvalid), ColorRole::Danger)
+                }
+                octarium_ui_files::view::files::RenameStatus::Idle => {
+                    (String::new(), ColorRole::Muted)
+                }
+            }
+        }),
+    };
+    let label = move || tr(MessageId::NavigatorRenameNewName);
+    match depth {
+        Some(depth) => inline_naming(
+            form,
+            label,
+            if is_directory { "folder" } else { "file" },
+            InlineNamingOptions {
+                depth,
+                select_end: Some(select_end),
+            },
+        )
+        .into_element(),
+        None => naming_dialog(form, label).into_element(),
+    }
 }
 
 pub(crate) fn file_mutation_dialogs(
@@ -433,12 +447,26 @@ pub(crate) fn file_mutation_dialogs(
     each(
         move || {
             current.with(|mutation| match mutation.as_ref() {
-                Some(FileMutation::Delete { token, .. }) => vec![token.clone()],
+                Some(FileMutation::Delete { token, .. })
+                | Some(FileMutation::Rename {
+                    token,
+                    tab_guard: Some(_),
+                    ..
+                }) => vec![token.clone()],
                 _ => Vec::new(),
             })
         },
         Rc::as_ptr,
         move |_, _| {
+            let mutation = current.get_untracked();
+            if let Some(
+                mutation @ FileMutation::Rename {
+                    tab_guard: Some(_), ..
+                },
+            ) = mutation
+            {
+                return file_rename_form(state.clone(), mutation, None, copy);
+            }
             let Some(FileMutation::Delete {
                 token,
                 entry_name,
@@ -446,7 +474,7 @@ pub(crate) fn file_mutation_dialogs(
                 pending,
                 error,
                 ..
-            }) = current.get_untracked()
+            }) = mutation
             else {
                 return view().into_element();
             };

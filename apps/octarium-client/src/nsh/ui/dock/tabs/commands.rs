@@ -9,6 +9,7 @@ struct Target {
     resource: Option<ResourcePlacementId>,
     terminal_projected: bool,
     rename: Option<crate::nsh::window::rename::SessionCapture>,
+    file_rename_scope: Option<octarium_ui_files::browser::FilesScope>,
 }
 impl Target {
     fn capture(state: &ViewState, row: TabRow) -> Self {
@@ -20,9 +21,27 @@ impl Target {
                 opening_incarnation: id.incarnation?,
             })
         });
+        let resource = state.observed_drag_resource(&row.item);
+        let file_rename_scope = resource
+            .as_ref()
+            .filter(|_| row.item.as_file().is_some())
+            .and_then(|resource| {
+                state.model.with_untracked(|model| {
+                    model
+                        .files
+                        .scope
+                        .as_ref()
+                        .filter(|scope| {
+                            scope.workspace == resource.workspace
+                                && scope.request == row.scope.request
+                        })
+                        .cloned()
+                })
+            });
         Self {
             rename,
-            resource: state.observed_drag_resource(&row.item),
+            file_rename_scope,
+            resource,
             terminal_projected: row.item.as_terminal().is_some_and(|id| {
                 state
                     .terminal_projection
@@ -30,6 +49,14 @@ impl Target {
             }),
             row,
         }
+    }
+
+    fn file_rename_current(&self, state: &ViewState, pane: &Pane) -> bool {
+        self.file_rename_scope.as_ref().is_some_and(|scope| {
+            state
+                .model
+                .with(|model| model.connected && model.files.scope.as_ref() == Some(scope))
+        }) && self.present(state, pane)
     }
 
     fn present(&self, state: &ViewState, pane: &Pane) -> bool {
@@ -198,7 +225,10 @@ pub(super) fn inventory(
         })
         .into_element(),
     ];
-    if target.row.item.as_session().is_some() || target.row.item.as_terminal().is_some() {
+    if target.row.item.as_session().is_some()
+        || target.row.item.as_terminal().is_some()
+        || target.row.item.as_file().is_some()
+    {
         let available = state.clone();
         let available_pane = pane.clone();
         let captured = target.clone();
@@ -211,14 +241,33 @@ pub(super) fn inventory(
                 .disabled(move || {
                     unavailable
                         || !captured.present(&available, &available_pane)
-                        || captured
-                            .rename
-                            .as_ref()
-                            .is_none_or(|capture| !available.can_rename_session(capture))
+                        || if captured.row.item.as_file().is_some() {
+                            !captured.file_rename_current(&available, &available_pane)
+                        } else {
+                            captured
+                                .rename
+                                .as_ref()
+                                .is_none_or(|capture| !available.can_rename_session(capture))
+                        }
                 })
                 .on_select(move || {
-                    if original.present(&action, &action_pane)
-                        && let (Some(capture), Some(trigger)) = (&original.rename, trigger)
+                    let Some(trigger) = trigger else {
+                        return;
+                    };
+                    if let (Some(file), Some(scope)) =
+                        (original.row.item.as_file(), &original.file_rename_scope)
+                    {
+                        let (target, state, pane) =
+                            (original.clone(), action.clone(), action_pane.clone());
+                        let guard = Rc::new(move || target.file_rename_current(&state, &pane));
+                        let _ = action.begin_tab_file_rename(
+                            scope.clone(),
+                            file.clone(),
+                            trigger,
+                            guard,
+                        );
+                    } else if original.present(&action, &action_pane)
+                        && let Some(capture) = &original.rename
                     {
                         action.rename_session(capture.clone(), trigger);
                     }

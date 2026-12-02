@@ -23,6 +23,7 @@ pub(crate) enum FileMutation {
         file_id: WorkspaceFileId,
         is_directory: bool,
         current_name: String,
+        tab_guard: Option<Rc<dyn Fn() -> bool>>,
         value: Signal<String>,
         composing: Signal<bool>,
         pending: Signal<bool>,
@@ -82,6 +83,7 @@ impl Fields {
             file_id,
             is_directory: target.kind == TreeProjectionKind::Directory,
             current_name: entry_name,
+            tab_guard: None,
             value: self.0.name.value,
             composing: self.0.name.composing,
             pending: self.0.pending,
@@ -145,6 +147,39 @@ impl ViewState {
                 .file_mutation_fields
                 .open_rename(target, parent_key, file_id, entry_name, trigger);
             self.file_mutation.set(Some(next));
+        });
+        Ok(())
+    }
+
+    pub(crate) fn begin_tab_file_rename(
+        &self,
+        scope: FilesScope,
+        file: WorkspaceFileId,
+        trigger: ElementRef,
+        guard: Rc<dyn Fn() -> bool>,
+    ) -> Result<(), UiText> {
+        let stale = || octarium_ui_files::view::files::ResourceError::Stale.message();
+        if !guard() {
+            return Err(stale());
+        }
+        let path = FilesTreePath::Entry(file);
+        let target = ResourceTarget {
+            scope,
+            key: TreeProjectionKey::Node(path.clone()),
+            path,
+            kind: TreeProjectionKind::File,
+            is_symlink: false,
+        };
+        let (file_id, parent, name) = self.admit_tree_mutation(&target)?;
+        batch(|| {
+            self.dismiss_file_name();
+            let mut form = self
+                .file_mutation_fields
+                .open_rename(target, parent, file_id, name, trigger);
+            if let FileMutation::Rename { tab_guard, .. } = &mut form {
+                *tab_guard = Some(guard);
+            }
+            self.file_mutation.set(Some(form));
         });
         Ok(())
     }
@@ -246,7 +281,7 @@ impl ViewState {
         }
     }
 
-    pub(crate) fn confirm_file_rename(&self) {
+    pub(crate) fn confirm_file_rename(&self, original: &Rc<()>) {
         let Some(FileMutation::Rename {
             token,
             scope,
@@ -254,6 +289,7 @@ impl ViewState {
             file_id,
             is_directory,
             current_name,
+            tab_guard,
             value,
             pending,
             error,
@@ -263,7 +299,11 @@ impl ViewState {
         else {
             return;
         };
-        if !self.file_mutation_fields.0.available() {
+        if !Rc::ptr_eq(original, &token) || !self.file_mutation_fields.0.available() {
+            return;
+        }
+        if tab_guard.as_ref().is_some_and(|guard| !guard()) {
+            error.set(Some("The original file tab is no longer current".into()));
             return;
         }
         let new_name = value.get_untracked();

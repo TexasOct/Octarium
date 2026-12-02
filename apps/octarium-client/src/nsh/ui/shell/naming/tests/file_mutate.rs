@@ -1,4 +1,5 @@
 use std::{
+    cell::Cell,
     path::Path,
     sync::{
         Arc,
@@ -255,6 +256,86 @@ fn file_rename_and_delete_dialogs_execute_wire_operations_and_surface_errors() {
     press_delete(&mut ui);
     pump_until(&mut ui, &mut h, |ui| !ui.has_test_id("file-delete-dialog"));
     assert_eq!(deletes.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn tab_rename_dialog_rejects_stale_callbacks_and_submits_once() {
+    let renames = Arc::new(AtomicUsize::new(0));
+    let rename_count = renames.clone();
+    let peer = files_peer(Arc::default(), move |request| {
+        if request.name.as_str() != OPERATION_FILE_ACCESS {
+            return None;
+        }
+        let access: WireFileAccess = serde_json::from_value(request.arguments.clone()).unwrap();
+        let WireFileOperation::Rename { path, new_name } = access.operation else {
+            return None;
+        };
+        assert_eq!(path.to_path_buf(), Path::new("notes.txt"));
+        assert_eq!(new_name, "renamed.txt");
+        rename_count.fetch_add(1, Ordering::SeqCst);
+        Some(Outcome::Completed {
+            body: serde_json::to_value(WireFileReply {
+                schema: WIRE_SCHEMA_VERSION,
+                workspace: access.workspace,
+                outcome: Ok(WireFileValue::Renamed {
+                    path: WirePath::new("renamed.txt").unwrap(),
+                }),
+            })
+            .unwrap(),
+        })
+    });
+    let mut harness = FilesHarness::new();
+    harness.install(&peer);
+    let (mut ui, mut harness) = mutate_ui(harness);
+
+    let open = |ui: &mut MenuHarness, current: Rc<Cell<bool>>| {
+        run(ui, move |state| {
+            let target = file_target(&state);
+            let FilesTreePath::Entry(file) = target.path else {
+                panic!("file fixture");
+            };
+            state
+                .begin_tab_file_rename(
+                    target.scope,
+                    file,
+                    element_ref(),
+                    Rc::new(move || current.get()),
+                )
+                .unwrap();
+        });
+        assert!(ui.has_test_id("shared-naming-dialog"));
+        change(ui, "renamed.txt");
+    };
+    let current = Rc::new(Cell::new(true));
+    open(&mut ui, current.clone());
+    current.set(false);
+    ui.press("Save");
+    assert!(ui.has_test_id("shared-naming-dialog"));
+    assert!(
+        ui.texts
+            .values()
+            .any(|text| text.contains("no longer current"))
+    );
+    assert_eq!(renames.load(Ordering::SeqCst), 0);
+
+    let prior = Rc::new(RefCell::new(None));
+    let captured = prior.clone();
+    run(&mut ui, move |state| {
+        *captured.borrow_mut() = state
+            .file_mutation
+            .with_untracked(|form| form.as_ref().map(|form| form.token().clone()));
+        state.dismiss_file_mutation();
+    });
+    open(&mut ui, Rc::new(Cell::new(true)));
+    let token = prior.borrow_mut().take().unwrap();
+    run(&mut ui, move |state| state.confirm_file_rename(&token));
+    assert!(ui.has_test_id("shared-naming-dialog"));
+    assert_eq!(renames.load(Ordering::SeqCst), 0);
+    ui.press("Save");
+    pump_until(&mut ui, &mut harness, |ui| {
+        !ui.has_test_id("shared-naming-dialog")
+    });
+    assert_eq!(renames.load(Ordering::SeqCst), 1);
 }
 
 #[test]
