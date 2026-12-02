@@ -8,6 +8,7 @@ use super::*;
 fn restored(scope: &FilesScope) -> FileDraft {
     FileDraft {
         workspace_id: scope.workspace.workspace.clone(),
+        session_id: None,
         file_id: WorkspaceFileId::new("deleted.rs").unwrap(),
         revision: 7,
         text: "recover me 中文".into(),

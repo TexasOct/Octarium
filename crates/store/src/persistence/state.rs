@@ -9,9 +9,13 @@ pub(super) mod client_state;
 
 pub use self::{
     backend_state::{
-        AcceptedWorkspaceUserText, BACKEND_STATE_VERSION, BackendStateError, BackendStateV2,
-        BackendStateV3, BackendStateV4, BackendStateV5, BackendStateV6, SessionBinding,
-        WorkspaceAutoNameOutcome, WorkspaceUserTextCandidate, decode_backend_state,
+        AcceptedWorkspaceUserText, BACKEND_BINDINGS_SHARD_VERSION, BACKEND_NAMING_SHARD_VERSION,
+        BACKEND_REGISTRY_SHARD_VERSION, BACKEND_STATE_VERSION, BackendRegistryShardV1,
+        BackendStateError, BackendStateShards, BackendStateV2, BackendStateV3, BackendStateV4,
+        BackendStateV5, BackendStateV6, SessionBinding, SessionBindingsShardV1,
+        WorkspaceAutoNameOutcome, WorkspaceNamingShardV1, WorkspaceUserTextCandidate,
+        backend_state_from_shards, decode_backend_state, decode_bindings_shard,
+        decode_naming_shard, decode_registry_shard, shards_from_backend_state,
         workspace_user_text_candidate,
     },
     client_state::{

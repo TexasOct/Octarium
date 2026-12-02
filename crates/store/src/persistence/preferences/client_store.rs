@@ -30,7 +30,8 @@ use octarium_domain::{
 use crate::{
     persistence::{
         BackendStateV2, ClientStateError, ClientStateV4, MAX_METADATA_BYTES, MigrationError,
-        SplitStorePaths, write_backend_state_atomic, write_client_state_atomic,
+        SplitStorePaths, read_generation_backend_state, write_client_state_atomic,
+        write_generation_backend_state,
     },
     workspaces::dock::WorkspaceSnapshot,
 };
@@ -838,7 +839,7 @@ impl ClientPreferenceStore {
             // atomic client replacement remains a valid pair after a crash.
             let previous = self.read_validated_client()?;
             previous.validate_against_registry(&backend)?;
-            write_backend_state_atomic(&self.paths.backend_state_path(&self.generation), &backend)?;
+            write_generation_backend_state(&self.paths, &self.generation, &backend)?;
         }
         write_client_state_atomic(&self.client_state_path(), &client)?;
         Ok(())
@@ -873,14 +874,8 @@ impl ClientPreferenceStore {
         if let Some(remote) = &self.remote {
             return remote.registry_projection(&self.generation);
         }
-        let path = self.paths.backend_state_path(&self.generation);
-        if !path.exists() {
-            return Err(ClientPreferenceError::NotActivated);
-        }
-        let backend = crate::persistence::decode_backend_state(&read_document_bytes_bounded(
-            &path,
-            octarium_api::workspace::provisioning::MAX_BACKEND_REGISTRY_BYTES,
-        )?)?;
+        let backend = read_generation_backend_state(&self.paths, &self.generation)?
+            .ok_or(ClientPreferenceError::NotActivated)?;
         if backend.generation != self.generation {
             return Err(ClientPreferenceError::Encoding(
                 "addressed backend generation mismatch".into(),

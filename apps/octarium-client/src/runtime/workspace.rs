@@ -632,6 +632,7 @@ impl Worker {
         editor_workspace: Arc<RemoteWorkspace>,
         seed_result: Result<Option<octarium_store::persistence::ClientStateV4>, String>,
     ) {
+        let session_id = self.resolve_file_draft_session(&scope.workspace);
         let editor_result = seed_result.and_then(|seed| {
             let store = crate::preferences::open_remote_preferences_with_seed(
                 control,
@@ -639,10 +640,18 @@ impl Worker {
                 scope.workspace.backend.clone(),
                 seed,
             )?;
-            let drafts = store.file_drafts(octarium_store::persistence::DraftScope::new(
-                scope.workspace.backend.clone(),
-                scope.workspace.workspace.clone(),
-            ));
+            let draft_scope = match session_id {
+                Some(session) => octarium_store::persistence::DraftScope::for_session(
+                    scope.workspace.backend.clone(),
+                    scope.workspace.workspace.clone(),
+                    session,
+                ),
+                None => octarium_store::persistence::DraftScope::new(
+                    scope.workspace.backend.clone(),
+                    scope.workspace.workspace.clone(),
+                ),
+            };
+            let drafts = store.file_drafts(draft_scope);
             let editor = Editor::start(
                 scope.clone(),
                 editor_workspace,
@@ -659,6 +668,32 @@ impl Worker {
             self.model.error = Some(format!("Workspace editor unavailable: {error}"));
         }
         self.model.files.scope = Some(scope);
+    }
+
+    fn resolve_file_draft_session(
+        &self,
+        workspace: &WorkspaceKey,
+    ) -> Option<octarium_domain::SessionId> {
+        if let Some(store) = self.presentation.get() {
+            let layout = controller::content::ContentLayout::read(store, workspace);
+            if let Some(first) =
+                layout.first_session_in_empty_dock(self.model.sessions.iter().map(|row| &row.key))
+            {
+                return Some(first.session.clone());
+            }
+            if let Some(open) = layout
+                .open_sessions()
+                .into_iter()
+                .find(|key| &key.workspace == workspace)
+            {
+                return Some(open.session);
+            }
+        }
+        self.model
+            .sessions
+            .iter()
+            .rfind(|row| &row.key.workspace == workspace)
+            .map(|row| row.key.session.clone())
     }
 
     fn finish_workspace_acquired(

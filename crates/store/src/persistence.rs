@@ -11,7 +11,8 @@ mod state;
 pub use base::PrivateBlobStore;
 pub use drafts::{
     DraftAdapterError, DraftScope, DraftSourceState, DraftStore, FileDraft, FilesClientPersistence,
-    GenerationDraftStore, copy_workspace_drafts, prepare_client_draft_dir,
+    GenerationDraftStore, copy_workspace_drafts, migrate_workspace_file_drafts_to_session,
+    prepare_client_draft_dir, prepare_client_draft_session_dir,
 };
 pub use file_operations::{FileOperationJournal, FileOperationLease};
 pub use metadata::{
@@ -26,8 +27,11 @@ pub use preferences::{
 pub use split_store::{
     activation::{
         ACTIVATION_FILE_NAME, ACTIVATION_VERSION, ActivationError, ActivationV1,
-        BACKEND_STATE_FILE_NAME, CLIENT_DRAFTS_DIR_NAME, CLIENT_STATE_FILE_NAME,
-        GENERATIONS_DIR_NAME, SplitStorePaths, hex_digest, valid_generation_name,
+        BACKEND_BINDINGS_DIR_NAME, BACKEND_BINDINGS_FILE_NAME, BACKEND_NAMING_DIR_NAME,
+        BACKEND_NAMING_FILE_NAME, BACKEND_REGISTRY_DIR_NAME, BACKEND_REGISTRY_FILE_NAME,
+        BACKEND_STATE_FILE_NAME, BACKEND_STATE_V6_BACKUP_FILE_NAME, CLIENT_DRAFTS_DIR_NAME,
+        CLIENT_STATE_FILE_NAME, GENERATIONS_DIR_NAME, SplitStorePaths, hex_digest,
+        valid_generation_name,
     },
     coordinator::{
         ClientFlushReceipt, ClientPreferenceCoordinator, ClientPreferenceFinalizeOutcome,
@@ -36,17 +40,22 @@ pub use split_store::{
     },
     finalization::{ClientPreferenceFinalization, PersistenceFinalization},
     migration::{
-        MigrationError, MigrationOutcome, MigrationRequest, PublishedGeneration,
-        client_view_from_published, load_activation, migrate, paths_for_metadata_store,
-        plan_generation, read_generation, write_backend_state_atomic, write_client_state_atomic,
+        BackendShardMigrationOutcome, MigrationError, MigrationOutcome, MigrationRequest,
+        PublishedGeneration, client_view_from_published, load_activation, migrate,
+        migrate_backend_state_to_shards, paths_for_metadata_store, plan_generation,
+        read_generation, read_generation_backend_state, write_backend_state_atomic,
+        write_client_state_atomic, write_generation_backend_state,
     },
 };
 pub use state::{
-    AcceptedWorkspaceUserText, BACKEND_STATE_VERSION, BackendStateError, BackendStateV2,
-    BackendStateV3, BackendStateV4, BackendStateV5, BackendStateV6, CLIENT_STATE_VERSION,
-    ClientBackendState, ClientStateError, ClientStateV4, SessionBinding, WorkspaceAutoNameOutcome,
-    WorkspaceUserTextCandidate, decode_backend_state, valid_workspace_reference,
-    workspace_user_text_candidate,
+    AcceptedWorkspaceUserText, BACKEND_BINDINGS_SHARD_VERSION, BACKEND_NAMING_SHARD_VERSION,
+    BACKEND_REGISTRY_SHARD_VERSION, BACKEND_STATE_VERSION, BackendRegistryShardV1,
+    BackendStateError, BackendStateShards, BackendStateV2, BackendStateV3, BackendStateV4,
+    BackendStateV5, BackendStateV6, CLIENT_STATE_VERSION, ClientBackendState, ClientStateError,
+    ClientStateV4, SessionBinding, SessionBindingsShardV1, WorkspaceAutoNameOutcome,
+    WorkspaceNamingShardV1, WorkspaceUserTextCandidate, backend_state_from_shards,
+    decode_backend_state, decode_bindings_shard, decode_naming_shard, decode_registry_shard,
+    shards_from_backend_state, valid_workspace_reference, workspace_user_text_candidate,
 };
 pub(crate) static SPLIT_STORE_WRITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 

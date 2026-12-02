@@ -79,6 +79,7 @@ struct Edit {
 
 enum Command {
     Attach(FilesScope, Execute),
+    SetDrafts(Arc<dyn FilesClientPersistence>),
     Detach,
     Open(FilesScope, WorkspaceFileId),
     Prepare(PreparedOpen),
@@ -427,6 +428,11 @@ impl Editor {
     pub fn attach(&self, scope: FilesScope, source: Arc<dyn SourceFiles>) -> Result<(), String> {
         self.send(Command::Attach(scope, access::execute(source)))
     }
+    /// Update the draft persistence adapter (e.g. once an owning session is
+    /// established for an initially empty workspace).
+    pub fn set_drafts(&self, drafts: Arc<dyn FilesClientPersistence>) -> Result<(), String> {
+        self.send(Command::SetDrafts(drafts))
+    }
     pub fn detach(&self) {
         let _ = self.send(Command::Detach);
     }
@@ -539,6 +545,7 @@ impl Editor {
             }
             Command::Prepare(intent) => Some(&intent.scope),
             Command::Detach
+            | Command::SetDrafts(_)
             | Command::CloseDecision(..)
             | Command::CloseRetained(..)
             | Command::CheckArchive(_) => None,
@@ -842,6 +849,12 @@ impl Actor {
                 self.scope = Some(scope);
                 self.execute = execute;
                 self.error = None;
+            }
+            Command::SetDrafts(drafts) => {
+                self.drafts = drafts.clone();
+                for document in &mut self.documents {
+                    document.set_drafts(drafts.clone());
+                }
             }
             Command::Detach => {
                 self.scope = None;

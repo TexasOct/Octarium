@@ -234,6 +234,8 @@ pub enum DraftSourceState {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FileDraft {
     pub workspace_id: WorkspaceId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<crate::SessionId>,
     pub file_id: WorkspaceFileId,
     pub revision: u64,
     pub text: String,
@@ -256,6 +258,20 @@ impl FileDraft {
         }
         if self.baseline_text.is_some() != self.baseline_fingerprint.is_some() {
             return Err("draft baseline is incomplete".into());
+        }
+        Ok(())
+    }
+
+    pub fn validate_in_session(
+        &self,
+        workspace: &WorkspaceId,
+        session: Option<&crate::SessionId>,
+    ) -> Result<(), String> {
+        self.validate(workspace)?;
+        if let Some(expected) = session
+            && self.session_id.as_ref() != Some(expected)
+        {
+            return Err("draft belongs to a different session".into());
         }
         Ok(())
     }

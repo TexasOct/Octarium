@@ -8,7 +8,12 @@ version.workspace = true
 [dependencies]
 alacritty_terminal.workspace = true
 base64.workspace = true
-image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+image = { version = "=0.25.10", default-features = false, features = [
+    "png",
+    "jpeg",
+    "gif",
+    "webp",
+] }
 nsh-base = { workspace = true, features = ["term"] }
 nsh-core.workspace = true
 octarium-api.workspace = true
@@ -17,13 +22,13 @@ octarium-i18n.workspace = true
 octarium-logging.workspace = true
 octarium-sync.workspace = true
 octarium-ui-component.workspace = true
-octarium-ui-text.workspace = true
 octarium-ui-surface.workspace = true
+octarium-ui-text.workspace = true
 octarium-ui-theme = { workspace = true, default-features = false }
 # Decoded images and launch settlement carry serde on every host.
 serde.workspace      = true
 serde_json.workspace = true
-tokio.workspace = true
+tokio.workspace      = true
 
 # The AppKit grid the terminal can mount instead of the in-tree one.
 [target.'cfg(target_os = "macos")'.dependencies]

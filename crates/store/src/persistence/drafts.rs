@@ -15,7 +15,10 @@ use std::{
 
 use anyhow::{Context as _, Result, bail};
 pub use octarium_domain::files::{DraftSourceState, FileDraft};
-use octarium_domain::workspace::{WorkspaceFileId, WorkspaceId};
+use octarium_domain::{
+    SessionId,
+    workspace::{WorkspaceFileId, WorkspaceId},
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -23,7 +26,8 @@ pub use self::{
     draft_scope::{DraftAdapterError, DraftScope},
     file_drafts::{
         FilesClientPersistence, GenerationDraftStore, copy_workspace_drafts,
-        prepare_client_draft_dir,
+        migrate_workspace_file_drafts_to_session, prepare_client_draft_dir,
+        prepare_client_draft_session_dir,
     },
 };
 use super::base::atomic::write_atomic_with_names;
@@ -176,8 +180,15 @@ impl DraftStore {
 }
 
 pub(super) fn encode_record(draft: &FileDraft) -> Result<Vec<u8>> {
+    encode_record_in_session(draft, None)
+}
+
+pub(super) fn encode_record_in_session(
+    draft: &FileDraft,
+    session: Option<&SessionId>,
+) -> Result<Vec<u8>> {
     draft
-        .validate(&draft.workspace_id)
+        .validate_in_session(&draft.workspace_id, session)
         .map_err(anyhow::Error::msg)?;
     let bytes = serde_json::to_vec(&Record {
         version: VERSION,
@@ -194,6 +205,15 @@ pub(super) fn decode_record_checked(
     bytes: &[u8],
     key_matches: impl FnOnce(&WorkspaceFileId) -> bool,
 ) -> Result<FileDraft> {
+    decode_record_checked_in_session(workspace, None, bytes, key_matches)
+}
+
+pub(super) fn decode_record_checked_in_session(
+    workspace: &WorkspaceId,
+    session: Option<&SessionId>,
+    bytes: &[u8],
+    key_matches: impl FnOnce(&WorkspaceFileId) -> bool,
+) -> Result<FileDraft> {
     if bytes.len() as u64 > MAX_RECORD_BYTES {
         bail!("draft record is oversized");
     }
@@ -202,7 +222,9 @@ pub(super) fn decode_record_checked(
         bail!("unsupported draft version");
     }
     let draft = record.draft;
-    draft.validate(workspace).map_err(anyhow::Error::msg)?;
+    draft
+        .validate_in_session(workspace, session)
+        .map_err(anyhow::Error::msg)?;
     if !key_matches(&draft.file_id) {
         bail!("draft file identity mismatch");
     }

@@ -193,10 +193,10 @@ impl WorkspaceRegistryAdapter {
 
     fn write_committed(
         &self,
-        path: &std::path::Path,
+        generation: &str,
         next: &BackendStateV2,
     ) -> Result<(), MigrationError> {
-        write_document(path, next).inspect_err(|_| {
+        write_document(&self.paths, generation, next).inspect_err(|_| {
             // A failed receipt can follow rename. Do not keep granting from
             // the old revision until the durable owner has been re-observed.
             self.committed.store(None);
@@ -217,13 +217,13 @@ impl WorkspaceRegistryAdapter {
                 BackendError::new(ErrorCode::WriteFailed, "split-state write lock is poisoned")
             })?;
         let current = self.read_current(generation)?;
-        let path = self.paths.backend_state_path(generation);
-        self.write_committed(&path, &current).map_err(|error| {
-            BackendError::new(
-                ErrorCode::WriteFailed,
-                format!("failed to flush registry: {error}"),
-            )
-        })?;
+        self.write_committed(generation, &current)
+            .map_err(|error| {
+                BackendError::new(
+                    ErrorCode::WriteFailed,
+                    format!("failed to flush registry: {error}"),
+                )
+            })?;
         self.adopt_committed(state, current);
         Ok(state.revision)
     }
@@ -482,13 +482,13 @@ impl WorkspaceRegistryAdapter {
             return Ok(result);
         }
         // Persist before publishing the in-memory change.
-        let path = self.paths.backend_state_path(generation);
-        self.write_committed(&path, &candidate).map_err(|error| {
-            BackendError::new(
-                ErrorCode::WriteFailed,
-                format!("failed to persist registry: {error}"),
-            )
-        })?;
+        self.write_committed(generation, &candidate)
+            .map_err(|error| {
+                BackendError::new(
+                    ErrorCode::WriteFailed,
+                    format!("failed to persist registry: {error}"),
+                )
+            })?;
         self.adopt_committed(state, candidate);
         Ok(result)
     }
@@ -527,16 +527,20 @@ thread_local! {
     static REGISTRY_WRITE_FAULT: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
 }
 
-fn write_document(path: &std::path::Path, state: &BackendStateV2) -> Result<(), MigrationError> {
-    // Reuse the migration writer so registry and activation share one durable
-    // protocol (synced temp file, atomic rename, directory sync).
+fn write_document(
+    paths: &SplitStorePaths,
+    generation: &str,
+    state: &BackendStateV2,
+) -> Result<(), MigrationError> {
+    // Reuse the migration writer so sharded registry writes and activation share
+    // one durable protocol (synced temp file, atomic rename, directory sync).
     #[cfg(test)]
     let fault = REGISTRY_WRITE_FAULT.with(|value| value.replace(0));
     #[cfg(test)]
     if fault == 1 {
         return Err(MigrationError::Io("injected before registry write".into()));
     }
-    crate::persistence::write_backend_state_atomic(path, state)?;
+    crate::persistence::write_generation_backend_state(paths, generation, state)?;
     #[cfg(test)]
     if fault == 2 {
         return Err(MigrationError::Io(

@@ -14,6 +14,14 @@ pub const ACTIVATION_VERSION: u32 = 1;
 pub const ACTIVATION_FILE_NAME: &str = "activation-v1.json";
 pub const GENERATIONS_DIR_NAME: &str = "generations";
 pub const BACKEND_STATE_FILE_NAME: &str = "backend-state-v1.json";
+pub const BACKEND_STATE_V6_BACKUP_FILE_NAME: &str = "backend-state-v1.json.v6.bak";
+pub const BACKEND_SHARD_SYNC_DIGEST_FILE_NAME: &str = ".backend-shard-sync";
+pub const BACKEND_REGISTRY_DIR_NAME: &str = "registry";
+pub const BACKEND_REGISTRY_FILE_NAME: &str = "registry.json";
+pub const BACKEND_BINDINGS_DIR_NAME: &str = "bindings";
+pub const BACKEND_BINDINGS_FILE_NAME: &str = "session_bindings.json";
+pub const BACKEND_NAMING_DIR_NAME: &str = "naming";
+pub const BACKEND_NAMING_FILE_NAME: &str = "workspace_naming.json";
 pub const CLIENT_STATE_FILE_NAME: &str = "client-state-v4.json";
 pub const CLIENT_DRAFTS_DIR_NAME: &str = "client-drafts";
 pub const MAX_GENERATION_BYTES: usize = 128;
@@ -109,6 +117,34 @@ impl SplitStorePaths {
             .join(BACKEND_STATE_FILE_NAME)
     }
 
+    pub fn backend_state_v6_backup_path(&self, generation: &str) -> PathBuf {
+        self.generation_dir(generation)
+            .join(BACKEND_STATE_V6_BACKUP_FILE_NAME)
+    }
+
+    pub fn backend_shard_sync_digest_path(&self, generation: &str) -> PathBuf {
+        self.generation_dir(generation)
+            .join(BACKEND_SHARD_SYNC_DIGEST_FILE_NAME)
+    }
+
+    pub fn backend_registry_path(&self, generation: &str) -> PathBuf {
+        self.generation_dir(generation)
+            .join(BACKEND_REGISTRY_DIR_NAME)
+            .join(BACKEND_REGISTRY_FILE_NAME)
+    }
+
+    pub fn backend_bindings_path(&self, generation: &str) -> PathBuf {
+        self.generation_dir(generation)
+            .join(BACKEND_BINDINGS_DIR_NAME)
+            .join(BACKEND_BINDINGS_FILE_NAME)
+    }
+
+    pub fn backend_naming_path(&self, generation: &str) -> PathBuf {
+        self.generation_dir(generation)
+            .join(BACKEND_NAMING_DIR_NAME)
+            .join(BACKEND_NAMING_FILE_NAME)
+    }
+
     pub fn client_state_path(&self, generation: &str) -> PathBuf {
         self.generation_dir(generation).join(CLIENT_STATE_FILE_NAME)
     }
@@ -129,6 +165,19 @@ impl SplitStorePaths {
         self.client_drafts_dir(generation)
             .join(hex_digest(backend.as_bytes()))
             .join(hex_digest(workspace.as_bytes()))
+    }
+
+    /// `client-drafts/<backend-digest>/<workspace-digest>/<session-digest>/`
+    /// for session-owned editor file drafts.
+    pub fn client_draft_session_dir(
+        &self,
+        generation: &str,
+        backend: &str,
+        workspace: &str,
+        session: &str,
+    ) -> PathBuf {
+        self.client_draft_workspace_dir(generation, backend, workspace)
+            .join(hex_digest(session.as_bytes()))
     }
 }
 

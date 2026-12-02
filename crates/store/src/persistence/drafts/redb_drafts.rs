@@ -7,10 +7,13 @@
 use std::path::PathBuf;
 
 use anyhow::{Result, bail};
-use octarium_domain::workspace::{WorkspaceFileId, WorkspaceId};
+use octarium_domain::{
+    SessionId,
+    workspace::{WorkspaceFileId, WorkspaceId},
+};
 use redb::{ReadableDatabase, ReadableTable, TableDefinition, TableError, WriteTransaction};
 
-use super::{FileDraft, decode_record_checked, encode_record};
+use super::{FileDraft, decode_record_checked_in_session, encode_record_in_session};
 use crate::persistence::base::kv;
 
 const REDB_SCHEMA_VERSION: u32 = 1;
@@ -30,8 +33,12 @@ impl RedbDraftStore {
         }
     }
 
-    pub(super) fn save(&self, draft: &FileDraft) -> Result<()> {
-        let bytes = encode_record(draft)?;
+    pub(super) fn save(
+        &self,
+        draft: &FileDraft,
+        expected_session: Option<&SessionId>,
+    ) -> Result<()> {
+        let bytes = encode_record_in_session(draft, expected_session)?;
         let key = draft.file_id.to_string();
         let db = kv::open_or_create(&self.db_path)?;
         let write_txn = db.begin_write()?;
@@ -46,18 +53,31 @@ impl RedbDraftStore {
 
     /// Insert `draft` only when no record for that file exists yet.
     #[cfg(test)]
-    pub(super) fn import_if_absent(&self, draft: &FileDraft) -> Result<()> {
-        self.import_batch_if_absent(std::slice::from_ref(draft))
+    pub(super) fn import_if_absent(
+        &self,
+        draft: &FileDraft,
+        expected_session: Option<&SessionId>,
+    ) -> Result<()> {
+        self.import_batch_if_absent(std::slice::from_ref(draft), expected_session)
     }
 
     /// Insert each draft whose key is absent in one write transaction.
-    pub(super) fn import_batch_if_absent(&self, drafts: &[FileDraft]) -> Result<()> {
+    pub(super) fn import_batch_if_absent(
+        &self,
+        drafts: &[FileDraft],
+        expected_session: Option<&SessionId>,
+    ) -> Result<()> {
         if drafts.is_empty() {
             return Ok(());
         }
         let encoded = drafts
             .iter()
-            .map(|draft| Ok((draft.file_id.to_string(), encode_record(draft)?)))
+            .map(|draft| {
+                Ok((
+                    draft.file_id.to_string(),
+                    encode_record_in_session(draft, expected_session)?,
+                ))
+            })
             .collect::<Result<Vec<_>>>()?;
         let db = kv::open_or_create(&self.db_path)?;
         let write_txn = db.begin_write()?;
@@ -83,6 +103,7 @@ impl RedbDraftStore {
     pub(super) fn load(
         &self,
         workspace: &WorkspaceId,
+        expected_session: Option<&SessionId>,
         file: &WorkspaceFileId,
     ) -> Result<Option<FileDraft>> {
         let Some(db) = kv::open_existing(&self.db_path)? else {
@@ -101,12 +122,19 @@ impl RedbDraftStore {
         let Some(guard) = table.get(key.as_str())? else {
             return Ok(None);
         };
-        decode_record_checked(workspace, guard.value(), |id| id == file).map(Some)
+        decode_record_checked_in_session(workspace, expected_session, guard.value(), |id| {
+            id == file
+        })
+        .map(Some)
     }
 
     /// Enumerate all drafts in this database. Corrupt rows are reported without
     /// hiding the remaining recoverable buffers.
-    pub(super) fn load_workspace(&self, workspace: &WorkspaceId) -> (Vec<FileDraft>, Vec<String>) {
+    pub(super) fn load_workspace(
+        &self,
+        workspace: &WorkspaceId,
+        expected_session: Option<&SessionId>,
+    ) -> (Vec<FileDraft>, Vec<String>) {
         let mut drafts = Vec::new();
         let mut errors = Vec::new();
         let db = match kv::open_existing(&self.db_path) {
@@ -136,9 +164,12 @@ impl RedbDraftStore {
             match entry {
                 Ok((key, value)) => {
                     let key_str = key.value();
-                    match decode_record_checked(workspace, value.value(), |id| {
-                        id.to_string() == key_str
-                    }) {
+                    match decode_record_checked_in_session(
+                        workspace,
+                        expected_session,
+                        value.value(),
+                        |id| id.to_string() == key_str,
+                    ) {
                         Ok(draft) => drafts.push(draft),
                         Err(error) => errors.push(format!("{key_str}: {error}")),
                     }
@@ -152,6 +183,7 @@ impl RedbDraftStore {
     pub(super) fn remove_through_revision(
         &self,
         workspace: &WorkspaceId,
+        expected_session: Option<&SessionId>,
         file: &WorkspaceFileId,
         revision: u64,
     ) -> Result<()> {
@@ -165,7 +197,12 @@ impl RedbDraftStore {
             let mut table = write_txn.open_table(DRAFTS_TABLE)?;
             let should_remove = match table.get(key.as_str())? {
                 Some(guard) => {
-                    let draft = decode_record_checked(workspace, guard.value(), |id| id == file)?;
+                    let draft = decode_record_checked_in_session(
+                        workspace,
+                        expected_session,
+                        guard.value(),
+                        |id| id == file,
+                    )?;
                     draft.revision <= revision
                 }
                 None => false,
@@ -221,6 +258,7 @@ mod tests {
     fn make_draft(workspace: &WorkspaceId, path: &str, revision: u64, text: &str) -> FileDraft {
         FileDraft {
             workspace_id: workspace.clone(),
+            session_id: None,
             file_id: WorkspaceFileId::new(path).unwrap(),
             revision,
             text: text.into(),
@@ -238,7 +276,7 @@ mod tests {
         let store = RedbDraftStore::new(&db_path);
         let workspace = WorkspaceId::new();
         let good = make_draft(&workspace, "src/good.rs", 2, "safe text");
-        store.save(&good).unwrap();
+        store.save(&good, None).unwrap();
 
         let db = kv::open_or_create(&db_path).unwrap();
         let txn = db.begin_write().unwrap();
@@ -251,7 +289,7 @@ mod tests {
         txn.commit().unwrap();
         drop(db);
 
-        let (loaded, errors) = store.load_workspace(&workspace);
+        let (loaded, errors) = store.load_workspace(&workspace, None);
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded[0].file_id, good.file_id);
         assert_eq!(loaded[0].text, "safe text");
@@ -275,9 +313,9 @@ mod tests {
         let store = RedbDraftStore::new(&db_path);
         let workspace = WorkspaceId::new();
         let draft = make_draft(&workspace, "src/main.rs", 1, "body");
-        assert!(store.save(&draft).is_err());
-        assert!(store.load(&workspace, &draft.file_id).is_err());
-        let (loaded, errors) = store.load_workspace(&workspace);
+        assert!(store.save(&draft, None).is_err());
+        assert!(store.load(&workspace, None, &draft.file_id).is_err());
+        let (loaded, errors) = store.load_workspace(&workspace, None);
         assert!(loaded.is_empty());
         assert_eq!(errors.len(), 1);
     }
@@ -293,12 +331,10 @@ mod tests {
         for index in 0..20 {
             let path = format!("src/individual_{index}.rs");
             first
-                .save(&make_draft(
-                    &workspace,
-                    &path,
-                    index as u64 + 1,
-                    "draft body",
-                ))
+                .save(
+                    &make_draft(&workspace, &path, index as u64 + 1, "draft body"),
+                    None,
+                )
                 .unwrap();
         }
         let batch = (0..500)
@@ -311,31 +347,42 @@ mod tests {
                 )
             })
             .collect::<Vec<_>>();
-        second.import_batch_if_absent(&batch).unwrap();
+        second.import_batch_if_absent(&batch, None).unwrap();
 
-        let (loaded, errors) = second.load_workspace(&workspace);
+        let (loaded, errors) = second.load_workspace(&workspace, None);
         assert!(errors.is_empty());
         assert_eq!(loaded.len(), 520);
 
         let target = WorkspaceFileId::new("src/module_42.rs").unwrap();
         first
-            .import_if_absent(&make_draft(&workspace, "src/module_42.rs", 99, "overwrite"))
+            .import_if_absent(
+                &make_draft(&workspace, "src/module_42.rs", 99, "overwrite"),
+                None,
+            )
             .unwrap();
         assert_eq!(
-            second.load(&workspace, &target).unwrap().unwrap().text,
+            second
+                .load(&workspace, None, &target)
+                .unwrap()
+                .unwrap()
+                .text,
             "batch body"
         );
 
         second
-            .remove_through_revision(&workspace, &target, 42)
+            .remove_through_revision(&workspace, None, &target, 42)
             .unwrap();
         assert_eq!(
-            first.load(&workspace, &target).unwrap().unwrap().revision,
+            first
+                .load(&workspace, None, &target)
+                .unwrap()
+                .unwrap()
+                .revision,
             43
         );
         second
-            .remove_through_revision(&workspace, &target, 43)
+            .remove_through_revision(&workspace, None, &target, 43)
             .unwrap();
-        assert!(first.load(&workspace, &target).unwrap().is_none());
+        assert!(first.load(&workspace, None, &target).unwrap().is_none());
     }
 }

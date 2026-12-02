@@ -11,6 +11,7 @@ fn invalid_and_unwritable_records_do_not_replace_a_saved_draft() {
     let file = WorkspaceFileId::new("src/main.rs").unwrap();
     let mut draft = FileDraft {
         workspace_id: workspace.clone(),
+        session_id: None,
         file_id: file.clone(),
         revision: 1,
         text: "retained".into(),
@@ -49,6 +50,7 @@ fn isolated_round_trip_and_revision_cleanup() {
     let file = WorkspaceFileId::new("src/main.rs").unwrap();
     let draft = |workspace_id, text: &str| FileDraft {
         workspace_id,
+        session_id: None,
         file_id: file.clone(),
         revision: 4,
         text: text.into(),

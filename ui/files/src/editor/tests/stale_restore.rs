@@ -24,6 +24,7 @@ fn retry_during_loading_is_not_duplicated_and_late_draft_cannot_replace_edited_t
         request.generation,
         FileDraft {
             workspace_id: scope.workspace.workspace,
+            session_id: None,
             file_id: file,
             revision: 1,
             text: "stale draft".into(),

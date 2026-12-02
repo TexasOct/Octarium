@@ -25,6 +25,11 @@ pub trait FilesClientPersistence: Send + Sync {
         ))
     }
 
+    /// Owning session identity when drafts are bound to `(backend, workspace, session, file)`.
+    fn draft_session(&self) -> Option<octarium_domain::SessionId> {
+        None
+    }
+
     /// Load one scoped file draft, if the client namespace has one.
     fn load_file(&self, key: &FileKey) -> Result<Option<FileDraft>, DraftAdapterError>;
     /// Store one scoped file draft. Returns the persisted revision.

@@ -283,7 +283,7 @@ impl WorkspaceRegistryAdapter {
         if std::time::Instant::now() >= removal.deadline {
             return Err(reject(expired()));
         }
-        self.write_committed(&self.paths.backend_state_path(&guard.generation), &current)
+        self.write_committed(&guard.generation, &current)
             .map_err(|error| RegistryRemovalFailure {
                 error: BackendError::new(
                     ErrorCode::WriteFailed,

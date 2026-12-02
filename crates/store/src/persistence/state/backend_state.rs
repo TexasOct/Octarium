@@ -21,9 +21,16 @@ use crate::persistence::metadata::validation::{
 mod codec;
 mod naming;
 mod provisioning;
+mod shards;
 pub use naming::{
     AcceptedWorkspaceUserText, WorkspaceAutoNameOutcome, WorkspaceUserTextCandidate,
     workspace_user_text_candidate,
+};
+pub use shards::{
+    BACKEND_BINDINGS_SHARD_VERSION, BACKEND_NAMING_SHARD_VERSION, BACKEND_REGISTRY_SHARD_VERSION,
+    BackendRegistryShardV1, BackendStateShards, SessionBindingsShardV1, WorkspaceNamingShardV1,
+    backend_state_from_shards, decode_bindings_shard, decode_naming_shard, decode_registry_shard,
+    shards_from_backend_state,
 };
 #[cfg(test)]
 mod tests;

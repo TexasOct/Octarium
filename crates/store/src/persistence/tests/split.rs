@@ -411,6 +411,7 @@ fn drafts_are_copied_into_the_generation_without_touching_rollback_input() {
     let file = octarium_domain::workspace::WorkspaceFileId::new("src/main.rs").unwrap();
     let draft = FileDraft {
         workspace_id: workspace.clone(),
+        session_id: None,
         file_id: file.clone(),
         revision: 3,
         text: "unsaved body".into(),
@@ -439,8 +440,9 @@ fn drafts_are_copied_into_the_generation_without_touching_rollback_input() {
     })
     .unwrap();
 
-    // The generation namespace holds an equivalent copy under scoped digests.
-    let scope = DraftScope::new(backend_id(), workspace.clone());
+    // The generation namespace holds an equivalent copy attributed to the workspace's session.
+    let session = SessionId::new("sess-1");
+    let scope = DraftScope::for_session(backend_id(), workspace.clone(), session.clone());
     let adapter = GenerationDraftStore::new(paths.clone(), "gen-one", scope);
     let loaded = crate::persistence::FilesClientPersistence::load_file(
         &adapter,
@@ -456,6 +458,7 @@ fn drafts_are_copied_into_the_generation_without_touching_rollback_input() {
     .unwrap();
     assert_eq!(loaded.text, "unsaved body");
     assert_eq!(loaded.revision, 3);
+    assert_eq!(loaded.session_id.as_ref(), Some(&session));
 
     // The rollback input under drafts-v1 is byte-for-byte unchanged.
     assert_eq!(fs::read(&legacy_draft_path).unwrap(), original_draft_bytes);
@@ -551,7 +554,8 @@ fn file_draft_adapter_enforces_scoped_keys() {
     let dir = tempdir().unwrap();
     let paths = SplitStorePaths::new(dir.path());
     let workspace = WorkspaceId::parse("ws-one").unwrap();
-    let scope = DraftScope::new(backend_id(), workspace.clone());
+    let session = SessionId::new("sess-one");
+    let scope = DraftScope::for_session(backend_id(), workspace.clone(), session.clone());
     let adapter = GenerationDraftStore::new(paths, "gen-one", scope.clone());
     let file = octarium_domain::workspace::WorkspaceFileId::new("a.txt").unwrap();
 
@@ -591,6 +595,7 @@ fn file_draft_adapter_enforces_scoped_keys() {
     };
     let draft = FileDraft {
         workspace_id: workspace.clone(),
+        session_id: Some(session),
         file_id: file.clone(),
         revision: 1,
         text: "hello".into(),
@@ -843,4 +848,81 @@ fn ownership_fields_reject_client_keys_at_root_and_inside_registry_records() {
     assert_eq!(backend_client_field_check(&document), Ok(()));
     assert_eq!(published.backend_state.projects, source.projects);
     assert_eq!(published.backend_state.workspaces, source.workspaces);
+}
+
+#[test]
+fn s2_backend_shards_migrate_v6_with_backup_preserve_unknown_fields_and_reject_newer_versions() {
+    let dir = tempdir().unwrap();
+    let (source, _, _) = rich_v3(dir.path());
+    let published = plan_generation(&source, "gen-shards", backend_id()).unwrap();
+    let paths = SplitStorePaths::new(dir.path());
+
+    // Start from an un-sharded V6 monolith on disk (legacy production layout).
+    crate::persistence::write_backend_state_atomic(
+        &paths.backend_state_path("gen-shards"),
+        &published.backend_state,
+    )
+    .unwrap();
+    let legacy_raw = fs::read(paths.backend_state_path("gen-shards")).unwrap();
+    assert!(!paths.backend_registry_path("gen-shards").exists());
+
+    // Explicit V6 -> S2 shard migration creates `.v6.bak` and the 3 shard files.
+    let outcome =
+        crate::persistence::migrate_backend_state_to_shards(&paths, "gen-shards").unwrap();
+    assert!(matches!(
+        outcome,
+        crate::persistence::BackendShardMigrationOutcome::Migrated(_)
+    ));
+    assert_eq!(
+        fs::read(paths.backend_state_v6_backup_path("gen-shards")).unwrap(),
+        legacy_raw
+    );
+    assert!(paths.backend_registry_path("gen-shards").is_file());
+    assert!(paths.backend_bindings_path("gen-shards").is_file());
+    assert!(paths.backend_naming_path("gen-shards").is_file());
+
+    // Repeated migration is idempotent.
+    let second = crate::persistence::migrate_backend_state_to_shards(&paths, "gen-shards").unwrap();
+    assert!(matches!(
+        second,
+        crate::persistence::BackendShardMigrationOutcome::AlreadySharded(_)
+    ));
+
+    // Reassembled state equals the original V6 state.
+    let loaded = crate::persistence::read_generation_backend_state(&paths, "gen-shards")
+        .unwrap()
+        .unwrap();
+    assert_eq!(loaded, published.backend_state);
+
+    // Unknown future fields on a shard survive round-trip decoding.
+    let mut reg_json: serde_json::Value =
+        serde_json::from_slice(&fs::read(paths.backend_registry_path("gen-shards")).unwrap())
+            .unwrap();
+    reg_json["futureExtension"] = serde_json::json!({ "keep": true });
+    let reg_decoded =
+        crate::persistence::decode_registry_shard(&serde_json::to_vec_pretty(&reg_json).unwrap())
+            .unwrap();
+    assert_eq!(
+        serde_json::to_value(&reg_decoded).unwrap()["futureExtension"],
+        serde_json::json!({ "keep": true })
+    );
+
+    // Downgraded reader hitting a newer shard version fails read-only without overwriting.
+    reg_json["version"] = serde_json::json!(99);
+    let newer_bytes = serde_json::to_vec_pretty(&reg_json).unwrap();
+    fs::write(paths.backend_registry_path("gen-shards"), &newer_bytes).unwrap();
+    assert!(matches!(
+        crate::persistence::read_generation_backend_state(&paths, "gen-shards"),
+        Err(MigrationError::BackendValidation(
+            crate::persistence::BackendStateError::UnsupportedVersion(99)
+        ))
+    ));
+    assert_eq!(
+        fs::read(paths.backend_registry_path("gen-shards")).unwrap(),
+        newer_bytes
+    );
+    assert_eq!(
+        fs::read(paths.backend_state_v6_backup_path("gen-shards")).unwrap(),
+        legacy_raw
+    );
 }

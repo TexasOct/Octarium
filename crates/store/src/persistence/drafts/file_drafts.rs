@@ -1,13 +1,18 @@
 //! File draft adapter contract and its split-generation implementation.
 //!
-//! Validated file drafts are copied into the active generation's
-//! `client-drafts/<backend-digest>/<workspace-digest>/` namespace. The original
-//! `drafts-v1` tree is never moved or deleted, preserving older-version rollback.
-//! Backend registry documents never contain draft text.
+//! File drafts belong to `(backend, workspace, session, file)` and live inside
+//! `client-drafts/<backend-digest>/<workspace-digest>/<session-digest>/drafts.redb`.
+//! Legacy workspace-scoped drafts under `<workspace-digest>/drafts.redb` are
+//! migrated once to the workspace's active/recent session when available, or
+//! preserved read-only with a diagnostic warning when no owning session exists.
 
 use std::{fs, path::Path};
 
-use octarium_domain::workspace::{WorkspaceFileId, WorkspaceId};
+use octarium_domain::{
+    SessionId,
+    workspace::{WorkspaceFileId, WorkspaceId},
+};
+use serde::{Deserialize, Serialize};
 
 #[cfg(test)]
 mod tests;
@@ -17,13 +22,22 @@ use super::{
     draft_scope::{DraftAdapterError, DraftScope},
     redb_drafts::RedbDraftStore,
 };
-use crate::persistence::SplitStorePaths;
+use crate::persistence::{SplitStorePaths, base::atomic::write_atomic};
 
 pub use octarium_api::files::FilesClientPersistence;
 
-/// A file draft adapter that reads and writes the generation's client
-/// namespace. Writes to the original `drafts-v1` are not performed; the
-/// rollback input is copied once during migration and left intact.
+const LEGACY_MIGRATION_MARKER: &str = "migrated-to-session.json";
+const LEGACY_MIGRATION_VERSION: u32 = 1;
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct LegacyWorkspaceDraftMigration {
+    version: u32,
+    session_id: SessionId,
+}
+
+/// A file draft adapter that reads and writes the generation's session-scoped
+/// client draft namespace (`(backend, workspace, session, file)`).
 #[derive(Clone, Debug)]
 pub struct GenerationDraftStore {
     paths: SplitStorePaths,
@@ -40,6 +54,10 @@ impl GenerationDraftStore {
         }
     }
 
+    pub fn scope(&self) -> &DraftScope {
+        &self.scope
+    }
+
     fn workspace_dir(&self) -> std::path::PathBuf {
         self.paths.client_draft_workspace_dir(
             &self.generation,
@@ -48,8 +66,70 @@ impl GenerationDraftStore {
         )
     }
 
-    fn draft_store(&self) -> RedbDraftStore {
+    fn session_dir(&self, session: &SessionId) -> std::path::PathBuf {
+        self.paths.client_draft_session_dir(
+            &self.generation,
+            self.scope.backend().as_str(),
+            self.scope.workspace().as_str(),
+            session.0.as_str(),
+        )
+    }
+
+    fn legacy_workspace_store(&self) -> RedbDraftStore {
         RedbDraftStore::new(self.workspace_dir().join("drafts.redb"))
+    }
+
+    fn session_store(&self, session: &SessionId) -> RedbDraftStore {
+        RedbDraftStore::new(self.session_dir(session).join("drafts.redb"))
+    }
+
+    fn legacy_migration_marker_path(&self) -> std::path::PathBuf {
+        self.workspace_dir().join(LEGACY_MIGRATION_MARKER)
+    }
+
+    /// Migrate any legacy workspace-scoped `drafts.redb` records into `session`
+    /// once without deleting or modifying the legacy rollback file.
+    pub fn migrate_legacy_workspace_drafts_to_session(
+        &self,
+        session: &SessionId,
+    ) -> Result<(usize, Vec<String>), DraftAdapterError> {
+        let marker_path = self.legacy_migration_marker_path();
+        if marker_path.exists() {
+            return Ok((0, Vec::new()));
+        }
+        let legacy_db_path = self.workspace_dir().join("drafts.redb");
+        if !legacy_db_path.exists() {
+            return Ok((0, Vec::new()));
+        }
+        let legacy_store = self.legacy_workspace_store();
+        let (legacy_drafts, warnings) = legacy_store.load_workspace(self.scope.workspace(), None);
+        let attributed: Vec<FileDraft> = legacy_drafts
+            .into_iter()
+            .filter(|draft| {
+                draft
+                    .session_id
+                    .as_ref()
+                    .is_none_or(|existing| existing == session)
+            })
+            .map(|mut draft| {
+                draft.session_id = Some(session.clone());
+                draft
+            })
+            .collect();
+        let count = attributed.len();
+        if !attributed.is_empty() {
+            self.session_store(session)
+                .import_batch_if_absent(&attributed, Some(session))
+                .map_err(|error| DraftAdapterError::Storage(error.to_string()))?;
+        }
+        let marker = serde_json::to_vec_pretty(&LegacyWorkspaceDraftMigration {
+            version: LEGACY_MIGRATION_VERSION,
+            session_id: session.clone(),
+        })
+        .map_err(|error| DraftAdapterError::Storage(error.to_string()))?;
+        write_atomic(&marker_path, &marker)
+            .map_err(|error| DraftAdapterError::Storage(error.to_string()))?;
+        Ok((count, warnings))
     }
 
     /// Copy one validated draft from a legacy draft store into the generation
@@ -65,20 +145,70 @@ impl GenerationDraftStore {
             if &draft.workspace_id != self.scope.workspace() {
                 return Err(DraftAdapterError::WrongWorkspace);
             }
+            if let Some(expected_session) = self.scope.session()
+                && draft
+                    .session_id
+                    .as_ref()
+                    .is_some_and(|existing| existing != expected_session)
+            {
+                return Err(DraftAdapterError::IdentityMismatch);
+            }
         }
-        self.draft_store()
-            .import_batch_if_absent(drafts)
-            .map_err(|error| DraftAdapterError::Storage(error.to_string()))
+        match self.scope.session() {
+            Some(session) => {
+                let attributed: Vec<FileDraft> = drafts
+                    .iter()
+                    .cloned()
+                    .map(|mut draft| {
+                        draft.session_id = Some(session.clone());
+                        draft
+                    })
+                    .collect();
+                self.session_store(session)
+                    .import_batch_if_absent(&attributed, Some(session))
+                    .map_err(|error| DraftAdapterError::Storage(error.to_string()))
+            }
+            None => self
+                .legacy_workspace_store()
+                .import_batch_if_absent(drafts, None)
+                .map_err(|error| DraftAdapterError::Storage(error.to_string())),
+        }
     }
 }
 
 impl FilesClientPersistence for GenerationDraftStore {
+    fn draft_session(&self) -> Option<SessionId> {
+        self.scope.session().cloned()
+    }
+
     fn load_workspace(
         &self,
         workspace: &octarium_api::WorkspaceKey,
     ) -> Result<(Vec<FileDraft>, Vec<String>), DraftAdapterError> {
         self.scope.validate_workspace_key(workspace)?;
-        Ok(self.draft_store().load_workspace(&workspace.workspace))
+        match self.scope.session() {
+            Some(session) => {
+                let (_, mut migration_warnings) =
+                    self.migrate_legacy_workspace_drafts_to_session(session)?;
+                let (drafts, mut warnings) = self
+                    .session_store(session)
+                    .load_workspace(&workspace.workspace, Some(session));
+                migration_warnings.append(&mut warnings);
+                Ok((drafts, migration_warnings))
+            }
+            None => {
+                let (drafts, mut warnings) = self
+                    .legacy_workspace_store()
+                    .load_workspace(&workspace.workspace, None);
+                if !drafts.is_empty() {
+                    warnings.push(
+                        "Legacy workspace file drafts have no owning session and remain read-only"
+                            .into(),
+                    );
+                }
+                Ok((drafts, warnings))
+            }
+        }
     }
 
     fn load_file(
@@ -89,23 +219,45 @@ impl FilesClientPersistence for GenerationDraftStore {
         if &key.workspace.workspace != self.scope.workspace() {
             return Err(DraftAdapterError::WrongWorkspace);
         }
-        self.draft_store()
-            .load(&key.workspace.workspace, &file_from_key(key))
-            .map_err(|error| DraftAdapterError::Storage(error.to_string()))
+        match self.scope.session() {
+            Some(session) => {
+                let _ = self.migrate_legacy_workspace_drafts_to_session(session)?;
+                self.session_store(session)
+                    .load(&key.workspace.workspace, Some(session), &file_from_key(key))
+                    .map_err(|error| DraftAdapterError::Storage(error.to_string()))
+            }
+            None => self
+                .legacy_workspace_store()
+                .load(&key.workspace.workspace, None, &file_from_key(key))
+                .map_err(|error| DraftAdapterError::Storage(error.to_string())),
+        }
     }
 
     fn store_file(
         &self,
         key: &octarium_api::identity::FileKey,
-        draft: FileDraft,
+        mut draft: FileDraft,
     ) -> Result<u64, DraftAdapterError> {
         self.scope.validate_file_key(key)?;
         if draft.workspace_id != key.workspace.workspace || draft.file_id != file_from_key(key) {
             return Err(DraftAdapterError::IdentityMismatch);
         }
-        let store = self.draft_store();
+        let Some(session) = self.scope.session() else {
+            return Err(DraftAdapterError::Storage(
+                "file drafts require an owning session".into(),
+            ));
+        };
+        if draft
+            .session_id
+            .as_ref()
+            .is_some_and(|existing| existing != session)
+        {
+            return Err(DraftAdapterError::IdentityMismatch);
+        }
+        draft.session_id = Some(session.clone());
+        let store = self.session_store(session);
         store
-            .save(&draft)
+            .save(&draft, Some(session))
             .map_err(|error| DraftAdapterError::Storage(error.to_string()))?;
         Ok(draft.revision)
     }
@@ -116,8 +268,18 @@ impl FilesClientPersistence for GenerationDraftStore {
         revision: u64,
     ) -> Result<(), DraftAdapterError> {
         self.scope.validate_file_key(key)?;
-        self.draft_store()
-            .remove_through_revision(&key.workspace.workspace, &file_from_key(key), revision)
+        let Some(session) = self.scope.session() else {
+            return Err(DraftAdapterError::Storage(
+                "file drafts require an owning session".into(),
+            ));
+        };
+        self.session_store(session)
+            .remove_through_revision(
+                &key.workspace.workspace,
+                Some(session),
+                &file_from_key(key),
+                revision,
+            )
             .map_err(|error| DraftAdapterError::Storage(error.to_string()))
     }
 }
@@ -127,15 +289,40 @@ fn file_from_key(key: &octarium_api::identity::FileKey) -> WorkspaceFileId {
 }
 
 /// Copy every readable legacy draft for one workspace into the generation
-/// namespace. Unreadable legacy records are reported but never block the rest.
+/// namespace. Unreadable legacy records are reported, and unattributed drafts
+/// without an owning session carry a read-only diagnostic notice.
 pub fn copy_workspace_drafts(
     source: &DraftStore,
     destination: &GenerationDraftStore,
     workspace: &WorkspaceId,
 ) -> Result<Vec<String>, DraftAdapterError> {
-    let (drafts, errors) = source.load_workspace(workspace);
+    let (drafts, mut errors) = source.load_workspace(workspace);
     destination.import_drafts(&drafts)?;
+    if destination.scope().session().is_none() && !drafts.is_empty() {
+        errors.push(format!(
+            "legacy file drafts for workspace {} could not be attributed to a session and are preserved read-only",
+            workspace
+        ));
+    }
     Ok(errors)
+}
+
+/// Explicitly migrate existing workspace-scoped `client-drafts` into `session`'s
+/// `(backend, workspace, session, file)` namespace while keeping legacy data
+/// read-only.
+pub fn migrate_workspace_file_drafts_to_session(
+    paths: SplitStorePaths,
+    generation: impl Into<String>,
+    backend: octarium_api::BackendId,
+    workspace: WorkspaceId,
+    session: SessionId,
+) -> Result<(usize, Vec<String>), DraftAdapterError> {
+    let store = GenerationDraftStore::new(
+        paths,
+        generation,
+        DraftScope::for_session(backend, workspace, session.clone()),
+    );
+    store.migrate_legacy_workspace_drafts_to_session(&session)
 }
 
 /// Ensure the generation's client-draft directory for a workspace exists and is
@@ -147,6 +334,21 @@ pub fn prepare_client_draft_dir(
     workspace: &str,
 ) -> Result<(), DraftAdapterError> {
     let dir = paths.client_draft_workspace_dir(generation, backend, workspace);
+    fs::create_dir_all(&dir).map_err(|error| DraftAdapterError::Storage(error.to_string()))?;
+    sync_dir(&dir).map_err(|error| DraftAdapterError::Storage(error.to_string()))?;
+    Ok(())
+}
+
+/// Ensure the generation's session-scoped client-draft directory exists and is
+/// synced before activation is published.
+pub fn prepare_client_draft_session_dir(
+    paths: &SplitStorePaths,
+    generation: &str,
+    backend: &str,
+    workspace: &str,
+    session: &str,
+) -> Result<(), DraftAdapterError> {
+    let dir = paths.client_draft_session_dir(generation, backend, workspace, session);
     fs::create_dir_all(&dir).map_err(|error| DraftAdapterError::Storage(error.to_string()))?;
     sync_dir(&dir).map_err(|error| DraftAdapterError::Storage(error.to_string()))?;
     Ok(())

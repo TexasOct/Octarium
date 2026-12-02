@@ -9,11 +9,11 @@ store: generations, activation manifest, migration and recovery.
 
 | Module | Owns |
 | --- | --- |
-| `persistence/base/` | business-free storage primitives: `kv` (`redb`), `atomic`, `draft_io`, `private_directory`, `PrivateBlobStore` |
-| `persistence/split_store/` | generation directory, activation, migration, finalization, write lock, backend/client coordinators |
-| `persistence/state/` | `BackendStateV6` and `ClientStateV4` documents and validation |
+| `persistence/base/` | business-free storage primitives: `kv` (`redb` 5), `atomic`, `draft_io`, `private_directory`, `PrivateBlobStore` |
+| `persistence/split_store/` | generation directory, activation, migration, S2 backend sharding, finalization, write lock, coordinators |
+| `persistence/state/` | `BackendStateV6`, S2 backend shards (`registry`, `bindings`, `naming`), and `ClientStateV4` |
 | `persistence/metadata/` | legacy combined v3 document (read-only migration input) |
-| `persistence/drafts/` | per-workspace file-draft namespaces (`redb` `GenerationDraftStore` + legacy `drafts-v1` reader) |
+| `persistence/drafts/` | session-scoped `(backend, workspace, session, file)` file-draft namespaces (`redb` 5 `GenerationDraftStore` + legacy fallback/reader) |
 | `persistence/preferences.rs` | client preference custody and the one writer |
 | `persistence/file_operations/` | file-create original-operations journal |
 | `workspaces/` | project/workspace registry, dock snapshot, mount, restore, switch |

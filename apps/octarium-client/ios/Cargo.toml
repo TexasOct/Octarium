@@ -21,10 +21,5 @@ path = "main.rs"
 nsh-base         = { workspace = true }
 nsh-core         = { workspace = true }
 nsh-ios-app      = { workspace = true }
-nsh-platform-ios = { workspace = true, features = [
-    "editor",
-    "term",
-    "highlight",
-    "svg",
-] }
-octarium-client = { path = ".." }
+nsh-platform-ios = { workspace = true, features = ["editor", "term", "highlight", "svg"] }
+octarium-client  = { path = ".." }

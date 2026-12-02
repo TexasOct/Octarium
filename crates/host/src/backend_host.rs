@@ -493,11 +493,22 @@ impl LocalBackendHost {
             ));
         }
         let file_drafts = workspace.as_ref().map(|key| {
-            GenerationDraftStore::new(
-                paths.clone(),
-                adopted.generation.clone(),
-                DraftScope::new(adopted.backend_id.clone(), key.workspace.clone()),
-            )
+            let scope = match adopted
+                .published
+                .backend_state
+                .workspaces
+                .get(&key.workspace)
+                .and_then(|definition| definition.session_ids.last())
+                .cloned()
+            {
+                Some(session) => DraftScope::for_session(
+                    adopted.backend_id.clone(),
+                    key.workspace.clone(),
+                    session,
+                ),
+                None => DraftScope::new(adopted.backend_id.clone(), key.workspace.clone()),
+            };
+            GenerationDraftStore::new(paths.clone(), adopted.generation.clone(), scope)
         });
 
         // Compose the service only when a workspace is restored. A backend

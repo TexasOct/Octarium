@@ -230,6 +230,13 @@ impl Document {
     pub(super) fn set_wake(&mut self, wake: Option<Arc<tokio::sync::Notify>>) {
         self.wake = wake;
     }
+
+    pub(super) fn set_drafts(&mut self, drafts: Arc<dyn FilesClientPersistence>) {
+        self.drafts = drafts;
+        if self.loaded && self.resource.is_dirty() {
+            self.persist();
+        }
+    }
     pub(super) fn load(&mut self) -> Option<Operation> {
         if matches!(self.resource.state(), FileResourceState::Loading { generation } if *generation != 0)
         {
@@ -290,6 +297,7 @@ impl Document {
             };
             DraftOperation::Store(Box::new(FileDraft {
                 workspace_id: self.key.workspace.workspace.clone(),
+                session_id: self.drafts.draft_session(),
                 file_id: self.file.clone(),
                 revision: self.revision,
                 text: self.text.clone(),
