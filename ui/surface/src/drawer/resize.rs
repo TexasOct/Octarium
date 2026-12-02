@@ -4,6 +4,8 @@ use nsh_base::{HandleEdge, ResizeHandleState, resize_handle};
 use nsh_core::{AccessibilityActionDef, AccessibilityValue, prelude::*};
 use octarium_ui_theme::style::{self, ColorRole, dimension};
 
+use crate::window::resize::ResizeLimits;
+
 #[cfg(test)]
 mod tests;
 
@@ -41,14 +43,13 @@ impl ResizeState {
         }
     }
 
-    fn moved(&mut self, offset: f32, side: DrawerSide, limits: (f32, f32)) {
+    fn moved(&mut self, offset: f32, side: DrawerSide, limits: ResizeLimits) {
         if let Some(origin) = self.origin.filter(|_| offset.is_finite()) {
-            let (min, max) = limits;
-            self.live = Some((origin + offset * side.direction()).clamp(min, max));
+            self.live = Some(limits.clamp(origin + offset * side.direction()));
         }
     }
 
-    fn finish(&mut self, offset: f32, side: DrawerSide, limits: (f32, f32), allowed: bool) {
+    fn finish(&mut self, offset: f32, side: DrawerSide, limits: ResizeLimits, allowed: bool) {
         if allowed {
             self.moved(offset, side, limits);
         }
@@ -57,10 +58,9 @@ impl ResizeState {
         }
     }
 
-    fn step(&mut self, current: f32, delta: f32, limits: (f32, f32)) {
+    fn step(&mut self, current: f32, delta: f32, limits: ResizeLimits) {
         if self.origin.is_none() && current.is_finite() {
-            let (min, max) = limits;
-            self.desired = Some((current + delta).clamp(min, max));
+            self.desired = Some(limits.clamp(current + delta));
         }
     }
 }
@@ -76,12 +76,12 @@ impl DrawerSide {
 
 /// Mount the grip in the drawer's positioned parent. Keep the state in the host
 /// scope to share a preferred width across mounts. `width` is the displayed
-/// width; `limits` must be an ordered, finite min/max pair.
+/// width; `limits` describe the permitted preferred widths.
 pub fn resize_grip(
     side: DrawerSide,
     resize: Signal<ResizeState>,
     width: Memo<f32>,
-    limits: (f32, f32),
+    limits: ResizeLimits,
     disabled: Memo<bool>,
     label: impl Fn() -> String + 'static,
 ) -> impl IntoElement {
@@ -94,7 +94,7 @@ pub fn resize_grip_with_edge(
     side: DrawerSide,
     resize: Signal<ResizeState>,
     width: Memo<f32>,
-    limits: (f32, f32),
+    limits: ResizeLimits,
     disabled: Memo<bool>,
     label: impl Fn() -> String + 'static,
     edge_interaction: Option<Signal<ResizeHandleState>>,
@@ -103,7 +103,6 @@ pub fn resize_grip_with_edge(
         DrawerSide::Left => HandleEdge::Trailing,
         DrawerSide::Right => HandleEdge::Leading,
     };
-    let (min, max) = limits;
     let interaction = signal(ResizeHandleState::Idle);
     let dragging = move || resize.with(|state| state.origin.is_some());
     let highlighted = move || !disabled.get() && interaction.get() != ResizeHandleState::Idle;
@@ -124,8 +123,8 @@ pub fn resize_grip_with_edge(
         .optional_label(move || Some(label().into()))
         .accessibility_value(move || {
             Some(AccessibilityValue {
-                min: Some(min),
-                max: Some(max),
+                min: Some(limits.min()),
+                max: Some(limits.max()),
                 now: Some(width.get()),
                 ..Default::default()
             })

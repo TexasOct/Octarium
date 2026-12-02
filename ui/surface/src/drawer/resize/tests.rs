@@ -5,8 +5,8 @@ use nsh_core::{
 
 use super::*;
 
-const LEFT: (f32, f32) = (180.0, 360.0);
-const RIGHT: (f32, f32) = (210.0, 480.0);
+const LEFT: ResizeLimits = ResizeLimits::new(180.0, 360.0);
+const RIGHT: ResizeLimits = ResizeLimits::new(210.0, 480.0);
 
 #[test]
 fn live_drag_is_relative_to_press_and_commits_only_on_end() {
@@ -44,9 +44,9 @@ fn right_drawer_reverses_offset_and_rejects_invalid_geometry() {
     resize.moved(f32::NAN, DrawerSide::Right, RIGHT);
     assert_eq!(resize.wanted(), Some(325.0));
     resize.finish(-1000.0, DrawerSide::Right, RIGHT, true);
-    assert_eq!(resize.desired, Some(RIGHT.1));
+    assert_eq!(resize.desired, Some(RIGHT.max()));
     resize.step(210.0, -10.0, RIGHT);
-    assert_eq!(resize.desired, Some(RIGHT.0));
+    assert_eq!(resize.desired, Some(RIGHT.min()));
 }
 
 #[component]

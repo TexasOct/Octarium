@@ -3,12 +3,12 @@ use nsh_base::ResizeHandleState;
 use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
 use octarium_ui_surface::drawer::resize::{DrawerSide, ResizeState, resize_grip_with_edge};
-use octarium_ui_theme::{design::breakpoint, style::dimension};
+use octarium_ui_theme::design::breakpoint;
 
 use crate::nsh::host;
 
 mod projection;
-use projection::{drawer_widths, project_layout};
+use projection::{INSPECTOR_LIMITS, NAVIGATION_LIMITS, drawer_widths, project_layout};
 #[cfg(test)]
 mod tests;
 fn escape_admitted(
@@ -315,13 +315,13 @@ impl Layout {
             DrawerSide::Left => (
                 self.navigation_resize,
                 self.navigation_width,
-                (dimension::NAVIGATION_MIN, dimension::NAVIGATION_MAX),
+                NAVIGATION_LIMITS,
                 MessageId::ShellResizeNavigation,
             ),
             DrawerSide::Right => (
                 self.inspector_resize,
                 self.inspector_width,
-                (dimension::INSPECTOR_MIN, dimension::INSPECTOR_MAX),
+                INSPECTOR_LIMITS,
                 MessageId::ShellResizeInspector,
             ),
         };

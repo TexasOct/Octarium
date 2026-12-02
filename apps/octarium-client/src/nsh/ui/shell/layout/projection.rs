@@ -1,5 +1,11 @@
 //! Pure Modern shell geometry. A breakpoint never selects or unmounts a resource.
+use octarium_ui_surface::window::resize::ResizeLimits;
 use octarium_ui_theme::design::{breakpoint, dimension};
+
+pub(super) const NAVIGATION_LIMITS: ResizeLimits =
+    ResizeLimits::new(dimension::NAVIGATION_MIN, dimension::NAVIGATION_MAX);
+pub(super) const INSPECTOR_LIMITS: ResizeLimits =
+    ResizeLimits::new(dimension::INSPECTOR_MIN, dimension::INSPECTOR_MAX);
 
 use crate::nsh::host;
 
@@ -111,11 +117,8 @@ pub(super) fn drawer_widths(
         0.0
     };
     let base = project_layout(width);
-    let wanted = |value: Option<f32>, fallback: f32, min: f32, max: f32| {
-        value
-            .filter(|value| value.is_finite())
-            .unwrap_or(fallback)
-            .clamp(min, max)
+    let wanted = |value: Option<f32>, fallback: f32, limits: ResizeLimits| {
+        limits.clamp(value.filter(|value| value.is_finite()).unwrap_or(fallback))
     };
     // Compact screens ignore retained desktop widths: the drawer is a fixed
     // overlay and the detail is the whole window.
@@ -123,18 +126,8 @@ pub(super) fn drawer_widths(
         (base.navigation_width, base.inspector_width)
     } else {
         (
-            wanted(
-                navigation,
-                base.navigation_width,
-                dimension::NAVIGATION_MIN,
-                dimension::NAVIGATION_MAX,
-            ),
-            wanted(
-                inspector,
-                base.inspector_width,
-                dimension::INSPECTOR_MIN,
-                dimension::INSPECTOR_MAX,
-            ),
+            wanted(navigation, base.navigation_width, NAVIGATION_LIMITS),
+            wanted(inspector, base.inspector_width, INSPECTOR_LIMITS),
         )
     };
     if base.compact {
@@ -157,17 +150,17 @@ pub(super) fn drawer_widths(
                 // Reserve room for both leaves only while they share the canvas.
                 let split_min = dimension::SPLIT_PANE_MIN * 2.0 + dimension::BORDER;
                 let budget = width - left_docked - split_min - base.gap * 3.0;
-                right = right.min(budget.max(dimension::INSPECTOR_MIN));
+                right = right.min(budget.max(INSPECTOR_LIMITS.min()));
             }
         }
         let available = (width - dimension::WORKSPACE_MIN - base.gap * 3.0).max(0.0);
         let excess = (left_docked + right - available).max(0.0);
         let left_room = if navigation_visible {
-            (left - dimension::NAVIGATION_MIN).max(0.0)
+            (left - NAVIGATION_LIMITS.min()).max(0.0)
         } else {
             0.0
         };
-        let right_room = (right - dimension::INSPECTOR_MIN).max(0.0);
+        let right_room = (right - INSPECTOR_LIMITS.min()).max(0.0);
         let room = left_room + right_room;
         if room > 0.0 {
             let fraction = (excess / room).min(1.0);

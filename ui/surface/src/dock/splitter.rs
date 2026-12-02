@@ -5,6 +5,10 @@ use nsh_base::resize_handle;
 use nsh_core::{AccessibilityActionDef, AccessibilityValue, geometry::Axis, prelude::*};
 use octarium_ui_theme::style::{self, ColorRole, dimension};
 
+use crate::window::resize::ResizeLimits;
+
+const RATIO_LIMITS: ResizeLimits = ResizeLimits::new(0.0, 1.0);
+
 #[cfg(test)]
 mod tests;
 
@@ -221,8 +225,8 @@ fn build_splitter(
         .optional_label(move || Some(label().into()))
         .accessibility_value(move || {
             Some(AccessibilityValue {
-                min: Some(0.0),
-                max: Some(100.0),
+                min: Some(RATIO_LIMITS.min() * 100.0),
+                max: Some(RATIO_LIMITS.max() * 100.0),
                 now: Some(layout.get().ratio * 100.0),
                 ..Default::default()
             })
@@ -285,7 +289,7 @@ impl Gesture {
             && offset.is_finite()
             && let Some((ratio, extent)) = self.origin
         {
-            self.admitted = Some((ratio + offset / extent).clamp(0.0, 1.0));
+            self.admitted = Some(RATIO_LIMITS.clamp(ratio + offset / extent));
         }
         self.admitted
     }
