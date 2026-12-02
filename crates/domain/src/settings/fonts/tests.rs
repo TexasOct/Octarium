@@ -4,10 +4,11 @@ use super::{FontPreferences, FontTarget, TerminalLineHeight};
 fn terminal_typography_defaults_round_trips_and_clamps() {
     let old: FontPreferences = serde_json::from_str(r#"{"terminal":"Agave"}"#).unwrap();
     assert_eq!(old.terminal_size(13), 13);
-    assert_eq!(TerminalLineHeight::default().scale(), 1.10);
-    assert_eq!(old.terminal_line_height_scale.scale(), 1.10);
+    assert_eq!(TerminalLineHeight::default().scale(), 1.20);
+    assert_eq!(old.terminal_line_height_scale.scale(), 1.20);
     for (json, expected) in [
         (r#"{"terminalLineHeightScale":1.0}"#, (13, 1.0)),
+        (r#"{"terminalLineHeightScale":1.3}"#, (13, 1.3)),
         (
             r#"{"terminalFontSize":99,"terminalLineHeightScale":1.9}"#,
             (32, 1.5),
@@ -22,7 +23,7 @@ fn terminal_typography_defaults_round_trips_and_clamps() {
         ),
         (
             r#"{"terminalFontSize":"bad","terminalLineHeightScale":null}"#,
-            (13, 1.10),
+            (13, 1.20),
         ),
     ] {
         let fonts: FontPreferences = serde_json::from_str(json).unwrap();

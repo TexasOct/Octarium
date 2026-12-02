@@ -25,7 +25,7 @@ pub struct TerminalLineHeight(u8);
 
 impl Default for TerminalLineHeight {
     fn default() -> Self {
-        Self::new(1.10)
+        Self::new(1.20)
     }
 }
 
