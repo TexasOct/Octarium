@@ -85,7 +85,7 @@ impl Capture {
 
 /// A drop waiting for its kind's asynchronous preparation. The pending state
 /// is opaque: only the registered kind knows what it is.
-pub(super) struct Activation {
+pub(crate) struct Activation {
     pub(in crate::nsh::window) capture: Capture,
     pub(in crate::nsh::window) target: LeafId,
     pub(in crate::nsh::window) edge: Option<Edge>,
