@@ -201,7 +201,7 @@ fn osc52_load_stays_refused_with_an_empty_reply() {
         ClipboardType::Clipboard,
         Arc::new(move |text: &str| {
             *recorded.lock_or_recover() = text.to_owned();
-            format!("\x1b]52;c;\x07")
+            "\x1b]52;c;\x07".to_string()
         }),
     ));
     assert!(asked.lock_or_recover().is_empty());

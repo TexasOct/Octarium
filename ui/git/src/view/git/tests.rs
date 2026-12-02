@@ -190,7 +190,7 @@ fn git_window_registers_as_a_dock_page() {
 
     let mut pages = Registry::default();
     pages
-        .register_dock(|| super::GitDockPage::<Model>::from_context())
+        .register_dock(super::GitDockPage::<Model>::from_context)
         .expect("unique Git dock page");
     assert_eq!(
         pages.descriptor(Surface::Dock, super::GIT_DOCK.id),
@@ -910,14 +910,12 @@ impl Mounted {
     }
 
     fn text_bounds(&self, text: &str) -> nsh_core::Measurement {
-        let id = self
-            .texts
+        self.texts
             .iter()
             .filter(|(_, value)| value.contains(text))
             .filter_map(|(id, _)| self.core.measure(*id))
             .find(|bounds| bounds.frame.size.width.0 > 0.0 && bounds.frame.size.height.0 > 0.0)
-            .unwrap_or_else(|| panic!("missing laid-out text {text}"));
-        id
+            .unwrap_or_else(|| panic!("missing laid-out text {text}"))
     }
 }
 #[test]

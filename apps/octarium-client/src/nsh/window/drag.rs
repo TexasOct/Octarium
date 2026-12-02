@@ -408,7 +408,7 @@ impl ViewState {
                     .set(super::kinds::drag::last_session(&source_items));
             }
             origin.selection_revision.update(|revision| *revision += 1);
-            if let Some(key) = super::kinds::drag::session_key(&item) {
+            if let Some(key) = super::kinds::drag::session_key(item) {
                 destination.selected.set(Some(key.clone()));
                 destination.primary_surface.set(true);
             } else {

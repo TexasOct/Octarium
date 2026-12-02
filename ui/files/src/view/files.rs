@@ -116,9 +116,10 @@ pub type InlineCreateSlot =
 /// Client-owned inline rename state, replacing the target row in-place at its depth.
 #[derive(Clone)]
 pub struct InlineRename {
-    pub active: Rc<dyn Fn(&FilesScope, &crate::TreeProjectionKey) -> bool>,
+    pub active: Rc<InlineRenameActive>,
     pub slot: Rc<InlineRenameSlot>,
 }
+pub type InlineRenameActive = dyn Fn(&FilesScope, &crate::TreeProjectionKey) -> bool;
 pub type InlineRenameSlot = dyn Fn(FilesScope, crate::TreeProjectionKey, usize) -> AnyElement;
 
 fn contents<M: FilesModel>(

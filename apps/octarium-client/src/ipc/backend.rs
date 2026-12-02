@@ -408,8 +408,7 @@ impl RemoteWorkspace {
             root,
             connector,
             service,
-            reply,
-            subscription,
+            (reply, subscription),
         )
     }
 
@@ -437,9 +436,12 @@ impl RemoteWorkspace {
         root: PathBuf,
         connector: Arc<dyn BusinessConnector>,
         service: ServiceId,
-        reply: octarium_wire::lifecycle::WireSubscribeReply,
-        subscription: RemoteSubscription,
+        subscribed: (
+            octarium_wire::lifecycle::WireSubscribeReply,
+            RemoteSubscription,
+        ),
     ) -> Result<Self, RemoteError> {
+        let (reply, subscription) = subscribed;
         let wire_key = WireWorkspaceKey::from(&key);
         let snapshot = match reply.result {
             WireSubscribeResult::MetadataSnapshot { .. } => {

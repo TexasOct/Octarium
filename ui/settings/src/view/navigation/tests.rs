@@ -13,10 +13,7 @@ fn solid_only_host_omits_material_and_keeps_the_other_real_settings() {
             .collect::<Vec<_>>()
     );
     assert_eq!(
-        mobile
-            .iter()
-            .filter(|s| s.page() == Page::Appearance)
-            .last(),
+        mobile.iter().rfind(|s| s.page() == Page::Appearance),
         Some(&Section::Accent)
     );
 }

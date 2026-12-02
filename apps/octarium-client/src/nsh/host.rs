@@ -156,7 +156,7 @@ mod tests {
 
     #[test]
     fn shell_geometry_is_idempotent() {
-        for value in [0.0, 0.5, 12.4, 262.500_01, -3.0] {
+        for value in [0.0, 0.5, 12.4, 262.5, -3.0] {
             let snapped = shell_geometry(value);
             assert_eq!(shell_geometry(snapped), snapped, "{value} is stable");
         }

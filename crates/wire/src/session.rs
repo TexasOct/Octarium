@@ -755,7 +755,7 @@ impl TryFrom<WireSessionSnapshot> for api::snapshots::SessionSnapshot {
                 })
                 .transpose()?,
             revision: value.revision,
-            transcript: value.transcript.into(),
+            transcript: value.transcript,
             conversation: value.conversation.try_into()?,
             reading_window: value.reading_window.map(Into::into),
             read_state: value.read_state.try_into()?,

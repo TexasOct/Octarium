@@ -205,6 +205,7 @@ pub fn message_row(
 
 /// Group ancestry is independent of the session/auxiliary reading style. Keep
 /// it reactive through recursion without replacing keyed child owners on open.
+#[allow(clippy::too_many_arguments)] // Keep rendering inputs and actions explicit.
 fn row_in_context(
     row: ReadSignal<TranscriptRow>,
     disclosures: Disclosures,
@@ -234,6 +235,7 @@ fn row_in_context(
     .into_element()
 }
 
+#[allow(clippy::too_many_arguments)] // Keep rendering inputs and actions explicit.
 fn standard_message(
     row: ReadSignal<TranscriptRow>,
     disclosures: Disclosures,
@@ -488,7 +490,7 @@ fn standard_message(
             top_down_height.set(Some(h0));
             animating.set(true);
             let task_slot = Rc::clone(&reveal_task);
-            let list_ref = effect_anchor.as_ref().map(|anchor| anchor.list_ref.clone());
+            let list_ref = effect_anchor.as_ref().map(|anchor| anchor.list_ref);
             let started = std::time::Instant::now();
             const COLLAPSE_MS: f32 = 220.0;
             *task_slot.borrow_mut() = Some(spawn(async move {
@@ -1164,6 +1166,7 @@ fn user_copy_sources(row: &TranscriptRow) -> Vec<(crate::rows::SectionKey, std::
         .collect()
 }
 
+#[allow(clippy::too_many_arguments)] // Keep rendering inputs and actions explicit.
 fn section_body(
     section: ReadSignal<Section>,
     row: ReadSignal<TranscriptRow>,
@@ -1527,6 +1530,7 @@ mod tests;
 
 /// Keep native document updates and link routing. A code action submits a
 /// clipboard write without claiming confirmation or binding state to a row slot.
+#[allow(clippy::too_many_arguments)] // Keep rendering inputs and actions explicit.
 fn reading_with_code_actions(
     key: String,
     document: Memo<TextDocument>,

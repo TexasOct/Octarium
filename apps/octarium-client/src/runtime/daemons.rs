@@ -1091,7 +1091,7 @@ impl DaemonPool {
                     cached
                         .member_activity
                         .iter()
-                        .map(|(key, value)| (key.clone(), value.clone()))
+                        .map(|(key, value)| (key.clone(), *value))
                 })
                 .collect();
             if *self.member_activity != activity {

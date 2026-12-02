@@ -76,7 +76,10 @@ pub(super) fn install(_mtm: MainThreadMarker) -> bool {
         ffi::class_addMethod(
             std::ptr::from_ref(class).cast_mut(),
             selector,
-            mem::transmute::<_, Imp>(implementation),
+            mem::transmute::<
+                unsafe extern "C-unwind" fn(&AnyObject, Sel, &NSApplication) -> Reply,
+                Imp,
+            >(implementation),
             description.types,
         )
         .as_bool()

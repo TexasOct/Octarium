@@ -150,7 +150,7 @@ struct Signals {
 /// retrying a failure, and it still re-probes on native changes so an external
 /// `git init` becomes visible without a new subscription.
 enum Active {
-    Repository(Repository),
+    Repository(Box<Repository>),
     Absent(Absent),
 }
 
@@ -243,7 +243,7 @@ impl Source {
                 let promoted = self.probe_absent(state)?;
                 if let Some(repository) = promoted {
                     let value = repository.latest.clone();
-                    *active = Active::Repository(repository);
+                    *active = Active::Repository(Box::new(repository));
                     return Ok(value);
                 }
                 Ok(Some(state.latest.clone()))
@@ -349,9 +349,9 @@ impl Source {
             return Err(unavailable("Git workspace root changed"));
         }
         match self.presence()? {
-            Presence::Repository(controller) => {
-                Ok(Active::Repository(self.watch_repository(*controller)?))
-            }
+            Presence::Repository(controller) => Ok(Active::Repository(Box::new(
+                self.watch_repository(*controller)?,
+            ))),
             Presence::Absent(latest) => Ok(Active::Absent(self.watch_absent(*latest)?)),
         }
     }

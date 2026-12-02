@@ -1809,6 +1809,7 @@ fn retryable(code: ErrorCode) -> bool {
 
 /// Admit one history page query for a lane. Initial and retried admissions
 /// share this path so both use the same cursor, anchor and logging fields.
+#[allow(clippy::too_many_arguments)] // Shared admission path takes its dependencies explicitly.
 fn admit_page(
     logger: Option<&Logger>,
     wake: Option<&Wake>,

@@ -131,7 +131,7 @@ pub(crate) fn shell_background(host: Host, mode: Memo<SurfaceMode>) -> View {
                 backdrop
             })
         })
-        .bg(move || fill())
+        .bg(fill)
 }
 
 #[cfg(test)]

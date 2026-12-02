@@ -63,7 +63,7 @@ pub(in crate::backend) struct ColdHistory {
 }
 
 enum LoadedHistory {
-    Full(SavedOpening),
+    Full(Box<SavedOpening>),
     Cold(
         crate::backend::history::pages::PinnedIndex,
         octarium_agent_protocol::RecordedSelection,

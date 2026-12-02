@@ -52,9 +52,9 @@ impl FileBrowser {
                     let refresh_root = matches!(intent.action, FilesAction::Refresh)
                         && intent.key == TreeProjectionKey::Node(FilesTreePath::Root);
                     if replica.is_none() && refresh_root {
-                        match open().and_then(|mut source| {
+                        match open().map(|mut source| {
                             source.set_wake(make_wake());
-                            Ok(source)
+                            source
                         }) {
                             Ok(source) => {
                                 *replica = Some(source);

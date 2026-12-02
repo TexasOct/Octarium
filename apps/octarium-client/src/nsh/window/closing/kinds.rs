@@ -23,16 +23,14 @@ use crate::{
 
 use super::targets::Kit;
 
+type CloseAdmit =
+    fn(&Connection, u64, &WorkspaceKey, &ResourceIdentity) -> Result<Option<CloseHandle>, String>;
+
 /// One kind's close behavior. `order` decides whether a decision precedes a
 /// process close; `checkpoint` requests a layout checkpoint after settling.
 pub(crate) struct KindCloser {
     pub(crate) id: &'static str,
-    pub(crate) admit: fn(
-        &Connection,
-        u64,
-        &WorkspaceKey,
-        &ResourceIdentity,
-    ) -> Result<Option<CloseHandle>, String>,
+    pub(crate) admit: CloseAdmit,
     pub(crate) order: CloseOrder,
     pub(crate) checkpoint: bool,
 }

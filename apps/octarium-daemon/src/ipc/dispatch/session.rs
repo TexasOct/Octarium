@@ -40,8 +40,8 @@ pub(crate) enum QueryAdmission {
 }
 
 pub(crate) enum EncodedQueryResult {
-    Wire(WireQueryResult),
-    History(octarium_domain::session::history::HistoryBatch),
+    Wire(Box<WireQueryResult>),
+    History(Box<octarium_domain::session::history::HistoryBatch>),
     SessionHistoryPage(Arc<octarium_api::SessionHistoryPage>),
 }
 
@@ -168,8 +168,9 @@ impl QueryObservation {
             QueryResult::SessionHistoryPage(page) => {
                 Ok(EncodedQueryResult::SessionHistoryPage(page))
             }
-            QueryResult::History(batch) => Ok(EncodedQueryResult::History(batch)),
+            QueryResult::History(batch) => Ok(EncodedQueryResult::History(Box::new(batch))),
             other => WireQueryResult::try_from(&other)
+                .map(Box::new)
                 .map(EncodedQueryResult::Wire)
                 .map_err(failed),
         }

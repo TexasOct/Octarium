@@ -653,16 +653,14 @@ impl ViewState {
                     .connection
                     .as_ref()
                     .and_then(|c| c.retained_terminal(request))
-            {
-                if let Err(error) =
+                && let Err(error) =
                     binding
                         .controller
                         .launch_once(binding.request, binding.scope, binding.opener)
-                {
-                    // The logical dock has already been restored. A terminal
-                    // launch failure must not replay it or delay session demand.
-                    self.model.update(|m| m.error = Some(error));
-                }
+            {
+                // The logical dock has already been restored. A terminal
+                // launch failure must not replay it or delay session demand.
+                self.model.update(|m| m.error = Some(error));
             }
         }
         Ok(())

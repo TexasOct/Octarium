@@ -57,13 +57,14 @@ fn VerticalTileSplitter() -> impl IntoElement {
 #[test]
 fn stroke_thickens_to_a_few_points_only_while_the_divider_is_live() {
     assert_eq!(stroke_extent(false, false), dimension::BORDER);
-    assert_eq!(stroke_extent(true, false), TILE_DIVIDER_ACTIVE_STROKE);
+    let active = stroke_extent(true, false);
+    assert_eq!(active, TILE_DIVIDER_ACTIVE_STROKE);
     assert_eq!(stroke_extent(false, true), TILE_DIVIDER_ACTIVE_STROKE);
     assert!(
-        TILE_DIVIDER_ACTIVE_STROKE <= 4.0 && TILE_DIVIDER_ACTIVE_STROKE > dimension::BORDER,
+        active <= 4.0 && active > dimension::BORDER,
         "live feedback stays a thin line, never the whole reach"
     );
-    assert!(TILE_DIVIDER_ACTIVE_STROKE < TILE_DIVIDER_HIT_PADDING);
+    assert!(active < TILE_DIVIDER_HIT_PADDING);
     assert_eq!(stroke_role(false), ColorRole::SoftBorder);
     assert_eq!(stroke_role(true), ColorRole::Accent);
 }

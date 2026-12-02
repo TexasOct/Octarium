@@ -223,6 +223,7 @@ pub(super) fn context(
     }))
 }
 
+#[allow(clippy::too_many_arguments)] // The tab, anchor and presentation context are independent inputs.
 pub(super) fn inventory(
     state: ViewState,
     pane: Pane,

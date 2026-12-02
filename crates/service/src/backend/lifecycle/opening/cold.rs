@@ -41,7 +41,8 @@ pub(super) fn load_opening(
             Err(error) => return Err(error),
         }
     }
-    read_catalog_history(catalog, root, session, native).map(LoadedHistory::Full)
+    read_catalog_history(catalog, root, session, native)
+        .map(|opening| LoadedHistory::Full(Box::new(opening)))
 }
 
 /// Promotion may race an in-flight page read on the same reader. Contention

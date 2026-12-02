@@ -73,7 +73,7 @@ pub fn prepend(entries: &mut Vec<SessionEntry>, older: Vec<SessionEntry>, budget
         return;
     }
     let mut merged = fresh;
-    merged.extend(entries.drain(..));
+    merged.append(entries);
     let excess = merged.len().saturating_sub(budget.max(1));
     merged.drain(..excess);
     *entries = merged;

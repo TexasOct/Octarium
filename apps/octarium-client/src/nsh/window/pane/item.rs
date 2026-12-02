@@ -19,7 +19,7 @@ enum Payload {
     Session(octarium_api::SessionKey),
     File(WorkspaceFileId),
     Terminal(u64),
-    Git(GitTile),
+    Git(Box<GitTile>),
 }
 
 impl PaneItem {
@@ -36,7 +36,7 @@ impl PaneItem {
     }
 
     pub(crate) fn git(window: GitTile) -> Self {
-        Self(Payload::Git(window))
+        Self(Payload::Git(Box::new(window)))
     }
 
     pub(crate) fn is_session(&self) -> bool {
@@ -118,7 +118,7 @@ impl PaneItem {
             Payload::Session(key) => key,
             Payload::File(file) => file,
             Payload::Terminal(request) => request,
-            Payload::Git(window) => window,
+            Payload::Git(window) => window.as_ref(),
         }
     }
 }

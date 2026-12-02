@@ -83,7 +83,7 @@ pub(super) fn actions(
     });
     let paste = Rc::new(move |paste| {
         if !disabled.get_untracked() {
-            start(Sources::Clipboard(paste));
+            start(Sources::Clipboard(Box::new(paste)));
         }
     });
     Actions {
@@ -95,7 +95,7 @@ pub(super) fn actions(
 
 enum Sources {
     Picker(Copy),
-    Clipboard(AttachmentPaste),
+    Clipboard(Box<AttachmentPaste>),
 }
 
 impl Sources {
@@ -112,7 +112,7 @@ impl Sources {
             .into_iter()
             .map(AttachmentSource::Path)
             .collect()),
-            Self::Clipboard(paste) => attachment_paste_sources(paste),
+            Self::Clipboard(paste) => attachment_paste_sources(*paste),
         }
     }
 }

@@ -653,7 +653,7 @@ fn PillPickerFixture() -> impl IntoElement {
         || false,
         || "Agent pill".into(),
         || "codex".into(),
-        || Vec::new(),
+        Vec::new,
         || true,
         || {
             view()

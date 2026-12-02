@@ -120,7 +120,7 @@ impl BackendOwner {
         service: Option<&ServiceId>,
     ) -> MemberUpdate {
         let Some(lane) = service
-            .and_then(|_| self.control.as_ref())
+            .and(self.control.as_ref())
             .map(ClientControl::client)
             .filter(|lane| lane.closed_reason().is_none())
         else {

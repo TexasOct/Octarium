@@ -457,25 +457,25 @@ impl ViewState {
             let _ = self.file_mutation.try_set(None);
             restore_focus();
         }
-        if result.is_ok() {
-            if let Some(connection) = &self.connection {
-                let _ = connection.files(FilesIntent {
-                    scope: scope.clone(),
-                    key: parent_key,
-                    action: FilesAction::Refresh,
-                });
-                if let Some(editor) = connection.editor(&scope.workspace) {
-                    for doc in editor.view().documents {
-                        let affected = doc.file == file_id
-                            || (is_directory && doc.file.as_path().starts_with(file_id.as_path()));
-                        if affected {
-                            let _ = editor.submit(octarium_ui_files::editor::EditorIntent {
-                                scope: scope.clone(),
-                                file: doc.file,
-                                incarnation: doc.incarnation,
-                                action: EditorAction::CheckDisk,
-                            });
-                        }
+        if result.is_ok()
+            && let Some(connection) = &self.connection
+        {
+            let _ = connection.files(FilesIntent {
+                scope: scope.clone(),
+                key: parent_key,
+                action: FilesAction::Refresh,
+            });
+            if let Some(editor) = connection.editor(&scope.workspace) {
+                for doc in editor.view().documents {
+                    let affected = doc.file == file_id
+                        || (is_directory && doc.file.as_path().starts_with(file_id.as_path()));
+                    if affected {
+                        let _ = editor.submit(octarium_ui_files::editor::EditorIntent {
+                            scope: scope.clone(),
+                            file: doc.file,
+                            incarnation: doc.incarnation,
+                            action: EditorAction::CheckDisk,
+                        });
                     }
                 }
             }

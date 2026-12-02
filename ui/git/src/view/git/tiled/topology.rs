@@ -404,7 +404,7 @@ pub(super) fn panel<M: GitModel>(
                             .child(
                                 icon_action("copy", copy, MessageId::GitCopyBranch).on_press(
                                     move || {
-                                        let _ = nsh_core::element::set_clipboard(copy_name.clone());
+                                        drop(nsh_core::element::set_clipboard(copy_name.clone()));
                                     },
                                 ),
                             )

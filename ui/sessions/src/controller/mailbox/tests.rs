@@ -1298,7 +1298,7 @@ fn context_meter_updates_on_detail_only_and_clears_on_withdrawal() {
             all: false,
         },
     );
-    assert_eq!(rebuilt, [key.clone()]);
+    assert_eq!(rebuilt, std::slice::from_ref(&key));
     let meter = fixture.rows[0].composer.context_usage.unwrap();
     assert_eq!(meter.used, Some(42_000));
     assert_eq!(meter.total.unwrap().input, 35_000);

@@ -305,7 +305,7 @@ impl TryFrom<&octarium_domain::session::projection::ConversationSnapshot>
             session_liveness: value.session_liveness.as_ref().map(Into::into),
             subagent_status_uncertain: value.subagent_status_uncertain,
             extension_title: value.extension_title.clone(),
-            phase: value.phase.clone().into(),
+            phase: value.phase.clone(),
             last_entry_id: value.last_entry_id.clone(),
             leaf_id: value.leaf_id.clone(),
             current_provider: value.current_provider.clone(),
@@ -347,59 +347,47 @@ impl TryFrom<WireConversationSnapshot>
     fn try_from(value: WireConversationSnapshot) -> Result<Self, Self::Error> {
         let now = Instant::now();
         Ok(Self {
-            timeline: value.timeline.into_iter().map(Into::into).collect(),
+            timeline: value.timeline,
             work_completion: value.work_completion,
             timeline_sequences: value.timeline_sequences,
-            suspended_streams: value
-                .suspended_streams
-                .into_iter()
-                .map(Into::into)
-                .collect(),
-            hook_retention: value.hook_retention.map(Into::into),
-            plan: value.plan.map(Into::into),
+            suspended_streams: value.suspended_streams,
+            hook_retention: value.hook_retention,
+            plan: value.plan,
             work_started_at: value
                 .work_elapsed_ms
                 .map(|elapsed| elapsed.started_at(now))
                 .transpose()?,
-            streaming: value.streaming.map(Into::into),
+            streaming: value.streaming,
             streaming_hidden: value.streaming_hidden,
             steering_queue: value.steering_queue,
             follow_up_queue: value.follow_up_queue,
-            activities: value
-                .activities
-                .into_iter()
-                .map(|(key, activity)| (key, activity.into()))
-                .collect(),
+            activities: value.activities,
             tool_timings: value
                 .tool_timings
                 .into_iter()
                 .map(|(key, timing)| Ok((key, timing.to_domain(now)?)))
                 .collect::<Result<_, WireBackendError>>()?,
-            pending_extension_request: value.pending_extension_request.map(Into::into),
+            pending_extension_request: value.pending_extension_request,
             pending_extension_deadline: value
                 .extension_deadline_remaining_ms
                 .map(|remaining| remaining.deadline(now))
                 .transpose()?,
             extension_statuses: value.extension_statuses,
-            extension_widgets: value
-                .extension_widgets
-                .into_iter()
-                .map(|(key, widget)| (key, widget.into()))
-                .collect(),
+            extension_widgets: value.extension_widgets,
             subagents: value.subagents.map(Into::into),
             subagent_observation: (&value.subagent_observation).into(),
             subagent_protocol_error: value.subagent_protocol_error,
             session_liveness: value.session_liveness.as_ref().map(Into::into),
             subagent_status_uncertain: value.subagent_status_uncertain,
             extension_title: value.extension_title,
-            phase: value.phase.into(),
+            phase: value.phase,
             last_entry_id: value.last_entry_id,
             leaf_id: value.leaf_id,
             current_provider: value.current_provider,
             current_model: value.current_model,
             current_thinking_level: value.current_thinking_level,
             context_tokens: value.context_tokens,
-            usage: value.usage.map(Into::into),
+            usage: value.usage,
             history_entries: value.history_entries.into_iter().map(Into::into).collect(),
             hidden_history_entries: value
                 .hidden_history_entries
@@ -407,11 +395,7 @@ impl TryFrom<WireConversationSnapshot>
                 .map(Into::into)
                 .collect::<Vec<_>>()
                 .into(),
-            hidden_live_messages: value
-                .hidden_live_messages
-                .into_iter()
-                .map(Into::into)
-                .collect(),
+            hidden_live_messages: value.hidden_live_messages,
             pending_appended_entries: value
                 .pending_appended_entries
                 .into_iter()
@@ -426,8 +410,6 @@ impl TryFrom<WireConversationSnapshot>
         })
     }
 }
-
-/// Proven transcript classification carried beside the original entry bytes.
 
 /// Metadata of one original session entry.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -448,7 +430,7 @@ impl From<&domain_history::EntryMeta> for WireEntryMetadata {
             parent_id: value.parent_id.clone(),
             timestamp: value.timestamp.clone(),
             raw: value.raw.value().into_owned(),
-            canonical_kind: value.canonical_kind.into(),
+            canonical_kind: value.canonical_kind,
         }
     }
 }
@@ -457,7 +439,7 @@ impl From<WireEntryMetadata> for domain_history::EntryMeta {
     fn from(value: WireEntryMetadata) -> Self {
         let mut meta =
             domain_history::EntryMeta::new(value.id, value.parent_id, value.timestamp, value.raw);
-        meta.canonical_kind = value.canonical_kind.into();
+        meta.canonical_kind = value.canonical_kind;
         meta
     }
 }
@@ -560,7 +542,7 @@ impl From<&domain_history::SessionEntryKind> for WireSessionEntryKind {
 impl From<WireSessionEntryKind> for domain_history::SessionEntryKind {
     fn from(value: WireSessionEntryKind) -> Self {
         match value {
-            WireSessionEntryKind::Message(message) => Self::Message(message.into()),
+            WireSessionEntryKind::Message(message) => Self::Message(message),
             WireSessionEntryKind::ModelChange { provider, model_id } => {
                 Self::ModelChange { provider, model_id }
             }
@@ -570,11 +552,11 @@ impl From<WireSessionEntryKind> for domain_history::SessionEntryKind {
             WireSessionEntryKind::Usage => Self::Usage,
             WireSessionEntryKind::ContextMetadata => Self::ContextMetadata,
             WireSessionEntryKind::CustomState { custom_type } => Self::CustomState { custom_type },
-            WireSessionEntryKind::CustomMessage(message) => Self::CustomMessage(message.into()),
+            WireSessionEntryKind::CustomMessage(message) => Self::CustomMessage(message),
             WireSessionEntryKind::Label => Self::Label,
             WireSessionEntryKind::SessionInfo { name } => Self::SessionInfo { name },
-            WireSessionEntryKind::BranchSummary(message) => Self::BranchSummary(message.into()),
-            WireSessionEntryKind::Compaction(message) => Self::Compaction(message.into()),
+            WireSessionEntryKind::BranchSummary(message) => Self::BranchSummary(message),
+            WireSessionEntryKind::Compaction(message) => Self::Compaction(message),
             WireSessionEntryKind::CompactionMarker => Self::CompactionMarker,
             WireSessionEntryKind::SessionHeader => Self::SessionHeader,
             WireSessionEntryKind::Unknown { entry_type } => Self::Unknown { entry_type },
@@ -608,9 +590,9 @@ impl From<WireHistoryBatch> for domain_history::HistoryBatch {
         Self {
             entries: value.entries.into_iter().map(Into::into).collect(),
             leaf_id: value.leaf_id,
-            usage: value.usage.map(Into::into),
-            hooks: value.hooks.into_iter().map(Into::into).collect(),
-            hook_retention: value.hook_retention.map(Into::into),
+            usage: value.usage,
+            hooks: value.hooks,
+            hook_retention: value.hook_retention,
         }
     }
 }
@@ -753,6 +735,39 @@ impl<'a> From<&'a domain_history::HistoryBatch> for BorrowedHistoryBatch<'a> {
         }
     }
 }
+
+pub use octarium_domain::session::message::MessageRole as WireMessageRole;
+
+pub use octarium_domain::session::message::CompactionBoundary as WireCompactionBoundary;
+
+pub use octarium_domain::session::history::CanonicalEntryKind as WireCanonicalEntryKind;
+
+pub use octarium_domain::session::activity::ActivityKind as WireActivityKind;
+pub use octarium_domain::session::activity::ActivityState as WireActivityState;
+pub use octarium_domain::session::activity::DetachedActivityKind as WireDetachedActivityKind;
+pub use octarium_domain::session::activity::DetachedActivityState as WireDetachedActivityState;
+pub use octarium_domain::session::conversation::ConversationPhase as WireConversationPhase;
+pub use octarium_domain::session::conversation::DiagnosticOrigin as WireDiagnosticOrigin;
+pub use octarium_domain::session::conversation::MarkerKind as WireMarkerKind;
+pub use octarium_domain::session::conversation::TimelineSource as WireTimelineSource;
+pub use octarium_domain::session::hook::HookEntryKind as WireHookEntryKind;
+pub use octarium_domain::session::hook::HookState as WireHookState;
+pub use octarium_domain::session::message::ExtensionMethod as WireExtensionMethod;
+pub use octarium_domain::session::message::HistoryReconciliation as WireHistoryReconciliation;
+pub use octarium_domain::session::message::MessageVisibility as WireMessageVisibility;
+pub use octarium_domain::session::plan::PlanStepStatus as WirePlanStepStatus;
+pub use octarium_domain::session::tool::TerminalOrigin as WireTerminalOrigin;
+pub use octarium_domain::session::tool::ToolCategory as WireToolCategory;
+
+pub use octarium_domain::session::activity::DetachedActivitySnapshot as WireDetachedActivitySnapshot;
+pub use octarium_domain::session::activity::ToolActivityProjection as WireToolActivityProjection;
+pub use octarium_domain::session::conversation::ExtensionWidgetState as WireExtensionWidgetState;
+pub use octarium_domain::session::conversation::TimelineMarker as WireTimelineMarker;
+pub use octarium_domain::session::conversation::UnknownTimelineItem as WireUnknownTimelineItem;
+pub use octarium_domain::session::hook::HookRetention as WireHookRetention;
+pub use octarium_domain::session::tool::TerminalObservation as WireTerminalObservation;
+pub use octarium_domain::session::tool::ToolPresentation as WireToolPresentation;
+pub use octarium_domain::session::usage::TokenUsage as WireTokenUsage;
 
 #[cfg(test)]
 mod tests {
@@ -976,7 +991,7 @@ mod tests {
         message
             .execution_ranges
             .insert(0, std::iter::once(0..2).collect());
-        let wire = WireNormalizedMessage::from(message.clone());
+        let wire = message.clone();
         let json = serde_json::to_value(&wire).unwrap();
         assert_eq!(json["reported_duration"]["elapsed_ms"], 1_250);
         assert_eq!(json["execution_ranges"]["0"][0]["end"], 2);
@@ -992,36 +1007,3 @@ mod tests {
         assert_eq!(restored.blocks.len(), 1);
     }
 }
-
-pub use octarium_domain::session::message::MessageRole as WireMessageRole;
-
-pub use octarium_domain::session::message::CompactionBoundary as WireCompactionBoundary;
-
-pub use octarium_domain::session::history::CanonicalEntryKind as WireCanonicalEntryKind;
-
-pub use octarium_domain::session::activity::ActivityKind as WireActivityKind;
-pub use octarium_domain::session::activity::ActivityState as WireActivityState;
-pub use octarium_domain::session::activity::DetachedActivityKind as WireDetachedActivityKind;
-pub use octarium_domain::session::activity::DetachedActivityState as WireDetachedActivityState;
-pub use octarium_domain::session::conversation::ConversationPhase as WireConversationPhase;
-pub use octarium_domain::session::conversation::DiagnosticOrigin as WireDiagnosticOrigin;
-pub use octarium_domain::session::conversation::MarkerKind as WireMarkerKind;
-pub use octarium_domain::session::conversation::TimelineSource as WireTimelineSource;
-pub use octarium_domain::session::hook::HookEntryKind as WireHookEntryKind;
-pub use octarium_domain::session::hook::HookState as WireHookState;
-pub use octarium_domain::session::message::ExtensionMethod as WireExtensionMethod;
-pub use octarium_domain::session::message::HistoryReconciliation as WireHistoryReconciliation;
-pub use octarium_domain::session::message::MessageVisibility as WireMessageVisibility;
-pub use octarium_domain::session::plan::PlanStepStatus as WirePlanStepStatus;
-pub use octarium_domain::session::tool::TerminalOrigin as WireTerminalOrigin;
-pub use octarium_domain::session::tool::ToolCategory as WireToolCategory;
-
-pub use octarium_domain::session::activity::DetachedActivitySnapshot as WireDetachedActivitySnapshot;
-pub use octarium_domain::session::activity::ToolActivityProjection as WireToolActivityProjection;
-pub use octarium_domain::session::conversation::ExtensionWidgetState as WireExtensionWidgetState;
-pub use octarium_domain::session::conversation::TimelineMarker as WireTimelineMarker;
-pub use octarium_domain::session::conversation::UnknownTimelineItem as WireUnknownTimelineItem;
-pub use octarium_domain::session::hook::HookRetention as WireHookRetention;
-pub use octarium_domain::session::tool::TerminalObservation as WireTerminalObservation;
-pub use octarium_domain::session::tool::ToolPresentation as WireToolPresentation;
-pub use octarium_domain::session::usage::TokenUsage as WireTokenUsage;

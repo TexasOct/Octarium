@@ -219,10 +219,7 @@ impl Service {
             Ok(_) => (),
             Err(error)
                 if error.kind() == io::ErrorKind::AlreadyExists
-                    && fs::symlink_metadata(&self.marker)?.is_file() =>
-            {
-                ()
-            }
+                    && fs::symlink_metadata(&self.marker)?.is_file() => {}
             Err(error) => return Err(error),
         }
         self.active = Some(active);
@@ -269,6 +266,20 @@ pub(crate) fn settings(state: &DaemonState, request: &OperationRequest) -> Outco
     }
 }
 
+pub(crate) fn enroll(state: &DaemonState, request: &OperationRequest) -> Outcome {
+    let Ok(request) = serde_json::from_value::<WireLocalTlsEnroll>(request.arguments.clone())
+    else {
+        return failed(WireBackendError::invalid("invalid local TLS enrollment"));
+    };
+    let result = state
+        .check_host_service(request.schema, &request.service)
+        .and_then(|()| control(state)?.submit(|reply| Request::Enroll(request.csr, reply)));
+    match result {
+        Ok(enrollment) => completed(&enrollment),
+        Err(error) => failed(error),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -290,19 +301,5 @@ mod tests {
         assert!(service.set_enabled(false).is_err());
         assert!(service.active.is_none());
         assert!(*stop.borrow());
-    }
-}
-
-pub(crate) fn enroll(state: &DaemonState, request: &OperationRequest) -> Outcome {
-    let Ok(request) = serde_json::from_value::<WireLocalTlsEnroll>(request.arguments.clone())
-    else {
-        return failed(WireBackendError::invalid("invalid local TLS enrollment"));
-    };
-    let result = state
-        .check_host_service(request.schema, &request.service)
-        .and_then(|()| control(state)?.submit(|reply| Request::Enroll(request.csr, reply)));
-    match result {
-        Ok(enrollment) => completed(&enrollment),
-        Err(error) => failed(error),
     }
 }

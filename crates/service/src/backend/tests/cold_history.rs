@@ -2,7 +2,7 @@
 //! history, unread counts and bookmarks still come from the same pinned file.
 use std::{
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -35,7 +35,7 @@ fn cold_fixture(h: &Harness, key: &octarium_api::SessionKey, count: usize) -> Pa
     path
 }
 
-fn open_cold(h: &mut Harness, key: &octarium_api::SessionKey, path: &PathBuf) {
+fn open_cold(h: &mut Harness, key: &octarium_api::SessionKey, path: &Path) {
     bind_pi_file_backend(h, key, path);
     let open = h
         .backend

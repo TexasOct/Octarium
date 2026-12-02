@@ -541,7 +541,8 @@ fn grouped_expanded_items_share_one_compact_surface_and_retain_owners_and_full_c
                 retained.is_disjoint(&m.retired),
                 "no payload/disclosure/copy remount on collapse or resize"
             );
-            for title in ["item 2"] {
+            {
+                let title = "item 2";
                 let header = m.header(title);
                 assert_eq!(m.expanded[&header], Some(true));
                 let surface = m.surface(header);

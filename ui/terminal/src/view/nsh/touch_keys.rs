@@ -11,7 +11,7 @@ enum KeyFace {
     Arrow(&'static str, bool),
 }
 
-const KEYS: [(TerminalPageText, &'static str, KeyFace); 6] = [
+const KEYS: [(TerminalPageText, &str, KeyFace); 6] = [
     (TerminalPageText::EscapeKey, "Escape", KeyFace::Text("Esc")),
     (TerminalPageText::TabKey, "Tab", KeyFace::Text("Tab")),
     (

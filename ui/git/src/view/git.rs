@@ -275,9 +275,7 @@ pub fn git_panel_localized<M: GitModel>(
         };
         let available = (size.height.0 - seam).max(0.0);
         let min = 96.0_f32.min(available * 0.5);
-        let wanted = preferred_history_height
-            .get()
-            .unwrap_or_else(|| available * 0.55);
+        let wanted = preferred_history_height.get().unwrap_or(available * 0.55);
         let height = if seam > 0.0 {
             wanted.clamp(min, available - min)
         } else {
@@ -383,7 +381,7 @@ pub fn git_panel_localized<M: GitModel>(
                 && view.setup.refusal.is_none()
         });
         if needs {
-            let _ = start::admit(&model, &probe_submit, || GitAction::Probe);
+            start::admit(&model, &probe_submit, || GitAction::Probe);
         }
     });
     let observe_once = submit.clone();
@@ -924,8 +922,8 @@ pub fn git_panel_localized<M: GitModel>(
     .estimated_item_size(px(HISTORY_ROW_HEIGHT))
     .load_more_threshold(1.5)
     .load_more_at_start_threshold(1.5)
-    .on_load_more(move || load_older())
-    .on_load_more_at_start(move || load_newer())
+    .on_load_more(load_older)
+    .on_load_more_at_start(load_newer)
     .on_scroll(move |event: &nsh_core::element::ScrollEvent| {
         let offset = event.offset.y.0;
         let viewport = event.size.height.0;
@@ -980,7 +978,7 @@ pub fn git_panel_localized<M: GitModel>(
                         .into(),
                     )
                 })
-                .on_press(move || footer_load_older())
+                .on_press(footer_load_older)
                 .child(text(move || {
                     tr(
                         copy,
@@ -1182,13 +1180,13 @@ pub fn git_panel_localized<M: GitModel>(
                 .child(when(move || repository(&model), {
                     let tab_submit = tab_submit.clone();
                     let back_submit = back_submit.clone();
-                    let tab_list_ref = list_ref.clone();
-                    let back_list_ref = list_ref.clone();
+                    let tab_list_ref = list_ref;
+                    let back_list_ref = list_ref;
                     move || {
                         let tab_submit = tab_submit.clone();
                         let back_submit = back_submit.clone();
-                        let tab_list_ref = tab_list_ref.clone();
-                        let back_list_ref = back_list_ref.clone();
+                        let tab_list_ref = tab_list_ref;
+                        let back_list_ref = back_list_ref;
                         view()
                             .flex_col()
                             .gap(px(space::XS))
@@ -1278,10 +1276,8 @@ pub fn git_panel_localized<M: GitModel>(
                                 },
                                 {
                                     let back_submit = back_submit.clone();
-                                    let back_list_ref = back_list_ref.clone();
                                     move || {
                                         let back_submit = back_submit.clone();
-                                        let back_list_ref = back_list_ref.clone();
                                         view().flex_row().justify_end().child(
                                             octarium_ui_component::button::labeled_button(
                                                 octarium_ui_component::button::ButtonTone::Ghost,
@@ -1488,7 +1484,7 @@ fn commit_detail<M: GitModel>(
         move || commit_file_rows.with(Vec::len),
         move |position| {
             let files = files.clone();
-            let folded = folded.clone();
+            let folded = folded;
             let bound =
                 computed(move || commit_file_rows.with(|rows| rows.get(position.index()).cloned()));
             view().w_full().min_w(px(0.0)).child(each(
@@ -1501,7 +1497,7 @@ fn commit_detail<M: GitModel>(
                 },
                 move |row, _| {
                     let files = files.clone();
-                    let folded = folded.clone();
+                    let folded = folded;
                     let (scope, _, target, entry): (
                         GitScope,
                         u64,
@@ -1568,7 +1564,6 @@ fn commit_detail<M: GitModel>(
                                 .disabled(move || disabled.get() || (!directory && !enabled()))
                                 .on_press({
                                     let files = files.clone();
-                                    let folded = folded.clone();
                                     let scope = scope.clone();
                                     let target = target.clone();
                                     let key = key.clone();
@@ -1819,7 +1814,7 @@ fn commit_detail<M: GitModel>(
                         ),
                     ),
             )
-            .child(if preview {
+            .child(
                 view()
                     .test_id("git-detail-patch")
                     .flex_col()
@@ -1827,17 +1822,8 @@ fn commit_detail<M: GitModel>(
                     .min_h(px(0.0))
                     .flex_1()
                     .child(diff)
-                    .into_element()
-            } else {
-                view()
-                    .test_id("git-detail-patch")
-                    .flex_col()
-                    .min_w(px(0.0))
-                    .min_h(px(0.0))
-                    .flex_1()
-                    .child(diff)
-                    .into_element()
-            })
+                    .into_element(),
+            )
             .into_element()
     } else {
         view()

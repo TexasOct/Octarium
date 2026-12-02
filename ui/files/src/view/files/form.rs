@@ -214,8 +214,8 @@ pub fn create_form(form: CreateForm, depth: usize, copy: FileCopy) -> impl IntoE
             changed: Rc::new(move |text| value.set(text)),
             confirm: actions.confirm,
             dismiss: actions.dismiss,
-            check: check,
-            status: status,
+            check,
+            status,
         },
         move || tr(create_copy.placeholder),
         if directory {

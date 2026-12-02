@@ -42,7 +42,7 @@ impl Drafts {
     fn identity(&self) -> Option<GitIdentity> {
         let name = self.name.get().trim().to_owned();
         let email = self.email.get().trim().to_owned();
-        (!name.is_empty() && !email.is_empty()).then(|| GitIdentity { name, email })
+        (!name.is_empty() && !email.is_empty()).then_some(GitIdentity { name, email })
     }
 
     /// `init.defaultBranch` when the probe supplied one, otherwise the
@@ -422,13 +422,13 @@ fn card<M: GitModel>(
                     .child(field(
                         copy,
                         MessageId::GitSetupWorktreePath,
-                        drafts.worktree_path.clone(),
+                        drafts.worktree_path,
                         false,
                     ))
                     .child(field(
                         copy,
                         MessageId::GitSetupWorktreeBranch,
-                        drafts.worktree_branch.clone(),
+                        drafts.worktree_branch,
                         true,
                     ))
                     .child(
@@ -531,20 +531,16 @@ fn card<M: GitModel>(
                                 let Some(path) = worktree_path(&model) else {
                                     return;
                                 };
-                                match &open {
-                                    Some(open) => {
-                                        if let Err(error) = (open.0)(path) {
-                                            let _ = submit(GitIntent {
-                                                scope: model
-                                                    .with_untracked(|m| m.git().scope.clone())
-                                                    .expect("pane scope"),
-                                                generation: model
-                                                    .with_untracked(|m| m.git().generation),
-                                                action: GitAction::ReportSetupRefusal(error),
-                                            });
-                                        }
-                                    }
-                                    None => {}
+                                if let Some(open) = &open
+                                    && let Err(error) = (open.0)(path)
+                                {
+                                    let _ = submit(GitIntent {
+                                        scope: model
+                                            .with_untracked(|m| m.git().scope.clone())
+                                            .expect("pane scope"),
+                                        generation: model.with_untracked(|m| m.git().generation),
+                                        action: GitAction::ReportSetupRefusal(error),
+                                    });
                                 }
                             })
                             .child(text(move || tr(copy, MessageId::GitSetupWorktreeOpen)))
@@ -564,13 +560,13 @@ fn card<M: GitModel>(
                     .child(field(
                         copy,
                         MessageId::GitSetupRemoteName,
-                        drafts.remote_name.clone(),
+                        drafts.remote_name,
                         false,
                     ))
                     .child(field(
                         copy,
                         MessageId::GitSetupRemoteUrl,
-                        drafts.remote_url.clone(),
+                        drafts.remote_url,
                         true,
                     ))
                     .child(
@@ -681,7 +677,7 @@ fn worktree_path<M: GitModel>(model: &Signal<M>) -> Option<std::path::PathBuf> {
 }
 
 fn created_worktree<M: GitModel>(model: &Signal<M>) -> String {
-    worktree_path(model).map_or_else(|| String::new(), |path| path.to_string_lossy().into_owned())
+    worktree_path(model).map_or_else(String::new, |path| path.to_string_lossy().into_owned())
 }
 
 fn field(copy: GitCopy, label: MessageId, value: Signal<String>, focus: bool) -> View {

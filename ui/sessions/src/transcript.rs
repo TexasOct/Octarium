@@ -266,7 +266,7 @@ impl ReadingState {
     }
 
     pub fn list_ref(self) -> ElementRef {
-        self.list_ref.clone()
+        self.list_ref
     }
 }
 
@@ -1150,9 +1150,9 @@ fn transcript_inner<Feedback: IntoElement>(
     let initial_following = follow.get_untracked() && handoff.is_none();
     let active_tail = layout_auto_tail.clone();
     let active_source = captured.clone();
-    let anchor_list_ref = list_ref.clone();
-    let disclosure_offset = last_offset.clone();
-    let disclosure_list = list_ref.clone();
+    let anchor_list_ref = list_ref;
+    let disclosure_offset = last_offset;
+    let disclosure_list = list_ref;
     let disclosure_target = Rc::new(std::cell::Cell::new(f32::NAN));
     provide_context(TranscriptScrollAnchor {
         list_ref: anchor_list_ref,

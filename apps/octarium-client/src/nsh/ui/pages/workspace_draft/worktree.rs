@@ -31,6 +31,7 @@ struct Job {
 }
 
 /// A two-way choice uses the same pill and popup as the draft target pickers.
+#[allow(clippy::too_many_arguments)] // Keep the pill presentation and choice policy explicit.
 fn mode_pill(
     copy: Copy,
     label: MessageId,

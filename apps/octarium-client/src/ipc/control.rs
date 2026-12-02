@@ -344,10 +344,10 @@ impl ClientControl {
                 "project branches belong to a different daemon service",
             )));
         }
-        Ok(self.client.call(
+        self.client.call(
             octarium_wire::catalog::OPERATION_REGISTRY_PROJECT_BRANCHES,
             serde_json::to_value(WirePath::from_path(project.as_path())?)?,
-        )?)
+        )
     }
 
     /// Register on the captured daemon lane; never reconnect a stale mutation.

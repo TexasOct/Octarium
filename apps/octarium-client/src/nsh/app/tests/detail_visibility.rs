@@ -196,7 +196,7 @@ fn visible_tiles_park_readings_without_releasing_sessions() {
     let daemon = LocalDaemon::start_with_environment(
         std::env::var_os("OCTARIUM_TEST_DAEMON").expect("use scripts/test_client_daemon.py"),
         &socket,
-        &directory.path().join("data"),
+        directory.path().join("data"),
         None,
         "detail-tiles",
         "test",
@@ -345,7 +345,7 @@ fn visible_tiles_park_readings_without_releasing_sessions() {
     });
     WINDOW.with(|slot| slot.borrow_mut().take());
     drop(app);
-    let _ = daemon.shutdown();
+    daemon.shutdown();
 }
 
 #[test]
@@ -427,7 +427,7 @@ fn probe_realistic_large_split_workspace_timings() {
     let daemon = LocalDaemon::start_with_environment(
         std::env::var_os("OCTARIUM_TEST_DAEMON").expect("use scripts/test_client_daemon.py"),
         &socket,
-        &directory.path().join("data"),
+        directory.path().join("data"),
         Some(&sessions_dir),
         "probe-real",
         "test",
@@ -518,7 +518,7 @@ fn probe_realistic_large_split_workspace_timings() {
     let daemon = LocalDaemon::start_with_environment(
         std::env::var_os("OCTARIUM_TEST_DAEMON").expect("use scripts/test_client_daemon.py"),
         &socket,
-        &directory.path().join("data"),
+        directory.path().join("data"),
         Some(&sessions_dir),
         "probe-real",
         "test",
@@ -604,7 +604,7 @@ fn probe_realistic_large_split_workspace_timings() {
 
     WINDOW.with(|slot| slot.borrow_mut().take());
     drop(app);
-    let _ = daemon.shutdown();
+    daemon.shutdown();
 }
 
 fn cold_restore_split_panes(message_count: usize, message_bytes: usize, check_warm: bool) {
@@ -663,7 +663,7 @@ fn cold_restore_split_panes(message_count: usize, message_bytes: usize, check_wa
     let daemon = LocalDaemon::start_with_environment(
         std::env::var_os("OCTARIUM_TEST_DAEMON").expect("use scripts/test_client_daemon.py"),
         &socket,
-        &directory.path().join("data"),
+        directory.path().join("data"),
         Some(&sessions_dir),
         "multi-split",
         "test",
@@ -737,7 +737,7 @@ fn cold_restore_split_panes(message_count: usize, message_bytes: usize, check_wa
     let daemon = LocalDaemon::start_with_environment(
         std::env::var_os("OCTARIUM_TEST_DAEMON").expect("use scripts/test_client_daemon.py"),
         &socket,
-        &directory.path().join("data"),
+        directory.path().join("data"),
         Some(&sessions_dir),
         "multi-split",
         "test",
@@ -838,5 +838,5 @@ fn cold_restore_split_panes(message_count: usize, message_bytes: usize, check_wa
 
     WINDOW.with(|slot| slot.borrow_mut().take());
     drop(app);
-    let _ = daemon.shutdown();
+    daemon.shutdown();
 }

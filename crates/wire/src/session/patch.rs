@@ -387,10 +387,7 @@ impl WireSessionUpdate {
             update.apply(&mut settings)?;
             next.settings = settings.to_api()?;
         }
-        next.transcript = self
-            .transcript
-            .map(Into::into)
-            .unwrap_or_else(|| before.transcript.clone());
+        next.transcript = self.transcript.unwrap_or_else(|| before.transcript.clone());
         if self.stream_delta.is_some()
             && self
                 .conversation

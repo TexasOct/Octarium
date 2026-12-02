@@ -332,8 +332,10 @@ fn desktop_window_declares_explicit_main_window_and_last_window_quit_mode() {
 
     let size = nsh_core::Size::new(Points(1180.0), Points(780.0));
     let mut core = nsh_core::Core::new(nsh_core::ApproxTextEngine, size);
-    let mut env = nsh_core::element::Environment::default();
-    env.os = nsh_core::platform::Os::MacOs;
+    let env = nsh_core::element::Environment {
+        os: nsh_core::platform::Os::MacOs,
+        ..Default::default()
+    };
     core.set_environment(env);
     core.mount_root(&Root::new::<WindowFixture>(|| ()));
     let batch = core.commit().expect("initial commit batch");

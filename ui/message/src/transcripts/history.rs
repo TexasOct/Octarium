@@ -96,9 +96,6 @@ impl Trail {
         self.links.iter().any(|(key, _)| key == id)
     }
 
-    /// Page installs have already verified exact payload overlap. Within that
-    /// reader, also require continuity of the selected active branch.
-
     /// Find the newest previously verified `(id, parent_id)` inside `entries`
     /// so a sliding window can record a single verified checkpoint when evicting
     /// newer entries without keeping evicted payloads or unbounded ID trails.

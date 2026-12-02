@@ -149,7 +149,7 @@ impl WireTimelinePatch {
         match self {
             Self::Unchanged => Ok(()),
             Self::Replace(snapshot) => {
-                value.timeline = snapshot.entries.into_iter().map(Into::into).collect();
+                value.timeline = snapshot.entries;
                 value.timeline_sequences = snapshot.sequences;
                 Ok(())
             }
@@ -189,7 +189,7 @@ impl WireTimelineAppend {
 
         value
             .timeline
-            .extend(self.entries.iter().map(|entry| entry.item.clone().into()));
+            .extend(self.entries.iter().map(|entry| entry.item.clone()));
         value
             .timeline_sequences
             .extend(self.entries.into_iter().map(|entry| entry.sequence));
@@ -407,8 +407,8 @@ conversation_fields! {
         => |value| Ok(value.clone()),
         |value| Ok(value);
     phase: WireConversationPhase
-        => |value| Ok(value.clone().into()),
-        |value| Ok(value.into());
+        => |value| Ok(value.clone()),
+        |value| Ok(value);
     last_entry_id: Option<String>
         => |value| Ok(value.clone()),
         |value| Ok(value);

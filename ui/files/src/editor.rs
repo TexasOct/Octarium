@@ -179,79 +179,79 @@ impl Editor {
         let final_edits = shared.edits.clone();
         let load_drafts = drafts.clone();
         let load_workspace = scope.workspace.clone();
-        let make_actor =
-            move |results: mpsc::Sender<Outcome>,
-                  runtime: Option<tokio::runtime::Handle>,
-                  actor_wake: Option<Arc<tokio::sync::Notify>>,
-                  restored: Option<Result<(Vec<FileDraft>, Vec<String>), String>>| {
-                let mut actor = Actor {
-                    retained_scope: scope.clone(),
-                    scope: Some(scope),
-                    authority,
-                    execute,
-                    drafts,
-                    documents: Vec::new(),
-                    selection_eligible: HashSet::new(),
-                    active: None,
-                    error: None,
-                    sequence: 0,
-                    pending_opens: HashMap::new(),
-                    source_in_flight: 0,
-                    prepared: HashMap::new(),
-                    activation_results: Vec::new(),
-                    preparation_results: Vec::new(),
-                    closes: Vec::new(),
-                    results,
-                    runtime,
-                    wake: actor_wake,
-                };
-                // Restore client-owned buffers even if their source was deleted;
-                // no file-tree click or session selection is needed after restart.
-                if let Some(scope) = actor.scope.clone() {
-                    let loaded = restored.unwrap_or_else(|| {
-                        actor
-                            .drafts
-                            .load_workspace(&scope.workspace)
-                            .map_err(|e| e.to_string())
-                    });
-                    match loaded {
-                        Ok((drafts, warnings)) => {
-                            if !warnings.is_empty() {
-                                actor.error = Some(warnings.join("\n"));
+        type DraftRestoreResult = Result<(Vec<FileDraft>, Vec<String>), String>;
+        let make_actor = move |results: mpsc::Sender<Outcome>,
+                               runtime: Option<tokio::runtime::Handle>,
+                               actor_wake: Option<Arc<tokio::sync::Notify>>,
+                               restored: Option<DraftRestoreResult>| {
+            let mut actor = Actor {
+                retained_scope: scope.clone(),
+                scope: Some(scope),
+                authority,
+                execute,
+                drafts,
+                documents: Vec::new(),
+                selection_eligible: HashSet::new(),
+                active: None,
+                error: None,
+                sequence: 0,
+                pending_opens: HashMap::new(),
+                source_in_flight: 0,
+                prepared: HashMap::new(),
+                activation_results: Vec::new(),
+                preparation_results: Vec::new(),
+                closes: Vec::new(),
+                results,
+                runtime,
+                wake: actor_wake,
+            };
+            // Restore client-owned buffers even if their source was deleted;
+            // no file-tree click or session selection is needed after restart.
+            if let Some(scope) = actor.scope.clone() {
+                let loaded = restored.unwrap_or_else(|| {
+                    actor
+                        .drafts
+                        .load_workspace(&scope.workspace)
+                        .map_err(|e| e.to_string())
+                });
+                match loaded {
+                    Ok((drafts, warnings)) => {
+                        if !warnings.is_empty() {
+                            actor.error = Some(warnings.join("\n"));
+                        }
+                        for draft in drafts {
+                            if actor
+                                .documents
+                                .iter()
+                                .any(|document| document.file == draft.file_id)
+                            {
+                                continue;
                             }
-                            for draft in drafts {
-                                if actor
-                                    .documents
-                                    .iter()
-                                    .any(|document| document.file == draft.file_id)
-                                {
-                                    continue;
-                                }
-                                actor.sequence += 1;
-                                match Document::new(
-                                    scope.workspace.clone(),
-                                    draft.file_id.clone(),
-                                    actor.sequence,
-                                    actor.drafts.clone(),
-                                ) {
-                                    Ok(mut document) => {
-                                        document.set_wake(actor.wake.clone());
-                                        document.outcome(Ok(access::Reply::Restored(0, draft)));
-                                        if actor.active.is_none() {
-                                            actor.active = Some(document.file.clone());
-                                        }
-                                        actor.selection_eligible.insert(document.incarnation);
-                                        actor.documents.push(document);
+                            actor.sequence += 1;
+                            match Document::new(
+                                scope.workspace.clone(),
+                                draft.file_id.clone(),
+                                actor.sequence,
+                                actor.drafts.clone(),
+                            ) {
+                                Ok(mut document) => {
+                                    document.set_wake(actor.wake.clone());
+                                    document.outcome(Ok(access::Reply::Restored(0, draft)));
+                                    if actor.active.is_none() {
+                                        actor.active = Some(document.file.clone());
                                     }
-                                    Err(error) => actor.error = Some(error),
+                                    actor.selection_eligible.insert(document.incarnation);
+                                    actor.documents.push(document);
                                 }
+                                Err(error) => actor.error = Some(error),
                             }
                         }
-                        Err(error) => actor.error = Some(error),
                     }
+                    Err(error) => actor.error = Some(error),
                 }
-                actor
-            };
+            }
+            actor
+        };
 
         let step_actor =
             |actor: &mut Actor,

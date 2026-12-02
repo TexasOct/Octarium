@@ -158,9 +158,9 @@ pub(super) fn patch_parts<M: GitModel>(
                 .child(
                     icon_action("copy", copy, MessageId::GitDiffCopyPath).on_press(move || {
                         if let Some(diff) = input.get_untracked() {
-                            let _ = nsh_core::element::set_clipboard(
+                            drop(nsh_core::element::set_clipboard(
                                 String::from_utf8_lossy(diff.file.path.as_bytes()).into_owned(),
-                            );
+                            ));
                         }
                     }),
                 )

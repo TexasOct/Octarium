@@ -27,10 +27,14 @@ fn scope() -> WorkspaceKey {
     }
 }
 
-fn commands() -> (
-    impl Fn(QueuedCommand) -> Result<RequestHandle<CommandResult>, BackendError> + Clone,
+type CommandChannel<F> = (
+    F,
     octarium_api::requests::RequestReceiver<QueuedCommand, CommandResult>,
-) {
+);
+
+fn commands() -> CommandChannel<
+    impl Fn(QueuedCommand) -> Result<RequestHandle<CommandResult>, BackendError> + Clone,
+> {
     let (queue, receiver) =
         octarium_api::requests::RequestQueue::bounded(service(), NonZeroUsize::new(1).unwrap());
     (move |command| queue.submit(command), receiver)

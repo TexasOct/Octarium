@@ -369,12 +369,12 @@ fn mounted_permission_shows_command_and_agent_choices_without_submitting_on_disc
     for item in core.commit().unwrap().items {
         match item {
             MountItem::ViewProps { id, props } => {
-                if let Some(label) = props.accessibility.label {
-                    if [DENY, ALLOW, "Show full command"].contains(&label.as_ref()) {
-                        assert!(!props.accessibility.state.disabled);
-                        assert!(!props.accessibility.state.selected);
-                        buttons.insert(label.to_string(), id);
-                    }
+                if let Some(label) = props.accessibility.label
+                    && [DENY, ALLOW, "Show full command"].contains(&label.as_ref())
+                {
+                    assert!(!props.accessibility.state.disabled);
+                    assert!(!props.accessibility.state.selected);
+                    buttons.insert(label.to_string(), id);
                 }
             }
             MountItem::Text { text, .. } => texts.push(text.text.clone()),

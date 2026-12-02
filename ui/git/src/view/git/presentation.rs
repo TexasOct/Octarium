@@ -110,7 +110,6 @@ fn status_row(
         .h(px(dimension::FILE_TREE_ROW_HEIGHT))
         .child(dynamic(move || style::git_tree_guides(depth)))
         .child(when(move || row.get().directory, {
-            let folded = folded;
             move || {
                 // A folder is tinted with the strongest status below it, so a
                 // folded folder still tells the reader it holds changes.

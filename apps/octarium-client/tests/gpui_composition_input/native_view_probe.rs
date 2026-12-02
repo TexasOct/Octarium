@@ -45,7 +45,7 @@ define_class!(
             self.ivars().downs.set(self.ivars().downs.get() + 1);
             // Like interactive AppKit controls, request focus only after receiving the click.
             if let Some(window) = self.window() {
-                let responder: &NSResponder = &**self;
+                let responder: &NSResponder = self;
                 window.makeFirstResponder(Some(responder));
             }
         }

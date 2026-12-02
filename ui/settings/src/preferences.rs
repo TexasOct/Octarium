@@ -214,11 +214,7 @@ impl LocalStateHandle {
     /// Save workspace selection without replacing the user's ordering.
     pub fn save_active_workspace(&self, key: octarium_api::WorkspaceKey) -> Result<(), String> {
         let navigation = self.navigation().ok_or("local state is not hydrated")?;
-        if !navigation
-            .available_backends
-            .iter()
-            .any(|backend_id| *backend_id == key.backend)
-        {
+        if !navigation.available_backends.contains(&key.backend) {
             return Err("workspace backend is unavailable".into());
         }
         self.commands

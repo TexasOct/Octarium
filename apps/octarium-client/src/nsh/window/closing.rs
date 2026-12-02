@@ -173,7 +173,6 @@ fn assess_window_close(state: &ViewState, copy: WindowCloseCopy) -> CloseKind {
 
 /// Unsaved-file decisions settle before any session or process stops; the
 /// order is a surface contract, not a client-local ranking.
-
 pub(super) type Jobs = Rc<RefCell<Vec<Job>>>;
 pub(super) struct Job {
     id: u64,

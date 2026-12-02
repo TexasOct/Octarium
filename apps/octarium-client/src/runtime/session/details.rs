@@ -113,15 +113,15 @@ impl WarmReadings {
         now: Instant,
     ) {
         let entry_key = (service, key);
-        if !self.0.contains_key(&entry_key) && self.0.len() >= MAX_WARM_READINGS {
-            if let Some(oldest) = self
+        if !self.0.contains_key(&entry_key)
+            && self.0.len() >= MAX_WARM_READINGS
+            && let Some(oldest) = self
                 .0
                 .iter()
                 .min_by_key(|(_, value)| value.last_used)
                 .map(|(key, _)| key.clone())
-            {
-                self.0.remove(&oldest);
-            }
+        {
+            self.0.remove(&oldest);
         }
         self.0.insert(
             entry_key,
@@ -254,6 +254,7 @@ impl Lane {
         }
     }
 
+    #[allow(clippy::too_many_arguments)] // Preview admission takes its inputs from the current observation.
     fn stage_preview(
         &mut self,
         workspace: &RemoteWorkspace,

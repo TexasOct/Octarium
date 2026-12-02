@@ -606,7 +606,7 @@ fn detail_metadata<M: GitModel>(
                 .child(
                     icon_action("copy", copy, MessageId::GitCopyCommitSha).on_press(move || {
                         if let Some(target) = selected.get_untracked() {
-                            let _ = nsh_core::element::set_clipboard(target.commit.oid);
+                            drop(nsh_core::element::set_clipboard(target.commit.oid));
                         }
                     }),
                 )
@@ -764,6 +764,7 @@ fn repository_authority<M: GitModel>(model: Signal<M>) -> Memo<Option<GitReposit
     })
 }
 
+#[allow(clippy::too_many_arguments)] // Keep graph inputs and actions explicit.
 fn graph<M: GitModel>(
     model: Signal<M>,
     tile: Memo<Option<GitTile>>,

@@ -65,16 +65,14 @@ impl Worker {
                     .bookmarks
                     .get(&key)
                     .or_else(|| self.viewport_cache.get(&key))
+                && !self.inbox.resume_current_bookmark(&key, &entry.capture)
+                && let Some((rows, namespace)) =
+                    self.inbox.current_reading(&key, &observation.service)
+                && let Some(row) = self.model.sessions.iter_mut().find(|row| row.key == key)
+                && (row.reading_namespace != namespace || !Arc::ptr_eq(&row.transcript, &rows))
             {
-                if !self.inbox.resume_current_bookmark(&key, &entry.capture)
-                    && let Some((rows, namespace)) =
-                        self.inbox.current_reading(&key, &observation.service)
-                    && let Some(row) = self.model.sessions.iter_mut().find(|row| row.key == key)
-                    && (row.reading_namespace != namespace || !Arc::ptr_eq(&row.transcript, &rows))
-                {
-                    row.transcript = rows;
-                    row.reading_namespace = namespace;
-                }
+                row.transcript = rows;
+                row.reading_namespace = namespace;
             }
         }
         let available = |key: &SessionKey| {

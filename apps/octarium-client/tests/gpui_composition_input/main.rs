@@ -14,6 +14,10 @@ mod nsh {
     mod native_view_probe;
     #[path = "../../../tests/gpui_composition_input/nsh_probe.rs"]
     mod nsh_probe;
+    #[allow(
+        dead_code,
+        reason = "This standalone probe does not mount deferred dock rows"
+    )]
     mod presentation;
     #[path = "../../../tests/gpui_composition_input/probe.rs"]
     mod probe;

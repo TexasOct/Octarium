@@ -93,18 +93,13 @@ fn absent_optional_facts_and_unknown_source_fields_preserve_the_generic_message(
     assert!(encoded.get("notice").is_none());
     assert!(encoded.get("supervisor_notice").is_none());
     encoded["future_optional_display_field"] = json!({"unknown":true});
-    let restored: NormalizedMessage =
-        serde_json::from_value::<WireNormalizedMessage>(encoded.clone())
-            .unwrap()
-            .into();
+    let restored: NormalizedMessage = serde_json::from_value(encoded.clone()).unwrap();
     assert!(restored.notice.is_none() && restored.supervisor_notice.is_none());
     assert_eq!(restored.blocks, message.blocks);
     assert_eq!(restored.raw, message.raw);
     encoded["notice"] = json!(null);
     encoded["supervisor_notice"] = json!(null);
-    let restored: NormalizedMessage = serde_json::from_value::<WireNormalizedMessage>(encoded)
-        .unwrap()
-        .into();
+    let restored: NormalizedMessage = serde_json::from_value(encoded).unwrap();
     assert!(restored.notice.is_none() && restored.supervisor_notice.is_none());
 }
 

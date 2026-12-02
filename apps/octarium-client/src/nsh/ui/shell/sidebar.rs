@@ -466,7 +466,7 @@ pub(crate) fn navigation(
                         let action = row_menu(
                             state.clone(),
                             row,
-                            action_trigger.clone(),
+                            action_trigger,
                             view().element_ref(&action_trigger).child(
                                 octarium_ui_component::button::toolbar_icon_button(
                                     "ellipsis",

@@ -248,8 +248,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     }
                     let result = (*result).and_then(|loaded| match loaded {
                         LoadedHistory::Full(opening) => catalog
-                            .admit_opening(opening)
-                            .map(LoadedHistory::Full)
+                            .admit_opening(*opening)
+                            .map(|opening| LoadedHistory::Full(Box::new(opening)))
                             .map_err(|error| {
                                 BackendError::new(ErrorCode::ReadFailed, error.to_string())
                             }),

@@ -371,8 +371,7 @@ fn remote_is_added_without_fetching_and_never_rewritten() {
             },
             &cancel,
         )
-        .err()
-        .expect("an existing remote name is refused");
+        .expect_err("an existing remote name is refused");
     assert!(matches!(
         refused.code,
         octarium_api::ErrorCode::Rejected | octarium_api::ErrorCode::Conflict
@@ -391,8 +390,7 @@ fn remote_is_added_without_fetching_and_never_rewritten() {
                 },
                 &cancel,
             )
-            .err()
-            .expect("invalid remote input is refused");
+            .expect_err("invalid remote input is refused");
         assert_eq!(error.code, octarium_api::ErrorCode::InvalidInput);
     }
 }

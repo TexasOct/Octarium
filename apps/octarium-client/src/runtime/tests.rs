@@ -94,7 +94,7 @@ fn archive_and_restore_an_observed_workspace_preserves_explicit_reacquisition() 
     let client = directory.path().join("preferences");
     std::fs::create_dir(&client).unwrap();
     let open =
-        || crate::preferences::open_remote_preferences(&control, &client, key.backend.clone());
+        || crate::preferences::open_remote_preferences(control, &client, key.backend.clone());
     let preferences = open().unwrap();
     let mut writer = ClientPreferenceCoordinator::new(preferences.clone());
     writer
@@ -1898,7 +1898,7 @@ fn git_onboarding_creates_a_repository_from_absence_without_reopening() {
         .overview
         .as_ref()
         .and_then(|overview| overview.status())
-        .map(|status| octarium_ui_git::setup::commit_paths(status))
+        .map(octarium_ui_git::setup::commit_paths)
         .unwrap_or_default();
     assert!(!paths.is_empty());
     client

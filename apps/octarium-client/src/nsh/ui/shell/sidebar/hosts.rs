@@ -31,6 +31,8 @@ enum Page {
     Remove(ProfileRecord),
 }
 
+type HostPageReply = (HostReply, Option<Page>);
+
 #[derive(Clone, Copy)]
 pub(crate) struct HostManager {
     open: Signal<bool>,
@@ -41,7 +43,7 @@ pub(crate) struct HostManager {
     busy: Signal<bool>,
     error: Signal<Option<String>>,
     reply: Stored<RefCell<Option<(Reply, bool)>>>,
-    host_reply: Stored<RefCell<Option<(HostReply, Option<Page>)>>>,
+    host_reply: Stored<RefCell<Option<HostPageReply>>>,
     secure_listener: secure_listener::Setting,
     show_archived: Signal<bool>,
 }

@@ -86,7 +86,7 @@ impl QueryJob {
                 .ok();
                 (Some(sequence), None, waited)
             }
-            Ok(Ok(Ready(result))) => (None, Some(Ok(EncodedQueryResult::Wire(*result))), None),
+            Ok(Ok(Ready(result))) => (None, Some(Ok(EncodedQueryResult::Wire(result))), None),
             Ok(Err(outcome)) => (None, Some(Err(outcome)), None),
             Err(_) => (None, None, None),
         };
@@ -139,7 +139,7 @@ impl QueryJob {
         match result {
             Ok(reply) if self.history => {
                 let delivered = match &reply {
-                    EncodedQueryResult::Wire(page) => self.send_history_payload(page),
+                    EncodedQueryResult::Wire(page) => self.send_history_payload(page.as_ref()),
                     EncodedQueryResult::History(batch) => {
                         self.send_history_payload(&BorrowedQueryResult::history(batch))
                     }
@@ -157,7 +157,7 @@ impl QueryJob {
                 ));
                 retain_outcome(&self.state, self.origin, &self.request.id, &unavailable);
             }
-            Ok(EncodedQueryResult::Wire(result)) => self.reply(outcome::completed(&result)),
+            Ok(EncodedQueryResult::Wire(result)) => self.reply(outcome::completed(result.as_ref())),
             Ok(EncodedQueryResult::History(batch)) => {
                 self.reply(outcome::completed(&BorrowedQueryResult::history(&batch)))
             }

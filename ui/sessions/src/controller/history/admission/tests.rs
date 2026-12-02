@@ -40,7 +40,7 @@ fn candidate_payload_is_copied_only_after_it_passes() {
 
 #[test]
 fn repeated_native_identity_is_invalid() {
-    let entries = vec![entry("one"), entry("one")];
+    let entries = [entry("one"), entry("one")];
     assert_eq!(
         checked_entries(entries.iter()),
         Err(AdmissionError::Invalid)
@@ -49,7 +49,7 @@ fn repeated_native_identity_is_invalid() {
 
 #[test]
 fn live_records_without_native_identity_do_not_repeat() {
-    let entries = vec![anonymous(), anonymous()];
+    let entries = [anonymous(), anonymous()];
     assert_eq!(checked_entries(entries.iter()).unwrap().len(), 2);
 }
 

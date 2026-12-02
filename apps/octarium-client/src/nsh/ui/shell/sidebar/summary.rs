@@ -103,7 +103,7 @@ impl Summary {
             .registry_service
             .as_ref()
             .filter(|service| service.backend == row.key.backend)
-            .and_then(|_| model.server_hostname.as_ref())
+            .and(model.server_hostname.as_ref())
             .cloned()
             .unwrap_or_else(|| row.key.backend.as_str().to_owned());
         let host_index = model
