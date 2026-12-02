@@ -63,6 +63,11 @@ pub(super) fn mount(
             first_send_navigation.abandon_first_send();
         }
     });
+    // No selected workspace: the new-workspace draft is the default surface.
+    let default_draft = state.clone();
+    effect(move || {
+        default_draft.open_default_draft();
+    });
     let archive_open = signal(false);
     provide_context(sidebar::archive::ArchiveModal(archive_open));
     let project_removal = sidebar::project_actions::Removal(signal(None));

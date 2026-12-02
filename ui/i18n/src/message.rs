@@ -942,14 +942,7 @@ messages! {
     NavigatorRemoveWorkspaceConfirm,
 
     // Status
-    StatusConnecting,
-    StatusWorkerUnavailable,
-    StatusNoWorkspaces,
-    StatusSelectWorkspace,
     StatusOpeningWorkspace,
-    StatusObserving,
-    StatusObservationUnavailable,
-    StatusProjectAdded,
 
     // Notice
     NoticeMetadataRecovered,

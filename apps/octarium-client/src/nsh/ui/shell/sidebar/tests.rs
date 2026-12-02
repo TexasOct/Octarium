@@ -279,7 +279,13 @@ fn footer_actions_stay_aligned_and_settings_keeps_keyboard_feedback() {
 }
 
 #[test]
-fn observing_footer_omits_routine_count_but_keeps_reconnect_and_failure() {
+fn sidebar_footer_states_actions_not_connection_status() {
+    fn visible_texts(texts: &HashMap<NodeId, String>) -> Vec<String> {
+        let mut values: Vec<String> = texts.values().cloned().collect();
+        values.sort_unstable();
+        values.dedup();
+        values
+    }
     let mut core = Core::new(
         ApproxTextEngine,
         nsh_core::Size::new(Points(280.0), Points(500.0)),
@@ -317,11 +323,6 @@ fn observing_footer_omits_routine_count_but_keeps_reconnect_and_failure() {
             _ => {}
         }
     }
-    assert!(
-        !texts
-            .values()
-            .any(|s| s.contains("Observing") || s.contains("sessions"))
-    );
     assert!(labels.contains("Reconnect"));
     assert!(
         !labels.contains("Sessions"),
@@ -343,7 +344,7 @@ fn observing_footer_omits_routine_count_but_keeps_reconnect_and_failure() {
     assert_eq!(texts[&hostname_node], "remote-machine");
     assert!(core.component_event(opening.unwrap(), EventKind::Press, &EventPayload::None));
     let mut i18n = octarium_i18n::I18n::new(SupportedLocale::EnUs);
-    let opening_copy = i18n.render(&Status::OpeningWorkspace.text(0));
+    let opening_copy = i18n.tr(MessageId::StatusOpeningWorkspace, &[]);
     // Observing -> opening changes no sidebar output, so no commit is valid.
     if let Some(commit) = core.commit() {
         assert!(
@@ -352,21 +353,23 @@ fn observing_footer_omits_routine_count_but_keeps_reconnect_and_failure() {
             )
         );
     }
+    let before_failure = visible_texts(&texts);
     assert!(core.component_event(fail.unwrap(), EventKind::Press, &EventPayload::None));
-    for item in core.commit().unwrap().items {
-        if let MountItem::Text { id, text, .. } = item {
-            texts.insert(id, text.text.clone());
+    if let Some(commit) = core.commit() {
+        for item in commit.items {
+            if let MountItem::Text { id, text, .. } = item {
+                texts.insert(id, text.text.clone());
+            }
         }
     }
-    let mut i18n = octarium_i18n::I18n::new(SupportedLocale::EnUs);
-    let expected = i18n.render(&Status::ObservationUnavailable.text(11));
     assert_eq!(
         texts[&hostname_node], "remote-machine",
-        "status does not replace host metadata"
+        "the host pill states the host, never the connection status"
     );
-    assert!(
-        texts.values().any(|s| s == &expected),
-        "non-healthy connection status remains visible: {texts:?}"
+    assert_eq!(
+        visible_texts(&texts),
+        before_failure,
+        "a failed observation adds no sidebar copy; health belongs to the host pill"
     );
     assert!(core.component_event(absent.unwrap(), EventKind::Press, &EventPayload::None));
     for item in core.commit().unwrap().items {

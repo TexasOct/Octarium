@@ -1406,7 +1406,6 @@ fn footer(
     copy: ReadSignal<std::rc::Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
 ) -> impl IntoElement {
     let tr = move |id: MessageId| copy.with(|i18n| i18n.borrow_mut().tr(id, &[]));
-    let model = state.model;
     let composing = state.composition_blocked();
     let settings_button = view()
         .flex_1()
@@ -1446,33 +1445,6 @@ fn footer(
                     move || compact.get(),
                     |s| s.px(px(style::space::LG)).py(px(style::space::SM)),
                 )
-                .child(when(
-                    move || {
-                        model.with(|m| {
-                            (m.connected
-                                || !matches!(
-                                    m.status,
-                                    crate::nsh::window::model::Status::NoWorkspaces
-                                ))
-                                && !matches!(
-                                    m.status,
-                                    crate::nsh::window::model::Status::Observing
-                                        | crate::nsh::window::model::Status::OpeningWorkspace
-                                )
-                        })
-                    },
-                    move || {
-                        view().px(px(dimension::SIDEBAR_ROW_INSET_X)).child(
-                            text(move || {
-                                let status =
-                                    model.with(|model| model.status.text(model.sessions.len()));
-                                copy.with(|i18n| i18n.borrow_mut().render(&status))
-                            })
-                            .modern_type(typography::SIDEBAR_FOOTER)
-                            .text_color(style::color(ColorRole::Quiet)),
-                        )
-                    },
-                ))
                 .child(archive_manager),
         )
 }

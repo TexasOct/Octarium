@@ -893,17 +893,7 @@ navigator-remove-workspace-confirm = Remove { $workspace } from this app? Active
 
 ## Status
 
-status-connecting = Connecting to daemon…
-status-worker-unavailable = Connection worker could not start
-status-no-workspaces = Connected · no registered workspaces
-status-select-workspace = Connected · select a workspace
 status-opening-workspace = Opening workspace…
-status-observing = { $count ->
-    [one] Observing · { $count } session
-   *[other] Observing · { $count } sessions
-}
-status-observation-unavailable = Observation unavailable · reconnect or select a workspace
-status-project-added = Added project { $name }
 
 ## Notice
 

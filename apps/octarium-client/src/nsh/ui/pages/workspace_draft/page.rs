@@ -405,36 +405,6 @@ pub(crate) fn page(
                 .child(checkout_error)
                 .child(project_registration)
                 .child(
-                    text(move || {
-                        let discovery_note = match discovery.get() {
-                            Discovery::Unavailable(reason) => format!(
-                                "{}: {reason}",
-                                tr(copy, MessageId::WorkspaceDraftDiscoveryUnavailable)
-                            ),
-                            _ => String::new(),
-                        };
-                        match save_error.error.get() {
-                            Some(error) => {
-                                if discovery_note.is_empty() {
-                                    error
-                                } else {
-                                    format!("{error} · {discovery_note}")
-                                }
-                            }
-                            None if !discovery_note.is_empty() => discovery_note,
-                            None => tr(copy, MessageId::WorkspaceDraftHint),
-                        }
-                    })
-                    .modern_type(typography::SECONDARY)
-                    .text_color(move || {
-                        style::color(if save_error.error.get().is_some() {
-                            style::ColorRole::Danger
-                        } else {
-                            style::ColorRole::Quiet
-                        })
-                    }),
-                )
-                .child(
                     draft_panel_with_ref(
                         DraftComposerPanel {
                             source,
@@ -468,12 +438,47 @@ pub(crate) fn page(
                         editor_ref,
                     ),
                 )
+                // The hint belongs under the surface: the row between the pills and
+                // the composer stays reserved for controls and field errors.
                 .child(
                     view()
                         .flex_row()
                         .items_center()
-                        .justify_end()
+                        .gap(px(style::space::MD))
                         .px(px(style::dimension::COMPOSER_HINT_INSET_X))
+                        .child(
+                            text(move || {
+                                let discovery_note = match discovery.get() {
+                                    Discovery::Unavailable(reason) => format!(
+                                        "{}: {reason}",
+                                        tr(copy, MessageId::WorkspaceDraftDiscoveryUnavailable)
+                                    ),
+                                    _ => String::new(),
+                                };
+                                match save_error.error.get() {
+                                    Some(error) => {
+                                        if discovery_note.is_empty() {
+                                            error
+                                        } else {
+                                            format!("{error} · {discovery_note}")
+                                        }
+                                    }
+                                    None if !discovery_note.is_empty() => discovery_note,
+                                    None => tr(copy, MessageId::WorkspaceDraftHint),
+                                }
+                            })
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .truncate()
+                            .modern_type(typography::SECONDARY)
+                            .text_color(move || {
+                                style::color(if save_error.error.get().is_some() {
+                                    style::ColorRole::Danger
+                                } else {
+                                    style::ColorRole::Quiet
+                                })
+                            }),
+                        )
                         .child(
                             text(move || {
                                 match shortcuts.and_then(|keys| keys.hint()) {

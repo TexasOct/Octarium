@@ -493,6 +493,20 @@ impl ViewState {
             octarium_domain::workspace::ProjectId,
         )>,
     ) -> bool {
+        self.show_draft(project, true)
+    }
+
+    /// `explicit` records a user navigation. A default draft leaves the startup
+    /// workspace restore free to win, so it never claims that intent.
+    fn show_draft(
+        &self,
+        project: Option<(
+            u64,
+            octarium_api::ServiceId,
+            octarium_domain::workspace::ProjectId,
+        )>,
+        explicit: bool,
+    ) -> bool {
         if self.navigation_blocked() {
             return false;
         }
@@ -510,13 +524,39 @@ impl ViewState {
         }
         batch(|| {
             self.abandon_first_send();
-            self.explicit_workspace_navigation.set(true);
+            if explicit {
+                self.explicit_workspace_navigation.set(true);
+            }
             self.draft_visit
                 .update(|visit| *visit = visit.wrapping_add(1));
             self.page.set(Page::LocalDraft);
             self.draft_project.set(project);
         });
         true
+    }
+
+    /// The shell's default surface while no workspace is selected.
+    pub(crate) fn open_default_draft(&self) -> bool {
+        self.defaults_to_draft() && self.show_draft(None, false)
+    }
+
+    /// A settled window with no selected workspace opens the new-workspace
+    /// draft: the empty shell offers creation instead of an interstitial
+    /// "select a workspace" landing.
+    fn defaults_to_draft(&self) -> bool {
+        self.page.get() == Page::Workspace
+            && !self.first_send_held()
+            && !self.navigation_blocked()
+            && self.model.with(|model| {
+                model.selected.is_none()
+                    && model.connected
+                    && model.registry_service.is_some()
+                    && model.registry_request == Some(model.request)
+                    && !matches!(
+                        model.status,
+                        Status::Connecting | Status::WorkerUnavailable | Status::OpeningWorkspace
+                    )
+            })
     }
 
     pub(crate) fn checkpoint_archive_layout(&self, key: &octarium_api::WorkspaceKey) {
@@ -655,6 +695,51 @@ mod tests {
             assert_eq!(model.request, 7);
             assert_eq!(model.status, Status::OpeningWorkspace);
         });
+        owner.dispose();
+    }
+
+    #[test]
+    fn a_settled_registry_without_a_selection_opens_the_new_workspace_draft() {
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+        let (owner, state) = create_root(|| {
+            let state = ViewState::fixture_unavailable().for_leaf(0);
+            state.model.update(|model| {
+                model.connected = true;
+                model.registry_request = Some(model.request);
+                model.registry_service = Some(octarium_api::ServiceId {
+                    backend: BackendId::parse("draft-default").unwrap(),
+                    epoch: 1,
+                });
+                model.status = Status::SelectWorkspace;
+            });
+            state
+        });
+        assert_eq!(state.page.get_untracked(), Page::Workspace);
+        assert!(state.open_default_draft());
+        assert_eq!(state.page.get_untracked(), Page::LocalDraft);
+        assert!(
+            !state.explicit_workspace_navigation.get_untracked(),
+            "a default draft never claims a navigation the user did not make"
+        );
+
+        // A selected workspace is never replaced by a draft, and an unsettled
+        // registry keeps the landing while the worker is still connecting.
+        state.page.set(Page::Workspace);
+        state.model.update(|model| {
+            model.selected = Some(WorkspaceKey {
+                backend: BackendId::parse("draft-default").unwrap(),
+                workspace: WorkspaceId::new(),
+            });
+        });
+        assert!(!state.open_default_draft());
+        assert_eq!(state.page.get_untracked(), Page::Workspace);
+        state.model.update(|model| {
+            model.selected = None;
+            model.status = Status::Connecting;
+        });
+        assert!(!state.open_default_draft());
+        assert_eq!(state.page.get_untracked(), Page::Workspace);
         owner.dispose();
     }
 }

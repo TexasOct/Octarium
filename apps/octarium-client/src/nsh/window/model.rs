@@ -1,7 +1,6 @@
 //! Window view model: an accepted worker publication plus local presentation.
 //! Local navigation, editor state and errors do not mutate worker facts.
 use octarium_api::{ServiceId, WorkspaceKey};
-use octarium_i18n::message::{MessageId, UiText, UiValue};
 use octarium_ui_files::{browser::FilesView, view::FilesModel};
 use octarium_ui_git::{reader::GitView, view::GitModel};
 use octarium_ui_sessions::{
@@ -18,8 +17,8 @@ use crate::runtime::{
     snapshot::{NativeTab, Status as ObservedStatus},
 };
 
-/// The connection fact the sidebar footer states. The UI renders it in the
-/// current locale; the session count is read live from the model.
+/// The connection fact the host pill states. The UI renders it in the current
+/// locale; the session count is read live from the model.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Status {
     Connecting,
@@ -30,27 +29,6 @@ pub(crate) enum Status {
     Observing,
     ObservationUnavailable,
     ProjectAdded(String),
-}
-
-impl Status {
-    pub(crate) fn text(&self, sessions: usize) -> UiText {
-        match self {
-            Self::Connecting => UiText::message(MessageId::StatusConnecting),
-            Self::WorkerUnavailable => UiText::message(MessageId::StatusWorkerUnavailable),
-            Self::NoWorkspaces => UiText::message(MessageId::StatusNoWorkspaces),
-            Self::SelectWorkspace => UiText::message(MessageId::StatusSelectWorkspace),
-            Self::OpeningWorkspace => UiText::message(MessageId::StatusOpeningWorkspace),
-            Self::Observing => UiText::message(MessageId::StatusObserving).with_arg(
-                "count",
-                UiValue::Unsigned(u64::try_from(sessions).unwrap_or(u64::MAX)),
-            ),
-            Self::ObservationUnavailable => {
-                UiText::message(MessageId::StatusObservationUnavailable)
-            }
-            Self::ProjectAdded(name) => UiText::message(MessageId::StatusProjectAdded)
-                .with_arg("name", UiValue::Text(name.clone())),
-        }
-    }
 }
 
 #[derive(Clone, PartialEq)]

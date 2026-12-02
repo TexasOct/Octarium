@@ -836,14 +836,7 @@ navigator-remove-workspace-confirm = 从应用中移除“{ $workspace }”？�
 
 ## Status
 
-status-connecting = 正在连接守护进程…
-status-worker-unavailable = 连接进程无法启动
-status-no-workspaces = 已连接 · 没有已注册的工作区
-status-select-workspace = 已连接 · 请选择工作区
 status-opening-workspace = 正在打开工作区…
-status-observing = 正在观测 · { $count } 个会话
-status-observation-unavailable = 观测不可用 · 请重新连接或选择工作区
-status-project-added = 已添加项目 { $name }
 
 ## Notice
 
