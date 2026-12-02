@@ -14,14 +14,18 @@ use octarium_i18n::{
 };
 
 mod changes;
+mod dock;
 mod head;
+mod labels;
 mod patch_view;
 mod presentation;
 mod start;
 mod status;
+pub mod tab;
 #[cfg(test)]
 mod tests;
 pub mod tiled;
+pub use dock::{GIT_DOCK, GitDockPage, GitDockProps};
 
 /// The window's resolved, reactive locale; changing it preserves Git selections.
 pub type GitCopy = ReadSignal<Rc<RefCell<I18n>>>;
@@ -39,7 +43,7 @@ fn count(copy: GitCopy, id: MessageId, value: usize) -> String {
 use octarium_ui_surface::{DrawerPage, Page, PageDescriptor, PageId};
 use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space, typography};
 
-use super::FilesModel;
+use super::GitModel;
 
 fn compact_git_segment(icon: &str) -> nsh_base::ButtonElement {
     style::equal_segment(icon)
@@ -111,12 +115,8 @@ fn git_search_field(input: impl ModernStyled + IntoElement) -> View {
 }
 
 use crate::{
-    git::{
-        reader::{GitAction, GitIntent, GitLogPage, GitPresence, GitScope, GitView, LOG_PAGE},
-        setup::SetupStep,
-    },
-    navigator::projection::TreeProjectionKind,
-    view::files::icons,
+    reader::{GitAction, GitIntent, GitLogPage, GitPresence, GitScope, GitView, LOG_PAGE},
+    setup::SetupStep,
 };
 
 /// Opens a linked worktree the pane just created as an application workspace.
@@ -152,7 +152,7 @@ pub struct GitDrawerPage<M> {
     pub copy: GitCopy,
 }
 
-impl<M: FilesModel> Page for GitDrawerPage<M> {
+impl<M: GitModel> Page for GitDrawerPage<M> {
     const DESCRIPTOR: PageDescriptor = GIT_DRAWER;
 
     fn mount(self) -> AnyElement {
@@ -167,7 +167,7 @@ impl<M: FilesModel> Page for GitDrawerPage<M> {
     }
 }
 
-impl<M: FilesModel> DrawerPage for GitDrawerPage<M> {}
+impl<M: GitModel> DrawerPage for GitDrawerPage<M> {}
 
 // Row ownership follows immutable authority, not an individual read operation.
 #[derive(Clone, PartialEq, Eq)]
@@ -223,7 +223,7 @@ fn history_available(view: &GitView, identity: &HistoryIdentity) -> bool {
         })
 }
 
-fn repository<M: FilesModel>(model: &Signal<M>) -> bool {
+fn repository<M: GitModel>(model: &Signal<M>) -> bool {
     model.with(|m| matches!(m.git().presence, GitPresence::Repository))
 }
 
@@ -241,7 +241,7 @@ fn file_available(view: &GitView, identity: &FileIdentity) -> bool {
 
 /// Locale-aware Git pane. The legacy entry point retains its English fallback;
 /// the App should pass the same locale signal it gives the Files pane here.
-pub fn git_panel_localized<M: FilesModel>(
+pub fn git_panel_localized<M: GitModel>(
     model: Signal<M>,
     admit: Submit,
     blocked: Memo<bool>,
@@ -301,7 +301,7 @@ pub fn git_panel_localized<M: FilesModel>(
     });
     // Only a real failure is an error worth interrupting for. Absence, an
     // unusable repository and setup refusals stay inside the pane.
-    super::observe_error(move || {
+    crate::view::observe_error(move || {
         model.with(|m| {
             let view = m.git();
             if matches!(view.presence, GitPresence::Failed) {
@@ -357,7 +357,7 @@ pub fn git_panel_localized<M: FilesModel>(
         }
         // The worktree card derives a sibling destination from the repository
         // the pane already resolved.
-        if model.with(|m| m.git().setup_step() == Some(crate::git::setup::SetupStep::Worktree))
+        if model.with(|m| m.git().setup_step() == Some(crate::setup::SetupStep::Worktree))
             && let Some(root) = model.with(|m| {
                 m.git()
                     .snapshot
@@ -1440,12 +1440,12 @@ struct AttachedCommit {
     header: patch_view::PatchHeader,
 }
 
-fn commit_detail<M: FilesModel>(
+fn commit_detail<M: GitModel>(
     model: Signal<M>,
     files: Submit,
     disabled: Memo<bool>,
     copy: GitCopy,
-    maximized: Option<Signal<bool>>,
+    maximized: Option<Memo<bool>>,
     attached: Option<AttachedCommit>,
 ) -> impl IntoElement {
     let preview = attached.is_some();
@@ -1612,22 +1612,19 @@ fn commit_detail<M: FilesModel>(
                                         });
                                     }
                                 })
-                                .child(when(move || directory, {
-                                    let icon_name = entry.name.clone();
+                                .child(when(
+                                    move || directory,
                                     move || {
-                                        let icon_name = icon_name.clone();
-                                        nsh_core::element::svg(move || {
-                                            icons::source(
-                                                &TreeProjectionKind::Directory,
-                                                &icon_name,
-                                                expanded(),
-                                                false,
-                                            )
+                                        style::icon(if expanded() {
+                                            "folder-open"
+                                        } else {
+                                            "folder"
                                         })
                                         .size(px(dimension::FILE_TREE_ICON))
                                         .flex_none()
-                                    }
-                                }))
+                                        .text_color(style::color(ColorRole::Quiet))
+                                    },
+                                ))
                                 .child(when(move || !directory, changed_file_icon))
                                 .child(
                                     text(move || name.clone())

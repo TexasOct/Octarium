@@ -90,11 +90,20 @@ pub(super) fn mount(
     use octarium_i18n::message::MessageId;
     use octarium_ui_surface::{Page, PageDescriptor, PageId, Registry, Surface};
     const WORKSPACE: PageId = PageId("octarium.workspace/main");
-    let mut pages = Registry::default();
+    let pages = std::rc::Rc::new(std::cell::RefCell::new(Registry::default()));
     let settings_page = settings.clone();
     pages
+        .borrow_mut()
         .register_window(move || SettingsPage(settings_page.clone()))
         .expect("unique settings page");
+    // Git is a Dock page: the card mounts it through the registry and only
+    // provides the window identity it needs.
+    pages
+        .borrow_mut()
+        .register_dock(move || {
+            octarium_ui_git::view::git::GitDockPage::<crate::nsh::window::model::Model>::from_context()
+        })
+        .expect("unique git dock page");
     let file_family = settings.font_family(FontTarget::File);
     let terminal_family = settings.font_family(FontTarget::Terminal);
     let typography = settings.terminal_typography();
@@ -129,7 +138,13 @@ pub(super) fn mount(
     });
     let workspace_state = state.clone();
     let workspace_layout = layout.clone();
+    let workspace_pages = pages.clone();
+    let dock_pages = octarium_ui_surface::DockPages(std::rc::Rc::new({
+        let pages = workspace_pages.clone();
+        move |id| pages.borrow().mount(Surface::Dock, id)
+    }));
     pages
+        .borrow_mut()
         .register_factory(
             Surface::Window,
             PageDescriptor {
@@ -138,6 +153,8 @@ pub(super) fn mount(
                 icon: "folder",
             },
             move || {
+                // Dock pages are mounted by name; the shell keeps the registry.
+                provide_context(dock_pages.clone());
                 let syntax = syntax.clone();
                 let workspace_state = workspace_state.clone();
                 let workspace_layout = workspace_layout.clone();
@@ -321,7 +338,8 @@ pub(super) fn mount(
                                     compact,
                                 )
                                 .child(
-                                    pages
+                                    workspace_pages
+                                        .borrow()
                                         .mount(Surface::Window, SettingsPage::DESCRIPTOR.id)
                                         .expect("registered settings page"),
                                 )
@@ -359,7 +377,8 @@ pub(super) fn mount(
                                     |s| s.hidden(),
                                 )
                                 .child({
-                                    pages
+                                    workspace_pages
+                                        .borrow()
                                         .mount(Surface::Window, WORKSPACE)
                                         .expect("registered workspace page")
                                 }),

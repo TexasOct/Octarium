@@ -11,7 +11,7 @@ use octarium_api::{
         GitMutation, GitObservation, GitProbe,
     },
 };
-use octarium_ui_files::git::port::{
+use octarium_ui_git::port::{
     GitCancel, GitCompletion, GitJob, GitProbeJob, GitReadJob, GitService,
 };
 

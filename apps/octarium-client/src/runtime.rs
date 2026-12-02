@@ -29,8 +29,8 @@ use octarium_domain::settings::locale::SupportedLocale;
 use octarium_ui_files::{
     browser::{FileBrowser, FilesIntent, FilesScope},
     editor::Editor,
-    git::reader::{GitAction, GitIntent, GitPresence, GitReader, GitScope},
 };
+use octarium_ui_git::reader::{GitAction, GitIntent, GitPresence, GitReader, GitScope};
 use octarium_ui_sessions::{
     controller::{
         DraftFactory, SessionController, SessionHandle,

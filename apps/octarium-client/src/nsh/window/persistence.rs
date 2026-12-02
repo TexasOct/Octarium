@@ -408,8 +408,20 @@ impl ViewState {
             .expect("all retained terminal owners available")
     }
     fn try_dock_snapshot(&self, workspace: &WorkspaceKey) -> Option<DesktopLayout> {
+        // Git windows are transient tabs: their tabs are filtered out before
+        // the saved layout is built, so the remaining tabs survive.
         let mut tree = self.topology.get_untracked();
-        if let Some((id, _)) = self.git_tile.get_untracked() {
+        let mut empty = Vec::new();
+        for id in tree.leaves() {
+            if tree.leaves().len() <= 1 {
+                break;
+            }
+            let (items, _) = Pane::snapshot_tabs(&self.for_leaf(id.0));
+            if items.is_empty() {
+                empty.push(id);
+            }
+        }
+        for id in empty {
             tree.retire(id);
         }
         let mut layout = topology::snapshot(&tree);
@@ -631,16 +643,16 @@ impl ViewState {
         placements
             .canonical
             .retain(|_, resource| placements.resources.contains_key(resource));
-        placements.editor = placements
+        placements.bodies = placements
             .canonical
-            .get(&crate::nsh::window::pane::placement::CanonicalHost::Editor)
-            .and_then(|r| placements.resources.get(r))
-            .copied();
-        placements.terminal = placements
-            .canonical
-            .get(&crate::nsh::window::pane::placement::CanonicalHost::Terminal)
-            .and_then(|r| placements.resources.get(r))
-            .copied();
+            .iter()
+            .filter_map(|(body, resource)| {
+                placements
+                    .resources
+                    .get(resource)
+                    .map(|leaf| (*body, *leaf))
+            })
+            .collect();
         // Never recycle retired registry indices when restoring a smaller tree.
         tree.reserve_leaf_ids(self.leaves.with_untracked(Vec::len));
         batch(|| {
@@ -694,12 +706,6 @@ impl ViewState {
         for id in tree.leaves() {
             if tree.leaves().len() <= 1 {
                 break;
-            }
-            if self
-                .git_tile
-                .with_untracked(|tile| tile.as_ref().is_some_and(|(leaf, _)| *leaf == id))
-            {
-                continue;
             }
             if placements
                 .destinations
@@ -796,10 +802,7 @@ impl ViewState {
     }
 
     fn reconcile_observed_dock_tabs(&self, model: &Model, workspace: &WorkspaceKey) {
-        let mut tree = self.topology.get_untracked();
-        if let Some((id, _)) = self.git_tile.get_untracked() {
-            tree.retire(id);
-        }
+        let tree = self.topology.get_untracked();
         let (active, leaves) = (tree.active(), tree.leaves());
         let next = self.placements.with_untracked(|current| {
             if let Some(connection) = &self.connection {

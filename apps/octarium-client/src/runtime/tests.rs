@@ -887,7 +887,7 @@ fn git_overview_drives_visible_clients_without_fetching_history() {
         let model = wait_model(client, |m| {
             !matches!(
                 m.git.presence,
-                octarium_ui_files::git::reader::GitPresence::Unknown
+                octarium_ui_git::reader::GitPresence::Unknown
             ) && m
                 .git
                 .overview
@@ -898,7 +898,7 @@ fn git_overview_drives_visible_clients_without_fetching_history() {
         assert!(
             matches!(
                 model.git.presence,
-                octarium_ui_files::git::reader::GitPresence::Repository
+                octarium_ui_git::reader::GitPresence::Repository
             ),
             "{:?}",
             model.git.diagnostic
@@ -925,7 +925,7 @@ fn git_overview_drives_visible_clients_without_fetching_history() {
     assert!(
         matches!(
             model.git.presence,
-            octarium_ui_files::git::reader::GitPresence::Repository
+            octarium_ui_git::reader::GitPresence::Repository
         ),
         "{:?}",
         model.git.diagnostic
@@ -940,7 +940,7 @@ fn git_overview_drives_visible_clients_without_fetching_history() {
         .git_intent(GitIntent {
             scope: model.git.scope.unwrap(),
             generation: model.git.generation,
-            action: octarium_ui_files::git::reader::GitAction::Observe,
+            action: octarium_ui_git::reader::GitAction::Observe,
         })
         .unwrap();
     let history = wait_model(&other, |m| {
@@ -954,7 +954,7 @@ fn git_overview_drives_visible_clients_without_fetching_history() {
     // Graph history is a negotiated operation on the same leased daemon lane,
     // but must never populate or replace the right drawer's HEAD history.
     use octarium_api::git::{GitCommitTarget, GitDiffContent, GitGraphFilter, GitGraphQuery};
-    use octarium_ui_files::git::reader::GitAction;
+    use octarium_ui_git::reader::GitAction;
     std::fs::write(root.join("tracked.txt"), "  base  \n").unwrap();
     git(&["add", "tracked.txt"]);
     git(&[
@@ -1034,7 +1034,7 @@ fn git_overview_drives_visible_clients_without_fetching_history() {
     assert_eq!(changes.body, "Graph body");
     assert_eq!(changes.author_email, "fixture@example.test");
     assert_eq!(changes.lines[0].unwrap().added, 1);
-    let submit = |view: &octarium_ui_files::git::reader::GitView, action| {
+    let submit = |view: &octarium_ui_git::reader::GitView, action| {
         other
             .git_intent(GitIntent {
                 scope: view.scope.clone().unwrap(),
@@ -1092,7 +1092,7 @@ fn git_overview_drives_visible_clients_without_fetching_history() {
         m.git.status().and_then(|s| s.head.branch.as_deref()) == Some("main")
     });
     for action in [
-        GitAction::Log(octarium_ui_files::git::reader::GitLogPage::Latest(1)),
+        GitAction::Log(octarium_ui_git::reader::GitLogPage::Latest(1)),
         GitAction::Observe,
     ] {
         let reloaded = submit(&view, action);
@@ -1808,7 +1808,7 @@ fn attach_client_recovers_file_tree_after_daemon_starts_and_reconnects() {
 #[test]
 fn git_onboarding_creates_a_repository_from_absence_without_reopening() {
     use octarium_api::git::{GitInitRequest, GitMutation};
-    use octarium_ui_files::git::reader::{GitAction, GitPresence};
+    use octarium_ui_git::reader::{GitAction, GitPresence};
 
     let (client, _daemon, _workspace, directory) = observed_workspace_fixture();
     // The fixture registers a plain project folder: no repository exists yet.
@@ -1898,7 +1898,7 @@ fn git_onboarding_creates_a_repository_from_absence_without_reopening() {
         .overview
         .as_ref()
         .and_then(|overview| overview.status())
-        .map(|status| octarium_ui_files::git::setup::commit_paths(status))
+        .map(|status| octarium_ui_git::setup::commit_paths(status))
         .unwrap_or_default();
     assert!(!paths.is_empty());
     client

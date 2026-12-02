@@ -29,6 +29,10 @@ pub(super) fn tab<'a>(
     cx: &Context<'_>,
     status: Option<Memo<StatusLight>>,
 ) -> Option<Box<dyn Tab + 'a>> {
+    // A Git tab carries its whole window identity; no host facts are needed.
+    if item.as_git().is_some() {
+        return cx.tab_kinds.tab(item.kind(), item.identity(), None);
+    }
     let host: Box<dyn std::any::Any> = if let Some(key) = item.as_session() {
         let cached = cx
             .saved_session_labels

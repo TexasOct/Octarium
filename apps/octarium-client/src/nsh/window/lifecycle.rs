@@ -139,12 +139,22 @@ impl ViewState {
         tab_kinds.register(&octarium_ui_sessions::tab::KIND);
         tab_kinds.register(&octarium_ui_terminal::view::KIND);
         tab_kinds.register(&octarium_ui_files::view::files::KIND);
+        tab_kinds.register(&octarium_ui_git::view::git::tab::KIND);
+        let tab_selects = crate::nsh::window::kinds::select::TabSelects::new();
+        let tab_primaries = crate::nsh::window::kinds::primary::TabPrimaries::new();
+        let tab_closes = crate::nsh::window::kinds::close::TabCloses::new();
+        let mut tab_bodies = crate::nsh::window::tab_body::TabBodies::default();
+        tab_bodies.register("git", std::rc::Rc::new(crate::nsh::ui::dock::body::git));
         let state = Self {
             model,
             close_groups: Rc::new(close_groups),
             close_kind_sources: close_kind_sources.clone(),
             close_targets: crate::nsh::window::closing::CloseTargets::new(close_kind_sources),
             tab_kinds: Rc::new(tab_kinds),
+            tab_bodies: Rc::new(tab_bodies),
+            tab_selects: Rc::new(tab_selects),
+            tab_primaries: Rc::new(tab_primaries),
+            tab_closes: Rc::new(tab_closes),
             selected_workspace,
             page: signal(Page::Workspace),
             explicit_workspace_navigation: signal(false),
@@ -183,8 +193,7 @@ impl ViewState {
             session_awaiting,
             leaves: signal_with(Vec::new(), SignalEquals::Never),
             topology: signal(Tiling::default()),
-            git_tile: signal(None),
-            git_maximized: signal(false),
+            maximized_leaf: signal(None),
             placements: signal(Placements::default()),
             closed_tabs: signal(Vec::new()),
             naming: signal_with(None, SignalEquals::Never),
@@ -194,6 +203,7 @@ impl ViewState {
             file_mutation: signal_with(None, SignalEquals::Never),
             file_mutation_fields: files::mutate::Fields::new(),
             closes: signal(CloseQueue::default()),
+            close_kinds: Rc::new(crate::nsh::window::closing::CloseKinds::new()),
             close_jobs: Default::default(),
             close_decisions: signal(Vec::new()),
             window_close: signal(None),

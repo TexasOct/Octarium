@@ -13,6 +13,9 @@ pub(super) fn install(state: &ViewState) -> Notifications {
     provide_context(octarium_ui_files::view::FilesFeedback(Rc::new(
         move |message, level| notifications.publish_at(message, level),
     )));
+    provide_context(octarium_ui_git::view::GitFeedback(Rc::new(
+        move |message, level| notifications.publish_at(message, level),
+    )));
     provide_context(octarium_ui_settings::view::SettingsFeedback(Rc::new(
         move |message, level| {
             notifications.publish_at(octarium_i18n::message::UiText::verbatim(message), level)

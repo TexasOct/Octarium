@@ -136,7 +136,7 @@ fn restored_unopened_file_closes_logically_but_missing_native_owner_does_not() {
                         p.resources.insert(resource, LeafId(0));
                     }
                     2 => {
-                        p.canonical.insert(CanonicalHost::Editor, resource);
+                        p.canonical.insert("editor", resource);
                     }
                     _ => {}
                 }
@@ -245,7 +245,10 @@ fn workspace_destinations_and_canonical_placement_move_without_duplicate_tabs() 
         right.open(PaneItem::terminal(10));
         assert!(left.items().get().is_empty());
         assert_eq!(right.items().get(), vec![PaneItem::terminal(10)]);
-        assert_eq!(state.placements.get().terminal, Some(right.state.leaf_id()));
+        assert_eq!(
+            state.placements.get().bodies.get("terminal").copied(),
+            Some(right.state.leaf_id())
+        );
         state.model.update(|m| m.selected = Some(workspace("two")));
         assert!(right.items().get().is_empty());
         state.model.update(|m| m.selected = Some(one));
@@ -1057,7 +1060,7 @@ fn all_leaf_and_native_composition_pins_block_split_close_focus_and_destinations
             Pane::new(&state.for_leaf(0)).close_leaf();
             assert!(state.closes.get().requests.is_empty());
             Pane::new(&state.for_leaf(0)).open_terminal();
-            assert_eq!(state.placements.get().terminal, None);
+            assert_eq!(state.placements.get().bodies.get("terminal").copied(), None);
             state.for_leaf(0).activate();
             state.switch_pane();
             assert_eq!(state.topology.get(), before);

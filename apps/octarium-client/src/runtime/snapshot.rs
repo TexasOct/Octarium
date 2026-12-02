@@ -2,7 +2,8 @@
 //! errors never enter the mailbox or the worker's authority checks.
 use octarium_api::{BackendId, ServiceId, WorkspaceKey, snapshots::RegistrySnapshot};
 use octarium_domain::workspace::ProjectId;
-use octarium_ui_files::{browser::FilesView, git::reader::GitView};
+use octarium_ui_files::browser::FilesView;
+use octarium_ui_git::reader::GitView;
 use octarium_ui_sessions::{controller::mailbox::Watermarks, row::SessionRow};
 
 mod tab;

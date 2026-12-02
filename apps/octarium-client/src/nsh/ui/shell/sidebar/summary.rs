@@ -3,7 +3,7 @@ use std::{collections::HashMap, path::PathBuf};
 
 use octarium_api::{WorkspaceKey, observe::summary::Activity as MemberActivity};
 use octarium_i18n::message::MessageId;
-use octarium_ui_files::git::reader::GitPresence;
+use octarium_ui_git::reader::GitPresence;
 use octarium_ui_theme::{brand::AgentMark, style::StatusLight};
 
 use super::binding::Mode;

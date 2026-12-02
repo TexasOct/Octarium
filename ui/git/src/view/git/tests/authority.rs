@@ -197,7 +197,7 @@ fn absence_is_a_pane_state_and_only_failures_interrupt_the_window() {
 fn reader_sliding_window_pages_both_older_and_newer_commits() {
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    use crate::git::{
+    use crate::{
         port::{GitCancel, GitCompletion, GitJob, GitService},
         reader::{GitReader, LOG_WINDOW_MAX},
     };

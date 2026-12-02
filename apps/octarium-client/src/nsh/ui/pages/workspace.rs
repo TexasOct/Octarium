@@ -196,13 +196,9 @@ pub(in crate::nsh) fn workspace_tiles(
     }
     let git_lifecycle = state.clone();
     effect(move || {
-        if let Some((id, tile)) = git_lifecycle.git_tile.get()
-            && !git_lifecycle.navigation_blocked()
-            && (!git_lifecycle.topology.with(|tree| tree.contains(id))
-                || !model.with(|m| m.git.scope.as_ref() == Some(&tile.scope)))
-        {
-            git_lifecycle.close_git_tile(id);
-        }
+        let current = model.with(|m| m.git.scope.clone());
+        git_lifecycle
+            .retain_tabs(|item| crate::nsh::ui::dock::git::keep_tab(item, current.as_ref()));
     });
     let card_layout = layout.clone();
     let drag_root = element_ref();

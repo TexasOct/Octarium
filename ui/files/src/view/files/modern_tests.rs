@@ -2,16 +2,12 @@ use octarium_api::{BackendId, WorkspaceKey};
 use octarium_domain::workspace::{WorkspaceFileId, WorkspaceId};
 
 use super::*;
-use crate::{
-    FilesTreePath, browser::FilesView, git::reader::GitView,
-    navigator::projection::TreeProjectionKey,
-};
+use crate::{FilesTreePath, browser::FilesView, navigator::projection::TreeProjectionKey};
 
 #[derive(Clone)]
 struct Model {
     scope: FilesScope,
     files: FilesView,
-    git: GitView,
 }
 impl FilesModel for Model {
     fn request(&self) -> u64 {
@@ -25,9 +21,6 @@ impl FilesModel for Model {
     }
     fn files(&self) -> &FilesView {
         &self.files
-    }
-    fn git(&self) -> &GitView {
-        &self.git
     }
 }
 fn fixture() -> Model {
@@ -60,7 +53,6 @@ fn fixture() -> Model {
             ..FilesView::default()
         },
         scope,
-        git: GitView::default(),
     }
 }
 

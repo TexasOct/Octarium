@@ -2,7 +2,8 @@
 //! Local navigation, editor state and errors do not mutate worker facts.
 use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_i18n::message::{MessageId, UiText, UiValue};
-use octarium_ui_files::{browser::FilesView, git::reader::GitView, view::FilesModel};
+use octarium_ui_files::{browser::FilesView, view::FilesModel};
+use octarium_ui_git::{reader::GitView, view::GitModel};
 use octarium_ui_sessions::{
     composer::state::ComposerModel, controller::mailbox::Watermarks, row::SessionRow,
 };
@@ -352,8 +353,15 @@ impl FilesModel for Model {
     fn files(&self) -> &FilesView {
         &self.files
     }
+}
 
+/// The Git panes read the same published model and composition pin.
+impl GitModel for Model {
     fn git(&self) -> &GitView {
         &self.git
+    }
+
+    fn composing(&self) -> bool {
+        self.files_composing
     }
 }

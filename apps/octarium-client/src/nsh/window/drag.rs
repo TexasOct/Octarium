@@ -11,7 +11,7 @@ use super::{
     closing::CloseQueue,
     pane::{
         item::PaneItem,
-        placement::{CanonicalHost, Placements, ResourceIdentity, ResourcePlacementId},
+        placement::{Placements, ResourceIdentity, ResourcePlacementId},
         projection::Pane,
     },
 };
@@ -229,10 +229,7 @@ impl ViewState {
         edge: Option<Edge>,
         index: Option<usize>,
     ) -> Option<LeafId> {
-        if !self.drag_fresh(capture)
-            || !capture.topology.contains(target)
-            || self.is_git_leaf(target)
-        {
+        if !self.drag_fresh(capture) || !capture.topology.contains(target) {
             return None;
         }
         if let Some(edge) = edge {
@@ -371,18 +368,9 @@ impl ViewState {
         destination.selected = Some(item.clone());
         let resource = capture.resource.clone()?;
         placements.resources.insert(resource.clone(), next);
-        match item.kind() {
-            "file" => {
-                placements.editor = Some(next);
-                placements.canonical.insert(CanonicalHost::Editor, resource);
-            }
-            "terminal" => {
-                placements.terminal = Some(next);
-                placements
-                    .canonical
-                    .insert(CanonicalHost::Terminal, resource);
-            }
-            _ => {}
+        if let Some(body) = self.tab_kinds.native_body(item.kind()) {
+            placements.bodies.insert(body, next);
+            placements.canonical.insert(body, resource);
         }
         if next != capture.source && source_items.is_empty() {
             topology.retire(capture.source)?;

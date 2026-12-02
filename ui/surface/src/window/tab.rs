@@ -31,6 +31,30 @@ pub trait TabKind {
         identity: &'a dyn std::any::Any,
         host: Option<Box<dyn std::any::Any>>,
     ) -> Option<Box<dyn Tab + 'a>>;
+
+    /// Whether the dock stores this tab in the saved layout. Transient windows
+    /// (a Git read pinned to one controller incarnation) answer `false`.
+    fn persisted(&self) -> bool {
+        true
+    }
+
+    /// Whether closing needs a backend job. A local tab owns no resource and
+    /// settles immediately.
+    fn requires_backend(&self) -> bool {
+        true
+    }
+
+    /// The native body this kind grows into, by body id. `None` means the tab
+    /// renders entirely inside the dock.
+    fn native_body(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// Tabs of one kind with equal merge keys are the same window: opening a
+    /// new one retargets the existing tab instead of duplicating it.
+    fn merge_key(&self, _identity: &dyn std::any::Any) -> Option<String> {
+        None
+    }
 }
 
 /// The registered tab kinds, keyed by identity id.
@@ -50,10 +74,31 @@ impl TabKinds {
         identity: &'a dyn std::any::Any,
         host: Option<Box<dyn std::any::Any>>,
     ) -> Option<Box<dyn Tab + 'a>> {
+        self.kind(id).and_then(|kind| kind.tab(identity, host))
+    }
+
+    fn kind(&self, id: &str) -> Option<&'static dyn TabKind> {
         self.kinds
             .iter()
             .find(|(key, _)| *key == id)
-            .and_then(|(_, kind)| kind.tab(identity, host))
+            .map(|(_, kind)| *kind)
+    }
+
+    /// Unknown kinds keep the conservative behavior: persisted, backend-bound.
+    pub fn persisted(&self, id: &str) -> bool {
+        self.kind(id).is_none_or(|kind| kind.persisted())
+    }
+
+    pub fn requires_backend(&self, id: &str) -> bool {
+        self.kind(id).is_none_or(|kind| kind.requires_backend())
+    }
+
+    pub fn native_body(&self, id: &str) -> Option<&'static str> {
+        self.kind(id).and_then(|kind| kind.native_body())
+    }
+
+    pub fn merge_key(&self, id: &str, identity: &dyn std::any::Any) -> Option<String> {
+        self.kind(id).and_then(|kind| kind.merge_key(identity))
     }
 }
 

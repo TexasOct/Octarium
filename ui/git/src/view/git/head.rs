@@ -20,7 +20,7 @@ pub(super) fn short_oid(oid: &str) -> String {
     oid.chars().take(SHORT_OID).collect()
 }
 
-pub(super) fn title<M: FilesModel>(model: Signal<M>, copy: GitCopy) -> String {
+pub(super) fn title<M: GitModel>(model: Signal<M>, copy: GitCopy) -> String {
     model.with(|m| {
         head_of(m.git()).map_or_else(String::new, |head| {
             head.branch
@@ -31,7 +31,7 @@ pub(super) fn title<M: FilesModel>(model: Signal<M>, copy: GitCopy) -> String {
 }
 
 /// `a1b2c3d4 · origin/main · ↑2 ↓1`, or `a1b2c3d4 · Local only` without an upstream.
-pub(super) fn detail<M: FilesModel>(model: Signal<M>, copy: GitCopy) -> String {
+pub(super) fn detail<M: GitModel>(model: Signal<M>, copy: GitCopy) -> String {
     model.with(|m| {
         let Some(head) = head_of(m.git()) else {
             return String::new();
@@ -61,7 +61,7 @@ pub(super) fn detail<M: FilesModel>(model: Signal<M>, copy: GitCopy) -> String {
     })
 }
 
-pub(super) fn is_head<M: FilesModel>(model: Signal<M>, oid: &str) -> bool {
+pub(super) fn is_head<M: GitModel>(model: Signal<M>, oid: &str) -> bool {
     model.with(|m| head_of(m.git()).and_then(|head| head.oid.as_deref()) == Some(oid))
 }
 
@@ -92,7 +92,7 @@ pub(super) fn commit_time(copy: GitCopy, committed_at: i64) -> String {
     )
 }
 
-pub(super) fn clean<M: FilesModel>(model: Signal<M>) -> bool {
+pub(super) fn clean<M: GitModel>(model: Signal<M>) -> bool {
     model.with(|m| {
         m.git()
             .status()

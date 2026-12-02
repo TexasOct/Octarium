@@ -220,6 +220,10 @@ impl octarium_ui_surface::window::tab::TabKind for Kind {
         "terminal"
     }
 
+    fn native_body(&self) -> Option<&'static str> {
+        Some("terminal")
+    }
+
     fn tab<'a>(
         &self,
         identity: &'a dyn std::any::Any,

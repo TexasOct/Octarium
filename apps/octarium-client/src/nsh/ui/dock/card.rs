@@ -37,14 +37,17 @@ pub(in crate::nsh::ui) fn pane_card(
     let back_layout = layout.clone();
     let back_state = state.clone();
     let back_copy = copy;
-    let slot = state.git_tile;
-    let id = state.leaf_id();
-    let tile = computed(move || {
-        slot.get()
-            .filter(|(owner, _)| *owner == id)
-            .map(|(_, tile)| tile)
+    // A registered kind may render its whole tab body inside the dock.
+    let selected_item = pane.selected();
+    let tab_bodies = state.tab_bodies.clone();
+    let has_body = computed(move || {
+        selected_item.with(|selected| {
+            selected
+                .as_ref()
+                .is_some_and(|item| tab_bodies.has(item.kind()))
+        })
     });
-    let inspector = state.clone();
+    let body_state = state.clone();
     view()
         .focusable(move || interactive.get())
         .style_when(move || !chrome.get(), |s| s.hidden())
@@ -61,10 +64,7 @@ pub(in crate::nsh::ui) fn pane_card(
                 .flex_row()
                 .items_center()
                 .test_id("workspace-pane-header")
-                .style_when(
-                    move || header_hidden.get() || tile.get().is_some(),
-                    |s| s.hidden(),
-                )
+                .style_when(move || header_hidden.get(), |s| s.hidden())
                 .w_full()
                 .flex_none()
                 .pointer_events(move || {
@@ -118,55 +118,16 @@ pub(in crate::nsh::ui) fn pane_card(
                 ))),
         )
         .child(when(
-            move || tile.get().is_some(),
+            move || has_body.get(),
             move || {
-                use octarium_ui_files::view::git::{
-                    Submit,
-                    tiled::{TileControls, pane},
-                };
-                let connection = inspector.connection.clone();
-                let submit: Submit = Rc::new(move |intent| {
-                    connection
-                        .as_ref()
-                        .ok_or_else(|| "Git connection unavailable".to_owned())?
-                        .git_intent(intent)
-                });
-                let toggle = inspector.clone();
-                let close = inspector.clone();
-                let workspace_navigation = inspector.clone();
-                let workspace_model = inspector.model;
-                pane(
-                    inspector.model,
-                    tile,
-                    submit,
-                    inspector.is_active(),
-                    inspector.git_maximized,
-                    TileControls {
-                        open: inspector.git_tile_opener(),
-                        worktree_workspace: Rc::new(move |source, path| {
-                            workspace_model.with(|model| {
-                                let mut rows = model.workspaces.iter().filter(|row| {
-                                    row.key.backend == source.backend
-                                        && row.project_id.as_path() == path
-                                });
-                                let row = rows.next()?;
-                                (row.key != *source && rows.next().is_none())
-                                    .then(|| row.key.clone())
-                            })
-                        }),
-                        open_workspace: Rc::new(move |key| {
-                            workspace_navigation.select_workspace(key)
-                        }),
-                        toggle_maximized: Rc::new(move || {
-                            if !toggle.navigation_blocked() {
-                                toggle.activate();
-                                toggle.git_maximized.update(|value| *value = !*value);
-                            }
-                        }),
-                        close: Rc::new(move || close.close_git_tile(id)),
-                    },
-                    copy,
-                )
+                let item = selected_item
+                    .get_untracked()
+                    .expect("a selected tab with a registered body");
+                let body = body_state
+                    .tab_bodies
+                    .body(item.kind())
+                    .expect("the registered body for this kind");
+                body(body_state.clone(), item, copy)
             },
         ))
         .child({
@@ -176,9 +137,7 @@ pub(in crate::nsh::ui) fn pane_card(
                 .min_h(px(0.0))
                 .style_when(
                     move || {
-                        !interactive.get()
-                            || tile.get().is_some()
-                            || selected.selected_host().is_some()
+                        !interactive.get() || has_body.get() || selected.selected_host().is_some()
                     },
                     |s| s.hidden(),
                 )

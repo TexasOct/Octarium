@@ -7,8 +7,8 @@ use octarium_i18n::message::UiValue;
 use octarium_ui_theme::style::ColorRole;
 
 use super::*;
-use crate::git::reader::GitPresence;
-use crate::git::setup::{SetupStep, commit_paths};
+use crate::reader::GitPresence;
+use crate::setup::{SetupStep, commit_paths};
 use crate::view::git::GitWorkspaceOpen;
 
 /// Panel-local drafts. They live with the mounted pane, not in the reader: a
@@ -105,7 +105,7 @@ impl Drafts {
     }
 }
 
-pub(super) fn body<M: FilesModel>(
+pub(super) fn body<M: GitModel>(
     model: Signal<M>,
     requested: Signal<Option<SetupStep>>,
     copy: GitCopy,
@@ -150,7 +150,7 @@ pub(super) fn body<M: FilesModel>(
 
 /// The step on screen: the one the repository's own facts derive, or the one the
 /// toolbar asked for. A request never invents facts; it only opens a form.
-fn active_step<M: FilesModel>(
+fn active_step<M: GitModel>(
     model: &Signal<M>,
     requested: &Signal<Option<SetupStep>>,
 ) -> Option<SetupStep> {
@@ -159,7 +159,7 @@ fn active_step<M: FilesModel>(
         .or_else(|| model.with(|m| m.git().setup_step()))
 }
 
-fn heading<M: FilesModel>(
+fn heading<M: GitModel>(
     model: &Signal<M>,
     requested: &Signal<Option<SetupStep>>,
     copy: GitCopy,
@@ -183,7 +183,7 @@ fn heading<M: FilesModel>(
     })
 }
 
-fn explanation<M: FilesModel>(
+fn explanation<M: GitModel>(
     model: &Signal<M>,
     requested: &Signal<Option<SetupStep>>,
     copy: GitCopy,
@@ -221,7 +221,7 @@ fn explanation<M: FilesModel>(
     })
 }
 
-fn card<M: FilesModel>(
+fn card<M: GitModel>(
     model: Signal<M>,
     requested: Signal<Option<SetupStep>>,
     copy: GitCopy,
@@ -666,7 +666,7 @@ fn card_frame(copy: GitCopy) -> View {
 }
 
 /// The linked worktree this pane created, from the last observation.
-fn worktree_path<M: FilesModel>(model: &Signal<M>) -> Option<std::path::PathBuf> {
+fn worktree_path<M: GitModel>(model: &Signal<M>) -> Option<std::path::PathBuf> {
     model.with_untracked(|m| {
         m.git().snapshot.as_ref().and_then(|snapshot| {
             snapshot
@@ -680,7 +680,7 @@ fn worktree_path<M: FilesModel>(model: &Signal<M>) -> Option<std::path::PathBuf>
     })
 }
 
-fn created_worktree<M: FilesModel>(model: &Signal<M>) -> String {
+fn created_worktree<M: GitModel>(model: &Signal<M>) -> String {
     worktree_path(model).map_or_else(|| String::new(), |path| path.to_string_lossy().into_owned())
 }
 
@@ -701,7 +701,7 @@ fn field(copy: GitCopy, label: MessageId, value: Signal<String>, focus: bool) ->
 }
 
 /// Raw backend detail stays collapsed: it is evidence, not the message.
-fn details<M: FilesModel>(model: Signal<M>, copy: GitCopy, submit: Submit) -> impl IntoElement {
+fn details<M: GitModel>(model: Signal<M>, copy: GitCopy, submit: Submit) -> impl IntoElement {
     view()
         .flex_col()
         .w_full()
@@ -741,7 +741,7 @@ fn details<M: FilesModel>(model: Signal<M>, copy: GitCopy, submit: Submit) -> im
 }
 
 /// Submit one intent for the pane's current scope and generation.
-pub(super) fn admit<M: FilesModel>(
+pub(super) fn admit<M: GitModel>(
     model: &Signal<M>,
     submit: &Submit,
     action: impl FnOnce() -> GitAction,

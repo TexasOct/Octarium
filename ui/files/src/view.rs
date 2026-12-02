@@ -1,5 +1,5 @@
-//! The Files NSH panes: the workspace tree ([`files`]), the canonical-buffer
-//! editor ([`editor`]) and the read-only Git pane ([`git`]).
+//! The Files NSH panes: the workspace tree ([`files`]) and the canonical-buffer
+//! editor ([`editor`]). The Git panes live in `octarium-ui-git`.
 //!
 //! Panes read the App's published model through [`FilesModel`] on the App's
 //! own signal, so tracked and untracked reads keep the App's semantics. Every
@@ -7,11 +7,10 @@
 //! connection's admission of an intent — is a closure the App injects.
 use octarium_api::WorkspaceKey;
 
-use crate::{browser::FilesView, git::reader::GitView};
+use crate::browser::FilesView;
 
 pub mod editor;
 pub mod files;
-pub mod git;
 pub mod new_file;
 
 pub type FileCopy =
@@ -55,7 +54,6 @@ pub trait FilesModel: Clone + 'static {
     /// The workspace the App currently shows.
     fn selected(&self) -> Option<&WorkspaceKey>;
     fn files(&self) -> &FilesView;
-    fn git(&self) -> &GitView;
 
     /// The selected workspace's active canonical file, when the App publishes it.
     /// Older adapters can omit selection without changing file activation.

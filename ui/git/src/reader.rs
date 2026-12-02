@@ -17,12 +17,12 @@ use octarium_api::{
 };
 use octarium_sync::PoisonExt;
 
-use super::{
+use crate::{
     port::{GitCancel, GitCompletion, GitJob, GitProbeJob, GitReadJob, GitService},
     setup::{GitSetup, SetupStep},
 };
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct GitScope {
     pub workspace: WorkspaceKey,
     pub request: u64,

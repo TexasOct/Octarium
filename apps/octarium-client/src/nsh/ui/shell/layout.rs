@@ -144,8 +144,26 @@ impl Layout {
         });
         let navigation_resize = signal(ResizeState::default());
         let inspector_resize = signal(ResizeState::default());
-        let git_tile = state.git_tile;
-        let git_maximized = state.git_maximized;
+        let maximized_leaf = state.maximized_leaf;
+        let leaf = state.leaf_id();
+        let git_state = state.clone();
+        let git_tab = computed(move || {
+            let Some(workspace) = git_state.selected_workspace.get() else {
+                return false;
+            };
+            git_state.placements.with(|placements| {
+                placements
+                    .destinations
+                    .iter()
+                    .any(|((known, _), destinations)| {
+                        *known == workspace
+                            && destinations
+                                .items
+                                .iter()
+                                .any(crate::nsh::ui::dock::git::has_tab)
+                    })
+            })
+        });
         let widths = computed(move || {
             drawer_widths(
                 size.get().0,
@@ -155,7 +173,7 @@ impl Layout {
                 auxiliary.get().is_some() && !inspector_overlay.get(),
                 match auxiliary.get() {
                     Some(AuxiliaryPage::Git) => projection::InspectorWidth::Git {
-                        split: git_tile.with(Option::is_some) && !git_maximized.get(),
+                        split: git_tab.get() && maximized_leaf.get() != Some(leaf),
                     },
                     _ => projection::InspectorWidth::Standard,
                 },
@@ -347,7 +365,14 @@ impl Layout {
         let terminal = state.terminal_composing;
         let placements = state.placements;
         let id = state.leaf_id();
-        let editor_here = computed(move || placements.with(|p| p.editor == Some(id)));
+        let tab_kinds = state.tab_kinds.clone();
+        let editor_here = computed(move || {
+            selected.get().as_ref().is_some_and(|item| {
+                tab_kinds.native_body(item.kind()).is_some_and(|body| {
+                    placements.with(|placements| placements.bodies.get(body) == Some(&id))
+                })
+            })
+        });
         let terminal_here = computed(move || {
             selected
                 .get()

@@ -129,11 +129,12 @@ daemon 工作线程完成。UI 帧内不存在服务锁。
 | `octarium-pi` / `octarium-codex` / `octarium-claude` / `octarium-acp` | 四个 agent 适配器 |
 | `octarium-ui-theme` | 主题、token、唯一 NSH 样式适配器 |
 | `octarium-ui-component` | 跨 crate 共享的通用 NSH UI 组件原语（按钮、输入、开关、菜单、徽章、弹窗、表面与行） |
-| `octarium-ui-surface` | 页面注册、Dock、菜单、通知 |
+| `octarium-ui-surface` | 页面注册、Dock、tab 外观/关闭能力、菜单、通知 |
 | `octarium-ui-text` / `octarium-ui-syntax` | 富文本与语法高亮 |
 | `octarium-ui-message` | 消息投影与行 DTO |
 | `octarium-ui-sessions` | 会话控制器、转录视图、输入区 |
-| `octarium-ui-files` | 文件浏览、编辑器、Git 面板 |
+| `octarium-ui-files` | 文件浏览、编辑器 |
+| `octarium-ui-git` | Git 读取、onboarding、提交图谱、提交详情与平铺窗口 |
 | `octarium-ui-settings` | 偏好选择与持久化 worker |
 | `octarium-ui-terminal` | VT 解析、渲染与输入协议 |
 | `octarium-ui-subagents` | 子代理库存与子会话阅读 |

@@ -13,18 +13,31 @@ use octarium_i18n::message::MessageId;
 use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space};
 
 use super::{
-    FilesModel, GitCopy, Submit, commit_detail, compact_git_segment, git_field_frame,
-    git_field_icon, git_search_field, head, read_button, tr,
+    GitCopy, GitModel, Submit, commit_detail, compact_git_segment, git_field_frame, git_field_icon,
+    git_search_field, head, labels, read_button, tr,
 };
-use crate::git::{
+use crate::{
     graph::{LaneRow, compute_graph_layout},
     reader::{GitAction, GitIntent, GitScope},
 };
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GitTile {
     pub scope: GitScope,
     pub target: Option<GitCommitTarget>,
+}
+
+/// Tab identity: the scope plus the exact commit (or graph) it shows. Hashing
+/// the commit id and comparison base is enough because an equal target has an
+/// equal commit.
+impl std::hash::Hash for GitTile {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.scope.hash(state);
+        if let Some(target) = &self.target {
+            target.commit.oid.hash(state);
+            target.range_base.hash(state);
+        }
+    }
 }
 
 pub type Open = Rc<dyn Fn(GitScope, Option<GitCommitTarget>)>;
@@ -48,12 +61,12 @@ pub struct TileControls {
     pub close: Rc<dyn Fn()>,
 }
 
-pub fn pane<M: FilesModel>(
+pub fn pane<M: GitModel>(
     model: Signal<M>,
     tile: Memo<Option<GitTile>>,
     submit: Submit,
     active: Memo<bool>,
-    maximized: Signal<bool>,
+    maximized: Memo<bool>,
     controls: TileControls,
     copy: GitCopy,
 ) -> impl IntoElement {
@@ -313,6 +326,23 @@ pub fn pane<M: FilesModel>(
                     })
                     .child(text(move || tr(copy, MessageId::GitTopology)).truncate()),
             );
+    let detail_files = computed(move || {
+        model.with(|m| {
+            m.git()
+                .changes
+                .as_ref()
+                .map(|changes| changes.files.len())
+                .unwrap_or(0)
+        })
+    });
+    let detail_totals = computed(move || {
+        model.with(|m| {
+            m.git()
+                .changes
+                .as_deref()
+                .and_then(super::commit_line_totals)
+        })
+    });
     let detail_header = detail_metadata(model, scoped, controls.open.clone(), copy);
     let detail_body = view()
         .flex_col()
@@ -360,6 +390,60 @@ pub fn pane<M: FilesModel>(
                             })
                             .modern_secondary()
                             .tabular_nums(),
+                        )
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(space::XS))
+                                .flex_wrap()
+                                .child(each(
+                                    move || {
+                                        scoped
+                                            .get()
+                                            .and_then(|tile| tile.target)
+                                            .map(|target| target.commit.parents)
+                                            .unwrap_or_default()
+                                    },
+                                    |oid| oid.clone(),
+                                    |oid, _| {
+                                        let label = computed(move || {
+                                            format!("↑ {}", head::short_oid(&oid.get()))
+                                        });
+                                        octarium_ui_component::badge::chip(
+                                            octarium_ui_component::badge::BadgeTone::Neutral,
+                                        )
+                                        .child(
+                                            text(move || label.get())
+                                                .modern_type(style::typography::SECONDARY)
+                                                .tabular_nums(),
+                                        )
+                                    },
+                                ))
+                                .child(when(
+                                    move || detail_files.get() > 0,
+                                    move || {
+                                        octarium_ui_component::badge::chip(
+                                            octarium_ui_component::badge::BadgeTone::Neutral,
+                                        )
+                                        .child(
+                                            style::icon("file")
+                                                .size(px(dimension::COMPACT_ICON))
+                                                .text_color(style::color(ColorRole::Quiet)),
+                                        )
+                                        .child(
+                                            text(move || detail_files.get().to_string())
+                                                .modern_type(style::typography::SECONDARY)
+                                                .tabular_nums(),
+                                        )
+                                    },
+                                ))
+                                .child(when(
+                                    move || detail_totals.get().is_some(),
+                                    move || {
+                                        super::line_counts(detail_totals.get().unwrap_or_default())
+                                    },
+                                )),
                         )
                         .child(detail_header),
                 ),
@@ -417,30 +501,27 @@ pub fn pane<M: FilesModel>(
                 .border_b(px(dimension::BORDER))
                 .border_color(style::color(ColorRole::SoftBorder))
                 .child(tabs)
-                .child(when(
-                    move || maximized.get(),
-                    move || {
-                        view()
-                            .flex_row()
-                            .items_center()
-                            .flex_none()
-                            .max_w(relative(0.24))
-                            .min_w(px(0.0))
-                            .gap(px(space::XS))
-                            .modern_inset()
-                            .border(px(dimension::BORDER))
-                            .border_color(style::color(ColorRole::SoftBorder))
-                            .px(px(space::SM))
-                            .py(px(space::XXS))
-                            .child(git_field_icon("git-branch"))
-                            .child(
-                                text(move || head::title(model, copy))
-                                    .modern_secondary()
-                                    .min_w(px(0.0))
-                                    .truncate(),
-                            )
-                    },
-                )),
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .flex_none()
+                        .max_w(relative(0.28))
+                        .min_w(px(0.0))
+                        .gap(px(space::XS))
+                        .modern_inset()
+                        .border(px(dimension::BORDER))
+                        .border_color(style::color(ColorRole::SoftBorder))
+                        .px(px(space::SM))
+                        .py(px(space::XXS))
+                        .child(git_field_icon("git-branch"))
+                        .child(
+                            text(move || head::title(model, copy))
+                                .modern_secondary()
+                                .min_w(px(0.0))
+                                .truncate(),
+                        ),
+                ),
         )
         .child(when(
             move || model.with(|m| m.git().error.is_some()),
@@ -466,7 +547,7 @@ pub fn pane<M: FilesModel>(
         .child(topology_body)
 }
 
-fn detail_metadata<M: FilesModel>(
+fn detail_metadata<M: GitModel>(
     model: Signal<M>,
     tile: Memo<Option<GitTile>>,
     open: Open,
@@ -590,11 +671,29 @@ fn detail_metadata<M: FilesModel>(
         .child(when(
             move || changes.with(|c| c.as_ref().is_some_and(|c| !c.refs.is_empty())),
             move || {
-                text(move || {
-                    changes.with(|c| c.as_ref().map(|c| c.refs.join(" · ")).unwrap_or_default())
-                })
-                .truncate()
-                .modern_secondary()
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(space::XS))
+                    .flex_wrap()
+                    .child(each(
+                        move || {
+                            changes.with(|c| c.as_ref().map(|c| c.refs.clone()).unwrap_or_default())
+                        },
+                        String::clone,
+                        |reference, _| {
+                            let role = computed(move || labels::branch_role(&reference.get()));
+                            let label = computed(move || {
+                                let reference = reference.get();
+                                reference
+                                    .strip_prefix("refs/heads/")
+                                    .or_else(|| reference.strip_prefix("refs/remotes/"))
+                                    .unwrap_or(&reference)
+                                    .to_owned()
+                            });
+                            labels::branch_chip(move || label.get(), move || role.get())
+                        },
+                    ))
             },
         ))
         .child(
@@ -684,7 +783,7 @@ type Read = Rc<dyn Fn(GitAction)>;
 
 // Live overview proves the repository belongs to this attachment. A retained
 // tile can outlive a repository disappearing and reappearing.
-fn repository_authority<M: FilesModel>(model: Signal<M>) -> Memo<Option<GitRepository>> {
+fn repository_authority<M: GitModel>(model: Signal<M>) -> Memo<Option<GitRepository>> {
     computed(move || {
         model.with(|m| {
             m.git()
@@ -696,12 +795,12 @@ fn repository_authority<M: FilesModel>(model: Signal<M>) -> Memo<Option<GitRepos
     })
 }
 
-fn graph<M: FilesModel>(
+fn graph<M: GitModel>(
     model: Signal<M>,
     tile: Memo<Option<GitTile>>,
     detail: Memo<bool>,
     read: Read,
-    (open, submit, maximized): (Open, Submit, Signal<bool>),
+    (open, submit, maximized): (Open, Submit, Memo<bool>),
     copy: GitCopy,
     branch: Signal<Option<String>>,
     reload: Signal<u64>,
@@ -803,7 +902,7 @@ fn graph<M: FilesModel>(
     });
     let branch_tips = computed(move || {
         model.with(|m| {
-            let mut tips = std::collections::HashMap::<String, Vec<String>>::new();
+            let mut tips = std::collections::HashMap::<String, Vec<RefTip>>::new();
             let head = head::head_of(m.git());
             let head_branch = head.and_then(|h| h.branch.as_deref());
             let head_oid = head.and_then(|h| h.oid.as_ref());
@@ -811,10 +910,11 @@ fn graph<M: FilesModel>(
                 let label = tr(copy, MessageId::GitHeadTag);
                 tips.insert(
                     oid.clone(),
-                    vec![
-                        head_branch
+                    vec![RefTip {
+                        label: head_branch
                             .map_or_else(|| label.clone(), |branch| format!("{label} → {branch}")),
-                    ],
+                        role: ColorRole::Accent,
+                    }],
                 );
             }
             if let Some(graph) = &m.git().graph {
@@ -825,15 +925,16 @@ fn graph<M: FilesModel>(
                     {
                         continue;
                     }
-                    let labels = tips.entry(branch.oid.clone()).or_default();
-                    if labels.len() < 3 {
-                        labels.push(branch_name(&branch.reference));
+                    let tips = tips.entry(branch.oid.clone()).or_default();
+                    if tips.len() < 3 {
+                        tips.push(RefTip {
+                            label: branch_name(&branch.reference),
+                            role: labels::branch_role(&branch.reference),
+                        });
                     }
                 }
             }
-            tips.into_iter()
-                .map(|(oid, refs)| (oid, refs.join(" · ")))
-                .collect::<std::collections::HashMap<_, _>>()
+            tips
         })
     });
     let columns = computed(move || {
@@ -859,6 +960,23 @@ fn graph<M: FilesModel>(
                         .as_ref()
                         .is_some_and(|page| page.value.next.is_some())
             })
+    });
+    // Local branches carry the filter; remote-only graphs fall back to remotes.
+    let branches = computed(move || {
+        model.with(|m| {
+            let mut local = Vec::new();
+            let mut all = Vec::new();
+            if let Some(page) = &m.git().graph {
+                for branch in &page.value.branches {
+                    let entry = (branch.reference.clone(), branch_name(&branch.reference));
+                    all.push(entry.clone());
+                    if !branch.remote {
+                        local.push(entry);
+                    }
+                }
+            }
+            if local.is_empty() { all } else { local }
+        })
     });
     let load_older = {
         let read = read.clone();
@@ -904,7 +1022,7 @@ fn graph<M: FilesModel>(
             }
         }
     });
-    let blocked = computed(move || model.with(|m| m.files_composing()));
+    let blocked = computed(move || model.with(|m| m.composing()));
     let has_preview = computed(move || !detail.get() && preview.with(Option::is_some));
     let split = computed(move || {
         let size = content_size.get();
@@ -978,7 +1096,10 @@ fn graph<M: FilesModel>(
                         })
                         .style_when(
                             move || preview.with(|p| p.as_ref() == Some(&entry.get().1)),
-                            |s| s.bg(style::neutral(style::surface::ACTIVE_TAB)),
+                            |s| {
+                                s.bg(style::selection_surface())
+                                    .border_color(style::selection_border())
+                            },
                         )
                         .on_press(move |event: &nsh_core::element::PressEvent| {
                             let target = entry.get_untracked().1;
@@ -1105,17 +1226,30 @@ fn graph<M: FilesModel>(
                                                     .tabular_nums(),
                                                 )
                                                 .child(
-                                                    text(move || {
-                                                        branch_tips.with(|tips| {
-                                                            tips.get(&entry.get().1.commit.oid)
-                                                                .cloned()
-                                                                .unwrap_or_default()
-                                                        })
-                                                    })
-                                                    .min_w(px(0.0))
-                                                    .max_w(relative(0.4))
-                                                    .truncate()
-                                                    .modern_secondary(),
+                                                    view()
+                                                        .flex_row()
+                                                        .items_center()
+                                                        .gap(px(space::XS))
+                                                        .min_w(px(0.0))
+                                                        .max_w(relative(0.4))
+                                                        .child(each(
+                                                            move || {
+                                                                branch_tips.with(|tips| {
+                                                                    tips.get(
+                                                                        &entry.get().1.commit.oid,
+                                                                    )
+                                                                    .cloned()
+                                                                    .unwrap_or_default()
+                                                                })
+                                                            },
+                                                            |tip| tip.label.clone(),
+                                                            move |tip, _| {
+                                                                labels::branch_chip(
+                                                                    move || tip.get().label.clone(),
+                                                                    move || tip.get().role,
+                                                                )
+                                                            },
+                                                        )),
                                                 ),
                                         ),
                                 ),
@@ -1299,6 +1433,62 @@ fn graph<M: FilesModel>(
                         .on_press(move || load_older(false)),
                 ),
         )
+        .child(
+            view()
+                .flex_row()
+                .flex_none()
+                .items_center()
+                .px(px(space::SM))
+                .py(px(space::XS))
+                .bg(style::color(ColorRole::Chrome))
+                .border_b(px(dimension::BORDER))
+                .border_color(style::color(ColorRole::SoftBorder))
+                .child(
+                    style::quiet_scroll_x()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(space::XS))
+                        .w_full()
+                        .h(px(dimension::GIT_FIELD_HEIGHT))
+                        .child(
+                            labels::branch_filter_chip(
+                                move || {
+                                    let title = tr(copy, MessageId::GitGraphAllBranches);
+                                    let count = branches.with(Vec::len);
+                                    if count > 0 {
+                                        format!("{title} ({count})")
+                                    } else {
+                                        title
+                                    }
+                                },
+                                || ColorRole::Accent,
+                                move || branch.get().is_none(),
+                            )
+                            .on_press(move || branch.set(None)),
+                        )
+                        .child(each(
+                            move || branches.get(),
+                            |(reference, _)| reference.clone(),
+                            move |entry, _| {
+                                let entry_ref = entry;
+                                let tip = computed(move || entry_ref.get());
+                                let role = computed(move || labels::branch_role(&tip.get().0));
+                                let chosen = computed(move || {
+                                    let reference = tip.get().0;
+                                    branch.with(|current| {
+                                        current.as_deref() == Some(reference.as_str())
+                                    })
+                                });
+                                labels::branch_filter_chip(
+                                    move || tip.get().1.clone(),
+                                    move || role.get(),
+                                    move || chosen.get(),
+                                )
+                                .on_press(move || branch.set(Some(tip.get().0.clone())))
+                            },
+                        )),
+                ),
+        )
         .child(when(
             move || rows.with(Vec::is_empty) && model.with(|m| m.git().graph_error.is_none()),
             move || {
@@ -1461,9 +1651,16 @@ fn graph_columns(columns: Memo<GraphColumns>, copy: GitCopy) -> impl IntoElement
         .child(graph_cell(label(MessageId::GitGraphSha), move || columns.get().sha).text_right())
 }
 
+/// A branch label that rides a commit row, with its stable identity colour.
+#[derive(Clone, PartialEq, Eq)]
+struct RefTip {
+    label: String,
+    role: ColorRole,
+}
+
 fn graph_subject(
     entry: ReadSignal<(Rc<LaneRow>, GitCommitTarget)>,
-    tips: Memo<std::collections::HashMap<String, String>>,
+    tips: Memo<std::collections::HashMap<String, Vec<RefTip>>>,
 ) -> impl IntoElement {
     let refs = computed(move || {
         tips.with(|tips| {
@@ -1475,45 +1672,34 @@ fn graph_subject(
     view()
         .flex_row()
         .items_center()
-        .gap(px(space::SM))
+        .gap(px(space::XS))
         .flex_1()
         .min_w(px(0.0))
-        .child(when(
-            move || refs.with(|refs| !refs.is_empty()),
-            move || {
-                let role = move || style::git_lane(entry.get().0.color);
-                text(move || refs.get())
-                    .min_w(px(0.0))
-                    .max_w(relative(0.38))
-                    .truncate()
-                    .modern_secondary()
-                    .tabular_nums()
-                    .px(px(space::XS))
-                    .py(px(2.0))
-                    .rounded(px(style::shape::CODE))
-                    .bg(move || style::tint(role(), 0.10))
-                    .border(px(dimension::BORDER))
-                    .border_color(move || style::tint(role(), 0.32))
-                    .text_color(move || style::color(role()))
+        .child(each(
+            move || refs.get(),
+            |tip| tip.label.clone(),
+            move |tip, _| {
+                labels::branch_chip(move || tip.get().label.clone(), move || tip.get().role)
             },
         ))
         .child(
             text(move || entry.get().1.commit.subject)
                 .flex_1()
                 .min_w(px(0.0))
-                .truncate(),
+                .truncate()
+                .text_color(style::color(ColorRole::Body)),
         )
 }
 
 #[allow(clippy::too_many_arguments)]
-fn preview_panel<M: FilesModel>(
+fn preview_panel<M: GitModel>(
     model: Signal<M>,
     tile: Memo<Option<GitTile>>,
     preview: Memo<Option<GitCommitTarget>>,
     selected: Signal<Option<GitCommitTarget>>,
     split: Memo<octarium_ui_surface::dock::splitter::SplitterLayout>,
     blocked: Memo<bool>,
-    maximized: Signal<bool>,
+    maximized: Memo<bool>,
     submit: Submit,
     open: Open,
     graph_focus: ElementRef,
@@ -1535,6 +1721,23 @@ fn preview_panel<M: FilesModel>(
     });
     let disabled =
         computed(move || !ready.get() || blocked.get() || model.with(|m| m.git().loading));
+    let totals = computed(move || {
+        model.with(|m| {
+            m.git()
+                .changes
+                .as_deref()
+                .and_then(super::commit_line_totals)
+        })
+    });
+    let files = computed(move || {
+        model.with(|m| {
+            m.git()
+                .changes
+                .as_ref()
+                .map(|changes| changes.files.len())
+                .unwrap_or(0)
+        })
+    });
     let summary = view()
         .flex_col()
         .min_w(px(0.0))
@@ -1560,6 +1763,35 @@ fn preview_panel<M: FilesModel>(
             })
             .modern_secondary()
             .truncate(),
+        )
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(space::XS))
+                .flex_wrap()
+                .child(when(
+                    move || files.get() > 0,
+                    move || {
+                        octarium_ui_component::badge::chip(
+                            octarium_ui_component::badge::BadgeTone::Neutral,
+                        )
+                        .child(
+                            style::icon("file")
+                                .size(px(dimension::COMPACT_ICON))
+                                .text_color(style::color(ColorRole::Quiet)),
+                        )
+                        .child(
+                            text(move || files.get().to_string())
+                                .modern_type(style::typography::SECONDARY)
+                                .tabular_nums(),
+                        )
+                    },
+                ))
+                .child(when(
+                    move || totals.get().is_some(),
+                    move || super::line_counts(totals.get().unwrap_or_default()),
+                )),
         )
         .child(when(
             move || {

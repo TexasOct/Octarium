@@ -195,21 +195,7 @@ impl ViewState {
         );
     }
 
-    /// Open a linked worktree the Git pane created as an application workspace.
-    /// It reuses the same validated registration as "Add Project Folder"; the
-    /// pane supplies an exact path instead of a picker result.
-    pub(crate) fn git_workspace_callback(
-        &self,
-        drawer: Signal<bool>,
-    ) -> octarium_ui_files::view::git::GitWorkspaceOpen {
-        let opening = self.clone();
-        octarium_ui_files::view::git::GitWorkspaceOpen(Rc::new(move |path| {
-            opening.register_project(path, drawer);
-            Ok(())
-        }))
-    }
-
-    pub(super) fn register_project(&self, root: std::path::PathBuf, drawer: Signal<bool>) {
+    pub(crate) fn register_project(&self, root: std::path::PathBuf, drawer: Signal<bool>) {
         let request = self.workspace_selection.get_untracked().request();
         let Some(service) = self.model.with_untracked(|model| {
             let service = model.registry_service.as_ref()?;

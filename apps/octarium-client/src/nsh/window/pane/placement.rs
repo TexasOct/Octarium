@@ -32,30 +32,35 @@ pub(crate) struct Destinations {
     pub(crate) selected: Option<PaneItem>,
 }
 
-/// Canonical native bodies are mounted once, outside the keyed leaf list.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum CanonicalHost {
-    Editor,
-    Terminal,
-}
-
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct Placements {
     pub(crate) destinations: HashMap<(WorkspaceKey, LeafId), Destinations>,
     /// Explicit restore provenance, never inferred from a missing native owner.
     pub(crate) unopened_files: std::collections::HashSet<(WorkspaceKey, WorkspaceFileId)>,
-    pub(crate) editor: Option<LeafId>,
-    pub(crate) terminal: Option<LeafId>,
+    /// Native body id to its canonical resource and owning leaf. The window
+    /// never names a body kind: the tab kind registers its body id.
+    pub(crate) bodies: HashMap<&'static str, LeafId>,
     /// Independent real resources get independent slots; not a workspace-global
     /// terminal signal. The resource owner mounts each native host exactly once.
     pub(crate) resources: HashMap<ResourcePlacementId, LeafId>,
-    pub(crate) canonical: HashMap<CanonicalHost, ResourcePlacementId>,
+    pub(crate) canonical: HashMap<&'static str, ResourcePlacementId>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct ResourcePlacementId {
     pub(crate) workspace: WorkspaceKey,
     pub(crate) identity: ResourceIdentity,
 }
+impl ResourceIdentity {
+    /// The registered close kind for this identity.
+    pub(crate) fn kind(&self) -> &'static str {
+        match self {
+            Self::Session { .. } => "session",
+            Self::File { .. } => "file",
+            Self::Terminal { .. } => "terminal",
+        }
+    }
+}
+
 impl ResourcePlacementId {
     /// Successful settlement ignores only observational transcript revision.
     /// Capture and confirmation continue using full exact identity equality.
@@ -97,21 +102,6 @@ impl ResourcePlacementId {
                 ) => a == b,
                 _ => self.identity == known.identity,
             }
-    }
-}
-impl CanonicalHost {
-    pub(crate) fn contains_item(self, item: &PaneItem) -> bool {
-        match (self, item.kind()) {
-            (Self::Editor, "file") | (Self::Terminal, "terminal") => true,
-            _ => false,
-        }
-    }
-    pub(crate) fn contains_resource(self, identity: &ResourceIdentity) -> bool {
-        matches!(
-            (self, identity),
-            (Self::Editor, ResourceIdentity::File { .. })
-                | (Self::Terminal, ResourceIdentity::Terminal { .. })
-        )
     }
 }
 impl Placements {

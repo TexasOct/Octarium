@@ -7,7 +7,6 @@ use octarium_domain::workspace::WorkspaceId;
 use super::*;
 use crate::{
     FilesTreeModel, FilesTreePath, TreeProjectionModel, WorkspaceNode, browser::FilesView,
-    git::reader::GitView,
 };
 
 mod invalidation;
@@ -22,7 +21,6 @@ pub(super) struct Model {
     pub(super) connected: bool,
     pub(super) selected: Option<WorkspaceKey>,
     pub(super) files: FilesView,
-    pub(super) git: GitView,
     pub(super) active_file: Option<octarium_domain::workspace::WorkspaceFileId>,
     pub(super) composing: bool,
 }
@@ -38,9 +36,6 @@ impl FilesModel for Model {
     }
     fn files(&self) -> &FilesView {
         &self.files
-    }
-    fn git(&self) -> &GitView {
-        &self.git
     }
     fn active_file(&self) -> Option<&octarium_domain::workspace::WorkspaceFileId> {
         self.active_file.as_ref()
@@ -74,7 +69,6 @@ pub(super) fn model() -> Model {
         connected: true,
         selected: Some(scope.workspace.clone()),
         files: FilesView::default(),
-        git: GitView::default(),
         active_file: None,
         composing: false,
     };

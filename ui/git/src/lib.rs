@@ -1,0 +1,13 @@
+//! The Git feature: the read-only reader over the injected lane, the lane seam
+//! the client adapts, repository onboarding drafts, and the Git NSH panes.
+//!
+//! The reader validates every result against the scope, repository authority
+//! and revision it was asked for; it never executes a command on its own. All
+//! rendering lives in [`view`], which reads the App's published model through
+//! [`view::GitModel`] and shares the product's theme and components.
+pub(crate) mod graph;
+pub(crate) mod patch;
+pub mod port;
+pub mod reader;
+pub mod setup;
+pub mod view;

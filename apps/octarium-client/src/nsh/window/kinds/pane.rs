@@ -39,6 +39,23 @@ pub(crate) fn identity(
     })
 }
 
+/// Tabs that carry a backend resource move by exact identity.
+pub(crate) fn is_resource_tab(item: &PaneItem) -> bool {
+    item.as_file().is_some() || item.as_terminal().is_some()
+}
+
+/// Whether `item` is the exact tab for `identity`. Session tabs move through
+/// their own selection path, never as a native-body resource.
+pub(crate) fn item_owns_resource(item: &PaneItem, identity: &ResourceIdentity) -> bool {
+    match identity {
+        ResourceIdentity::File { file, .. } => item.as_file() == Some(file),
+        ResourceIdentity::Terminal { binding_request } => {
+            item.as_terminal() == Some(*binding_request)
+        }
+        ResourceIdentity::Session { .. } => false,
+    }
+}
+
 /// The tab that represents `identity`.
 pub(crate) fn item(identity: &ResourceIdentity) -> PaneItem {
     match identity {

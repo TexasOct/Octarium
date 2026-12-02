@@ -5090,6 +5090,7 @@ dependencies = [
  "octarium-transport",
  "octarium-ui-component",
  "octarium-ui-files",
+ "octarium-ui-git",
  "octarium-ui-message",
  "octarium-ui-sessions",
  "octarium-ui-settings",
@@ -5445,6 +5446,23 @@ dependencies = [
  "octarium-ui-text",
  "octarium-ui-theme",
  "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "octarium-ui-git"
+version = "0.1.0"
+dependencies = [
+ "nsh-base",
+ "nsh-core",
+ "octarium-api",
+ "octarium-domain",
+ "octarium-i18n",
+ "octarium-sync",
+ "octarium-ui-component",
+ "octarium-ui-surface",
+ "octarium-ui-theme",
  "serde_json",
  "tokio",
 ]

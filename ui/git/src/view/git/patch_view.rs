@@ -4,8 +4,8 @@ use octarium_api::git::{GitCommitFile, GitCommitTarget, GitDiffContent};
 use octarium_i18n::message::MessageId;
 use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space, typography};
 
-use super::{FilesModel, GitCopy, Submit, presentation, read_button, tiled::icon_action, tr};
-use crate::git::{
+use super::{GitCopy, GitModel, Submit, presentation, read_button, tiled::icon_action, tr};
+use crate::{
     patch::{self, Kind, Patch, Row},
     reader::{GitAction, GitIntent},
 };
@@ -15,10 +15,10 @@ pub(super) struct PatchHeader {
     pub actions: AnyElement,
 }
 
-pub(super) fn patch_parts<M: FilesModel>(
+pub(super) fn patch_parts<M: GitModel>(
     model: Signal<M>,
     copy: GitCopy,
-    maximized: Option<Signal<bool>>,
+    maximized: Option<Memo<bool>>,
     submit: Submit,
     show_files: Signal<bool>,
     attached: Option<PatchHeader>,
@@ -37,7 +37,7 @@ pub(super) fn patch_parts<M: FilesModel>(
     let ignore = computed(move || model.with(|m| m.git().diff_ignores_whitespace));
     let allowed = signal(
         None::<(
-            crate::git::reader::GitScope,
+            crate::reader::GitScope,
             GitCommitTarget,
             GitCommitFile,
             bool,

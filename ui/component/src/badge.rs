@@ -50,14 +50,40 @@ pub fn chip(tone: BadgeTone) -> View {
         .flex_row()
         .items_center()
         .flex_none()
-        .gap(px(space::XS))
-        .px(px(space::SM))
+        .gap(px(space::XXS))
+        .px(px(space::XS))
         .py(px(space::XXS))
         .rounded(px(shape::CONTROL))
         .bg(tone_bg(tone))
         .border(px(dimension::BORDER))
         .border_color(tone_border(tone))
         .text_color(tone_ink(tone))
+}
+
+/// A chip whose surface, border and ink carry a caller's identity colour,
+/// such as a Git branch lane or a workspace accent. Layout matches `chip`.
+pub fn lane_chip(role: impl Fn() -> ColorRole + Copy + 'static) -> View {
+    view()
+        .flex_row()
+        .items_center()
+        .flex_none()
+        .gap(px(space::XXS))
+        .px(px(space::XS))
+        .py(px(space::XXS))
+        .rounded(px(shape::CONTROL))
+        .bg(move || style::tint(role(), 0.14))
+        .border(px(dimension::BORDER))
+        .border_color(move || style::tint(role(), 0.36))
+        .text_color(move || style::color(role()))
+}
+
+/// Small colour dot that marks an identity inside a chip or list row.
+pub fn dot(role: impl Fn() -> ColorRole + Copy + 'static) -> View {
+    view()
+        .flex_none()
+        .size(px(dimension::STATUS_DOT))
+        .rounded_full()
+        .bg(move || style::color(role()))
 }
 
 /// Full-pill status badge (e.g. working indicator, floating feedback pills, branch tags).

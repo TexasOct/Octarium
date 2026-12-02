@@ -924,7 +924,7 @@ fn remote_url_daemon_connects_over_tcp_and_serves_workspace_without_auth() {
     assert!(observing_b.link_health.is_some());
 
     use octarium_api::git::{GitCommitTarget, GitDiffContent, GitGraphQuery};
-    use octarium_ui_files::git::reader::{GitAction, GitIntent, GitView};
+    use octarium_ui_git::reader::{GitAction, GitIntent, GitView};
     connection.set_git_demand(select_req, observing_b.service);
     let ready = wait_snapshot(&connection, |m| {
         m.git.scope.is_some() && m.git.status().is_some()

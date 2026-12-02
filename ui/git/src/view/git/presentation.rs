@@ -9,7 +9,7 @@ fn overview_status(view: &GitView) -> Option<&octarium_api::git::GitStatus> {
         .and_then(|overview| overview.status())
 }
 
-pub(super) fn status<M: FilesModel>(model: Signal<M>, copy: GitCopy) -> impl IntoElement {
+pub(super) fn status<M: GitModel>(model: Signal<M>, copy: GitCopy) -> impl IntoElement {
     // One fold set for the whole pane: a directory the reader collapsed stays
     // collapsed in every group it appears in.
     let folded = signal(std::collections::BTreeSet::<String>::new());
@@ -130,10 +130,10 @@ fn status_row(
                         ..nsh_core::AccessibilityState::default()
                     })
                     .child(
-                        nsh_core::element::svg(move || {
-                            let row = row.get();
-                            let name = row.name.rsplit('/').next().unwrap_or(&row.name);
-                            icons::source(&TreeProjectionKind::Directory, name, row.expanded, false)
+                        style::icon(if row.get().expanded {
+                            "folder-open"
+                        } else {
+                            "folder"
                         })
                         .size(px(dimension::FILE_TREE_ICON))
                         .text_color(tone)

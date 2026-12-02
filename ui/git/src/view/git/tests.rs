@@ -5,29 +5,15 @@ use octarium_api::{BackendId, ServiceId, WorkspaceKey, git::*};
 use octarium_domain::{settings::locale::SupportedLocale, workspace::WorkspaceId};
 
 use super::*;
-use crate::browser::FilesView;
 
 mod authority;
 
 #[derive(Clone, PartialEq)]
 struct Model {
     git: GitView,
-    files: FilesView,
     blocked: bool,
 }
-impl FilesModel for Model {
-    fn request(&self) -> u64 {
-        1
-    }
-    fn connected(&self) -> bool {
-        true
-    }
-    fn selected(&self) -> Option<&WorkspaceKey> {
-        self.git.scope.as_ref().map(|s| &s.workspace)
-    }
-    fn files(&self) -> &FilesView {
-        &self.files
-    }
+impl GitModel for Model {
     fn git(&self) -> &GitView {
         &self.git
     }
@@ -105,7 +91,6 @@ fn model() -> Model {
             })),
             ..Default::default()
         },
-        files: FilesView::default(),
         blocked: false,
     }
 }
@@ -129,7 +114,7 @@ fn TiledFixture() -> impl IntoElement {
 }
 
 fn build_fixture(tiled: bool) -> impl IntoElement {
-    provide_context(super::super::FilesFeedback(Rc::new(|message, _level| {
+    provide_context(crate::view::GitFeedback(Rc::new(|message, _level| {
         FEEDBACK.with(|slot| slot.borrow_mut().push(message));
     })));
     let model = signal(model());
@@ -153,7 +138,7 @@ fn build_fixture(tiled: bool) -> impl IntoElement {
             computed(move || tile.get()),
             submit,
             computed(|| true),
-            signal(false),
+            computed(|| false),
             tiled::TileControls {
                 open: Rc::new(move |scope, target| {
                     tile.set(Some(tiled::GitTile { scope, target }))
@@ -200,6 +185,24 @@ fn drawer_fixture(model: Signal<Model>, submit: Submit, copy: GitCopy) -> AnyEle
     assert_eq!(pages.descriptor(drawer, GIT_DRAWER.id), Some(GIT_DRAWER));
     pages.mount(drawer, GIT_DRAWER.id).unwrap().into_element()
 }
+#[test]
+fn git_window_registers_as_a_dock_page() {
+    use octarium_ui_surface::{Page, Registry, Surface};
+
+    let mut pages = Registry::default();
+    pages
+        .register_dock(|| super::GitDockPage::<Model>::from_context())
+        .expect("unique Git dock page");
+    assert_eq!(
+        pages.descriptor(Surface::Dock, super::GIT_DOCK.id),
+        Some(<super::GitDockPage<Model> as Page>::DESCRIPTOR)
+    );
+    assert_eq!(
+        <super::GitDockPage<Model> as Page>::DESCRIPTOR.id,
+        super::GIT_DOCK.id
+    );
+}
+
 #[test]
 fn mounted_sidebar_shows_admission_failure_until_retry_or_scope_change() {
     const BUSY: &str = "Fixture Git mailbox unavailable";
@@ -687,14 +690,20 @@ fn graph_preserves_subject_space_and_observed_refs_at_the_table_breakpoint() {
             .set_viewport(Size::new(Points(width), Points(700.0)));
         ui.commit();
         let heading = ui.text_bounds("Commit & refs");
-        let refs = ui.text_bounds("HEAD → main · origin/main");
+        // Each ref is now its own chip: a dot plus insets sit between the
+        // column edge and the first glyph.
+        let head_ref = ui.text_bounds("HEAD → main");
+        let origin_ref = ui.text_bounds("origin/main");
         let title = ui.text_bounds(subject);
         let author_heading = ui.text_bounds("Author");
         let author = ui.text_bounds("Ada Lovelace");
-        assert!((refs.page.x.0 - heading.page.x.0).abs() <= 1.0);
+        assert!((head_ref.page.x.0 - heading.page.x.0).abs() <= 26.0);
+        assert!(origin_ref.page.x.0 > head_ref.page.x.0);
         assert!((author.page.x.0 - author_heading.page.x.0).abs() <= 1.0);
         assert!(title.page.x.0 + title.frame.size.width.0 <= author.page.x.0);
-        assert!(title.frame.size.width.0 >= 175.0, "{title:?} at {width}");
+        // Ref chips carry their own dot and insets, so the subject keeps a
+        // little less room than the previous single joined label.
+        assert!(title.frame.size.width.0 >= 140.0, "{title:?} at {width}");
     }
     ui.core
         .set_viewport(Size::new(Points(619.0), Points(700.0)));
@@ -712,14 +721,9 @@ fn graph_preserves_subject_space_and_observed_refs_at_the_table_breakpoint() {
             })
         })
     });
-    assert!(
-        ui.text_bounds("HEAD · main · origin/main")
-            .frame
-            .size
-            .width
-            .0
-            > 0.0
-    );
+    assert!(ui.text_bounds("HEAD").frame.size.width.0 > 0.0);
+    assert!(ui.text_bounds("main").frame.size.width.0 > 0.0);
+    assert!(ui.text_bounds("origin/main").frame.size.width.0 > 0.0);
     assert!(INTENTS.with(|slot| slot.borrow().is_empty()));
 }
 
@@ -1481,7 +1485,7 @@ fn absent_root_offers_creation_and_dispatches_an_init_intent() {
                 m.git.snapshot = None;
                 m.git.overview = None;
                 m.git.presence = GitPresence::Absent;
-                m.git.setup = crate::git::setup::GitSetup::default();
+                m.git.setup = crate::setup::GitSetup::default();
             })
         })
     });

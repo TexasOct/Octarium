@@ -1,6 +1,7 @@
 //! Canonical pane resource identity. View rendering and selection stay in the
 //! dock; window state owns the exact identity used by placement and persistence.
 use octarium_domain::workspace::WorkspaceFileId;
+use octarium_ui_git::view::git::tiled::GitTile;
 use octarium_ui_surface::window::resource::ResourceKey;
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -18,6 +19,7 @@ enum Payload {
     Session(octarium_api::SessionKey),
     File(WorkspaceFileId),
     Terminal(u64),
+    Git(GitTile),
 }
 
 impl PaneItem {
@@ -33,6 +35,10 @@ impl PaneItem {
         Self(Payload::Terminal(request))
     }
 
+    pub(crate) fn git(window: GitTile) -> Self {
+        Self(Payload::Git(window))
+    }
+
     pub(crate) fn is_session(&self) -> bool {
         matches!(self.0, Payload::Session(_))
     }
@@ -43,6 +49,7 @@ impl PaneItem {
             Payload::Session(_) => "session",
             Payload::File(_) => "file",
             Payload::Terminal(_) => "terminal",
+            Payload::Git(_) => "git",
         }
     }
 
@@ -70,6 +77,14 @@ impl PaneItem {
         }
     }
 
+    /// The Git window payload, when this is a Git tab.
+    pub(crate) fn as_git(&self) -> Option<&GitTile> {
+        match &self.0 {
+            Payload::Git(window) => Some(window),
+            _ => None,
+        }
+    }
+
     /// The kind-specific identity, opaque to registries.
     pub(crate) fn resource_key(&self) -> ResourceKey {
         match &self.0 {
@@ -79,6 +94,21 @@ impl PaneItem {
             ),
             Payload::File(file) => ResourceKey::new("file", file.as_path().to_string_lossy()),
             Payload::Terminal(request) => ResourceKey::new("terminal", request.to_string()),
+            Payload::Git(window) => ResourceKey::new(
+                "git",
+                format!(
+                    "{}:{}:{}:{}",
+                    serde_json::to_string(&window.scope.workspace)
+                        .expect("workspace identity is serializable"),
+                    window.scope.request,
+                    window.scope.incarnation,
+                    window
+                        .target
+                        .as_ref()
+                        .map(|target| target.commit.oid.as_str())
+                        .unwrap_or_default(),
+                ),
+            ),
         }
     }
 
@@ -88,6 +118,7 @@ impl PaneItem {
             Payload::Session(key) => key,
             Payload::File(file) => file,
             Payload::Terminal(request) => request,
+            Payload::Git(window) => window,
         }
     }
 }

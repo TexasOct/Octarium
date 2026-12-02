@@ -13,7 +13,7 @@ In-process page contributions from feature crates to the NSH shell.
 | `drawer/` | drawer pages and segments |
 | `menu/` | menu contributions |
 | `notifications.rs` | shared notification surface |
-| `window.rs` | window-level chrome contract |
+| `window/` | window chrome, tab presentation (`TabKind`) and close contracts |
 | `naming.rs` | display naming helpers |
 | `dialog.rs` | in-window dialog chrome, fields, and actions; callers own focus and dismissal |
 

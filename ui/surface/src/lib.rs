@@ -17,6 +17,11 @@ pub use registry::{DuplicatePage, Registry};
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct PageId(pub &'static str);
 
+/// Host-provided mount for Dock pages: the shell owns the registry, feature
+/// crates only name the page they want inside a tile.
+#[derive(Clone)]
+pub struct DockPages(pub std::rc::Rc<dyn Fn(PageId) -> Option<AnyElement>>);
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PageDescriptor {
     pub id: PageId,

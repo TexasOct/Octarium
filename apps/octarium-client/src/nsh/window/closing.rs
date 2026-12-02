@@ -1,4 +1,5 @@
 //! Window-retained close operations, independent of the mounted pane body.
+mod kinds;
 mod targets;
 pub(crate) use targets::CloseTargets;
 
@@ -6,17 +7,14 @@ use std::{cell::RefCell, rc::Rc};
 
 use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_i18n::message::{MessageId, UiText};
-use octarium_sync::PoisonExt;
-use octarium_ui_files::editor::{CloseStatus, Editor, EditorAction, FileClose};
+use octarium_ui_files::editor::EditorAction;
 pub(crate) use octarium_ui_surface::window::close::{CloseKind, ClosePhase, ClosePrompt};
 use octarium_ui_surface::{
     dock::tiling::LeafId,
     window::close::{
-        CloseDecision, CloseHandle, CloseJob, CloseOrder, CloseProgress, ClosePromptItem,
-        CloseScope,
+        CloseDecision, CloseHandle, CloseOrder, CloseProgress, ClosePromptItem, CloseScope,
     },
 };
-use octarium_ui_terminal::controller::TerminalState;
 
 use super::{
     ViewState,
@@ -26,9 +24,32 @@ use super::{
         projection::Pane,
     },
 };
-use crate::runtime::{SessionCloseResult, TerminalBinding};
 
 pub(crate) type CloseQueue = octarium_ui_surface::window::close::CloseQueue<CloseCapture>;
+
+/// Registered close behavior per native kind. Mechanisms keep no kind names.
+#[derive(Default)]
+pub(crate) struct CloseKinds(Vec<kinds::KindCloser>);
+
+impl CloseKinds {
+    pub(crate) fn new() -> Self {
+        Self(kinds::all())
+    }
+
+    fn for_identity(&self, identity: &ResourceIdentity) -> Option<&kinds::KindCloser> {
+        self.0.iter().find(|closer| closer.id == identity.kind())
+    }
+
+    fn order(&self, identity: &ResourceIdentity) -> CloseOrder {
+        self.for_identity(identity)
+            .map_or(CloseOrder::Process, |closer| closer.order)
+    }
+
+    fn checkpoint(&self, identity: &ResourceIdentity) -> bool {
+        self.for_identity(identity)
+            .is_some_and(|closer| closer.checkpoint)
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CloseCapture {
@@ -152,12 +173,6 @@ fn assess_window_close(state: &ViewState, copy: WindowCloseCopy) -> CloseKind {
 
 /// Unsaved-file decisions settle before any session or process stops; the
 /// order is a surface contract, not a client-local ranking.
-fn close_order(identity: &ResourceIdentity) -> CloseOrder {
-    match identity {
-        ResourceIdentity::File { .. } => CloseOrder::Decision,
-        _ => CloseOrder::Process,
-    }
-}
 
 pub(super) type Jobs = Rc<RefCell<Vec<Job>>>;
 pub(super) struct Job {
@@ -173,79 +188,6 @@ pub(super) struct Job {
 mod queue_tests;
 #[cfg(test)]
 mod tests;
-struct SessionJob(SessionCloseResult);
-impl CloseJob for SessionJob {
-    fn poll(&self) -> CloseProgress {
-        match self.0.lock_or_recover().as_ref() {
-            None => CloseProgress::Pending,
-            Some(Ok(())) => CloseProgress::Closed,
-            Some(Err((error, unknown))) => CloseProgress::Failed {
-                error: error.clone(),
-                unknown: *unknown,
-            },
-        }
-    }
-    fn decide(&self, _: CloseDecision) -> Result<(), String> {
-        Err("A session close takes no file decision".into())
-    }
-}
-struct FileJob {
-    editor: Editor,
-    receipt: FileClose,
-}
-impl CloseJob for FileJob {
-    fn poll(&self) -> CloseProgress {
-        match self.receipt.status() {
-            CloseStatus::Closed => CloseProgress::Closed,
-            CloseStatus::Failed(error) => CloseProgress::Failed {
-                error,
-                unknown: false,
-            },
-            CloseStatus::Cancelled => CloseProgress::Cancelled,
-            CloseStatus::Pending | CloseStatus::DecisionRequired => CloseProgress::Pending,
-        }
-    }
-    fn needs_decision(&self) -> bool {
-        self.receipt.status() == CloseStatus::DecisionRequired
-    }
-    fn decide(&self, decision: CloseDecision) -> Result<(), String> {
-        let action = match decision {
-            CloseDecision::Save => EditorAction::SaveAndClose,
-            CloseDecision::Discard => EditorAction::DiscardAndClose,
-            CloseDecision::KeepOpen => EditorAction::CancelClose,
-        };
-        self.receipt.decide(&self.editor, action)
-    }
-}
-struct TerminalJob {
-    binding: Box<TerminalBinding>,
-    request: u64,
-    generation: u64,
-}
-impl CloseJob for TerminalJob {
-    fn poll(&self) -> CloseProgress {
-        match self.binding.controller.receipts().close.filter(|receipt| {
-            receipt.request == self.request && receipt.generation == self.generation
-        }) {
-            None => CloseProgress::Pending,
-            Some(receipt) => match receipt.result {
-                Ok(()) => {
-                    self.binding
-                        .retired
-                        .store(true, std::sync::atomic::Ordering::Release);
-                    CloseProgress::Closed
-                }
-                Err(error) => CloseProgress::Failed {
-                    error,
-                    unknown: true,
-                },
-            },
-        }
-    }
-    fn decide(&self, _: CloseDecision) -> Result<(), String> {
-        Err("A terminal close takes no file decision".into())
-    }
-}
 impl ViewState {
     pub(crate) fn start_close(&self, id: u64, capture: CloseCapture) {
         if self.close_jobs.borrow().iter().any(|job| job.id == id) {
@@ -266,7 +208,7 @@ impl ViewState {
                 remaining.push(resource);
             }
         }
-        remaining.sort_by_key(|(_, r)| close_order(r));
+        remaining.sort_by_key(|(_, r)| self.close_kinds.order(r));
         self.close_jobs.borrow_mut().push(Job {
             id,
             capture,
@@ -360,9 +302,10 @@ impl ViewState {
             let Some((workspace, identity)) = job.remaining.pop() else {
                 let resolved = pane.resolve_close(job.id, &job.capture);
                 if resolved
-                    && job.completed.iter().any(|resource| {
-                        matches!(resource.identity, ResourceIdentity::Terminal { .. })
-                    })
+                    && job
+                        .completed
+                        .iter()
+                        .any(|resource| self.close_kinds.checkpoint(&resource.identity))
                     && let Some(checkpoint) = self.layout_checkpoint.borrow().as_ref()
                 {
                     checkpoint();
@@ -373,67 +316,11 @@ impl ViewState {
                 workspace: workspace.clone(),
                 identity: identity.clone(),
             };
-            let admitted: Result<Option<CloseHandle>, String> = (|| {
-                match identity {
-                    ResourceIdentity::Session {
-                        key,
-                        incarnation,
-                        generation,
-                        authority_request,
-                        service,
-                        ..
-                    } => {
-                        let incarnation = incarnation.ok_or("Session opening is unavailable")?;
-                        Ok(Some(CloseHandle::new(SessionJob(
-                            connection.close_session(
-                                workspace,
-                                key,
-                                incarnation,
-                                generation,
-                                (
-                                    authority_request,
-                                    service.ok_or("Session service is unavailable")?,
-                                ),
-                            )?,
-                        ))))
-                    }
-                    ResourceIdentity::File { file, incarnation } => {
-                        let editor = connection
-                            .editor(&workspace)
-                            .ok_or("File owner is unavailable")?;
-                        let receipt = editor.close_retained(file, incarnation)?;
-                        Ok(Some(CloseHandle::new(FileJob { editor, receipt })))
-                    }
-                    ResourceIdentity::Terminal { binding_request } => {
-                        let binding = connection
-                            .retained_terminal(binding_request)
-                            .ok_or("Terminal owner is unavailable")?;
-                        let generation = binding.controller.generation();
-                        let state = binding.controller.latest().map(|v| v.state);
-                        if state == Some(TerminalState::Closed) {
-                            binding
-                                .retired
-                                .store(true, std::sync::atomic::Ordering::Release);
-                            binding.controller.dispose();
-                            return Ok(None);
-                        }
-                        if generation == 0 && state.is_none_or(|s| s == TerminalState::Idle) {
-                            // No process was ever admitted. Stop future launch before retiring.
-                            binding
-                                .retired
-                                .store(true, std::sync::atomic::Ordering::Release);
-                            binding.controller.dispose();
-                            return Ok(None);
-                        }
-                        binding.controller.close(job.id, generation)?;
-                        Ok(Some(CloseHandle::new(TerminalJob {
-                            binding: Box::new(binding),
-                            request: job.id,
-                            generation,
-                        })))
-                    }
-                }
-            })();
+            let admitted: Result<Option<CloseHandle>, String> =
+                match self.close_kinds.for_identity(&identity) {
+                    Some(closer) => (closer.admit)(connection, job.id, &workspace, &identity),
+                    None => Err("Unsupported close kind".to_owned()),
+                };
             match admitted {
                 Ok(Some(operation)) => {
                     job.active = Some(operation);
@@ -528,6 +415,10 @@ mod order_tests {
     use octarium_domain::workspace::WorkspaceFileId;
 
     use super::*;
+
+    fn close_order(identity: &ResourceIdentity) -> CloseOrder {
+        CloseKinds::new().order(identity)
+    }
 
     /// A window close must offer unsaved-file decisions before it stops any
     /// session or terminal process.

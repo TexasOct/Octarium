@@ -175,7 +175,7 @@ pub(crate) fn titlebar(
                 let workspace = selected.get()?.key.clone();
                 let live = (matches!(
                     model.git.presence,
-                    octarium_ui_files::git::reader::GitPresence::Repository
+                    octarium_ui_git::reader::GitPresence::Repository
                 ) && model
                     .git
                     .scope

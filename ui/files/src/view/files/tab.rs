@@ -290,6 +290,10 @@ impl octarium_ui_surface::window::tab::TabKind for Kind {
         "file"
     }
 
+    fn native_body(&self) -> Option<&'static str> {
+        Some("editor")
+    }
+
     fn tab<'a>(
         &self,
         identity: &'a dyn std::any::Any,

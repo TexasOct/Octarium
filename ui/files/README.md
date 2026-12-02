@@ -1,6 +1,7 @@
 # octarium-ui-files
 
-The Files feature: browser, navigator, retained editors, Git pane and file-view actions.
+The Files feature: browser, navigator, retained editors and file-view actions.
+Git has its own feature crate, [`octarium-ui-git`](../git/README.md).
 
 **Layer**: UI feature.
 
@@ -11,15 +12,13 @@ The Files feature: browser, navigator, retained editors, Git pane and file-view 
 | `navigator/` | directory tree model and lazy expansion |
 | `browser/` | browse/preview surface |
 | `editor/` | retained editors; canonical buffers and `FileResource`, drafts, save |
-| `git/` | `port` (client-adapted Git lane), `reader` (latest read), `setup` (no-repo onboarding) |
 | `copy.rs` | copy/move/reveal actions |
 | `ports.rs` | the seams the client implements (source files, drafts, Git) |
-| `view/` | NSH file and Git panes |
+| `view/` | NSH file panes |
 
 ## Boundaries
 
-- This crate never opens a socket: the client injects `SourceFiles`, draft persistence
-  and the Git port.
+- This crate never opens a socket: the client injects `SourceFiles` and draft persistence.
 - Transport and draft IO run off the UI thread; the actor owns the buffers.
 - Saves carry the loaded generation and a fingerprint expectation; an external change
   fails the save instead of overwriting.

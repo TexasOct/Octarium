@@ -1,12 +1,9 @@
 //! Leaf-local navigation with shared canonical placement and real-close custody.
 use nsh_core::prelude::*;
-use octarium_api::{SessionKey, WorkspaceKey};
 use octarium_i18n::message::{MessageId, UiText};
 use octarium_ui_surface::window::close::{CloseKind, ClosePhase, ClosePrompt};
 
-use super::placement::{
-    CanonicalHost, Destinations, Placements, ResourceIdentity, ResourcePlacementId,
-};
+use super::placement::{Destinations, Placements, ResourceIdentity, ResourcePlacementId};
 pub(crate) use crate::nsh::window::pane::item::PaneItem;
 use crate::nsh::window::{ViewState, closing::CloseCapture};
 
@@ -60,8 +57,9 @@ impl Pane {
         let placements = state.placements;
         let workspace = state.selected_workspace;
         let id = state.leaf_id();
-        let session = state.selected;
         let surface = state.session_surface;
+        let primaries = state.clone();
+        let primary_selection = state.clone();
         #[cfg(test)]
         let evaluations = std::rc::Rc::new(std::cell::Cell::new((0, 0)));
         #[cfg(test)]
@@ -79,10 +77,12 @@ impl Pane {
                 let (items, selected) = item_evaluations.get();
                 item_evaluations.set((items + 1, selected));
             }
-            let selected = session.get();
             let items =
                 destination.with(|d| d.as_ref().map(|d| d.items.clone()).unwrap_or_default());
-            Self::tab_items(items, workspace.get().as_ref(), selected)
+            let primary = primaries
+                .tab_primaries
+                .item_for(&primaries, workspace.get().as_ref());
+            Self::tab_items(items, primary)
         });
         let selected = computed(move || {
             #[cfg(test)]
@@ -92,10 +92,13 @@ impl Pane {
             }
             let logical = || destination.with(|d| d.as_ref().and_then(|d| d.selected.clone()));
             if surface.get() {
-                return session
-                    .get()
-                    .map(PaneItem::session)
-                    .or_else(|| logical().filter(PaneItem::is_session));
+                return primary_selection
+                    .tab_primaries
+                    .item_for(&primary_selection, None)
+                    .or_else(|| {
+                        logical()
+                            .filter(|item| primary_selection.tab_primaries.present(item.kind()))
+                    });
             }
             logical()
         });
@@ -107,16 +110,13 @@ impl Pane {
             evaluations,
         }
     }
-    fn tab_items(
-        mut items: Vec<PaneItem>,
-        workspace: Option<&WorkspaceKey>,
-        session: Option<SessionKey>,
-    ) -> Vec<PaneItem> {
-        if let Some(key) = session.filter(|key| Some(&key.workspace) == workspace) {
-            let item = PaneItem::session(key);
-            if !items.contains(&item) {
-                items.insert(0, item);
-            }
+    /// The primary tab is always present in its leaf; which tab that is comes
+    /// from the registered primary kind.
+    fn tab_items(mut items: Vec<PaneItem>, primary: Option<PaneItem>) -> Vec<PaneItem> {
+        if let Some(item) = primary
+            && !items.contains(&item)
+        {
+            items.insert(0, item);
         }
         items
     }
@@ -137,30 +137,42 @@ impl Pane {
                 })
                 .unwrap_or_default()
         });
-        let session = state.selected.get_untracked();
-        let items = Self::tab_items(items, workspace.as_ref(), session.clone());
-        let selected = if state.session_surface.get_untracked() {
-            session
-                .map(PaneItem::session)
-                .or_else(|| selected.filter(PaneItem::is_session))
+        let primary = state.tab_primaries.item_for(state, workspace.as_ref());
+        let mut items = Self::tab_items(items, primary.clone());
+        // Transient kinds are never stored and never restored against an
+        // older controller incarnation. The remaining tabs keep the layout.
+        items.retain(|item| state.tab_kinds.persisted(item.kind()));
+        let mut selected = if state.session_surface.get_untracked() {
+            primary
+                .clone()
+                .filter(|item| items.contains(item))
+                .or_else(|| selected.filter(|item| state.tab_primaries.present(item.kind())))
         } else {
             selected
         };
+        // A transient tab must not become the restored selection: fall back to
+        // the primary tab, then to the last tab.
+        if selected.as_ref().is_some_and(|item| !items.contains(item)) {
+            selected = primary
+                .filter(|item| items.contains(item))
+                .or_else(|| items.last().cloned());
+        }
         (items, selected)
     }
 
     /// Read the selection for reconciliation without creating memos or cloning the tab list.
     pub(in crate::nsh::window) fn snapshot_selection(state: &ViewState) -> Option<PaneItem> {
         let session_surface = state.session_surface.get_untracked();
-        if session_surface && let Some(key) = state.selected.get_untracked() {
-            return Some(PaneItem::session(key));
-        }
         let workspace = state.selected_workspace.get_untracked()?;
+        if session_surface && let Some(item) = state.tab_primaries.item_for(state, Some(&workspace))
+        {
+            return Some(item);
+        }
         state.placements.with_untracked(|p| {
             p.destinations
                 .get(&(workspace, state.leaf_id()))
                 .and_then(|d| d.selected.clone())
-                .filter(|item| !session_surface || item.is_session())
+                .filter(|item| !session_surface || state.tab_primaries.present(item.kind()))
         })
     }
 
@@ -174,18 +186,12 @@ impl Pane {
         if self.state.navigation_blocked() || !self.items.with(|items| items.contains(&item)) {
             return;
         }
-        if let Some(key) = item.as_session() {
-            if !self.state.select_unobserved_session_tab(key) {
-                self.state.select_session(key.clone());
-            }
-        } else if let Some(file) = item.as_file() {
-            self.state.select_file(file.clone());
-        } else if let Some(request) = item.as_terminal() {
-            if let Some(next) = self.plan_navigation(item.clone()) {
-                self.publish_navigation(next);
-                self.launch_idle_terminal(request);
-                self.state.request_terminal_focus(request);
-            }
+        // Selecting a tab runs its kind's registered side effect; kinds with
+        // none simply become the leaf selection.
+        if let Some(select) = self.state.tab_selects.for_kind(item.kind()) {
+            (select.on_select)(&self.state, &item);
+        } else if let Some(next) = self.plan_navigation(item.clone()) {
+            self.publish_navigation(next);
         }
     }
     #[cfg(test)]
@@ -245,7 +251,7 @@ impl Pane {
             self.state.model.update(|m| m.error = Some(error));
         }
     }
-    fn launch_idle_terminal(&self, request: u64) {
+    pub(in crate::nsh::window) fn launch_idle_terminal(&self, request: u64) {
         use octarium_ui_terminal::{controller::TerminalState, view::TerminalTabState};
         if let Some(binding) = self
             .state
@@ -321,30 +327,33 @@ impl ViewState {
         }
         let workspace = self.model.with_untracked(|m| m.selected.clone())?;
         let id = self.leaf_id();
-        if self.is_git_leaf(id) || !self.topology.with_untracked(|t| t.contains(id)) {
+        if !self.topology.with_untracked(|t| t.contains(id)) {
             return None;
         }
-        let host = match item.kind() {
-            "file" => CanonicalHost::Editor,
-            "terminal" => CanonicalHost::Terminal,
-            _ => return None,
-        };
+        // A native body id is a client mechanism; the kind only names which
+        // body it grows into. Kinds without one render inside the dock.
+        let host = self.tab_kinds.native_body(item.kind());
+        // A merge key makes an open retarget the existing window instead of
+        // duplicating it (one Git window per scope).
+        let merge = self.tab_kinds.merge_key(item.kind(), item.identity());
         // File bodies are independently retained. Move only this logical file,
         // including stale incarnations, rather than its workspace's other tabs.
         let moves_item = |candidate: &PaneItem| {
-            if item.as_file().is_some() || item.as_terminal().is_some() {
+            if let Some(key) = &merge {
+                candidate.kind() == item.kind()
+                    && self
+                        .tab_kinds
+                        .merge_key(candidate.kind(), candidate.identity())
+                        .as_ref()
+                        == Some(key)
+            } else if super::kinds::pane::is_resource_tab(&item) {
                 candidate == &item
             } else {
-                host.contains_item(candidate)
+                host.is_some_and(|host| self.tab_kinds.native_body(candidate.kind()) == Some(host))
             }
         };
-        let moves_resource = |identity: &ResourceIdentity| match identity {
-            ResourceIdentity::File { file, .. } => item.as_file() == Some(file),
-            ResourceIdentity::Terminal { binding_request } => {
-                item.as_terminal() == Some(*binding_request)
-            }
-            ResourceIdentity::Session { .. } => host.contains_resource(identity),
-        };
+        let moves_resource =
+            |identity: &ResourceIdentity| super::kinds::pane::item_owns_resource(&item, identity);
         // Plan the complete workspace-local transfer before changing anything.
         let mut next = self.placements.get_untracked();
         let mut origins = Vec::new();
@@ -411,11 +420,12 @@ impl ViewState {
         }
         if let Some(resource) = resource {
             next.place_resource(resource.clone(), id);
-            next.canonical.insert(host, resource);
+            if let Some(host) = host {
+                next.canonical.insert(host, resource);
+            }
         }
-        match host {
-            CanonicalHost::Editor => next.editor = Some(id),
-            CanonicalHost::Terminal => next.terminal = Some(id),
+        if let Some(host) = host {
+            next.bodies.insert(host, id);
         }
         let known = next.destinations.entry((workspace, id)).or_default();
         moved.push(item.clone());
@@ -430,60 +440,13 @@ impl ViewState {
 }
 
 impl Pane {
-    /// An unopened restored file has no native owner or dirty buffer to close.
-    /// Known native custody must never be downgraded to this logical-only path.
-    fn close_unopened_file(&self, item: &PaneItem) -> bool {
-        let Some(file) = item.as_file() else {
-            return false;
-        };
-        if self.state.navigation_blocked() || self.state.leaf_close_locked() {
-            return false;
-        }
-        let Some(workspace) = self.state.model.with_untracked(|m| m.selected.clone()) else {
-            return false;
-        };
-        if self.state.file_editor(&workspace).is_some_and(|editor| {
-            editor
-                .view()
-                .documents
-                .iter()
-                .any(|document| &document.file == file)
-        }) {
-            return false;
-        }
-        let id = self.state.leaf_id();
-        let logical_only = self.state.placements.with_untracked(|p| {
-            p.unopened_files.contains(&(workspace.clone(), file.clone()))
-                && p.destinations.get(&(workspace.clone(), id)).is_some_and(|tabs| tabs.items.contains(item))
-                && !p.resources.keys().chain(p.canonical.values()).any(|resource| {
-                    resource.workspace == workspace && matches!(&resource.identity, ResourceIdentity::File { file: known, .. } if known == file)
-                })
-        });
-        if !logical_only {
-            return false;
-        }
-        self.state.cancel_file_preparation();
-        batch(|| {
-            self.state.placements.update(|p| {
-                p.unopened_files.remove(&(workspace.clone(), file.clone()));
-                if let Some(tabs) = p.destinations.get_mut(&(workspace.clone(), id)) {
-                    tabs.items.retain(|known| known != item);
-                    if tabs.selected.as_ref() == Some(item) {
-                        tabs.selected = tabs.items.last().cloned();
-                    }
-                }
-            });
-            self.state
-                .closed_tabs
-                .update(|closed| closed.push((workspace, item.clone())));
-            self.state.collapse_empty_panes();
-        });
-        true
-    }
     /// Shared ×, menu and keyboard entry. Evaluates each tab's own state to
     /// decide whether secondary confirmation is required.
     pub(crate) fn close(&self, item: &PaneItem) {
-        if self.close_unopened_file(item) {
+        if self.close_local(item) {
+            return;
+        }
+        if self.state.tab_closes.handles(&self.state, item) {
             return;
         }
         self.dispatch_close(
@@ -494,20 +457,53 @@ impl Pane {
 
     /// Closes a tab with caller-supplied confirmation policy and injected copy.
     pub(crate) fn close_with(&self, item: &PaneItem, requirement: CloseKind) {
-        if self.close_unopened_file(item) {
+        if self.close_local(item) {
+            return;
+        }
+        if self.state.tab_closes.handles(&self.state, item) {
             return;
         }
         self.dispatch_close(Some(item), requirement);
     }
 
+    /// A local tab owns no backend job: close it now, never through the queue.
+    fn close_local(&self, item: &PaneItem) -> bool {
+        if self.state.tab_kinds.requires_backend(item.kind())
+            || !self.items.with(|items| items.contains(item))
+        {
+            return false;
+        }
+        if self.state.navigation_blocked() || self.state.leaf_close_locked() {
+            return true;
+        }
+        let Some(workspace) = self.state.selected_workspace.get_untracked() else {
+            return true;
+        };
+        let leaf = self.state.leaf_id();
+        self.state.placements.update(|placements| {
+            if let Some(destinations) = placements.destinations.get_mut(&(workspace.clone(), leaf))
+            {
+                destinations.items.retain(|known| known != item);
+                if destinations.selected.as_ref() == Some(item) {
+                    destinations.selected = destinations.items.last().cloned();
+                }
+            }
+        });
+        let empty = self.state.placements.with_untracked(|placements| {
+            placements
+                .destinations
+                .get(&(workspace, leaf))
+                .is_none_or(|destinations| destinations.items.is_empty())
+        });
+        if empty {
+            self.state.for_leaf(leaf.0).session_surface.set(true);
+        }
+        true
+    }
+
     pub(crate) fn close_leaf(&self) {
         let id = self.state.leaf_id();
-        if self
-            .state
-            .git_tile
-            .with_untracked(|tile| tile.as_ref().is_some_and(|(leaf, _)| *leaf == id))
-        {
-            self.state.close_git_tile(id);
+        if !self.state.topology.with_untracked(|t| t.contains(id)) {
             return;
         }
         let items = self.items.get_untracked();
@@ -567,6 +563,10 @@ impl Pane {
         let capture = self.state.model.with_untracked(|m| {
             let mut resources = Vec::new();
             for item in items {
+                // Local tabs close directly; they own no resource to capture.
+                if !self.state.tab_kinds.requires_backend(item.kind()) {
+                    continue;
+                }
                 let identity = super::kinds::pane::identity(&self.state, m, &item)?;
                 resources.push((item, identity));
             }
@@ -724,7 +724,14 @@ impl Pane {
         let mut queue = self.state.closes.get_untracked();
         let capture = queue.confirm(id)?;
         self.state.closes.set(queue);
-        if capture.resources.is_empty() && capture.background.is_empty() {
+        // A Git tab owns no backend job: settle it as soon as the capture is
+        // confirmed instead of waiting for a connection that does not exist.
+        let backend_bound = !capture.background.is_empty()
+            || capture
+                .resources
+                .iter()
+                .any(|(item, _)| self.state.tab_kinds.requires_backend(item.kind()));
+        if !backend_bound {
             self.resolve_close(id, &capture);
         } else if self.state.connection.is_some() {
             self.state.start_close(id, capture.clone());

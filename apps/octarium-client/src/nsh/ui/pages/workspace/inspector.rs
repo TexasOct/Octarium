@@ -214,7 +214,8 @@ fn inspector_contents(
     blocked: Memo<bool>,
     copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
 ) -> View {
-    use octarium_ui_files::view::{files::FILES_DRAWER, git::GIT_DRAWER};
+    use octarium_ui_files::view::files::FILES_DRAWER;
+    use octarium_ui_git::view::git::GIT_DRAWER;
     use octarium_ui_subagents::view::SUBAGENTS_DRAWER;
     use octarium_ui_surface::{Registry, Surface, drawer::Slide};
 
@@ -374,7 +375,7 @@ fn register_git(
     layout: Layout,
     copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
 ) {
-    use octarium_ui_files::view::git::{GitDrawerPage, Submit};
+    use octarium_ui_git::view::git::{GitDrawerPage, Submit};
 
     let connection = state.connection.clone();
     let admit: Submit = Rc::new(move |intent| {
@@ -383,12 +384,12 @@ fn register_git(
             .ok_or_else(|| "Git connection unavailable".to_owned())
             .and_then(|connection| connection.git_intent(intent))
     });
-    let open = state.git_workspace_callback(layout.navigation_overlay_open);
+    let open = crate::nsh::ui::dock::git::workspace_open(&state, layout.navigation_overlay_open);
     pages
         .register_drawer(move || {
             provide_context(open.clone());
-            provide_context(octarium_ui_files::view::git::tiled::OpenGitTile(
-                state.git_tile_opener(),
+            provide_context(octarium_ui_git::view::git::tiled::OpenGitTile(
+                crate::nsh::ui::dock::git::tile_opener(&state),
             ));
             GitDrawerPage {
                 model: state.model,

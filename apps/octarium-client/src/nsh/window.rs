@@ -25,6 +25,7 @@ pub(crate) mod rename;
 mod selection;
 pub(crate) mod session;
 pub(super) mod tab_activity;
+pub(crate) mod tab_body;
 mod workspace;
 use session::{agent, hosts as session_hosts, reconcile_selection};
 
@@ -107,6 +108,10 @@ pub(crate) struct ViewState {
     pub(crate) close_kind_sources: Rc<octarium_ui_surface::window::close::CloseKindSources>,
     pub(crate) close_targets: crate::nsh::window::closing::CloseTargets,
     pub(crate) tab_kinds: Rc<octarium_ui_surface::window::tab::TabKinds>,
+    pub(crate) tab_bodies: Rc<tab_body::TabBodies>,
+    pub(crate) tab_selects: Rc<kinds::select::TabSelects>,
+    pub(crate) tab_primaries: Rc<kinds::primary::TabPrimaries>,
+    pub(crate) tab_closes: Rc<kinds::close::TabCloses>,
     /// Dock navigation observes workspace changes, not transcript publications.
     pub(crate) selected_workspace: Memo<Option<octarium_api::WorkspaceKey>>,
     pub(crate) page: Signal<Page>,
@@ -177,8 +182,9 @@ pub(crate) struct ViewState {
     session_awaiting: Signal<Option<u64>>,
     leaves: Signal<Vec<LeafState>>,
     pub(crate) topology: Signal<Tiling>,
-    pub(crate) git_tile: Signal<Option<(LeafId, octarium_ui_files::view::git::tiled::GitTile)>>,
-    pub(crate) git_maximized: Signal<bool>,
+    /// The leaf currently maximized over the dock, if any. A client mechanism:
+    /// no kind is named here.
+    pub(crate) maximized_leaf: Signal<Option<LeafId>>,
     pub(crate) placements: Signal<Placements>,
     /// Default tab hydration never resurrects an explicitly closed logical tab.
     pub(in crate::nsh) closed_tabs: Signal<
@@ -194,6 +200,7 @@ pub(crate) struct ViewState {
     pub(crate) file_mutation: Signal<Option<files::mutate::FileMutation>>,
     file_mutation_fields: files::mutate::Fields,
     pub(crate) closes: Signal<CloseQueue>,
+    pub(crate) close_kinds: Rc<closing::CloseKinds>,
     close_jobs: closing::Jobs,
     pub(crate) close_decisions: Signal<Vec<u64>>,
     pub(crate) window_close: Signal<Option<closing::WindowCloseRequest>>,

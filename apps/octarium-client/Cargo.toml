@@ -39,6 +39,7 @@ octarium-sync.workspace         = true
 octarium-transport.workspace    = true
 octarium-ui-component.workspace = true
 octarium-ui-files.workspace     = true
+octarium-ui-git.workspace       = true
 octarium-ui-message.workspace   = true
 octarium-ui-sessions.workspace  = true
 octarium-ui-settings.workspace  = true
