@@ -146,7 +146,9 @@ fn submit(ui: &mut MenuHarness) {
 }
 
 #[test]
-fn capture_gates_confirmation_and_native_ime_keeps_the_exact_untrimmed_name() {
+fn context_create_survives_popup_disposal_and_preserves_the_exact_ime_name() {
+    let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    let _entered = clock.enter();
     let (entered, waiting) = mpsc::channel();
     let (release, released) = mpsc::channel();
     let released = Mutex::new(released);
@@ -186,7 +188,55 @@ fn capture_gates_confirmation_and_native_ime_keeps_the_exact_untrimmed_name() {
     let mut h = FilesHarness::new();
     h.install(&peer);
     let (mut ui, mut h) = files_ui(h, false);
+    run(&mut ui, |state| {
+        state.model.update(|model| {
+            let path = FilesTreePath::entry("notes.txt").unwrap();
+            model
+                .files
+                .tree
+                .as_mut()
+                .unwrap()
+                .children
+                .push(TreeProjectionItem {
+                    key: TreeProjectionKey::Node(path.clone()),
+                    path,
+                    name: "notes.txt".into(),
+                    kind: TreeProjectionKind::File,
+                    is_symlink: false,
+                    expanded: false,
+                    children: vec![],
+                });
+        });
+    });
+    let toolbar = ui.labels["New file"];
+    let row = *ui
+        .labels
+        .iter()
+        .find(|(label, _)| label.contains("notes.txt"))
+        .expect("file row label")
+        .1;
+    let host = std::iter::successors(Some(row), |id| ui.parents.get(id).copied())
+        .find(|id| ui.context_hosts.contains(id))
+        .expect("file row context menu");
+    let event = nsh_core::ContextMenuEvent::new(
+        nsh_core::Point::new(px(4.0), px(5.0)),
+        nsh_core::Point::new(px(44.0), px(85.0)),
+        Default::default(),
+        Some(nsh_core::PointerType::Mouse),
+    );
+    ui.core.component_event(
+        host,
+        EventKind::ContextMenu,
+        &EventPayload::ContextMenu(event),
+    );
+    ui.settle();
+    assert_ne!(
+        ui.labels["New file"], toolbar,
+        "expected the context action"
+    );
     ui.press("New file");
+    clock.advance_to(clock.now() + Duration::from_millis(250));
+    ui.settle();
     assert!(ui.modals.is_empty());
     assert!(ui.inputs.values().next().unwrap().editable);
     run(&mut ui, |state| {
