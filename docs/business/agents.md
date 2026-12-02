@@ -1,7 +1,8 @@
 # Agent
 
 Octarium 不实现 agent，它通过一个中性端口驱动外部 agent 产品。本页描述这个端口、实现
-目录、模型与设置、子代理观察，以及三个现有适配器的差异。
+目录、模型与设置、子代理观察，以及现有适配器的差异。新增或扩展适配器见
+[会话 Agent 接入指南](../agent-adapters.md#会话-agent)。
 
 相关 crate：`octarium-agent-protocol`、`octarium-agents`、`octarium-pi`、
 `octarium-codex`、`octarium-claude`、`octarium-acp`。

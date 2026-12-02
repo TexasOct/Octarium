@@ -15,8 +15,9 @@ daemon：daemon 拥有会话、agent 进程、工作区文件、Git 与 PTY，�
 | 改磁盘布局、身份、迁移、持久化 | [持久化与身份](architecture/persistence.md) | `crates/store`、`crates/paths`、`crates/bootstrap` | `cargo nextest run -p octarium-store` |
 | 改会话、prompt、队列、历史、权限 | [会话](business/sessions.md) | `crates/sessions`、`crates/service`、`ui/sessions`、`ui/message` | `cargo nextest run -p octarium-sessions` |
 | 改项目、工作区、Dock、文件与编辑器 | [工作区与文件](business/workspaces.md) | `crates/store/workspaces`、`ui/files`、`ui/surface` | `cargo nextest run -p octarium-store` |
-| 接新 agent、改模型目录、子代理观察 | [Agent](business/agents.md) | `agents/*`、`crates/agents` | `cargo nextest run -p octarium-agent-protocol` |
-| 改 Git、终端、PTY、终端内 agent | [代码与终端](business/code-and-terminal.md) | `crates/git`、`crates/terminal-agents`、`ui/terminal` | `cargo nextest run -p octarium-git` |
+| 接入或扩展会话 Agent、Terminal Agent | [适配指南](agent-adapters.md) | `agents/*`、`crates/agents`、`crates/terminal-agents`、daemon 注册表 | 指南内的定向验证和[适配结果维度报表](agent-adapters.md#适配结果维度报表) |
+| 改模型目录、子代理观察 | [Agent](business/agents.md) | `agents/*`、`crates/agents` | `cargo nextest run -p octarium-agent-protocol` |
+| 改 Git、终端、PTY | [代码与终端](business/code-and-terminal.md) | `crates/git`、`crates/terminal-agents`、`ui/terminal` | 该文档的验证入口 |
 | 加依赖、搬模块、写测试、跑质量门禁 | [工程约定](engineering.md) | 受影响 crate | 该文档的命令 |
 | 改界面视觉与交互 | [DESIGN.md](../DESIGN.md) | `ui/theme`、`ui/surface`、`apps/octarium-client/src/nsh` | 原生人工验收 |
 
@@ -29,6 +30,7 @@ daemon：daemon 拥有会话、agent 进程、工作区文件、Git 与 PTY，�
 | [architecture/persistence.md](architecture/persistence.md) | 哪些状态落盘、归属谁、如何迁移与恢复 |
 | [business/](business/README.md) | 领域对象是什么、有哪些状态机与不变量 |
 | [engineering.md](engineering.md) | 怎么改、怎么编译、怎么验证、怎么发布 |
+| [agent-adapters.md](agent-adapters.md) | 会话 Agent 与 Terminal Agent 的能力定义、接入验证与逐维报表要求 |
 | [plans/](plans/) | 历史任务计划；只作记录，不是规则 |
 | [previews/](previews/README.md) | 浏览器里的视觉参考；不替代行为契约 |
 

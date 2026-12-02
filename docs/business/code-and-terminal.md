@@ -87,6 +87,8 @@ pty.lookup / pty.mapping
 
 ## 终端内的 agent CLI
 
+新增或扩展终端配置见 [Terminal Agent 接入指南](../agent-adapters.md#terminal-agent)。
+
 `octarium-terminal-agents` 把**原生 CLI 配置**关在一个适配器 crate 里：Claude Code、
 Codex、OpenCode、Pi。它不重新实现这些产品，只做三件事：
 
