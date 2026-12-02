@@ -259,6 +259,51 @@ fn file_rename_and_delete_dialogs_execute_wire_operations_and_surface_errors() {
 }
 
 #[test]
+fn tree_mutation_confirmation_refuses_a_replaced_files_scope() {
+    use crate::nsh::window::files::mutate::FileMutation;
+
+    let peer = files_peer(Arc::default(), |_| None);
+    let mut harness = FilesHarness::new();
+    harness.install(&peer);
+    let (mut ui, _harness) = mutate_ui(harness);
+
+    run(&mut ui, |state| {
+        for rename in [true, false] {
+            let target = file_target(&state);
+            let scope = target.scope.clone();
+            if rename {
+                state.begin_file_rename(target, element_ref()).unwrap();
+                let FileMutation::Rename { value, .. } =
+                    state.file_mutation.get_untracked().unwrap()
+                else {
+                    panic!("expected rename form");
+                };
+                value.set("renamed.txt".into());
+            } else {
+                state.begin_file_delete(target, element_ref()).unwrap();
+            }
+            let token = state.file_mutation.get_untracked().unwrap().token().clone();
+            state
+                .model
+                .update(|model| model.files.scope.as_mut().unwrap().incarnation += 1);
+            if rename {
+                state.confirm_file_rename(&token);
+            } else {
+                state.confirm_file_delete(&token);
+            }
+            let (pending, error) = match state.file_mutation.get_untracked().unwrap() {
+                FileMutation::Rename { pending, error, .. }
+                | FileMutation::Delete { pending, error, .. } => (pending, error),
+            };
+            assert!(!pending.get_untracked(), "stale form started a mutation");
+            assert!(error.get_untracked().is_some());
+            state.dismiss_file_mutation();
+            state.model.update(|model| model.files.scope = Some(scope));
+        }
+    });
+}
+
+#[test]
 fn tab_rename_dialog_rejects_stale_callbacks_and_submits_once() {
     let renames = Arc::new(AtomicUsize::new(0));
     let rename_count = renames.clone();

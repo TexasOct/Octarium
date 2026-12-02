@@ -221,13 +221,7 @@ impl ViewState {
         if target.path == FilesTreePath::Root {
             return Err(octarium_ui_files::view::files::ResourceError::Stale.message());
         }
-        let current = self.model.with_untracked(|m| {
-            m.connected
-                && m.request == target.scope.request
-                && m.selected.as_ref() == Some(&target.scope.workspace)
-                && m.files.scope.as_ref() == Some(&target.scope)
-        });
-        if !current {
+        if !self.file_mutation_scope_current(&target.scope) {
             return Err(octarium_ui_files::view::files::ResourceError::Stale.message());
         }
         let relative = target.path.as_relative_path();
@@ -248,6 +242,15 @@ impl ViewState {
             _ => TreeProjectionKey::Node(FilesTreePath::Root),
         };
         Ok((file_id, parent_key, entry_name))
+    }
+
+    fn file_mutation_scope_current(&self, scope: &FilesScope) -> bool {
+        self.model.with_untracked(|model| {
+            model.connected
+                && model.request == scope.request
+                && model.selected.as_ref() == Some(&scope.workspace)
+                && model.files.scope.as_ref() == Some(scope)
+        })
     }
 
     pub(crate) fn dismiss_file_mutation(&self) {
@@ -291,6 +294,7 @@ impl ViewState {
         };
         let FileMutation::Rename {
             token,
+            scope,
             file_id,
             current_name,
             tab_guard,
@@ -302,6 +306,10 @@ impl ViewState {
             return;
         };
         if !Rc::ptr_eq(original, token) || !self.file_mutation_fields.0.available() {
+            return;
+        }
+        if !self.file_mutation_scope_current(scope) {
+            error.set(Some("The original file scope is no longer current".into()));
             return;
         }
         let new_name = value.get_untracked();
@@ -387,6 +395,10 @@ impl ViewState {
             return;
         };
         if !Rc::ptr_eq(original, &token) || pending.get_untracked() {
+            return;
+        }
+        if !self.file_mutation_scope_current(&scope) {
+            error.set(Some("The original file scope is no longer current".into()));
             return;
         }
         let Some(connection) = self.connection.clone() else {
