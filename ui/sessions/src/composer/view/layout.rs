@@ -70,9 +70,15 @@ pub(super) fn toolbar_extra(bounds: &Bounds<Points>) -> f32 {
 }
 
 /// Size the native editor from its measured content and available viewport.
+/// The composer's textarea height.
+///
+/// `available_height` is the room the reported window leaves, or `None` when
+/// that report cannot bound the composer (see
+/// [`octarium_ui_theme::viewport::room`]); a composer measured against its own
+/// host passes its own room instead.
 pub fn composer_textarea_height(
     native_content: Option<EditorMeasure>,
-    available_height: f32,
+    available_height: Option<f32>,
     short: bool,
     measured_extras: f32,
 ) -> f32 {
@@ -89,11 +95,9 @@ pub fn composer_textarea_height(
         } else {
             0.0
         };
-    let budget = if available_height.is_finite() {
-        available_height.max(0.0) * if short { 0.45 } else { 0.55 } - reserved
-    } else {
-        0.0
-    };
+    let budget = available_height.map_or(dimension::COMPOSER_TEXTAREA_MAX, |height| {
+        height.max(0.0) * if short { 0.45 } else { 0.55 } - reserved
+    });
     let measured = native_content
         .filter(|measure| measure.valid())
         .map(|measure| {

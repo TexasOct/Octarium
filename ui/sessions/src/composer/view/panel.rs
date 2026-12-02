@@ -128,7 +128,9 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
     let textarea = computed(move || {
         textarea_height(
             measurement.native_measure(),
-            available_height.get(),
+            // This composer measures the room its own host gives it, never the
+            // window report.
+            Some(available_height.get()),
             short.get(),
             shelf_height.get()
                 + attachment_height.get()

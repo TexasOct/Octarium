@@ -76,11 +76,18 @@ pub fn draft_panel_with_ref(
     let attachment_height = signal(0.0_f32);
     let toolbar_extra = signal(0.0_f32);
     let editor_height = computed(move || {
-        let height = viewport::size().height.0;
+        // A host that draws the app in a window of its own reports that window
+        // instead of the app's; a report that cannot hold the composer must not
+        // shorten it.
+        let height = viewport::room(
+            viewport::size().height.0,
+            0.0,
+            octarium_ui_theme::style::dimension::VIEWPORT_BOUNDING_FLOOR,
+        );
         composer_textarea_height(
             measurement.get(),
             height,
-            height < SHORT_HEIGHT,
+            height.is_some_and(|height| height < SHORT_HEIGHT),
             attachment_height.get() + toolbar_extra.get(),
         )
     });

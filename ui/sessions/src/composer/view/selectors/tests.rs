@@ -98,20 +98,32 @@ fn picker_rows_grow_with_the_window_and_stop_at_the_popup_cap() {
     let cap = dimension::COMPOSER_POPUP_MAX_HEIGHT - inset;
     let short = 300.0 * dimension::COMPOSER_POPUP_HEIGHT_FRACTION - inset;
     assert!(
-        (picker_list_max_height(300.0) - short).abs() < 0.01,
+        (picker_list_max_height(Some(300.0)) - short).abs() < 0.01,
         "a short window takes its fraction, not the cap: {}",
-        picker_list_max_height(300.0)
+        picker_list_max_height(Some(300.0))
     );
     assert!(
-        (picker_list_max_height(2000.0) - cap).abs() < 0.01,
+        (picker_list_max_height(Some(2000.0)) - cap).abs() < 0.01,
         "a tall window stops at the popup cap: {}",
-        picker_list_max_height(2000.0)
+        picker_list_max_height(Some(2000.0))
     );
     assert!(
-        picker_list_max_height(2000.0) > picker_list_max_height(300.0),
+        picker_list_max_height(Some(2000.0)) > picker_list_max_height(Some(300.0)),
         "the row area grows with the window"
     );
-    assert_eq!(picker_list_max_height(10.0), 0.0);
+    assert_eq!(picker_list_max_height(Some(10.0)), 0.0);
+    // The GPUI Fast host reports its invisible runner window instead of the
+    // window the app draws in; a report that cannot bound a popup must not
+    // collapse the rows it holds.
+    assert_eq!(picker_list_max_height(None), cap);
+    assert_eq!(
+        viewport::room(1.0, 0.0, dimension::VIEWPORT_BOUNDING_FLOOR),
+        None
+    );
+    assert_eq!(
+        viewport::room(900.0, 0.0, dimension::VIEWPORT_BOUNDING_FLOOR),
+        Some(900.0)
+    );
 }
 
 #[component]
@@ -208,6 +220,24 @@ fn agent_choices_carry_their_brand_mark_and_others_do_not() {
     assert_eq!(
         ComposerPickerOption::setting(&model, || true, || {}).mark,
         None
+    );
+}
+
+#[test]
+fn a_picker_keeps_its_width_when_the_host_reports_a_runner_window() {
+    let wide = dimension::COMPOSER_PICKER_POPUP;
+    // The GPUI Fast host reports its invisible 1 × 1 point runner window, and
+    // reports nothing at all before that lays out.
+    assert_eq!(picker_popup_max_width(ComposerPickerKind::Model, 1.0), wide);
+    assert_eq!(picker_popup_max_width(ComposerPickerKind::Model, 0.0), wide);
+    // A real window narrow enough to matter still bounds the popup.
+    assert_eq!(
+        picker_popup_max_width(ComposerPickerKind::Model, 2000.0),
+        wide
+    );
+    assert_eq!(
+        picker_popup_max_width(ComposerPickerKind::Model, 300.0),
+        300.0 - dimension::COMPOSER_POPUP_VIEWPORT_INSET
     );
 }
 

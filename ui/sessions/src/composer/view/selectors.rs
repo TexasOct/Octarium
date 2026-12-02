@@ -972,12 +972,25 @@ fn picker_with_options(
 /// Agent and Model row lists are capped (see [`picker_list`]).
 fn picker_menu(kind: impl Fn() -> ComposerPickerKind + Copy + 'static) -> nsh_base::MenuElement {
     octarium_ui_theme::occlusion::menu().popup_style(move |s| {
-        s.modern_menu_card().w(move || {
-            px(picker_popup_width(kind()).min(
-                (viewport::size().width.0 - dimension::COMPOSER_POPUP_VIEWPORT_INSET).max(0.0),
-            ))
-        })
+        s.modern_menu_card()
+            .w(move || px(picker_popup_max_width(kind(), viewport::size().width.0)))
     })
+}
+
+/// The popup's width in a window that reports `window_width`.
+///
+/// A host that draws the app in a window of its own reports *that* window — the
+/// GPUI Fast host reports the invisible 1 × 1 point runner window it hosts the
+/// engine in — which would collapse the picker to its own padding. Room that
+/// cannot hold a menu bounds nothing, so the picker keeps its own width there.
+fn picker_popup_max_width(kind: ComposerPickerKind, window_width: f32) -> f32 {
+    let width = picker_popup_width(kind);
+    viewport::room(
+        window_width,
+        dimension::COMPOSER_POPUP_VIEWPORT_INSET,
+        dimension::MENU_MIN_WIDTH,
+    )
+    .map_or(width, |room| width.min(room))
 }
 
 /// Agent rows are short names plus a mark, so they need less room than a model
@@ -1008,7 +1021,13 @@ fn row_mark(mark: &'static AgentMark) -> Svg {
 fn picker_list(bounded: bool) -> nsh_core::element::View {
     let list = view().flex_col().flex_none().min_w(px(0.0));
     if bounded {
-        list.max_h(move || px(picker_list_max_height(viewport::size().height.0)))
+        list.max_h(move || {
+            px(picker_list_max_height(viewport::room(
+                viewport::size().height.0,
+                0.0,
+                dimension::VIEWPORT_BOUNDING_FLOOR,
+            )))
+        })
     } else {
         list
     }
@@ -1024,9 +1043,12 @@ fn scrolling_rows(content: nsh_core::element::View) -> nsh_core::element::Scroll
 
 /// The row list's cap for a window of `window_height`: the picker's own limit,
 /// or half the window when that is shorter, minus the popup's padding and border.
-fn picker_list_max_height(window_height: f32) -> f32 {
-    let popup = dimension::COMPOSER_POPUP_MAX_HEIGHT
-        .min(window_height * dimension::COMPOSER_POPUP_HEIGHT_FRACTION);
+/// A host report that cannot bound a popup leaves the picker's own limit in
+/// charge instead of capping the list against the wrong window.
+fn picker_list_max_height(window_height: Option<f32>) -> f32 {
+    let popup = window_height.map_or(dimension::COMPOSER_POPUP_MAX_HEIGHT, |height| {
+        dimension::COMPOSER_POPUP_MAX_HEIGHT.min(height * dimension::COMPOSER_POPUP_HEIGHT_FRACTION)
+    });
     (popup - 2.0 * (dimension::COMPOSER_POPUP_INSET + dimension::BORDER)).max(0.0)
 }
 
