@@ -25,9 +25,62 @@ pub const MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FileFingerprint {
     pub size: u64,
+    #[serde(default, deserialize_with = "deserialize_opt_u128")]
     pub modified_nanos: Option<u128>,
     pub identity: Option<(u64, u64)>,
     pub content_digest: [u8; 32],
+}
+
+fn deserialize_opt_u128<'de, D>(deserializer: D) -> Result<Option<u128>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct OptU128Visitor;
+
+    impl<'de> serde::de::Visitor<'de> for OptU128Visitor {
+        type Value = Option<u128>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("null or a non-negative timestamp integer")
+        }
+
+        fn visit_none<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_some<D2: serde::Deserializer<'de>>(
+            self,
+            deserializer: D2,
+        ) -> Result<Self::Value, D2::Error> {
+            deserializer.deserialize_any(self)
+        }
+
+        fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<Self::Value, E> {
+            Ok(Some(u128::from(v)))
+        }
+
+        fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<Self::Value, E> {
+            u128::try_from(v)
+                .map(Some)
+                .map_err(|_| E::custom("negative modified_nanos"))
+        }
+
+        fn visit_u128<E: serde::de::Error>(self, v: u128) -> Result<Self::Value, E> {
+            Ok(Some(v))
+        }
+
+        fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+            v.parse::<u128>()
+                .map(Some)
+                .map_err(|_| E::custom("invalid modified_nanos string"))
+        }
+    }
+
+    deserializer.deserialize_any(OptU128Visitor)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]

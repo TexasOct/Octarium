@@ -80,3 +80,41 @@ fn isolated_round_trip_and_revision_cleanup() {
         "newer snapshot"
     );
 }
+
+#[test]
+fn conflict_draft_with_timestamp_round_trips_through_json_and_redb() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = DraftStore::new(dir.path().join("drafts"));
+    let workspace = WorkspaceId::new();
+    let file = WorkspaceFileId::new("Cargo.toml").unwrap();
+    let fp = crate::files::FileFingerprint {
+        size: 5648,
+        modified_nanos: Some(1_796_170_509_678_411_599),
+        identity: Some((1, 2)),
+        content_digest: [7; 32],
+    };
+    let draft = FileDraft {
+        workspace_id: workspace.clone(),
+        session_id: None,
+        file_id: file.clone(),
+        revision: 12,
+        text: "conflict text".into(),
+        baseline_text: Some("base".into()),
+        baseline_fingerprint: Some(fp.clone()),
+        line_ending: LineEnding::Lf,
+        source_state: DraftSourceState::Conflict { actual: fp },
+    };
+    store.save(&draft).unwrap();
+    let loaded = store.load(&workspace, &file).unwrap().unwrap();
+    assert_eq!(loaded.revision, 12);
+    assert_eq!(loaded.text, "conflict text");
+    assert!(matches!(
+        loaded.source_state,
+        DraftSourceState::Conflict {
+            actual: crate::files::FileFingerprint {
+                modified_nanos: Some(1_796_170_509_678_411_599),
+                ..
+            }
+        }
+    ));
+}
