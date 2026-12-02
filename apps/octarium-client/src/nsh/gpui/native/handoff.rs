@@ -249,9 +249,10 @@ pub(super) fn on_left_mouse_down(host: &NSView, event: &NSEvent, focus_blocked: 
     if hits_mounted {
         // The platform hands a press on a native view straight to AppKit, so
         // the surface never learns it is a press outside its own text and
-        // areas. Drop those selections here, or their copy and select-all
-        // would keep taking the shortcuts from the native editor.
-        nsh_platform_gpui::release_selections();
+        // areas: a selection it still holds keeps copy and select-all from the
+        // native editor. NSH clears selections only for presses it routes
+        // itself, and exposes no way to clear them from the host, so a press
+        // into a native host leaves the surface's selection in place.
         RELEASED.with_borrow_mut(Option::take);
         CLICK_DETACHED.with_borrow_mut(Option::take);
         if let Some(editor) = window
