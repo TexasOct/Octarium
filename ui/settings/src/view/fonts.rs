@@ -56,6 +56,8 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
     let family = panel.font_family(target);
     let title = title(target);
     let stepper = font_size_stepper(panel.clone(), target);
+    let controls_width =
+        dimension::SETTINGS_FONT_SELECT + dimension::SETTINGS_FONT_STEPPER + space::SM;
     let resolved_size = panel.resolved_font_size(target);
     let reset = panel.clone();
     let inherit = if target == FontTarget::Unified {
@@ -67,21 +69,20 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
         .flex_col()
         .modern_type(style::typography::SETTINGS_ROW)
         .py(px(dimension::SETTINGS_FONT_ROW_INSET_Y))
+        // Wrap against the space the form gives this row, not window(): GPUI
+        // Fast can report the hidden runner instead of the visible window.
         .child(
             view()
                 .flex_row()
                 .flex_wrap()
                 .items_start()
                 .gap(px(dimension::SETTINGS_SECTION_GAP))
-                .style_when(
-                    || window().width.0 <= dimension::SETTINGS_STACK_WINDOW,
-                    |s| s.flex_col().items_stretch(),
-                )
                 .child(
                     view()
                         .flex_col()
-                        .flex_1()
-                        .min_w(px(dimension::SETTINGS_LABEL_MIN))
+                        .w(px(dimension::SETTINGS_LABEL_MIN))
+                        .flex_grow(1.0)
+                        .min_w(px(0.0))
                         .max_w(percentage(1.0))
                         .child(
                             text(move || copy.text(title))
@@ -92,25 +93,17 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                 .child(
                     view()
                         .flex_row()
+                        .flex_wrap()
                         .items_start()
                         .gap(px(space::SM))
-                        .style_when(
-                            || window().width.0 <= dimension::SETTINGS_FONT_STEPPER_STACK_WINDOW,
-                            |s| s.flex_col().items_stretch(),
-                        )
-                        .w(px(dimension::SETTINGS_FONT_SELECT
-                            + dimension::SETTINGS_FONT_STEPPER
-                            + space::SM))
+                        .w(px(controls_width))
                         .max_w(percentage(1.0))
                         .min_w(px(0.0))
-                        .style_when(
-                            || window().width.0 <= dimension::SETTINGS_STACK_WINDOW,
-                            |s| s.w_full(),
-                        )
                         .child(
                             view()
                                 .flex_col()
-                                .flex_1()
+                                .w(px(dimension::SETTINGS_FONT_SELECT))
+                                .flex_grow(1.0)
                                 .max_w(percentage(1.0))
                                 .min_w(px(0.0))
                                 .gap(px(space::SM))

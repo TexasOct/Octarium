@@ -1015,7 +1015,6 @@ pub mod dimension {
     pub const SETTINGS_FONT_ROW_INSET_Y: f32 = 16.0;
     pub const SETTINGS_FONT_SELECT: f32 = 244.0;
     pub const SETTINGS_FONT_STEPPER: f32 = 104.0;
-    pub const SETTINGS_FONT_STEPPER_STACK_WINDOW: f32 = 480.0;
     pub const SETTINGS_VALUE_HEIGHT: f32 = 38.0;
     pub const SETTINGS_FONT_SELECT_INSET_Y: f32 = 8.0;
     pub const SETTINGS_FONT_SELECT_INSET_X: f32 = 12.0;

@@ -95,9 +95,6 @@ These iTerm2-parity items are blocked by the current `nsh-base Terminal` /
   the whole buffer (`text()`); the selection lives inside the component. Check for
   a selection accessor or select-all action before adding app bindings.
 
-The recorded checks (what each API offers today and how to verify a change) live
-in [docs/plans/terminal-nsh-capability-checklist.md](../../docs/plans/terminal-nsh-capability-checklist.md).
-
 ## Try the Termini renderer (macOS 14+)
 
 From the repository root:

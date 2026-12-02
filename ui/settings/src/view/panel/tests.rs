@@ -884,32 +884,53 @@ fn terminal_font_stepper_validates_input_and_keeps_its_geometry() {
         .clone();
     let selector = ui.target(&selector_label);
     let stepper = ui.parents[&input];
-    for (window_width, content_width) in [(1440.0, 1120.0), (560.0, 524.0), (320.0, 284.0)] {
-        let window = nsh_core::Size::new(Points(window_width), Points(1800.0));
+    for (viewport_width, runner, side_by_side) in [
+        (1120.0, (1440.0, 1800.0), true),
+        // With the directory beside it, the font row has less than 356 pt.
+        (784.0, (820.0, 1800.0), false),
+        (284.0, (320.0, 1800.0), false),
+        // GPUI Fast reports the invisible runner, not the window laid out by Core.
+        (1120.0, (1.0, 1.0), true),
+        (284.0, (1.0, 1.0), false),
+        (1120.0, (1.0, 1.0), true),
+    ] {
+        ui.core
+            .set_viewport(nsh_core::Size::new(Points(viewport_width), Points(1800.0)));
         ui.core.set_environment(nsh_core::element::Environment {
-            window,
+            window: nsh_core::Size::new(Points(runner.0), Points(runner.1)),
             ..Default::default()
         });
-        ui.core
-            .set_viewport(nsh_core::Size::new(Points(content_width), Points(1800.0)));
         ui.commit();
         let trigger = ui.core.measure(selector).unwrap();
         let step = ui.core.measure(stepper).unwrap();
         assert_eq!(step.frame.size.width.0, dimension::SETTINGS_FONT_STEPPER);
-        if window_width > dimension::SETTINGS_FONT_STEPPER_STACK_WINDOW {
-            assert_eq!(
-                trigger.page.y, step.page.y,
-                "{window_width}: {trigger:?} / {step:?}"
+        let context =
+            format!("viewport {viewport_width}, runner {runner:?}: {trigger:?} / {step:?}");
+        if side_by_side {
+            assert_eq!(trigger.page.y, step.page.y, "{context}");
+            assert!(
+                trigger.page.x.0 + trigger.frame.size.width.0 <= step.page.x.0,
+                "{context}"
             );
-            assert!(trigger.page.x.0 + trigger.frame.size.width.0 <= step.page.x.0);
+            assert_eq!(
+                trigger.frame.size.width.0,
+                dimension::SETTINGS_FONT_SELECT,
+                "{context}"
+            );
         } else {
-            assert!(step.page.y.0 >= trigger.page.y.0 + trigger.frame.size.height.0);
+            assert!(
+                step.page.y.0 >= trigger.page.y.0 + trigger.frame.size.height.0,
+                "{context}"
+            );
         }
-        assert_eq!(trigger.frame.size.height, step.frame.size.height);
-        assert!(step.page.x.0 + step.frame.size.width.0 <= content_width);
-        if window_width > dimension::SETTINGS_STACK_WINDOW {
-            assert_eq!(trigger.frame.size.width.0, dimension::SETTINGS_FONT_SELECT);
-        }
+        assert_eq!(
+            trigger.frame.size.height, step.frame.size.height,
+            "{context}"
+        );
+        assert!(
+            step.page.x.0 + step.frame.size.width.0 <= viewport_width,
+            "{context}"
+        );
     }
 }
 

@@ -100,7 +100,14 @@ fn reading_styles_with<F: Fn() -> style::TypeRole + Copy + 'static>(
                 .ps(px(space::LG))
                 .text_color(style::color(ColorRole::Body)),
         ),
-        code_block: part(base().w_full().min_w(px(0.0)).modern_card()),
+        // Leave room around the block frame without changing text spacing.
+        code_block: part(
+            base()
+                .w_full()
+                .min_w(px(0.0))
+                .my(px(space::SM))
+                .modern_card(),
+        ),
         code_block_scroll: part(base().w_full().min_w(px(0.0))),
         code_block_code: part(
             typed(typography::CODE)
@@ -109,7 +116,12 @@ fn reading_styles_with<F: Fn() -> style::TypeRole + Copy + 'static>(
                 .py(px(space::SM)),
         ),
         // Keep the native column sizing, alignment and horizontal scroller.
-        table: part(typed(typography::BODY).w_full().min_w(px(0.0))),
+        table: part(
+            typed(typography::BODY)
+                .w_full()
+                .min_w(px(0.0))
+                .my(px(space::SM)),
+        ),
         // Constrain the viewport, not the intrinsic grid tracks. The grid
         // remains scrollable out to the final column at split-pane widths.
         table_scroll: part(base().w_full().min_w(px(0.0))),

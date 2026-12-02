@@ -2,6 +2,65 @@
 use super::*;
 
 #[test]
+fn markdown_code_and_table_have_external_spacing() {
+    use nsh_base::text_view::text_view;
+    use nsh_core::{ApproxTextEngine, Core, MountItem, Points, Size, element::Root, prelude::*};
+    use octarium_ui_theme::style::space;
+    use std::collections::HashMap;
+
+    const SOURCE: &str =
+        "Before\n\n```\nSample code\n```\n\n| Header |\n| --- |\n| Table value |\n\nAfter";
+
+    #[component]
+    fn Preview() -> impl IntoElement {
+        text_view()
+            .document(Some(prepare(SOURCE.into()).document().clone()))
+            .styles(file_reading_styles())
+    }
+
+    let mut core = Core::new(ApproxTextEngine, Size::new(Points(400.0), Points(600.0)));
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<Preview>(|| ()));
+    let mut frames = HashMap::new();
+    let mut parents = HashMap::new();
+    let mut texts = HashMap::new();
+    for item in core.commit().unwrap().items {
+        match item {
+            MountItem::Frame { id, frame } => {
+                frames.insert(id, frame);
+            }
+            MountItem::Insert { parent, child, .. } => {
+                parents.insert(child, parent);
+            }
+            MountItem::Text { id, text, .. } => {
+                texts.insert(text.text.clone(), id);
+            }
+            _ => {}
+        }
+    }
+    let path = |text: &str| {
+        let mut ids = vec![texts[text]];
+        while let Some(parent) = parents.get(ids.last().unwrap()) {
+            ids.push(*parent);
+        }
+        ids.reverse();
+        ids
+    };
+    let prose = path("After");
+    for marker in ["Sample code", "Table value"] {
+        let block = path(marker);
+        let common = prose.iter().zip(&block).take_while(|(a, b)| a == b).count();
+        let row = frames[&block[common]];
+        let content = frames[&block[common + 1]];
+        assert!(content.origin.y.0 >= space::SM, "{marker}: top margin");
+        assert!(
+            row.size.height.0 - content.origin.y.0 - content.size.height.0 >= space::SM,
+            "{marker}: bottom margin"
+        );
+    }
+}
+
+#[test]
 fn native_alert_first_paragraph_keeps_canonical_reference_compensation() {
     use nsh_base::text_view::{Alert, Block, Inline};
 
