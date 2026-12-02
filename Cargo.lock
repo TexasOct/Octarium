@@ -4326,7 +4326,8 @@ dependencies = [
 [[package]]
 name = "nsh-base"
 version = "0.8.0"
-source = "git+https://github.com/TexasOct/nsh.git?rev=80a76a3e94655a4294f8df62b8aa524b6667ae0f#80a76a3e94655a4294f8df62b8aa524b6667ae0f"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3b10a3d1c9d55fb34516d7d7d32d0c5b97f4c6822501d53a165f905c691a6631"
 dependencies = [
  "chrono",
  "html5ever",
@@ -4351,7 +4352,8 @@ dependencies = [
 [[package]]
 name = "nsh-core"
 version = "0.8.0"
-source = "git+https://github.com/TexasOct/nsh.git?rev=80a76a3e94655a4294f8df62b8aa524b6667ae0f#80a76a3e94655a4294f8df62b8aa524b6667ae0f"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1b66be38948f3ac337e4caef469810de9eb0b61e58baf2caaf1f4aa5b19ddd3b"
 dependencies = [
  "cap-std",
  "crc32fast",
@@ -4386,7 +4388,8 @@ dependencies = [
 [[package]]
 name = "nsh-engine"
 version = "0.8.0"
-source = "git+https://github.com/TexasOct/nsh.git?rev=80a76a3e94655a4294f8df62b8aa524b6667ae0f#80a76a3e94655a4294f8df62b8aa524b6667ae0f"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1b836b8d08c986b5ca47093517d2e28268d94335acebe87b11f81fc830c73b94"
 dependencies = [
  "crossbeam-channel",
  "env_filter",
@@ -4404,7 +4407,8 @@ dependencies = [
 [[package]]
 name = "nsh-ios-app"
 version = "0.8.0"
-source = "git+https://github.com/TexasOct/nsh.git?rev=80a76a3e94655a4294f8df62b8aa524b6667ae0f#80a76a3e94655a4294f8df62b8aa524b6667ae0f"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6b94b3fea4bef3ee92f6a2c04ac8b15d6736aea006b54fe603ce76c80a49d2b0"
 dependencies = [
  "log",
  "nsh-base",
@@ -4416,7 +4420,8 @@ dependencies = [
 [[package]]
 name = "nsh-macros"
 version = "0.8.0"
-source = "git+https://github.com/TexasOct/nsh.git?rev=80a76a3e94655a4294f8df62b8aa524b6667ae0f#80a76a3e94655a4294f8df62b8aa524b6667ae0f"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "68312f401ea066b383fcd86095106f219128a182419ea3123b6b74265b180f03"
 dependencies = [
  "imagesize 0.15.0",
  "proc-macro2",
@@ -4429,7 +4434,8 @@ dependencies = [
 [[package]]
 name = "nsh-platform-apple"
 version = "0.8.0"
-source = "git+https://github.com/TexasOct/nsh.git?rev=80a76a3e94655a4294f8df62b8aa524b6667ae0f#80a76a3e94655a4294f8df62b8aa524b6667ae0f"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "83ce76b7900d0ed22324a4f4eb5c015fe624bc17548f12138d3be819fed7f7c7"
 dependencies = [
  "block2 0.6.2",
  "cc",
@@ -4454,7 +4460,8 @@ dependencies = [
 [[package]]
 name = "nsh-platform-gpui"
 version = "0.8.0"
-source = "git+https://github.com/TexasOct/nsh.git?rev=80a76a3e94655a4294f8df62b8aa524b6667ae0f#80a76a3e94655a4294f8df62b8aa524b6667ae0f"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fdae9cb5595a1ec6df1459b5bb94c31d71a236aaf2a8e20949aa736fbe02460b"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4488,7 +4495,8 @@ dependencies = [
 [[package]]
 name = "nsh-platform-ios"
 version = "0.8.0"
-source = "git+https://github.com/TexasOct/nsh.git?rev=80a76a3e94655a4294f8df62b8aa524b6667ae0f#80a76a3e94655a4294f8df62b8aa524b6667ae0f"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a0e10afa1a2d7cf285adb8e4fdcf4bab1408979bfd38a7559b7564d4570581f2"
 dependencies = [
  "block2 0.6.2",
  "dispatch2",
@@ -4516,7 +4524,8 @@ dependencies = [
 [[package]]
 name = "nsh-platform-macos"
 version = "0.8.0"
-source = "git+https://github.com/TexasOct/nsh.git?rev=80a76a3e94655a4294f8df62b8aa524b6667ae0f#80a76a3e94655a4294f8df62b8aa524b6667ae0f"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b216d5cda484c4898a8ff5a0ef6c735840fcece7d53e0b23574c15f56dc54606"
 dependencies = [
  "block2 0.6.2",
  "crossbeam-channel",
