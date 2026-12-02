@@ -1,7 +1,7 @@
 //! Text-only projection of daemon evidence. No screen or elapsed-time guesses.
 use octarium_api::terminal_agents::{
-    TerminalAgentCoverage as Coverage, TerminalAgentKind as Kind,
-    TerminalAgentLifecycle as Lifecycle, TerminalAgentSnapshot, TerminalAgentWork as Work,
+    TerminalAgentCoverage as Coverage, TerminalAgentLifecycle as Lifecycle, TerminalAgentSnapshot,
+    TerminalAgentWork as Work,
 };
 
 use crate::controller::TerminalState;
@@ -14,12 +14,7 @@ pub(super) fn title(
     if state == TerminalState::Running
         && let Some(agent) = agent
     {
-        let product = match agent.kind {
-            Kind::ClaudeCode => "Claude Code",
-            Kind::Codex => "Codex",
-            Kind::OpenCode => "OpenCode",
-            Kind::Pi => "Pi",
-        };
+        let product = agent.kind.name();
         return agent
             .session_name
             .as_ref()
@@ -70,7 +65,10 @@ pub(super) fn state(
 
 #[cfg(test)]
 mod tests {
-    use octarium_api::{BackendId, ServiceId, WorkspaceKey, terminal_agents::TerminalAgentRunId};
+    use octarium_api::{
+        BackendId, ServiceId, WorkspaceKey,
+        terminal_agents::{TerminalAgentKind, TerminalAgentRunId},
+    };
     use octarium_domain::workspace::{WorkspaceId, WorkspaceTerminalId};
 
     use super::*;
@@ -90,7 +88,7 @@ mod tests {
                 backend,
                 workspace: WorkspaceId::new(),
             },
-            Kind::ClaudeCode,
+            TerminalAgentKind::ClaudeCode,
         );
         agent.lifecycle = Lifecycle::Alive;
         agent

@@ -8,8 +8,8 @@ authored Claude or Pi fills into the generic icon color.
 
 ## Adapted agents
 
-These four are drawn by `octarium-ui-theme` and belong to an adapted
-`TerminalAgentKind`, so they also appear on terminal tabs and session marks.
+The following marks are bundled directly from the products. They represent
+adapted `TerminalAgentKind` variants and appear on terminal tabs and session marks.
 
 - `claude-code.svg`: Claude starburst, from <https://claude.ai/favicon.svg>.
   Brand color `#D97757` is kept.
@@ -29,10 +29,9 @@ Agent marks were fetched 2026-11-02, except Pi on 2026-11-03.
 Every other file is the icon the [ACP registry](https://agentclientprotocol.com/registry)
 publishes for that agent, byte for byte, fetched 2026-11-27 from
 `https://raw.githubusercontent.com/agentclientprotocol/registry/main/<id>/icon.svg`.
-The file stem is the registry id and is the mark's primary key. These marks are
-display-only: the daemon cannot drive the agent yet, so the client shows its
-artwork but never offers to launch it. Registry icons use `currentColor`
-throughout, so they inherit the surrounding foreground.
+The file stem is the registry id and is the mark's primary key. Registry icons
+use `currentColor`, so they inherit the surrounding foreground. A registry mark
+appears in Terminal Profiles only if it maps to an adapted terminal kind.
 
 - `antigravity-acp.svg` is also the mark for the registered `agy` product.
 - `github-copilot.svg` covers the registry's identical `github-copilot-cli`

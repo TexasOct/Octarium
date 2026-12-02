@@ -512,11 +512,56 @@ test("Pi rejects a missing-file replacement session instead of accepting prompt 
   await valid.emit("session_start", {}, loaded);
   const frame = await wire.next((f) => state(f) && f.session === "expected-session", mark);
   assert.equal(frame.transcript, undefined);
-  await writeFile(transcript, '{"type":"session","id":"expected-session"}
-');
+  await writeFile(transcript, '{"type":"session","id":"expected-session"}\n');
   const saved = await wire.next((f) => state(f) && f.transcript === transcript, mark);
   assert.equal(saved.session, "expected-session");
   assert.deepEqual(await valid.emit("input", {}, loaded), { action: "continue" });
+});
+
+test("Kilo observes only the selected route and requires explicit native status", async (t) => {
+  const wire = await transport(t, "KILO");
+  let dispose;
+  let status;
+  const route = { current: { name: "session", params: { sessionID: "selected" } } };
+  const session = { id: "selected", title: "A session" };
+  const questions = [];
+  const permissions = [];
+  const api = {
+    route,
+    state: { ready: true, session: {
+      get: (id) => id === session.id ? session : undefined,
+      status: (id) => id === session.id ? status : { type: "busy" },
+      question: () => questions,
+      permission: () => permissions,
+    } },
+    lifecycle: { onDispose: (fn) => { dispose = fn; } },
+  };
+  t.after(() => dispose?.());
+  await (await load("kilo/tui.mjs")).tui(api);
+  await wire.next((f) => f.event === "observer.lost");
+  assert.equal(wire.frames.some(state), false);
+
+  status = { type: "idle" };
+  const idle = await wire.next((f) => state(f) && !f.state.working);
+  assert.equal(idle.session, "selected");
+  assert.equal(idle.state.session_name, "A session");
+  status = { type: "busy" };
+  questions.push({ id: "choice" });
+  permissions.push({ id: "allow" });
+  const working = await wire.next((f) => state(f) && f.state.working);
+  assert.deepEqual(working.state.input, ["question:choice"]);
+  assert.deepEqual(working.state.permission, ["permission:allow"]);
+
+  status = { type: "retry" };
+  questions.length = 0;
+  permissions.length = 0;
+  const retrying = await wire.next((f) => state(f) && f.state.working && f.state.permission.length === 0);
+  assert.equal(retrying.state.last_turn, "in_progress");
+
+  route.current = { name: "home" };
+  const home = await wire.next((f) => state(f) && f.session === "");
+  assert.equal(home.state.working, false);
+  assert.deepEqual(home.state.permission, []);
 });
 
 test("Pi does not infer initial idle without the native isIdle API", async (t) => {

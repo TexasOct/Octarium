@@ -8,14 +8,37 @@ pub enum TerminalAgentKind {
     OpenCode,
     Codex,
     Pi,
+    Antigravity,
+    Kilo,
+    Cursor,
+    Copilot,
+    Droid,
 }
 impl TerminalAgentKind {
+    /// Built-in profiles in terminal menu order.
+    pub const ALL: &'static [Self] = &[
+        Self::ClaudeCode,
+        Self::Codex,
+        Self::OpenCode,
+        Self::Pi,
+        Self::Antigravity,
+        Self::Kilo,
+        Self::Cursor,
+        Self::Copilot,
+        Self::Droid,
+    ];
+
     pub fn name(self) -> &'static str {
         match self {
             Self::ClaudeCode => "Claude Code",
             Self::OpenCode => "OpenCode",
             Self::Codex => "Codex",
             Self::Pi => "Pi",
+            Self::Antigravity => "Antigravity",
+            Self::Kilo => "Kilo Code",
+            Self::Cursor => "Cursor",
+            Self::Copilot => "GitHub Copilot",
+            Self::Droid => "Factory Droid",
         }
     }
 }

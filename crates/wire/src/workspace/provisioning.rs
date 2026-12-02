@@ -81,6 +81,11 @@ pub enum WireTerminalAgentKind {
     OpenCode,
     Codex,
     Pi,
+    Antigravity,
+    Kilo,
+    Cursor,
+    Copilot,
+    Droid,
 }
 impl From<TerminalAgentKind> for WireTerminalAgentKind {
     fn from(value: TerminalAgentKind) -> Self {
@@ -89,6 +94,11 @@ impl From<TerminalAgentKind> for WireTerminalAgentKind {
             TerminalAgentKind::OpenCode => Self::OpenCode,
             TerminalAgentKind::Codex => Self::Codex,
             TerminalAgentKind::Pi => Self::Pi,
+            TerminalAgentKind::Antigravity => Self::Antigravity,
+            TerminalAgentKind::Kilo => Self::Kilo,
+            TerminalAgentKind::Cursor => Self::Cursor,
+            TerminalAgentKind::Copilot => Self::Copilot,
+            TerminalAgentKind::Droid => Self::Droid,
         }
     }
 }
@@ -99,6 +109,11 @@ impl From<WireTerminalAgentKind> for TerminalAgentKind {
             WireTerminalAgentKind::OpenCode => Self::OpenCode,
             WireTerminalAgentKind::Codex => Self::Codex,
             WireTerminalAgentKind::Pi => Self::Pi,
+            WireTerminalAgentKind::Antigravity => Self::Antigravity,
+            WireTerminalAgentKind::Kilo => Self::Kilo,
+            WireTerminalAgentKind::Cursor => Self::Cursor,
+            WireTerminalAgentKind::Copilot => Self::Copilot,
+            WireTerminalAgentKind::Droid => Self::Droid,
         }
     }
 }

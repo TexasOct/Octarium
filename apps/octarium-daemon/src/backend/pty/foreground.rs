@@ -274,11 +274,8 @@ fn binary(path: &str) -> &str {
 
 fn identify(executable: &str, arguments: &[String]) -> Option<TerminalAgentKind> {
     use TerminalAgentKind as Kind;
+    use octarium_terminal_agents::kind_for_program;
     match binary(executable) {
-        "claude" => Some(Kind::ClaudeCode),
-        "codex" => Some(Kind::Codex),
-        "opencode" => Some(Kind::OpenCode),
-        "pi" => Some(Kind::Pi),
         "node" | "nodejs" | "bun" => {
             // Only the script entry is inspected. Never search user arguments
             // (a prompt can contain any product name or path).
@@ -294,13 +291,7 @@ fn identify(executable: &str, arguments: &[String]) -> Option<TerminalAgentKind>
                 .parent()
                 .is_some_and(|parent| parent.ends_with("node_modules/.bin"))
             {
-                return match binary(script) {
-                    "claude" => Some(Kind::ClaudeCode),
-                    "codex" => Some(Kind::Codex),
-                    "opencode" => Some(Kind::OpenCode),
-                    "pi" => Some(Kind::Pi),
-                    _ => None,
-                };
+                return kind_for_program(binary(script));
             }
             if script.ends_with("/@anthropic-ai/claude-code/cli.js") {
                 Some(Kind::ClaudeCode)
@@ -315,7 +306,7 @@ fn identify(executable: &str, arguments: &[String]) -> Option<TerminalAgentKind>
                 None
             }
         }
-        _ => None,
+        program => kind_for_program(program),
     }
 }
 

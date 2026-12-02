@@ -177,12 +177,7 @@ fn keys_and_aliases_name_exactly_one_mark() {
 
 #[test]
 fn every_adapted_kind_owns_exactly_one_mark() {
-    for kind in [
-        TerminalAgentKind::ClaudeCode,
-        TerminalAgentKind::Codex,
-        TerminalAgentKind::OpenCode,
-        TerminalAgentKind::Pi,
-    ] {
+    for &kind in TerminalAgentKind::ALL {
         assert_eq!(adapted_mark(kind).adapted, Some(kind));
         assert_eq!(
             MARKS
@@ -225,12 +220,12 @@ fn agent_mark_recognizes_registered_native_and_acp_keys_only() {
 
 #[test]
 fn unadapted_agents_have_marks_without_becoming_adapted() {
-    // The daemon registers Antigravity as `agy`; its mark is display-only.
+    // The ACP registration and terminal profile share a brand, not a runtime.
     let antigravity = agent_mark("agy").expect("antigravity mark");
     assert_eq!(antigravity.key, "antigravity-acp");
     assert_eq!(agent_mark("antigravity-acp"), Some(antigravity));
-    assert_eq!(antigravity.adapted, None);
-    for key in ["gemini", "cursor", "goose", "qwen", "github-copilot"] {
+    assert_eq!(antigravity.adapted, Some(TerminalAgentKind::Antigravity));
+    for key in ["gemini", "goose", "qwen"] {
         let mark = agent_mark(key).expect("bundled mark");
         assert_eq!(mark.adapted, None, "{key} is not an adapted agent");
     }

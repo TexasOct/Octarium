@@ -89,12 +89,28 @@ pty.lookup / pty.mapping
 
 新增或扩展终端配置见 [Terminal Agent 接入指南](../agent-adapters.md#terminal-agent)。
 
-`octarium-terminal-agents` 把**原生 CLI 配置**关在一个适配器 crate 里：Claude Code、
-Codex、OpenCode、Pi。它不重新实现这些产品，只做三件事：
+`octarium-terminal-agents` 把**原生 CLI 配置**关在一个适配器 crate 里。Claude Code、
+Codex、OpenCode、Pi 支持启动、原生观察和精确恢复：
 
 1. **准备启动**：解析可执行文件、参数与环境，注入观察用的 helper；
 2. **精确恢复**：按产品自己的 resume 语法重建一条会话（`TerminalAgentResume`）；
 3. **观察**：把原生会话事件转换为 `TerminalAgentObservation`。
+
+工作区的 **终端配置**（Terminal Profiles）菜单还可启动下列 CLI。它们沿用原生登录和权限设置，
+监控只使用当前启动的原生状态或 hook，不从终端输出猜测。
+
+| 配置 | 可执行文件 | 绝对路径覆盖（daemon 环境） | 观察范围 |
+| --- | --- | --- | --- |
+| Antigravity | `agy` | `OCTARIUM_AGY_BIN` | 从原生状态栏读取当前会话标题、忙闲和明确的工具授权提示；保留自定义状态栏 |
+| Kilo Code | `kilo` | `OCTARIUM_KILO_BIN` | TUI 当前会话的忙闲、待处理输入/授权及标题；缺少状态或心跳超时则显示未知 |
+| Cursor | `cursor-agent` | `OCTARIUM_CURSOR_BIN` | 临时 Cursor 插件观察前台会话和提示提交；停止回调不代表已空闲 |
+| GitHub Copilot | `copilot` | `OCTARIUM_COPILOT_BIN` | 原生会话选择及提示提交；停止回调不代表已空闲 |
+| Factory Droid | `droid` | `OCTARIUM_DROID_BIN` | 进程级 hook 观察会话、提示提交和明确的用户中断；停止回调不代表已空闲 |
+
+未指定覆盖时，从 daemon 的启动 `PATH` 查找。观察受各适配器的版本门槛和原生 hook 可用性约束，且不会覆盖
+显式 `KILO_TUI_CONFIG`。新增配置不提供 Octarium 托管恢复。保存的标签仍可重新附着到
+正在运行的 PTY；进程结束后，可用原生 CLI 打开历史。普通终端也会尽力识别前台产品；进程身份
+不证明工作状态。
 
 约束：
 

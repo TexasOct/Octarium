@@ -585,14 +585,19 @@ pub fn terminal_turn_from_wire(
     })
 }
 
-/// Stable names for [`TerminalAgentKind`]. The domain enum is not serde, so the
-/// boundary spells the variants explicitly and refuses anything else.
+/// Stable names for [`TerminalAgentKind`]. The wire boundary spells the variants
+/// explicitly and refuses anything else.
 pub fn terminal_kind(kind: &TerminalAgentKind) -> Result<String, WireBackendError> {
     let name = match kind {
         TerminalAgentKind::Pi => "pi",
         TerminalAgentKind::Codex => "codex",
         TerminalAgentKind::ClaudeCode => "claude_code",
         TerminalAgentKind::OpenCode => "open_code",
+        TerminalAgentKind::Antigravity => "antigravity",
+        TerminalAgentKind::Kilo => "kilo",
+        TerminalAgentKind::Cursor => "cursor",
+        TerminalAgentKind::Copilot => "copilot",
+        TerminalAgentKind::Droid => "droid",
     };
     Ok(name.to_owned())
 }
@@ -603,6 +608,11 @@ pub fn terminal_kind_from_wire(kind: &str) -> Result<TerminalAgentKind, WireBack
         "codex" => Ok(TerminalAgentKind::Codex),
         "claude_code" => Ok(TerminalAgentKind::ClaudeCode),
         "open_code" => Ok(TerminalAgentKind::OpenCode),
+        "antigravity" => Ok(TerminalAgentKind::Antigravity),
+        "kilo" => Ok(TerminalAgentKind::Kilo),
+        "cursor" => Ok(TerminalAgentKind::Cursor),
+        "copilot" => Ok(TerminalAgentKind::Copilot),
+        "droid" => Ok(TerminalAgentKind::Droid),
         other => Err(WireBackendError::invalid(format!(
             "terminal agent kind {other}"
         ))),

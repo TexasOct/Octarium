@@ -565,7 +565,7 @@ fn add_menu(
             .disabled(true)
             .into_element(),
     ];
-    for kind in [Kind::ClaudeCode, Kind::Codex, Kind::OpenCode, Kind::Pi] {
+    for &kind in Kind::ALL {
         let pane = pane.clone();
         let scope = model.with_untracked(MenuScope::capture);
         menu.push(

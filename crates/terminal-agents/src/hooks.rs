@@ -2,7 +2,7 @@ use std::{
     io::{Read, Write},
     os::unix::net::UnixStream,
     path::Path,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use octarium_api::terminal_agents::{TerminalAgentKind, TerminalAgentObservation};
@@ -92,6 +92,7 @@ pub(crate) struct Receiver {
     inbox: crate::inbox::Inbox,
     token: String,
     codec: Codec,
+    fresh_until: Option<Instant>,
 }
 
 impl Receiver {
@@ -100,6 +101,7 @@ impl Receiver {
             inbox: crate::inbox::Inbox::bind(path, FRAME_LIMIT as usize)?,
             token,
             codec: Codec::new(kind),
+            fresh_until: None,
         })
     }
     pub(crate) fn enable_resume(&mut self) {
@@ -119,12 +121,37 @@ impl Receiver {
                 continue;
             };
             match serde_json::from_slice::<Frame>(&bytes) {
-                Ok(frame) if frame.token == self.token => result.extend(self.codec.decode(frame)),
+                Ok(frame) if frame.token == self.token => {
+                    let events = self.codec.decode(frame);
+                    self.track_snapshot(&events, Instant::now());
+                    result.extend(events);
+                }
                 _ => result.push(TerminalAgentObservation::Lost),
             }
         }
+        if self.expire_snapshot(Instant::now()) {
+            result.push(TerminalAgentObservation::Lost);
+        }
         result.extend(self.codec.poll_name());
         result
+    }
+
+    fn track_snapshot(&mut self, events: &[TerminalAgentObservation], now: Instant) {
+        use TerminalAgentObservation as O;
+        if self.codec.expects_kilo_heartbeat()
+            && events.iter().any(|e| matches!(e, O::State { .. }))
+        {
+            // Kilo renews an unchanged checkpoint every two seconds.
+            self.fresh_until = Some(now + Duration::from_secs(6));
+        }
+    }
+
+    fn expire_snapshot(&mut self, now: Instant) -> bool {
+        if self.fresh_until.is_some_and(|deadline| now >= deadline) {
+            self.fresh_until = None;
+            return true;
+        }
+        false
     }
 }
 
@@ -185,6 +212,7 @@ pub fn run_hook_helper() -> bool {
     let (Some(socket), Some(token)) = (args.next(), args.next()) else {
         return true;
     };
+    let format = args.next();
     let mut input = Vec::new();
     let read = std::io::stdin()
         .take(512 * 1024 + 1)
@@ -192,7 +220,13 @@ pub fn run_hook_helper() -> bool {
     let frame = if read.is_ok() && input.len() <= 512 * 1024 {
         serde_json::from_slice::<serde_json::Value>(&input)
             .ok()
-            .map(|value| frame_from_hook(&value, token.to_string_lossy().into_owned()))
+            .map(|value| {
+                let token = token.to_string_lossy().into_owned();
+                match format.as_deref().and_then(|format| format.to_str()) {
+                    None => frame_from_hook(&value, token),
+                    Some(format) => native_frame(format, &value, token),
+                }
+            })
     } else {
         None
     };
@@ -208,6 +242,103 @@ pub fn run_hook_helper() -> bool {
         }
     }
     true
+}
+
+fn native_frame(format: &str, value: &serde_json::Value, token: String) -> Frame {
+    let field = |key: &str| value.get(key).and_then(serde_json::Value::as_str);
+    let id = |key| field(key).filter(|id| valid_native_id(id));
+    if format.starts_with("cursor:")
+        && value.get("is_background_agent").and_then(|v| v.as_bool()) == Some(true)
+    {
+        return Frame {
+            token,
+            ..Default::default()
+        };
+    }
+    let (event, session) = match format {
+        "antigravity-status" => return agy_status(value, token),
+        "copilot:sessionStart" => ("NativeStart", id("sessionId")),
+        "copilot:userPromptSubmitted" => ("NativeWorking", id("sessionId")),
+        "copilot:agentStop" => ("NativeStop", id("sessionId")),
+        "copilot:sessionEnd" => ("NativeEnd", id("sessionId")),
+        // Use the common conversation identity across events. An event-specific
+        // session_id isn't necessarily the same identifier.
+        "cursor:sessionStart" => ("NativeStart", id("conversation_id")),
+        "cursor:beforeSubmitPrompt" => ("NativeWorking", id("conversation_id")),
+        "cursor:stop" => ("NativeStop", id("conversation_id")),
+        "cursor:sessionEnd" => ("NativeEnd", id("conversation_id")),
+        "droid:SessionStart"
+            if matches!(field("source"), Some("startup" | "resume" | "clear"))
+                && field("calling_session_id").is_none_or(str::is_empty) =>
+        {
+            ("NativeStart", id("session_id"))
+        }
+        "droid:UserPromptSubmit" => ("NativeWorking", id("session_id")),
+        "droid:Stop" => ("NativeStop", id("session_id")),
+        "droid:SessionEnd" => ("NativeEnd", id("session_id")),
+        "droid:Notification" if field("notification_type") == Some("idle_prompt") => {
+            ("NativeInterrupted", id("session_id"))
+        }
+        _ => ("", None),
+    };
+    Frame {
+        token,
+        event: event.into(),
+        session: session.unwrap_or_default().into(),
+        ..Default::default()
+    }
+}
+
+fn valid_native_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 256 && !id.chars().any(char::is_control)
+}
+
+fn agy_status(value: &serde_json::Value, token: String) -> Frame {
+    let session = value.get("conversation_id").and_then(|v| v.as_str());
+    let status = value.get("agent_state").and_then(|v| v.as_str());
+    let permission = value
+        .get("tool_confirmation_pending")
+        .and_then(|v| v.as_bool())
+        == Some(true);
+    let mut frame = Frame {
+        token,
+        event: "NativeStatus".into(),
+        ..Default::default()
+    };
+    let Some(session) = session else { return frame };
+    if session.is_empty() && status.is_some() {
+        frame.event = "NativeNoConversation".into();
+    }
+    if !valid_native_id(session) {
+        return frame;
+    }
+    frame.session = session.into();
+    frame.name = Some(
+        value
+            .get("conversation_title")
+            .and_then(|v| v.as_str())
+            .and_then(crate::names::clean),
+    );
+    // `reviewing` alone doesn't identify a permission wait. The explicit flag does.
+    let working = match status {
+        Some("working" | "tool_use") => true,
+        Some("idle") => permission,
+        Some("reviewing") if permission => true,
+        _ => return frame,
+    };
+    frame.event = "observer.state".into();
+    frame.state = Some(CurrentState {
+        working,
+        input: Vec::new(),
+        permission: if permission {
+            vec!["agy-tool-confirmation".into()]
+        } else {
+            Vec::new()
+        },
+        last_turn: ObservedTurn::Unknown,
+        session_name: frame.name.take(),
+    });
+    frame
 }
 
 pub(crate) fn frame_from_hook(value: &serde_json::Value, token: String) -> Frame {
@@ -241,10 +372,40 @@ pub(crate) fn frame_from_hook(value: &serde_json::Value, token: String) -> Frame
 }
 
 #[cfg(test)]
+mod observation_scenarios;
+
+#[cfg(test)]
 mod tests {
     use std::os::unix::net::UnixStream;
 
     use super::*;
+
+    #[test]
+    fn kilo_heartbeat_expires_once_and_a_fresh_snapshot_rearms_it() {
+        use TerminalAgentObservation as O;
+
+        let root = tempfile::tempdir().unwrap();
+        let mut receiver = Receiver::bind(
+            &root.path().join("sock"),
+            "token".into(),
+            TerminalAgentKind::Kilo,
+        )
+        .unwrap();
+        let now = Instant::now();
+        let snapshot = [O::State {
+            working: false,
+            input: vec![],
+            permission: vec![],
+            last_turn: octarium_api::terminal_agents::TerminalAgentTurn::Unknown,
+        }];
+        receiver.track_snapshot(&snapshot, now);
+        assert!(!receiver.expire_snapshot(now + Duration::from_secs(5)));
+        assert!(receiver.expire_snapshot(now + Duration::from_secs(6)));
+        assert!(!receiver.expire_snapshot(now + Duration::from_secs(7)));
+        receiver.track_snapshot(&snapshot, now + Duration::from_secs(8));
+        assert!(!receiver.expire_snapshot(now + Duration::from_secs(9)));
+        assert!(receiver.expire_snapshot(now + Duration::from_secs(14)));
+    }
 
     fn send(path: &Path, bytes: &[u8]) {
         let mut stream = UnixStream::connect(path).unwrap();

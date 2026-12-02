@@ -372,13 +372,7 @@ pub fn terminal_tab_label(
 }
 
 pub fn agent_product_name(kind: TerminalAgentKind) -> &'static str {
-    use TerminalAgentKind as K;
-    match kind {
-        K::ClaudeCode => "Claude Code",
-        K::Codex => "Codex",
-        K::OpenCode => "OpenCode",
-        K::Pi => "Pi",
-    }
+    kind.name()
 }
 
 fn agent_label(copy: &mut I18n, agent: &TerminalAgentSnapshot) -> (String, String) {

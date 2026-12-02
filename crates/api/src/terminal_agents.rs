@@ -109,6 +109,8 @@ pub type TerminalAgentStates = Vec<Arc<TerminalAgentSnapshot>>;
 pub enum TerminalAgentObservation {
     Started,
     StartFailed,
+    /// Native selection changed, without evidence of readiness or a turn outcome.
+    SessionSelected,
     /// Replaces the selected native session's display name, including a clear.
     /// This is independent of activity, coverage and last-turn evidence.
     SessionName {

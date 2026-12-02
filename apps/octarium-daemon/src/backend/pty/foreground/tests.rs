@@ -27,6 +27,31 @@ fn recognizes_only_product_executables_or_known_script_entries() {
     assert_eq!(identify("/bin/codex", &[]), Some(Kind::Codex));
     assert_eq!(identify("/bin/opencode", &[]), Some(Kind::OpenCode));
     assert_eq!(identify("/bin/pi", &[]), Some(Kind::Pi));
+    for (binary, kind) in [
+        ("agy", Kind::Antigravity),
+        ("kilo", Kind::Kilo),
+        ("cursor-agent", Kind::Cursor),
+        ("copilot", Kind::Copilot),
+        ("droid", Kind::Droid),
+    ] {
+        assert_eq!(identify(&format!("/bin/{binary}"), &[]), Some(kind));
+        assert_eq!(
+            identify(
+                "/bin/node",
+                &["node".into(), format!("/pkg/node_modules/.bin/{binary}")]
+            ),
+            Some(kind)
+        );
+        assert_eq!(
+            identify(
+                "/bin/node",
+                &["node".into(), "/tmp/cli.js".into(), binary.into()]
+            ),
+            None
+        );
+    }
+    assert_eq!(identify("/bin/agent", &[]), None);
+    assert_eq!(identify("/bin/gemini", &[]), None);
     for entry in [
         "/pkg/@earendil-works/pi-coding-agent/dist/bundle/cli.js",
         "/pkg/@mariozechner/pi-coding-agent/dist/cli.js",

@@ -1,8 +1,10 @@
 # octarium-terminal-agents
 
 Native agent CLI configuration confined to one adapter crate. It prepares launches,
-performs exact resume and reports observations for terminals running Claude Code,
-Codex, OpenCode or Pi.
+performs exact resume and reports observations for Claude Code, Codex, OpenCode
+and Pi. Kilo, Copilot, Antigravity, Cursor, and Droid observe different subsets
+of native TUI signals without managed resume. See the
+[terminal profile contract](../../docs/business/code-and-terminal.md#终端内的-agent-cli).
 
 **Layer**: L2. Daemon-side; depends on `octarium-api` only.
 
@@ -30,6 +32,23 @@ Codex, OpenCode or Pi.
 - Startup and probe budgets are explicit; a timeout is reported as unavailable.
 
 ## Verify
+
+The [observation scenarios](src/hooks/observation_scenarios.rs) replay a CLI's
+native hook payloads through the production socket receiver. Implement
+`ObservationScenario` with a profile kind and ordered `Step`s. Each step names
+an action, supplies the native payload, and states the exact observations to
+expect (`[]` means ignore it). `HookLifecycle` shares the session contract across
+Cursor, Droid, and Copilot; Antigravity's status snapshots and Droid's
+notifications have their own scenarios. A failure identifies the profile and
+step. This is an offline replay, not a test that the live CLI emits the hooks.
+
+Run just this suite with:
+
+```sh
+cargo nextest run -p octarium-terminal-agents --lib --locked --offline -E 'test(observation_scenarios)'
+```
+
+Run all crate tests with:
 
 ```sh
 cargo nextest run -p octarium-terminal-agents --lib

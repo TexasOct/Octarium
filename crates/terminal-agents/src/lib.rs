@@ -27,6 +27,14 @@ pub use adapter::TerminalAgentResume;
 pub use hooks::run_hook_helper;
 pub use shell::{ObservedShellAgent, ShellIntegration, run_shell_helper};
 
+/// Identify a built-in profile by its native executable basename.
+pub fn kind_for_program(program: &str) -> Option<TerminalAgentKind> {
+    TerminalAgentKind::ALL
+        .iter()
+        .copied()
+        .find(|&kind| adapter(kind).program().program == program)
+}
+
 /// Cold CLI launchers can need several seconds before answering `--version`.
 const VERSION_PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -36,8 +44,8 @@ pub struct PreparedAgent {
     executable: PathBuf,
     arguments: Vec<OsString>,
     environment: Vec<(OsString, OsString)>,
-    receiver: hooks::Receiver,
-    _directory: TempDir,
+    receiver: Option<hooks::Receiver>,
+    _directory: Option<TempDir>,
     supported: bool,
     restore_context: Option<restore::Context>,
 }
@@ -74,12 +82,13 @@ impl PreparedAgent {
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Self, String> {
         let mut prepared = Self::prepare_with(kind, helper, None, cancelled)?;
-        prepared.restore_context = Some(restore::Context::capture(
-            kind,
-            prepared.executable(),
-            root,
-        )?);
-        prepared.receiver.enable_resume();
+        if prepared.supported && adapter(kind).can_restore() {
+            let context = restore::Context::capture(kind, prepared.executable(), root)?;
+            if let Some(receiver) = &mut prepared.receiver {
+                receiver.enable_resume();
+            }
+            prepared.restore_context = Some(context);
+        }
         check_cancelled(cancelled)?;
         Ok(prepared)
     }
@@ -104,6 +113,9 @@ impl PreparedAgent {
         let kind = saved
             .kind()
             .ok_or("unsupported terminal agent restore kind or version")?;
+        if !adapter(kind).can_restore() {
+            return Err(adapter::NO_RESUME.into());
+        }
         let (context, session) = restore::decode(saved, root)?;
         let executable = resolve(&adapter(kind).program())?;
         if fs::canonicalize(&executable).map_err(|e| e.to_string())? != context.executable() {
@@ -132,8 +144,10 @@ impl PreparedAgent {
         ));
         prepared.environment.extend(context.environment());
         prepared.restore_context = Some(context);
-        prepared.receiver.expect_resume(session.id);
-        prepared.receiver.watch_resume_name(session.file.as_deref());
+        if let Some(receiver) = &mut prepared.receiver {
+            receiver.expect_resume(session.id);
+            receiver.watch_resume_name(session.file.as_deref());
+        }
         check_cancelled(cancelled)?;
         Ok(prepared)
     }
@@ -167,6 +181,21 @@ impl PreparedAgent {
     ) -> Result<Self, String> {
         check_cancelled(cancelled)?;
         let behavior = adapter(kind);
+        if !behavior.can_observe() {
+            let arguments = resume
+                .map(|target| behavior.resume_arguments(target))
+                .transpose()?
+                .unwrap_or_default();
+            return Ok(Self {
+                executable,
+                arguments,
+                environment: Vec::new(),
+                receiver: None,
+                _directory: None,
+                supported: false,
+                restore_context: None,
+            });
+        }
         let directory = tempfile::Builder::new()
             .prefix("octarium-agent-")
             .tempdir_in("/tmp")
@@ -197,8 +226,8 @@ impl PreparedAgent {
             executable,
             arguments,
             environment,
-            receiver,
-            _directory: directory,
+            receiver: Some(receiver),
+            _directory: Some(directory),
             supported,
             restore_context: None,
         })
@@ -217,7 +246,10 @@ impl PreparedAgent {
         self.supported
     }
     pub fn drain(&mut self) -> Vec<TerminalAgentObservation> {
-        let mut events = self.receiver.drain();
+        let Some(receiver) = &mut self.receiver else {
+            return Vec::new();
+        };
+        let mut events = receiver.drain();
         if let Some(context) = &self.restore_context {
             context.wrap(&mut events);
         }
@@ -457,6 +489,42 @@ mod tests {
     }
 
     #[test]
+    fn older_profiles_launch_without_observation() {
+        use TerminalAgentKind as K;
+
+        let directory = tempfile::tempdir().unwrap();
+        let program = version_script(directory.path(), "0.0.1");
+        let helper = directory.path().join("not-needed");
+        for (kind, binary, env) in [
+            (K::Antigravity, "agy", "OCTARIUM_AGY_BIN"),
+            (K::Kilo, "kilo", "OCTARIUM_KILO_BIN"),
+            (K::Cursor, "cursor-agent", "OCTARIUM_CURSOR_BIN"),
+            (K::Copilot, "copilot", "OCTARIUM_COPILOT_BIN"),
+            (K::Droid, "droid", "OCTARIUM_DROID_BIN"),
+        ] {
+            let spec = adapter(kind).program();
+            assert_eq!((spec.program, spec.env_override), (binary, env));
+            assert_eq!(kind_for_program(binary), Some(kind));
+            let mut prepared =
+                PreparedAgent::prepare_program(kind, program.clone(), &helper).unwrap();
+            assert_eq!(prepared.executable(), program);
+            assert!(prepared.arguments().is_empty());
+            assert!(prepared.environment().is_empty());
+            assert!(!prepared.supported());
+            assert!(prepared.drain().is_empty());
+
+            let saved = octarium_api::terminal_agents::TerminalAgentRestore::new(kind)
+                .with_locator(Some("invalid locator".into()));
+            assert_eq!(
+                PreparedAgent::restore(&saved, &helper, directory.path())
+                    .err()
+                    .as_deref(),
+                Some(adapter::NO_RESUME),
+            );
+        }
+    }
+
+    #[test]
     fn slow_version_probe_can_finish_before_the_startup_budget() {
         let root = tempfile::tempdir().unwrap();
         let executable = version_script(root.path(), "1.5.0");
@@ -593,6 +661,8 @@ mod tests {
         assert!(
             opencode
                 ._directory
+                .as_ref()
+                .unwrap()
                 .path()
                 .join("observer/server.js")
                 .is_file()

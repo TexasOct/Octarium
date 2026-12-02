@@ -42,7 +42,11 @@ macro_rules! marks {
 pub const MARKS: &[AgentMark] = marks![
     ("agoragentic-acp", None, []),
     ("amp-acp", None, ["amp"]),
-    ("antigravity-acp", None, ["agy", "antigravity"]),
+    (
+        "antigravity-acp",
+        Some(TerminalAgentKind::Antigravity),
+        ["agy", "antigravity"]
+    ),
     ("auggie", None, []),
     ("autohand", None, []),
     ("bob", None, []),
@@ -57,20 +61,36 @@ pub const MARKS: &[AgentMark] = marks![
     ("cortex-code", None, []),
     ("corust-agent", None, []),
     ("crow-cli", None, []),
-    ("cursor", None, ["cursor-agent", "cursor-cli"]),
+    (
+        "cursor",
+        Some(TerminalAgentKind::Cursor),
+        ["cursor-agent", "cursor-cli"]
+    ),
     ("deepagents", None, []),
     ("devin", None, []),
     ("dimcode", None, []),
-    ("factory-droid", None, ["droid", "factory"]),
+    (
+        "factory-droid",
+        Some(TerminalAgentKind::Droid),
+        ["droid", "factory"]
+    ),
     ("fast-agent", None, []),
     ("gemini", None, ["gemini-cli"]),
-    ("github-copilot", None, ["github-copilot-cli", "copilot"]),
+    (
+        "github-copilot",
+        Some(TerminalAgentKind::Copilot),
+        ["github-copilot-cli", "copilot"]
+    ),
     ("glm-acp-agent", None, ["glm"]),
     ("goose", None, []),
     ("grok-build", None, ["grok"]),
     ("harn", None, []),
     ("junie", None, ["jetbrains-junie"]),
-    ("kilo", None, ["kilo-code", "kilocode"]),
+    (
+        "kilo",
+        Some(TerminalAgentKind::Kilo),
+        ["kilo-code", "kilocode"]
+    ),
     ("kimchi", None, []),
     ("kimi", None, ["kimi-code", "kimi-cli"]),
     ("kiro", None, []),

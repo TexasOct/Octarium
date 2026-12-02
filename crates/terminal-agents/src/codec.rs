@@ -77,8 +77,34 @@ impl Codec {
             result.push(O::ResumeLocator { locator });
         }
     }
+    pub(crate) fn expects_kilo_heartbeat(&self) -> bool {
+        self.kind == TerminalAgentKind::Kilo
+    }
+
     pub fn decode(&mut self, frame: Frame) -> Vec<O> {
         let mut result = Vec::new();
+        if self.kind == TerminalAgentKind::Antigravity
+            && matches!(
+                frame.event.as_str(),
+                "NativeStatus" | "NativeNoConversation"
+            )
+        {
+            if !self.connected {
+                self.connected = true;
+                result.push(O::Connected { complete: false });
+            }
+            if frame.event == "NativeNoConversation" || !frame.session.is_empty() {
+                self.select_session(
+                    (!frame.session.is_empty()).then_some(frame.session),
+                    &mut result,
+                );
+            }
+            if let Some(name) = frame.name {
+                self.observe_name(name, &mut result);
+            }
+            result.push(O::Lost);
+            return result;
+        }
         if !frame.stream.is_empty() && frame.stream != self.stream {
             if frame.stream.len() > 64 || self.retired_streams.contains(&frame.stream) {
                 return result;
@@ -197,7 +223,7 @@ impl Codec {
         }
         if self.session.as_ref() != Some(&frame.session) {
             if (self.session.is_none() && self.adapter.adopts_session(&frame.event))
-                || frame.event == "SessionReady"
+                || self.adapter.selects_session(&frame.event)
             {
                 self.select_session(Some(frame.session.clone()), &mut result);
             } else {
@@ -232,11 +258,23 @@ impl Codec {
         } else {
             frame.request
         };
-        if let Some(observation) = self.adapter.observation(&frame.event) {
+        if self.uses_native_selection() && frame.event == "NativeEnd" {
+            self.select_session(None, &mut result);
+        } else if let Some(observation) = self.adapter.observation(&frame.event) {
             result.push(request_scoped(observation, &request));
         }
         result.extend(self.poll_name());
         result
+    }
+
+    fn uses_native_selection(&self) -> bool {
+        matches!(
+            self.kind,
+            TerminalAgentKind::Antigravity
+                | TerminalAgentKind::Copilot
+                | TerminalAgentKind::Cursor
+                | TerminalAgentKind::Droid
+        )
     }
 
     fn select_session(&mut self, session: Option<String>, result: &mut Vec<O>) {
@@ -244,6 +282,9 @@ impl Codec {
             let adopting_saved =
                 self.session.is_none() && session.is_some() && session == self.expected_resume;
             self.session = session;
+            if self.uses_native_selection() {
+                result.push(O::SessionSelected);
+            }
             if adopting_saved {
                 self.expected_resume = None;
             }

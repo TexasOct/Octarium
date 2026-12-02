@@ -87,6 +87,11 @@ pub enum WirePtyAgentKind {
     OpenCode,
     Codex,
     Pi,
+    Antigravity,
+    Kilo,
+    Cursor,
+    Copilot,
+    Droid,
 }
 impl From<octarium_api::terminal_agents::TerminalAgentKind> for WirePtyAgentKind {
     fn from(value: octarium_api::terminal_agents::TerminalAgentKind) -> Self {
@@ -96,6 +101,11 @@ impl From<octarium_api::terminal_agents::TerminalAgentKind> for WirePtyAgentKind
             K::OpenCode => Self::OpenCode,
             K::Codex => Self::Codex,
             K::Pi => Self::Pi,
+            K::Antigravity => Self::Antigravity,
+            K::Kilo => Self::Kilo,
+            K::Cursor => Self::Cursor,
+            K::Copilot => Self::Copilot,
+            K::Droid => Self::Droid,
         }
     }
 }
@@ -106,6 +116,11 @@ impl From<WirePtyAgentKind> for octarium_api::terminal_agents::TerminalAgentKind
             WirePtyAgentKind::OpenCode => Self::OpenCode,
             WirePtyAgentKind::Codex => Self::Codex,
             WirePtyAgentKind::Pi => Self::Pi,
+            WirePtyAgentKind::Antigravity => Self::Antigravity,
+            WirePtyAgentKind::Kilo => Self::Kilo,
+            WirePtyAgentKind::Cursor => Self::Cursor,
+            WirePtyAgentKind::Copilot => Self::Copilot,
+            WirePtyAgentKind::Droid => Self::Droid,
         }
     }
 }
@@ -171,6 +186,32 @@ impl WirePtyMapping {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_profiles_roundtrip_with_the_same_keys_across_wire_and_restore() {
+        use octarium_api::terminal_agents::{TerminalAgentKind, TerminalAgentRestore};
+
+        use crate::{ids, workspace::provisioning::WireTerminalAgentKind};
+
+        for &kind in TerminalAgentKind::ALL {
+            let key = ids::terminal_kind(&kind).unwrap();
+            assert_eq!(ids::terminal_kind_from_wire(&key).unwrap(), kind);
+            let encoded = serde_json::json!(key);
+            let pty = WirePtyAgentKind::from(kind);
+            assert_eq!(serde_json::to_value(pty).unwrap(), encoded);
+            let pty: WirePtyAgentKind = serde_json::from_value(encoded.clone()).unwrap();
+            assert_eq!(TerminalAgentKind::from(pty), kind);
+            let draft = WireTerminalAgentKind::from(kind);
+            assert_eq!(serde_json::to_value(draft).unwrap(), encoded);
+            let draft: WireTerminalAgentKind = serde_json::from_value(encoded.clone()).unwrap();
+            assert_eq!(TerminalAgentKind::from(draft), kind);
+            let saved = serde_json::to_value(TerminalAgentRestore::new(kind)).unwrap();
+            assert_eq!(saved["agent"], encoded);
+            let restored: TerminalAgentRestore = serde_json::from_value(saved).unwrap();
+            assert_eq!(restored.kind(), Some(kind));
+            assert!(restored.locator().is_none());
+        }
+    }
 
     #[test]
     fn output_prelude_is_additive_and_roundtrips_separately_from_cursors() {

@@ -315,6 +315,11 @@ impl Run {
         }
         let before = self.state.clone();
         match observation {
+            O::SessionSelected => {
+                self.waits.clear();
+                self.state.work = TerminalAgentWork::Unknown;
+                self.state.last_turn = TerminalAgentTurn::Unknown;
+            }
             O::ResumeLocator { locator } => {
                 self.state.resume_observed = true;
                 self.state.resume_locator = locator.filter(|value| {
@@ -810,6 +815,27 @@ mod tests {
         });
         assert_eq!(run.state.work, TerminalAgentWork::Ready);
         assert_eq!(run.state.last_turn, TerminalAgentTurn::Ended);
+    }
+
+    #[test]
+    fn native_session_change_resets_activity_without_claiming_readiness() {
+        use TerminalAgentObservation as O;
+
+        let mut run = run();
+        run.reduce(O::Connected { complete: false });
+        run.reduce(O::WaitingForPermission {
+            request: "previous".into(),
+        });
+        run.reduce(O::SessionSelected);
+        assert_eq!(run.state.work, TerminalAgentWork::Unknown);
+        assert_eq!(run.state.last_turn, TerminalAgentTurn::Unknown);
+        assert_eq!(run.state.coverage, TerminalAgentCoverage::Partial);
+        run.reduce(O::Working);
+        assert_eq!(run.state.work, TerminalAgentWork::Working);
+        run.reduce(O::Lost);
+        run.reduce(O::SessionSelected);
+        run.reduce(O::Working);
+        assert_eq!(run.state.work, TerminalAgentWork::Unknown);
     }
 
     #[test]

@@ -11,6 +11,10 @@ use serde_json::{Value, json};
 
 mod claude_code;
 mod codex;
+mod kilo;
+mod native_hooks;
+
+pub(crate) const NO_RESUME: &str = "this terminal profile does not support Octarium-managed resume";
 mod opencode;
 mod pi;
 
@@ -96,6 +100,10 @@ impl<'a> LaunchContext<'a> {
         )
     }
 
+    pub(crate) fn product_hook_command(&self, format: &str) -> String {
+        format!("{} {}", self.hook_command(), quote(format.as_ref()))
+    }
+
     pub(crate) fn hook_map(&self, events: &[&str]) -> Value {
         let command = self.hook_command();
         let mut hooks = serde_json::Map::new();
@@ -111,6 +119,12 @@ impl<'a> LaunchContext<'a> {
 
 pub(crate) trait TerminalAgentAdapter: Send + Sync {
     fn program(&self) -> ProgramSpec;
+    fn can_observe(&self) -> bool {
+        true
+    }
+    fn can_restore(&self) -> bool {
+        true
+    }
     fn version_supported(&self, version: &str) -> bool;
     fn configure(&self, launch: &mut LaunchContext<'_>) -> Result<(), String>;
     fn resume_arguments(&self, target: &TerminalAgentResume) -> Result<Vec<OsString>, String>;
@@ -136,6 +150,9 @@ pub(crate) trait TerminalAgentAdapter: Send + Sync {
         false
     }
     fn adopts_session(&self, event: &str) -> bool;
+    fn selects_session(&self, event: &str) -> bool {
+        event == "SessionReady"
+    }
     fn hook_session_name(&self, _frame: &crate::hooks::Frame) -> crate::names::Name {
         None
     }
@@ -174,6 +191,11 @@ pub(crate) fn adapter(kind: TerminalAgentKind) -> &'static dyn TerminalAgentAdap
         TerminalAgentKind::OpenCode => &OpenCode,
         TerminalAgentKind::Codex => &Codex,
         TerminalAgentKind::Pi => &Pi,
+        TerminalAgentKind::Antigravity => &native_hooks::Profile::Antigravity,
+        TerminalAgentKind::Kilo => &kilo::Kilo,
+        TerminalAgentKind::Cursor => &native_hooks::Profile::Cursor,
+        TerminalAgentKind::Copilot => &native_hooks::Profile::Copilot,
+        TerminalAgentKind::Droid => &native_hooks::Profile::Droid,
     }
 }
 
