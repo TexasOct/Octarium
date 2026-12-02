@@ -30,8 +30,6 @@ pub(in crate::nsh) fn git(state: ViewState, item: PaneItem, copy: TabCopy) -> An
             .git_intent(intent)
     });
     let toggle = state.clone();
-    let close_state = state.clone();
-    let close_item = item.clone();
     let navigation = state.clone();
     let workspace_model = state.model;
     let props: GitDockProps<_> = GitDockProps {
@@ -63,9 +61,6 @@ pub(in crate::nsh) fn git(state: ViewState, item: PaneItem, copy: TabCopy) -> An
                         };
                     });
                 }
-            }),
-            close: Rc::new(move || {
-                crate::nsh::window::pane::projection::Pane::new(&close_state).close(&close_item);
             }),
         },
         copy,

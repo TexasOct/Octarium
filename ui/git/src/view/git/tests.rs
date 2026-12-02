@@ -146,7 +146,6 @@ fn build_fixture(tiled: bool) -> impl IntoElement {
                 worktree_workspace: Rc::new(|_, _| None),
                 open_workspace: Rc::new(|_| {}),
                 toggle_maximized: Rc::new(|| {}),
-                close: Rc::new(move || tile.set(None)),
             },
             copy.read_only(),
         )

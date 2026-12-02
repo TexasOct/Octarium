@@ -6,7 +6,6 @@ use octarium_i18n::{I18n, message::MessageId};
 use octarium_ui_files::view::files::FILES_DRAWER;
 use octarium_ui_subagents::view::SUBAGENTS_DRAWER;
 use octarium_ui_surface::drawer::{Drawer, OptionItem, Slide};
-use octarium_ui_theme::style::{self, ColorRole};
 
 use crate::nsh::{
     ui::shell::layout::{AuxiliaryPage, Layout},
@@ -89,13 +88,6 @@ pub(crate) fn inspector_frame(
         copy,
     }
     .view(handle)
-    .style_when(
-        move || open.get() && layout.git_visible.get() && !layout.inspector_overlay.get(),
-        |s| {
-            s.bg(style::color(ColorRole::Chrome))
-                .border_color(style::color(ColorRole::InputBorder))
-        },
-    )
 }
 
 #[cfg(test)]

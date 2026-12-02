@@ -58,7 +58,6 @@ pub struct TileControls {
     pub worktree_workspace: WorktreeWorkspace,
     pub open_workspace: OpenWorkspace,
     pub toggle_maximized: Rc<dyn Fn()>,
-    pub close: Rc<dyn Fn()>,
 }
 
 pub fn pane<M: GitModel>(
@@ -190,56 +189,13 @@ pub fn pane<M: GitModel>(
     let show_graph = controls.open.clone();
     let maximize = controls.toggle_maximized.clone();
     let restore = controls.toggle_maximized.clone();
-    let close = controls.close.clone();
-    let header = view()
+    // Refresh and maximize live on the view selector row: the tile has no
+    // second header of its own.
+    let actions = view()
         .flex_row()
         .items_center()
-        .gap(px(space::SM))
-        .px(px(space::SM))
-        .h(px(dimension::PANE_HEADER))
         .flex_none()
-        .border_b(px(dimension::BORDER))
-        .bg(style::color(ColorRole::Chrome))
-        .border_color(style::color(ColorRole::SoftBorder))
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(space::XS))
-                .min_w(px(0.0))
-                .max_w(relative(0.62))
-                .modern_inset()
-                .border(px(dimension::BORDER))
-                .px(px(space::SM))
-                .py(px(space::XS))
-                .border_color(move || {
-                    style::color(if active.get() {
-                        ColorRole::InputBorder
-                    } else {
-                        ColorRole::SoftBorder
-                    })
-                })
-                .child(
-                    style::icon("git-branch")
-                        .flex_none()
-                        .text_color(style::color(ColorRole::GitLaneBlue)),
-                )
-                .child(
-                    text(move || {
-                        if topology_open.get() {
-                            return format!("Git · {}", tr(copy, MessageId::GitTopology));
-                        }
-                        let title = scoped.get().and_then(|tile| tile.target).map_or_else(
-                            || tr(copy, MessageId::GitTileGraph),
-                            |target| head::short_oid(&target.commit.oid),
-                        );
-                        format!("Git · {title}")
-                    })
-                    .truncate()
-                    .min_w(px(0.0)),
-                ),
-        )
-        .child(view().flex_1())
+        .gap(px(space::XXS))
         .child(
             icon_action("refresh-cw", copy, MessageId::GitRefresh).on_press(move || {
                 if topology_open.get_untracked() {
@@ -267,8 +223,7 @@ pub fn pane<M: GitModel>(
                 let restore = restore.clone();
                 icon_action("minimize", copy, MessageId::GitTileRestore).on_press(move || restore())
             },
-        ))
-        .child(icon_action("close", copy, MessageId::GitTileClose).on_press(move || close()));
+        ));
     let controls_for_topology = controls.open.clone();
     let tab_type = style::ui_type(style::typography::TAB);
     let tabs =
@@ -486,7 +441,6 @@ pub fn pane<M: GitModel>(
         .min_w(px(0.0))
         .style_when(move || scoped.get().is_none(), |s| s.hidden())
         .test_id("workspace-git-tile")
-        .child(header)
         .child(
             view()
                 .flex_row()
@@ -505,22 +459,37 @@ pub fn pane<M: GitModel>(
                     view()
                         .flex_row()
                         .items_center()
-                        .flex_none()
-                        .max_w(relative(0.28))
+                        .flex_shrink(1.0)
+                        .max_w(relative(0.34))
                         .min_w(px(0.0))
                         .gap(px(space::XS))
-                        .modern_inset()
-                        .border(px(dimension::BORDER))
-                        .border_color(style::color(ColorRole::SoftBorder))
-                        .px(px(space::SM))
-                        .py(px(space::XXS))
-                        .child(git_field_icon("git-branch"))
                         .child(
-                            text(move || head::title(model, copy))
-                                .modern_secondary()
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .flex_shrink(1.0)
                                 .min_w(px(0.0))
-                                .truncate(),
-                        ),
+                                .gap(px(space::XS))
+                                .modern_inset()
+                                .border(px(dimension::BORDER))
+                                .border_color(move || {
+                                    style::color(if active.get() {
+                                        ColorRole::InputBorder
+                                    } else {
+                                        ColorRole::SoftBorder
+                                    })
+                                })
+                                .px(px(space::SM))
+                                .py(px(space::XXS))
+                                .child(git_field_icon("git-branch"))
+                                .child(
+                                    text(move || head::title(model, copy))
+                                        .modern_secondary()
+                                        .min_w(px(0.0))
+                                        .truncate(),
+                                ),
+                        )
+                        .child(actions),
                 ),
         )
         .child(when(
