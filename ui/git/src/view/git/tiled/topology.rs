@@ -214,6 +214,7 @@ pub(super) fn panel<M: GitModel>(
                     view()
                         .flex_row()
                         .items_center()
+                        .flex_wrap()
                         .gap(px(space::XS))
                         .min_w(px(0.0))
                         .child(text(move || state.clone()).flex_none().modern_secondary())
@@ -293,7 +294,7 @@ pub(super) fn panel<M: GitModel>(
                     .child(style::git_tree_guides(depth))
                     .child(
                         read_button()
-                            .w_full()
+                            .flex_1()
                             .min_w(px(0.0))
                             .px(px(space::XXS))
                             .justify_start()
@@ -592,13 +593,20 @@ pub(super) fn panel<M: GitModel>(
                 })
                 .child(
                     view()
+                        .test_id("git-topology-rail")
                         .absolute()
                         .left(px(0.0))
                         .top(px(0.0))
                         .bottom(px(0.0))
                         .w(move || px(split.get().bounds[0]))
                         .overflow_hidden()
-                        .child(style::quiet_scroll().min_h(px(0.0)).child(list)),
+                        .child(
+                            style::quiet_scroll()
+                                .test_id("git-topology-branches")
+                                .flex_1()
+                                .min_h(px(0.0))
+                                .child(list),
+                        ),
                 )
                 .child(
                     view()
@@ -640,6 +648,7 @@ fn divergence_bar(ahead: u64, behind: u64) -> View {
     let behind_width = (behind as f32 / total * WIDTH).max(if behind > 0 { 2.0 } else { 0.0 });
     view()
         .flex_none()
+        .flex_shrink(1.0)
         .flex_row()
         .w(px(WIDTH))
         .h(px(3.0))

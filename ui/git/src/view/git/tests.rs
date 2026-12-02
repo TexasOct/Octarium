@@ -344,6 +344,180 @@ fn tiled_topology_waits_for_the_reader_and_recovers_with_repository_authority() 
 }
 
 #[test]
+fn tiled_topology_rail_scrolls_and_keeps_branch_rows_inside_it() {
+    let mut ui = Mounted::mount(true);
+    ui.update(|| {
+        let model = MODEL.with(|slot| slot.borrow().unwrap());
+        let scope = model.with_untracked(|m| m.git.scope.clone().unwrap());
+        TILE.with(|slot| {
+            slot.borrow().unwrap().set(Some(tiled::GitTile {
+                scope,
+                target: None,
+            }))
+        });
+    });
+    ui.update(|| {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                let snapshot = m.git.snapshot.as_ref().unwrap();
+                let nodes = (0..40)
+                    .map(|index| GitBranchNode {
+                        branch: GitBranch {
+                            reference: format!("refs/heads/branch-{index:02}"),
+                            oid: format!("{:040x}", index + 1),
+                            current: index == 0,
+                            upstream: None,
+                            symbolic_target: None,
+                            remote: false,
+                        },
+                        tip: snapshot.value.log[0].clone(),
+                        parent: None,
+                        base: None,
+                        ahead: Some(0),
+                        behind: Some(index as u64),
+                        commits: Vec::new(),
+                    })
+                    .collect();
+                m.git.topology = Some(Arc::new(GitObservation {
+                    workspace: snapshot.workspace.clone(),
+                    service: snapshot.service.clone(),
+                    repository: snapshot.repository.clone(),
+                    revision: 3,
+                    observed_at: snapshot.observed_at,
+                    value: GitBranchTopology {
+                        baseline: Some("refs/heads/branch-00".into()),
+                        nodes,
+                        worktrees: Vec::new(),
+                        limited: false,
+                    },
+                }));
+            })
+        })
+    });
+    ui.press(ui.target("Branch ancestry"));
+
+    let rail = ui.marker("git-topology-rail");
+    let branches = ui.marker("git-topology-branches");
+    let rail_height = ui
+        .core
+        .measure(rail)
+        .expect("rail layout")
+        .frame
+        .size
+        .height
+        .0;
+    let viewport = ui
+        .core
+        .measure(branches)
+        .expect("branch scroll layout")
+        .frame
+        .size;
+    let content = ui.scroll_content[&branches];
+    assert!(
+        (viewport.height.0 - rail_height).abs() <= 1.0,
+        "the branch list viewport is the rail's height, not its content's"
+    );
+    assert!(
+        content.height.0 > viewport.height.0,
+        "many branches make the rail scrollable"
+    );
+    assert!(
+        content.width.0 <= viewport.width.0 + 0.5,
+        "a branch row never overflows the rail horizontally"
+    );
+}
+
+#[test]
+fn tiled_native_diff_fills_the_detail_card_as_it_grows() {
+    let mut ui = Mounted::mount(true);
+    ui.update(|| {
+        let model = MODEL.with(|slot| slot.borrow().unwrap());
+        let scope = model.with_untracked(|m| m.git.scope.clone().unwrap());
+        model.update(|m| {
+            let snapshot = m.git.snapshot.as_ref().unwrap();
+            let commit = snapshot.value.log[0].clone();
+            let target = GitCommitTarget {
+                service: snapshot.service.clone(),
+                workspace: snapshot.workspace.clone(),
+                repository: snapshot.repository.clone(),
+                commit: commit.clone(),
+                range_base: None,
+            };
+            let file = GitCommitFile {
+                path: GitPath::new(b"src/lib.rs".to_vec()).unwrap(),
+                original_path: None,
+                change: GitChange::Modified,
+                old_mode: "100644".into(),
+                new_mode: "100644".into(),
+                old_oid: "a".repeat(40),
+                new_oid: "b".repeat(40),
+            };
+            m.git.target = Some(target.clone());
+            m.git.changes = Some(Arc::new(GitCommitChanges {
+                commit,
+                base: None,
+                files: vec![file.clone()],
+                parent_commits: Vec::new(),
+                author_email: "author@example.com".into(),
+                body: String::new(),
+                refs: Vec::new(),
+                lines: vec![Some(GitLineStats {
+                    added: 1,
+                    removed: 1,
+                })],
+            }));
+            m.git.diff = Some(Arc::new(GitCommitDiff {
+                oid: target.commit.oid.clone(),
+                base: None,
+                file,
+                content: GitDiffContent::Text(
+                    "@@ -1,3 +1,3 @@\n-old\n+new\n context\n same\n".into(),
+                ),
+            }));
+            TILE.with(|slot| {
+                slot.borrow().unwrap().set(Some(tiled::GitTile {
+                    scope,
+                    target: Some(target),
+                }))
+            });
+        });
+    });
+    ui.press(ui.target("Toggle side-by-side diff"));
+    let card = ui.marker("git-detail-patch");
+    let native = ui.marker("git-diff-native");
+    let height = |ui: &Mounted, id| {
+        ui.core
+            .measure(id)
+            .unwrap_or_else(|| panic!("missing layout"))
+            .frame
+            .size
+            .height
+            .0
+    };
+    let first_card = height(&ui, card);
+    let first_diff = height(&ui, native);
+    assert!(
+        first_diff >= first_card - 80.0,
+        "the native diff fills its card: {first_diff} of {first_card}"
+    );
+
+    ui.core
+        .set_viewport(Size::new(Points(800.0), Points(1000.0)));
+    ui.commit();
+    let taller_card = height(&ui, card);
+    let taller_diff = height(&ui, native);
+    assert!(taller_card > first_card + 200.0);
+    assert!(
+        taller_diff >= taller_card - 80.0,
+        "the native diff grows with its card: {taller_diff} of {taller_card}"
+    );
+    assert!(
+        taller_diff > first_diff + 200.0,
+        "the card's new height reaches the diff, not a fixed frame"
+    );
+}
+
+#[test]
 fn tiled_graph_continuation_failure_requires_explicit_retry() {
     let mut ui = Mounted::mount(true);
     ui.update(|| {
@@ -776,6 +950,8 @@ struct Mounted {
     core: Core<ApproxTextEngine>,
     labels: HashMap<NodeId, String>,
     texts: HashMap<NodeId, String>,
+    test_ids: HashMap<String, NodeId>,
+    scroll_content: HashMap<NodeId, nsh_core::Size<Points>>,
     vertical_scrolls: Vec<NodeId>,
     load_more_lists: Vec<NodeId>,
 }
@@ -801,6 +977,8 @@ impl Mounted {
             core,
             labels: HashMap::new(),
             texts: HashMap::new(),
+            test_ids: HashMap::new(),
+            scroll_content: HashMap::new(),
             vertical_scrolls: Vec::new(),
             load_more_lists: Vec::new(),
         };
@@ -840,6 +1018,9 @@ impl Mounted {
                         if let Some(label) = props.accessibility.label {
                             self.labels.insert(id, label.to_string());
                         }
+                        if let Some(test_id) = props.test_id {
+                            self.test_ids.insert(test_id.to_string(), id);
+                        }
                     }
                     MountItem::AccessibilityLabel { id, label } => {
                         if let Some(label) = label {
@@ -860,6 +1041,9 @@ impl Mounted {
                             self.vertical_scrolls.push(id);
                         }
                     }
+                    MountItem::ScrollContent { id, size } => {
+                        self.scroll_content.insert(id, size);
+                    }
                     MountItem::Events { id, events } => {
                         if events.contains(EventKind::LoadMore)
                             && !self.load_more_lists.contains(&id)
@@ -870,6 +1054,8 @@ impl Mounted {
                     MountItem::Delete { id } => {
                         self.labels.remove(&id);
                         self.texts.remove(&id);
+                        self.test_ids.retain(|_, node| *node != id);
+                        self.scroll_content.remove(&id);
                         self.vertical_scrolls.retain(|scroll| *scroll != id);
                         self.load_more_lists.retain(|list| *list != id);
                     }
@@ -909,6 +1095,12 @@ impl Mounted {
     }
     fn has(&self, text: &str) -> bool {
         self.texts.values().any(|value| value.contains(text))
+    }
+    fn marker(&self, marker: &str) -> NodeId {
+        *self
+            .test_ids
+            .get(marker)
+            .unwrap_or_else(|| panic!("missing {marker}"))
     }
 
     fn text_bounds(&self, text: &str) -> nsh_core::Measurement {

@@ -91,6 +91,10 @@ pub(super) fn patch_parts<M: GitModel>(
             && !expanded.get()
             && parsed.with(|p| p.as_ref().is_some_and(|p| !p.limited && !p.rows.is_empty()))
     });
+    // A tile gives the diff a definite height, so the native diff fills the
+    // card and scrolls itself. A preview and the inspector keep their own
+    // fixed height (the inspector scrolls the whole commit).
+    let fills = computed(move || !preview && maximized.is_some() && show_native.get());
     let has_patch = computed(move || input.with(Option::is_some));
     let toolbar_width = signal(0.0_f32);
     let required_width = dimension::GIT_PATCH_IDENTITY_MIN
@@ -218,6 +222,7 @@ pub(super) fn patch_parts<M: GitModel>(
         .flex_col()
         .min_w(px(0.0))
         .gap(px(space::XS))
+        .style_when(move || fills.get(), |s| s.flex_1().min_h(px(0.0)))
         .child(when(
             move || native.get() && expanded.get(),
             move || text(move || tr(copy, MessageId::GitDiffUnifiedFallback)).modern_secondary(),
@@ -252,7 +257,12 @@ pub(super) fn patch_parts<M: GitModel>(
                         })
                     })
                     .soft_wrap(move || wrap.get())
-                    .h(px(if preview { 200.0 } else { 420.0 }))
+                    .style_when(move || fills.get(), |s| s.flex_1().min_h(px(0.0)))
+                    .style_when(
+                        move || !fills.get(),
+                        |s| s.h(px(if preview { 200.0 } else { 420.0 })),
+                    )
+                    .test_id("git-diff-native")
                     .w_full()
             },
         ))
