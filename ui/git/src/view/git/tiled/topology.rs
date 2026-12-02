@@ -15,6 +15,11 @@ use super::{
 };
 use crate::reader::GitAction;
 
+/// The branch rail starts at this width and never shrinks below the minimum
+/// while the pane still has room for a detail beside it.
+const RAIL_DEFAULT: f32 = 310.0;
+const RAIL_MIN: f32 = 180.0;
+
 pub(super) fn query() -> GitAction {
     GitAction::Graph(GitGraphQuery {
         filter: Default::default(),
@@ -84,6 +89,29 @@ pub(super) fn panel<M: GitModel>(
 ) -> impl IntoElement {
     let selected = signal(None::<String>);
     let entries = computed(move || model.with(|m| m.git().topology.clone()));
+    // The branch rail and its detail form one resizable split; the ratio is the
+    // reader's choice until the pane is too narrow to honour it.
+    let rail_size = signal(Size::new(Points(0.0), Points(0.0)));
+
+    let rail_ratio = signal(None::<f32>);
+    let blocked = computed(move || model.with(|m| m.composing()));
+    let split = computed(move || {
+        let size = rail_size.get();
+        let seam = if size.width.0 > 0.0 {
+            dimension::RESIZE_HANDLE.min(size.width.0)
+        } else {
+            0.0
+        };
+        let available = (size.width.0 - seam).max(0.0);
+        let min = RAIL_MIN.min(available * 0.5);
+        let default = (RAIL_DEFAULT / available.max(1.0)).clamp(0.25, 0.75);
+        let rail = (available * rail_ratio.get().unwrap_or(default)).clamp(min, available - min);
+        octarium_ui_surface::dock::splitter::SplitterLayout {
+            bounds: [rail, 0.0, seam, size.height.0],
+            available,
+            ratio: rail / available.max(1.0),
+        }
+    });
     let open = controls.open;
     let lookup = controls.worktree_workspace;
     let open_workspace = controls.open_workspace;
@@ -543,14 +571,6 @@ pub(super) fn panel<M: GitModel>(
             },
         ))
         .child(when(
-            move || entries.with(|obs| obs.as_ref().is_some_and(|obs| obs.value.limited)),
-            move || {
-                text(move || tr(copy, MessageId::GitTopologyLimited))
-                    .modern_secondary()
-                    .p(px(space::SM))
-            },
-        ))
-        .child(when(
             move || entries.with(|obs| obs.as_ref().is_some_and(|obs| obs.value.nodes.is_empty())),
             move || {
                 text(move || tr(copy, MessageId::GitNoBranches))
@@ -560,27 +580,47 @@ pub(super) fn panel<M: GitModel>(
         ))
         .child(
             view()
-                .flex_row()
+                .relative()
                 .flex_1()
                 .min_h(px(0.0))
                 .min_w(px(0.0))
+                .overflow_hidden()
+                .on_layout(move |frame: &Bounds<Points>| {
+                    if rail_size.get_untracked() != frame.size {
+                        rail_size.set(frame.size);
+                    }
+                })
                 .child(
-                    style::quiet_scroll()
-                        .min_h(px(0.0))
-                        .w(px(310.0))
-                        .min_w(px(180.0))
-                        .flex_shrink(1.0)
-                        .border_r(px(dimension::BORDER))
-                        .border_color(style::color(ColorRole::SoftBorder))
-                        .child(list),
+                    view()
+                        .absolute()
+                        .left(px(0.0))
+                        .top(px(0.0))
+                        .bottom(px(0.0))
+                        .w(move || px(split.get().bounds[0]))
+                        .overflow_hidden()
+                        .child(style::quiet_scroll().min_h(px(0.0)).child(list)),
                 )
                 .child(
-                    style::quiet_scroll()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .min_h(px(0.0))
-                        .child(details),
-                ),
+                    view()
+                        .absolute()
+                        .left(move || {
+                            let layout = split.get();
+                            px(layout.bounds[0] + layout.bounds[2])
+                        })
+                        .right(px(0.0))
+                        .top(px(0.0))
+                        .bottom(px(0.0))
+                        .overflow_hidden()
+                        .child(style::quiet_scroll().flex_1().min_h(px(0.0)).child(details)),
+                )
+                .child(octarium_ui_surface::dock::splitter::hairline_splitter(
+                    nsh_core::geometry::Axis::Horizontal,
+                    split,
+                    blocked,
+                    move || tr(copy, MessageId::WorkspaceResizePane),
+                    move || rail_ratio.set(None),
+                    move |ratio| rail_ratio.set(Some(ratio)),
+                )),
         )
 }
 
