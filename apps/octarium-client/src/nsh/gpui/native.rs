@@ -24,6 +24,7 @@ mod edit;
 mod handoff;
 mod keyboard;
 pub(super) mod lifecycle;
+pub(super) mod overlay;
 pub(super) mod placement;
 use lifecycle::{Event, record};
 
@@ -129,6 +130,7 @@ impl Host {
         // NSView pointer. We retain a borrowed view; Surface owns its lifetime.
         let parent =
             unsafe { Retained::retain(address as *mut NSView) }.expect("retained native surface");
+        overlay::configure(&parent);
         let view = self.host.view();
         // Placement sizes both the attachment and its input view explicitly.
         // AppKit autoresizing would apply a later composition-frame delta a

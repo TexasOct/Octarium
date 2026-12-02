@@ -68,6 +68,7 @@ nsh-platform-macos.workspace = true
 # Runtime Metal compilation avoids requiring the separate Xcode Metal Toolchain.
 nsh-platform-gpui = { workspace = true, features = ["runtime-shaders"] }
 objc2-app-kit     = { version = "=0.3.2", default-features = false, features = ["NSFontManager"] }
+objc2-quartz-core = { version = "=0.3.2", default-features = false, features = ["CALayer", "CAMetalLayer"] }
 
 
 [[test]]

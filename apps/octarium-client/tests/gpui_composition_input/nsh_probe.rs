@@ -72,6 +72,24 @@ fn native_ready() -> bool {
         })
     })
 }
+
+fn assert_drawable_counts() {
+    INPUTS.with_borrow(|inputs| {
+        // SAFETY: the probe holds the mounted NSView on the AppKit thread.
+        let attachment = unsafe { inputs[0].superview() }.expect("native attachment");
+        // SAFETY: the attachment remains mounted in the GPUI view.
+        let base = unsafe { attachment.superview() }
+            .and_then(|view| view.layer())
+            .and_then(|layer| layer.downcast::<objc2_quartz_core::CAMetalLayer>().ok())
+            .expect("GPUI base Metal layer");
+        let overlay = super::native::overlay::layer(&attachment).expect("GPUI overlay Metal layer");
+        let enabled = std::env::var_os("OCTARIUM_GPUI_OVERLAY_DOUBLE_BUFFER").as_deref()
+            == Some(std::ffi::OsStr::new("1"));
+        assert_eq!(base.maximumDrawableCount(), 3);
+        assert_eq!(overlay.maximumDrawableCount(), if enabled { 2 } else { 3 });
+    });
+}
+
 /// The native attachment is above the editor, so a real hit lands on the
 /// editor or one of its own subviews, never on an unrelated view.
 fn assert_native_hit(local: [f32; 2], covered: bool) {
@@ -538,6 +556,7 @@ pub fn run() {
                 if native_ready() && positions().lock().unwrap().contains_key("trigger") { break; }
             }
             assert!(native_ready(), "production measurement must mount a visible native slot");
+            assert_drawable_counts();
             assert_native_hit([200., 100.], false);
             assert_native_hit([0., 0.], true);
             let win = INPUTS.with_borrow(|i| i[0].window().unwrap());

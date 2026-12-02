@@ -5077,6 +5077,7 @@ dependencies = [
  "nsh-platform-ios",
  "nsh-platform-macos",
  "objc2-app-kit 0.3.2",
+ "objc2-quartz-core 0.3.2",
  "octarium-api",
  "octarium-bootstrap",
  "octarium-daemon-manager",

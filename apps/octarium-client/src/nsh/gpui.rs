@@ -9,6 +9,8 @@ pub(super) mod quit;
 use self::native::FocusGate;
 pub(super) mod presentation;
 
+const DECODED_IMAGE_BUDGET_BYTES: usize = 64 * 1024 * 1024;
+
 #[cfg(test)]
 mod placement_tests;
 #[cfg(test)]
@@ -116,11 +118,15 @@ pub(super) fn run() -> ExitCode {
         quit::install(mtm),
         "could not install the GPUI native quit bridge"
     );
+    let image_budget = nsh_core::image::budget();
+    image_budget.set_limit(image_budget.limit().min(DECODED_IMAGE_BUDGET_BYTES));
     let code = nsh_platform_gpui::run_app(
         AppSource::Rust(root.tokens(octarium_ui_theme::style::tokens())),
         AppOptions {
             title: "Octarium".into(),
-            size: (1180, 780),
+            // NSH uses these bounds for its invisible runner window. The
+            // visible window gets its initial size from the <Window> element.
+            size: (1, 1),
             components,
             ..Default::default()
         },
