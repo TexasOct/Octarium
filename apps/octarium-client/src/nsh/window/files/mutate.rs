@@ -368,7 +368,7 @@ impl ViewState {
         pending: Signal<bool>,
         error: Signal<Option<String>>,
         restore_focus: Rc<dyn Fn()>,
-        result: Result<(), octarium_store::files::FileOperationError>,
+        result: Result<(), octarium_domain::files::FileOperationError>,
     ) {
         if self.file_mutation_is_current(&token) {
             let _ = pending.try_set(false);

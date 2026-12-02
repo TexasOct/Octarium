@@ -9,14 +9,15 @@ store: generations, activation manifest, migration and recovery.
 
 | Module | Owns |
 | --- | --- |
-| `persistence/split_store/` | generation directory, activation, migration, finalization, write lock |
+| `persistence/base/` | business-free storage primitives: `kv` (`redb`), `atomic`, `draft_io`, `private_directory`, `PrivateBlobStore` |
+| `persistence/split_store/` | generation directory, activation, migration, finalization, write lock, backend/client coordinators |
 | `persistence/state/` | `BackendStateV6` and `ClientStateV4` documents and validation |
 | `persistence/metadata/` | legacy combined v3 document (read-only migration input) |
-| `persistence/drafts/` | per-workspace draft namespaces |
+| `persistence/drafts/` | per-workspace file-draft namespaces (`redb` `GenerationDraftStore` + legacy `drafts-v1` reader) |
 | `persistence/preferences.rs` | client preference custody and the one writer |
 | `persistence/file_operations/` | file-create original-operations journal |
-| `workspaces/` | project/workspace registry, dock layout, mount, restore, switch |
-| `files/` | workspace file service, tree, watch, editor resources |
+| `workspaces/` | project/workspace registry, dock snapshot, mount, restore, switch |
+| `files/` | workspace file service, tree, watch, instrumented editor resources |
 
 ## Boundaries
 

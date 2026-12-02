@@ -9,11 +9,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::identity::FileKey;
-use octarium_domain::workspace::WorkspaceFileId;
-use octarium_store::{
+use octarium_api::{
+    files::{DraftAdapterError, FileDraft, FilesClientPersistence},
+    identity::FileKey,
+};
+use octarium_domain::{
     files::{EditableText, FileFingerprint, FileOperationError, FileSaveRequest, LineEnding},
-    persistence::{DraftAdapterError, FileDraft, FilesClientPersistence},
+    workspace::WorkspaceFileId,
 };
 use octarium_ui_files::{browser::FilesScope, editor::source::SourceFiles};
 
