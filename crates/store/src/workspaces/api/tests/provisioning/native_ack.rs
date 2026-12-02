@@ -57,7 +57,7 @@ fn native_ack_transport_alone_never_records_and_historical_evidence_survives_rem
     assert_eq!(receipt.historical_lease().service.epoch, u128::MAX);
     let bytes = fs::read(&path).unwrap();
     let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(json["version"], 5);
+    assert_eq!(json["version"], crate::persistence::BACKEND_STATE_VERSION);
     assert_eq!(
         json["provisioningNativeAcks"][0]["service_epoch"],
         u128::MAX.to_string()
@@ -203,7 +203,7 @@ fn native_ack_invalid_correlation_or_stale_activation_cannot_publish() {
 }
 
 #[test]
-fn native_ack_v4_upgrade_is_read_only_until_real_v5_write_and_strict_at_every_boundary() {
+fn native_ack_v4_upgrade_is_read_only_until_real_write_and_strict_at_every_boundary() {
     let (_dir, adapter, paths, project) = setup("native-ack-v4");
     let record = adapter
         .reserve_workspace_original(request(project, 0), &Policy)
@@ -228,7 +228,7 @@ fn native_ack_v4_upgrade_is_read_only_until_real_v5_write_and_strict_at_every_bo
     let receipt = recorder.record(4).unwrap();
     let bytes = fs::read(&path).unwrap();
     let current = decode_backend_state(&bytes).unwrap();
-    assert_eq!(current.version, 5);
+    assert_eq!(current.version, crate::persistence::BACKEND_STATE_VERSION);
     assert_eq!(current.revision, before.revision + 1);
     assert_eq!(current.provisioning, before.provisioning);
     assert_eq!(current.provisioning_dispatch, before.provisioning_dispatch);

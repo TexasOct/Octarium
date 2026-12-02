@@ -51,11 +51,12 @@ pub use state::{
     AcceptedWorkspaceUserText, BACKEND_BINDINGS_SHARD_VERSION, BACKEND_NAMING_SHARD_VERSION,
     BACKEND_REGISTRY_SHARD_VERSION, BACKEND_STATE_VERSION, BackendRegistryShardV1,
     BackendStateError, BackendStateShards, BackendStateV2, BackendStateV3, BackendStateV4,
-    BackendStateV5, BackendStateV6, CLIENT_STATE_VERSION, ClientBackendState, ClientStateError,
-    ClientStateV4, SessionBinding, SessionBindingsShardV1, WorkspaceAutoNameOutcome,
-    WorkspaceNamingShardV1, WorkspaceUserTextCandidate, backend_state_from_shards,
-    decode_backend_state, decode_bindings_shard, decode_naming_shard, decode_registry_shard,
-    shards_from_backend_state, valid_workspace_reference, workspace_user_text_candidate,
+    BackendStateV5, BackendStateV6, BackendStateV7, CLIENT_STATE_VERSION, ClientBackendState,
+    ClientStateError, ClientStateV4, SessionBinding, SessionBindingsShardV1,
+    WorkspaceAutoNameOutcome, WorkspaceNamingShardV1, WorkspaceUserTextCandidate,
+    backend_state_from_shards, decode_backend_state, decode_bindings_shard, decode_naming_shard,
+    decode_registry_shard, shards_from_backend_state, valid_workspace_reference,
+    workspace_user_text_candidate,
 };
 pub(crate) static SPLIT_STORE_WRITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 

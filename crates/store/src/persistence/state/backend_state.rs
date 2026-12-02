@@ -37,7 +37,7 @@ mod tests;
 
 pub use codec::decode_backend_state;
 
-pub const BACKEND_STATE_VERSION: u32 = 6;
+pub const BACKEND_STATE_VERSION: u32 = 7;
 
 /// Durable association. Workspace membership remains the source of authority.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,7 +69,7 @@ impl SessionBinding {
 /// Backend workspace/session authority, separate from any client preference.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct BackendStateV6 {
+pub struct BackendStateV7 {
     pub version: u32,
     pub generation: String,
     pub backend_id: BackendId,
@@ -101,6 +101,9 @@ pub struct BackendStateV6 {
     /// incarnation and native binding. Pruned when that authority changes.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub session_read_cursors: HashMap<octarium_domain::SessionId, MessageKey>,
+    /// User-owned display titles, independent of the native adapter.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub session_titles: HashMap<octarium_domain::SessionId, String>,
     /// Required in v3; absence must not erase unresolved originals.
     pub provisioning: Vec<octarium_api::workspace::provisioning::WorkspaceReservationRecord>,
     /// Required in v4. Historical dispatch consumption must never default away.
@@ -112,12 +115,13 @@ pub struct BackendStateV6 {
 
 /// Deprecated historical spelling retained for source compatibility only.
 /// These alias the canonical document and serialize the current version.
-pub type BackendStateV2 = BackendStateV6;
-pub type BackendStateV3 = BackendStateV6;
-pub type BackendStateV4 = BackendStateV6;
-pub type BackendStateV5 = BackendStateV6;
+pub type BackendStateV2 = BackendStateV7;
+pub type BackendStateV3 = BackendStateV7;
+pub type BackendStateV4 = BackendStateV7;
+pub type BackendStateV5 = BackendStateV7;
+pub type BackendStateV6 = BackendStateV7;
 
-impl BackendStateV6 {
+impl BackendStateV7 {
     pub fn new(generation: String, backend_id: BackendId) -> Self {
         Self {
             version: BACKEND_STATE_VERSION,
@@ -135,6 +139,7 @@ impl BackendStateV6 {
             session_agents: HashMap::new(),
             session_bindings: HashMap::new(),
             session_read_cursors: HashMap::new(),
+            session_titles: HashMap::new(),
             provisioning: Vec::new(),
             provisioning_dispatch: Vec::new(),
             provisioning_native_acks: Vec::new(),
@@ -259,6 +264,11 @@ impl BackendStateV6 {
         }
         validate_session_bindings(self)?;
         validate_session_read_cursors(self)?;
+        for (id, title) in &self.session_titles {
+            if !self.session_epochs.contains_key(id) || !valid_session_title(title) {
+                return Err(BackendStateError::InvalidSessionTitle);
+            }
+        }
         self.validate_provisioning()?;
         Ok(())
     }
@@ -291,6 +301,32 @@ impl BackendStateV6 {
 
     /// Install one client read position through the normal validated mutation.
     /// Exact owner/epoch/native authority is checked by [`Self::validate`].
+    pub(crate) fn set_session_title(
+        &mut self,
+        id: &octarium_domain::SessionId,
+        name: Option<String>,
+    ) -> Result<bool, BackendStateError> {
+        if !self.session_epochs.contains_key(id)
+            || name
+                .as_deref()
+                .is_some_and(|title| !valid_session_title(title))
+        {
+            return Err(BackendStateError::InvalidSessionTitle);
+        }
+        let name = name.map(|title| title.trim().to_owned());
+        if self.session_titles.get(id) == name.as_ref() {
+            return Ok(false);
+        }
+        self.mutate(|candidate| {
+            if let Some(name) = name {
+                candidate.session_titles.insert(id.clone(), name);
+            } else {
+                candidate.session_titles.remove(id);
+            }
+            Ok(true)
+        })
+    }
+
     pub fn set_session_read_cursor(
         &mut self,
         session: octarium_domain::SessionId,
@@ -399,6 +435,9 @@ impl BackendStateV6 {
                 return Err(BackendStateError::ConflictingSessionBinding);
             }
         }
+        candidate
+            .session_titles
+            .retain(|id, _| candidate.session_epochs.contains_key(id));
         // A read cursor belongs to one membership incarnation and native
         // binding; never let an old cursor attach to a re-admitted session.
         candidate.session_read_cursors.retain(|session, cursor| {
@@ -795,6 +834,10 @@ impl BackendStateV6 {
 
 /// A read cursor is valid only for the exact membership incarnation and native
 /// binding that produced it.
+fn valid_session_title(title: &str) -> bool {
+    !title.trim().is_empty() && title.len() <= 256 && !title.chars().any(char::is_control)
+}
+
 fn validate_session_read_cursor(
     state: &BackendStateV4,
     session: &octarium_domain::SessionId,
@@ -908,6 +951,7 @@ pub enum BackendStateError {
     TooManySessions,
     InvalidProject,
     InvalidHostName,
+    InvalidSessionTitle,
     InvalidWorkspace,
     InvalidWorkspaceNaming,
     StaleNamingRevision,

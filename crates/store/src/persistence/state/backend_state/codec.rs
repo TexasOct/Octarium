@@ -92,6 +92,7 @@ pub fn decode_backend_state(bytes: &[u8]) -> Result<BackendStateV4, MigrationErr
                 session_agents: old.session_agents,
                 session_bindings: old.session_bindings,
                 session_read_cursors: old.session_read_cursors,
+                session_titles: HashMap::new(),
                 provisioning: old.provisioning.unwrap_or_default(),
                 provisioning_dispatch: old.provisioning_dispatch.unwrap_or_default(),
                 provisioning_native_acks: Vec::new(),
@@ -103,6 +104,12 @@ pub fn decode_backend_state(bytes: &[u8]) -> Result<BackendStateV4, MigrationErr
         }
         5 if value.get("hostName").is_none() && value.get("archivedProjects").is_none() => {
             // Parse the original bytes to retain v5's strict duplicate/unknown-field checks.
+            let mut state: BackendStateV4 =
+                serde_json::from_slice(bytes).map_err(encoding_error)?;
+            state.version = BACKEND_STATE_VERSION;
+            state
+        }
+        6 => {
             let mut state: BackendStateV4 =
                 serde_json::from_slice(bytes).map_err(encoding_error)?;
             state.version = BACKEND_STATE_VERSION;

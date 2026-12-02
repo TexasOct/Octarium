@@ -59,6 +59,60 @@ fn fixture() -> (TempDir, BackendStateV2, WorkspaceId) {
 }
 
 #[test]
+fn v6_upgrade_and_session_title_round_trip() {
+    let (_, state, _) = fixture();
+    let mut legacy = serde_json::to_value(&state).unwrap();
+    assert!(legacy.get("sessionTitles").is_none());
+    legacy["version"] = serde_json::json!(6);
+    let bytes = serde_json::to_vec(&legacy).unwrap();
+    let mut loaded = decode_backend_state(&bytes).unwrap();
+    assert_eq!(loaded, state);
+
+    let session = SessionId::new("retained");
+    assert!(
+        loaded
+            .set_session_title(&session, Some("  Durable  ".into()))
+            .unwrap()
+    );
+    assert_eq!(loaded.session_titles[&session], "Durable");
+    assert_eq!(loaded.revision, state.revision + 1);
+    assert_eq!(loaded.session_epochs, state.session_epochs);
+    assert!(
+        !loaded
+            .set_session_title(&session, Some("Durable".into()))
+            .unwrap()
+    );
+    assert_eq!(loaded.revision, state.revision + 1);
+    let bytes = serde_json::to_vec(&loaded).unwrap();
+    assert_eq!(decode_backend_state(&bytes).unwrap(), loaded);
+    assert_eq!(
+        shards_from_backend_state(&loaded).bindings.session_titles,
+        loaded.session_titles
+    );
+}
+
+#[test]
+fn invalid_session_titles_do_not_mutate_and_removed_members_are_pruned() {
+    let (_, mut state, workspace) = fixture();
+    let id = SessionId::new("retained");
+    let before = state.clone();
+    for invalid in ["   ".into(), "边".repeat(86), "Title\n".into()] {
+        assert_eq!(
+            state.set_session_title(&id, Some(invalid)),
+            Err(BackendStateError::InvalidSessionTitle)
+        );
+    }
+    assert_eq!(
+        state.set_session_title(&SessionId::new("absent"), None),
+        Err(BackendStateError::InvalidSessionTitle)
+    );
+    assert_eq!(state, before);
+    assert!(state.set_session_title(&id, Some("Title".into())).unwrap());
+    state.remove_workspace(&workspace).unwrap();
+    assert!(!state.session_titles.contains_key(&id));
+}
+
+#[test]
 fn strict_v1_upgrade_preserves_authority_and_settles_every_legacy_name() {
     let (_dir, state, id) = fixture();
     let mut old = serde_json::to_value(&state).unwrap();

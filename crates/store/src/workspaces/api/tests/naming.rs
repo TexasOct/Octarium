@@ -6,7 +6,7 @@ use super::*;
 use crate::persistence::{BackendStateV2, load_activation, read_generation};
 
 #[test]
-fn legacy_backend_reads_without_rewrite_then_cas_publishes_v4_in_place() {
+fn legacy_backend_reads_without_rewrite_then_cas_publishes_current_version_in_place() {
     let dir = tempdir().unwrap();
     let root = dir.path().join("project");
     fs::create_dir(&root).unwrap();
@@ -68,7 +68,7 @@ fn legacy_backend_reads_without_rewrite_then_cas_publishes_v4_in_place() {
         .rename_workspace(&workspace.id, naming.revision, "Renamed".into())
         .unwrap();
     let written: BackendStateV2 = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    assert_eq!(written.version, 5);
+    assert_eq!(written.version, crate::persistence::BACKEND_STATE_VERSION);
     assert_eq!(written.revision, original.revision + 1);
     assert_eq!(written.workspaces[&workspace.id].name, "Renamed");
     assert_eq!(

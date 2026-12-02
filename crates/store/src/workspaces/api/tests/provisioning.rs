@@ -596,7 +596,7 @@ fn whole_serialized_budget_refuses_atomically_and_large_payload_reopens() {
 }
 
 #[test]
-fn strict_v2_upgrade_is_read_only_preserves_fences_and_next_write_is_v5() {
+fn strict_v2_upgrade_is_read_only_preserves_fences_and_next_write_is_current_version() {
     let (_dir, adapter, paths, project) = setup("v2-upgrade");
     let original = request(project, 1);
     let path = paths.backend_state_path("v2-upgrade");
@@ -620,7 +620,7 @@ fn strict_v2_upgrade_is_read_only_preserves_fences_and_next_write_is_v5() {
         .reserve_workspace_original(original, &Policy)
         .unwrap();
     let current: BackendStateV3 = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    assert_eq!(current.version, 5);
+    assert_eq!(current.version, crate::persistence::BACKEND_STATE_VERSION);
     assert_eq!(current.revision, state.revision + 1);
     assert_eq!(current.session_bindings, state.session_bindings);
     for (id, naming) in &state.workspace_naming {
@@ -630,7 +630,7 @@ fn strict_v2_upgrade_is_read_only_preserves_fences_and_next_write_is_v5() {
     malformed.as_object_mut().unwrap().remove("provisioning");
     assert!(decode_backend_state(&serde_json::to_vec(&malformed).unwrap()).is_err());
     malformed = serde_json::to_value(&current).unwrap();
-    malformed["version"] = 6.into();
+    malformed["version"] = (crate::persistence::BACKEND_STATE_VERSION + 1).into();
     assert!(decode_backend_state(&serde_json::to_vec(&malformed).unwrap()).is_err());
     malformed = old;
     malformed["provisioning"] = serde_json::json!([]);

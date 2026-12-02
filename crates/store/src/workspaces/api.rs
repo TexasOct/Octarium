@@ -577,6 +577,7 @@ fn backend_state_error(error: BackendStateError) -> BackendError {
         | BackendStateError::InvalidSessionBinding
         | BackendStateError::InvalidSessionReadCursor
         | BackendStateError::InvalidSessionId
+        | BackendStateError::InvalidSessionTitle
         | BackendStateError::InvalidHostName
         | BackendStateError::InvalidProject
         | BackendStateError::InvalidWorkspace

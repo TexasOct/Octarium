@@ -574,6 +574,28 @@ impl WorkspaceRegistryAdapter {
         }
     }
 
+    pub fn session_title(&self, id: &SessionId) -> Result<Option<String>, BackendError> {
+        self.with_current_state(|state| state.session_titles.get(id).cloned())
+    }
+
+    pub fn set_session_title(
+        &self,
+        id: &SessionId,
+        name: Option<String>,
+    ) -> Result<CommandResult, BackendError> {
+        self.mutate_inner(|state| {
+            let changed = state.set_session_title(id, name)?;
+            let result = CommandResult::Applied {
+                revision: state.revision,
+            };
+            Ok(if changed {
+                RegistryMutation::Written(result)
+            } else {
+                RegistryMutation::Unchanged(result)
+            })
+        })
+    }
+
     /// Compare-and-set one read cursor inside the registry write protocol.
     /// A mismatch is rejected; an identical retry is an idempotent no-op.
     pub fn compare_and_set_session_read_cursor(

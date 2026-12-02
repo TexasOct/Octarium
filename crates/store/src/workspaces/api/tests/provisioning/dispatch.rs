@@ -667,7 +667,7 @@ fn strict_v1_v2_keep_their_existing_one_mib_read_limit() {
 }
 
 #[test]
-fn strict_v3_upgrade_preserves_originals_read_only_then_arm_writes_v5_at_same_path() {
+fn strict_v3_upgrade_preserves_originals_read_only_then_arm_writes_current_version_at_same_path() {
     let (dir, adapter, paths, project) = setup("dispatch-v3");
     let cursor = seed_cursor(&adapter, dir.path().join("project/native.jsonl"));
     let mut original = request(project, 0);
@@ -714,7 +714,7 @@ fn strict_v3_upgrade_preserves_originals_read_only_then_arm_writes_v5_at_same_pa
         WorkspaceDispatchAdmission::Won(_)
     ));
     let written: BackendStateV4 = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    assert_eq!(written.version, 5);
+    assert_eq!(written.version, crate::persistence::BACKEND_STATE_VERSION);
     assert_eq!(written.revision, current.revision + 1);
     assert_eq!(written.provisioning, current.provisioning);
     assert_eq!(written.session_read_cursors, current.session_read_cursors);
