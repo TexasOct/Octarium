@@ -388,7 +388,7 @@ fn following_excerpt_does_not_pause_on_return_or_client_restart() {
 }
 
 #[test]
-fn saved_pi_bookmark_outside_the_tail_survives_daemon_restart() {
+fn saved_pi_title_and_bookmark_survive_daemon_restart() {
     excerpt_on_return_and_restart(false, true);
 }
 
@@ -542,6 +542,29 @@ fn excerpt_on_return_and_restart(following: bool, deep_restart: bool) {
         })
         .unwrap();
     if deep_restart {
+        use octarium_api::commands::CommandResult;
+
+        let title = "A durable user title";
+        let rename = remote
+            .backend()
+            .command(Command::SetSessionTitle {
+                session: key.clone(),
+                name: Some(title.into()),
+            })
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            match rename.try_poll() {
+                Ok(RequestPoll::Ready(Ok(CommandResult::Applied { .. }))) => break,
+                Ok(RequestPoll::Ready(result)) => panic!("expected applied rename, got {result:?}"),
+                Err(error) if error.code != octarium_api::ErrorCode::Busy => panic!("{error:?}"),
+                _ => {
+                    assert!(Instant::now() < deadline, "rename receipt");
+                    thread::sleep(Duration::from_millis(5));
+                }
+            }
+        }
+
         connection.stop();
         drop(connection);
         drop(remote);
@@ -613,6 +636,8 @@ fn excerpt_on_return_and_restart(following: bool, deep_restart: bool) {
                     .any(|row| row.key == key && !row.transcript.is_empty())
         });
         assert!(first.viewport_previews.is_empty());
+        let row = first.sessions.iter().find(|row| row.key == key).unwrap();
+        assert_eq!(row.title, title, "reopened session lost its user title");
         let reading = &first.history[&key];
         // The saved position is 360 entries behind the live window. A restore
         // never reads history to reach it: the pane opens on the live reading
@@ -623,7 +648,6 @@ fn excerpt_on_return_and_restart(following: bool, deep_restart: bool) {
             reading.navigation
         );
         assert_eq!(reading.status.pages, 0);
-        let row = first.sessions.iter().find(|r| r.key == key).unwrap();
         assert!(!row.transcript.is_empty(), "the live window is painted");
         return;
     }
