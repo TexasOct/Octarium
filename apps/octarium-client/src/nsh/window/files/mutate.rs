@@ -371,7 +371,7 @@ impl ViewState {
         });
     }
 
-    pub(crate) fn confirm_file_delete(&self) {
+    pub(crate) fn confirm_file_delete(&self, original: &Rc<()>) {
         let Some(FileMutation::Delete {
             token,
             scope,
@@ -386,7 +386,7 @@ impl ViewState {
         else {
             return;
         };
-        if pending.get_untracked() {
+        if !Rc::ptr_eq(original, &token) || pending.get_untracked() {
             return;
         }
         let Some(connection) = self.connection.clone() else {

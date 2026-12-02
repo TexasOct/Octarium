@@ -60,3 +60,283 @@ impl MutationFields {
         true
     }
 }
+
+use super::{
+    DeleteStatus, FileCreateKind, RenameDraft, RenameStatus, create_copy, delete_copy,
+    delete_status, rename_caret_end,
+};
+use crate::view::FileCopy;
+use octarium_i18n::message::{MessageId, UiValue};
+use octarium_ui_surface::naming::{InlineNamingOptions, NamingForm, inline_naming, naming_dialog};
+use octarium_ui_theme::style::ColorRole;
+use std::rc::Rc;
+
+pub struct FormActions {
+    pub current: Rc<dyn Fn() -> bool>,
+    pub confirm: Rc<dyn Fn()>,
+    pub dismiss: Rc<dyn Fn()>,
+}
+
+pub struct CreateForm {
+    pub name: NameFields,
+    pub kind: FileCreateKind,
+    pub editable: Memo<bool>,
+    pub check_visible: Memo<bool>,
+    pub check_enabled: Memo<bool>,
+    pub check: Rc<dyn Fn()>,
+    pub status: Rc<dyn Fn() -> (String, ColorRole)>,
+    pub actions: FormActions,
+}
+
+pub struct RenameForm {
+    pub fields: MutationFields,
+    pub current_name: String,
+    pub is_directory: bool,
+    pub actions: FormActions,
+}
+
+pub fn create_form(form: CreateForm, depth: usize, copy: FileCopy) -> impl IntoElement {
+    let CreateForm {
+        name: NameFields { value, composing },
+        kind,
+        editable,
+        check_visible,
+        check_enabled,
+        check,
+        status,
+        actions,
+    } = form;
+    let directory = kind == FileCreateKind::Directory;
+    let tr = move |id| copy.with(|i| i.borrow_mut().tr(id, &[]));
+    let create_copy = create_copy(kind);
+    inline_naming(
+        NamingForm {
+            value,
+            composing,
+            title: Rc::new(move || tr(create_copy.title)),
+            confirm_label: Rc::new(move || tr(MessageId::FileCreateConfirm)),
+            dismiss_label: Rc::new(move || tr(MessageId::NoticeDismiss)),
+            check_label: Rc::new(move || tr(MessageId::NavigatorRenameCheck)),
+            editable,
+            confirmable: computed(move || {
+                crate::view::new_file::can_confirm(editable.get(), composing.get(), &value.get())
+            }),
+            cancellable: computed(move || !composing.get()),
+            check_visible,
+            check_enabled,
+            current: actions.current,
+            changed: Rc::new(move |text| value.set(text)),
+            confirm: actions.confirm,
+            dismiss: actions.dismiss,
+            check: check,
+            status: status,
+        },
+        move || tr(create_copy.placeholder),
+        if directory {
+            "folder-plus"
+        } else {
+            "file-plus"
+        },
+        InlineNamingOptions {
+            depth,
+            select_end: None,
+        },
+    )
+}
+
+pub fn rename_form(form: RenameForm, depth: Option<usize>, copy: FileCopy) -> AnyElement {
+    let RenameForm {
+        fields:
+            MutationFields {
+                name: NameFields { value, composing },
+                pending,
+                error,
+            },
+        current_name,
+        is_directory,
+        actions,
+    } = form;
+    let tr = move |id| copy.with(|i| i.borrow_mut().tr(id, &[]));
+    let unchanged_name = current_name.clone();
+    let valid = computed(move || {
+        RenameDraft {
+            current: &unchanged_name,
+            candidate: &value.get(),
+        }
+        .confirmable()
+    });
+    let select_end = rename_caret_end(&current_name, is_directory);
+    let form = NamingForm {
+        value,
+        composing,
+        title: Rc::new(move || tr(MessageId::FileResourceRename)),
+        confirm_label: Rc::new(move || tr(MessageId::NavigatorSave)),
+        dismiss_label: Rc::new(move || tr(MessageId::NoticeDismiss)),
+        check_label: Rc::new(move || tr(MessageId::NavigatorRenameCheck)),
+        editable: computed(move || !pending.get()),
+        confirmable: computed(move || !composing.get() && !pending.get() && valid.get()),
+        cancellable: computed(move || !composing.get() && !pending.get()),
+        check_visible: computed(|| false),
+        check_enabled: computed(|| false),
+        current: actions.current,
+        changed: Rc::new(move |next| {
+            batch(|| {
+                value.set(next);
+                if error.get_untracked().is_some() {
+                    error.set(None);
+                }
+            });
+        }),
+        confirm: actions.confirm,
+        dismiss: actions.dismiss,
+        check: Rc::new(|| {}),
+        status: Rc::new(move || {
+            let draft = RenameDraft {
+                current: &current_name,
+                candidate: &value.get(),
+            };
+            match draft.status(pending.get(), error.get().as_deref()) {
+                RenameStatus::Pending => {
+                    (tr(MessageId::FileResourceRenamePending), ColorRole::Muted)
+                }
+                RenameStatus::Failed(reason) => (
+                    copy.with(|i| {
+                        i.borrow_mut().tr(
+                            MessageId::FileResourceRenameFailed,
+                            &[("reason", UiValue::Text(reason))],
+                        )
+                    }),
+                    ColorRole::Danger,
+                ),
+                RenameStatus::Invalid => (tr(MessageId::FileCreateInvalid), ColorRole::Danger),
+                RenameStatus::Idle => (String::new(), ColorRole::Muted),
+            }
+        }),
+    };
+    let label = move || tr(MessageId::NavigatorRenameNewName);
+    match depth {
+        Some(depth) => inline_naming(
+            form,
+            label,
+            if is_directory { "folder" } else { "file" },
+            InlineNamingOptions {
+                depth,
+                select_end: Some(select_end),
+            },
+        )
+        .into_element(),
+        None => naming_dialog(form, label).into_element(),
+    }
+}
+
+pub struct DeleteForm {
+    pub entry_name: String,
+    pub is_directory: bool,
+    pub pending: Signal<bool>,
+    pub error: Signal<Option<String>>,
+    pub actions: FormActions,
+}
+
+pub fn delete_form(form: DeleteForm, copy: FileCopy) -> AnyElement {
+    let DeleteForm {
+        entry_name,
+        is_directory,
+        pending,
+        error,
+        actions,
+    } = form;
+    use octarium_ui_theme::style;
+
+    let tr = move |id| copy.with(|i| i.borrow_mut().tr(id, &[]));
+    let delete_copy = delete_copy(is_directory);
+    let title_id = delete_copy.title;
+    let confirm_id = delete_copy.confirm;
+    let escape_current = actions.current.clone();
+    let escape_dismiss = actions.dismiss.clone();
+    effect(move || {
+        if !pending.get() {
+            let current = escape_current.clone();
+            let dismiss = escape_dismiss.clone();
+            on_key_with(
+                "escape",
+                KeyOptions {
+                    when: nsh_core::keymap::When::Always,
+                    repeat: false,
+                    pass_through: false,
+                    ..Default::default()
+                },
+                move |_| {
+                    if current() && !pending.get_untracked() {
+                        dismiss();
+                    }
+                },
+            );
+        }
+    });
+
+    let status_line = when(
+        move || pending.get() || error.get().is_some(),
+        move || {
+            text(
+                move || match delete_status(pending.get(), error.get().as_deref()) {
+                    DeleteStatus::Pending => tr(MessageId::FileResourceDeletePending),
+                    DeleteStatus::Failed(reason) => copy.with(|i| {
+                        i.borrow_mut().tr(
+                            MessageId::FileResourceDeleteFailed,
+                            &[("reason", UiValue::Text(reason))],
+                        )
+                    }),
+                    DeleteStatus::Idle => String::new(),
+                },
+            )
+            .text_color(style::color(if pending.get() {
+                ColorRole::Muted
+            } else {
+                ColorRole::Danger
+            }))
+        },
+    )
+    .into_element();
+
+    let close_current = actions.current.clone();
+    let close = actions.dismiss;
+    let confirm_current = actions.current;
+    let confirm = actions.confirm;
+    octarium_ui_component::dialog::confirm_dialog(
+        55,
+        "file-delete-dialog",
+        "trash",
+        move || tr(title_id),
+        {
+            let entry_name = entry_name.clone();
+            move || {
+                copy.with(|i| {
+                    i.borrow_mut()
+                        .tr(confirm_id, &[("name", UiValue::Text(entry_name.clone()))])
+                })
+            }
+        },
+        move || tr(MessageId::NavigatorCancel),
+        move || {
+            tr(if pending.get() {
+                MessageId::FileResourceDeletePending
+            } else {
+                MessageId::FileResourceDelete
+            })
+        },
+        Some("file-delete-confirm"),
+        move || pending.get(),
+        Some(status_line),
+        move || {
+            if close_current() && !pending.get_untracked() {
+                close();
+            }
+        },
+        move || {
+            if confirm_current() && !pending.get_untracked() {
+                confirm();
+            }
+        },
+    )
+    .into_element()
+}
