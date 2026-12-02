@@ -118,7 +118,7 @@ pub fn mount_viewer(
         .close_on_backdrop_press(true)
         .close_on_swipe(false)
         .on_cancel(cancel)
-        .on_close(move || modal_close())
+        .on_close(modal_close)
         .child(build_overlay(modal_key, name, state, labels, close, false))
         .into_element()
 }
@@ -358,7 +358,7 @@ fn build_overlay(
                 .absolute()
                 .inset_0()
                 .bg(style::viewer_scrim())
-                .on_press(move || backdrop_close()),
+                .on_press(backdrop_close),
         )
         .child(
             view()
@@ -468,7 +468,7 @@ fn build_overlay(
                             "close",
                             move || labels.get().close,
                             || true,
-                            move || menu_close(),
+                            menu_close,
                         )),
                 ),
         )
@@ -488,5 +488,5 @@ fn viewer_menu_item(
     let disabled = computed(move || !enabled());
     octarium_ui_component::menu::reactive_menu_item(Some(icon_name), label)
         .disabled(move || disabled.get())
-        .on_select(move || on_select())
+        .on_select(on_select)
 }

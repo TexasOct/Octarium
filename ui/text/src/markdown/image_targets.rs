@@ -169,11 +169,11 @@ impl ImageCache {
         self.request_order.push_back((key.clone(), weight));
         self.requests.insert(key, RequestEntry::Ready(result));
         while self.total_bytes > MAX_HOST_CACHE_BYTES && self.request_order.len() > 1 {
-            if let Some((evict, evict_weight)) = self.request_order.pop_front() {
-                if matches!(self.requests.get(&evict), Some(RequestEntry::Ready(_))) {
-                    self.requests.remove(&evict);
-                    self.total_bytes = self.total_bytes.saturating_sub(evict_weight);
-                }
+            if let Some((evict, evict_weight)) = self.request_order.pop_front()
+                && matches!(self.requests.get(&evict), Some(RequestEntry::Ready(_)))
+            {
+                self.requests.remove(&evict);
+                self.total_bytes = self.total_bytes.saturating_sub(evict_weight);
             }
         }
     }
