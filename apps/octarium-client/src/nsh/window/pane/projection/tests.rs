@@ -1,11 +1,12 @@
 use std::sync::Arc;
 
 use nsh_core::element::reactive::{Runtime, create_root};
-use octarium_api::{BackendId, SessionKey, WorkspaceKey};
+use octarium_api::{BackendId, ServiceId, SessionKey, WorkspaceKey};
 use octarium_domain::{
     SessionId,
     workspace::{WorkspaceFileId, WorkspaceId},
 };
+use octarium_ui_git::{reader::GitScope, view::git::tiled::GitTile};
 use octarium_ui_sessions::row::{RowRecord, SessionRow};
 use octarium_ui_surface::dock::tiling::{Axis, LeafId};
 
@@ -291,6 +292,67 @@ fn files_deduplicate_and_unknown_identity_never_closes_buffers_or_tabs() {
         pane.close(&file);
         assert_eq!(pane.items().get(), vec![file]);
         assert!(state.closes.get().requests.is_empty());
+    });
+}
+fn git_tile(workspace: &WorkspaceKey, request: u64, oid: Option<&str>) -> GitTile {
+    use octarium_api::git::{GitCommit, GitCommitTarget, GitRepository};
+    GitTile {
+        scope: GitScope {
+            workspace: workspace.clone(),
+            request,
+            incarnation: 1,
+        },
+        target: oid.map(|oid| GitCommitTarget {
+            service: ServiceId {
+                backend: workspace.backend.clone(),
+                epoch: 1,
+            },
+            workspace: workspace.clone(),
+            repository: GitRepository {
+                common_directory: "/repo/.git".into(),
+                git_directory: "/repo/.git".into(),
+                worktree_root: "/repo".into(),
+                workspace_root: "/repo".into(),
+            },
+            commit: GitCommit {
+                oid: oid.to_owned(),
+                parents: Vec::new(),
+                author: "Ada Lovelace".into(),
+                committed_at: 0,
+                subject: "retarget".into(),
+            },
+            range_base: None,
+        }),
+    }
+}
+#[test]
+fn a_git_window_retarget_replaces_its_own_tab_instead_of_appending() {
+    run(|| {
+        let state = ViewState::fixture_unavailable();
+        let selected = workspace("git");
+        state.model.update(|m| m.selected = Some(selected.clone()));
+        let request = state.model.with_untracked(|m| m.request);
+        let graph = PaneItem::git(git_tile(&selected, request, None));
+        let detail = PaneItem::git(git_tile(&selected, request, Some("a1b2c3d4")));
+        let pane = Pane::new(&state);
+        pane.open(graph.clone());
+        assert_eq!(pane.items().get(), vec![graph.clone()]);
+        // One Git window per scope: showing a commit switches that window in
+        // place instead of appending a second tab beside it.
+        pane.open(detail.clone());
+        assert_eq!(pane.items().get(), vec![detail.clone()]);
+        assert_eq!(pane.selected().get(), Some(detail.clone()));
+        // The retarget keeps one placement identity for the same window.
+        assert!(state.placements.with(|placements| {
+            placements.resources.len() == 1
+                && placements
+                    .resources
+                    .values()
+                    .all(|leaf| *leaf == state.leaf_id())
+        }));
+        // Opening the window again never reorders the strip.
+        pane.open(graph.clone());
+        assert_eq!(pane.items().get(), vec![graph]);
     });
 }
 #[test]

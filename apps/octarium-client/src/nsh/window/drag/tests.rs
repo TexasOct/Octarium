@@ -6,6 +6,7 @@ mod transfer;
 use nsh_core::element::reactive::{Runtime, create_root};
 use octarium_api::{BackendId, SessionKey, WorkspaceKey};
 use octarium_domain::{SessionId, workspace::WorkspaceId};
+use octarium_ui_git::{reader::GitScope, view::git::tiled::GitTile};
 use octarium_ui_sessions::row::{RowRecord, SessionRow};
 use octarium_ui_surface::dock::tiling::Axis;
 
@@ -190,5 +191,43 @@ fn moving_a_whole_pane_preserves_all_tabs_and_leaf_ids() {
             vec![PaneItem::session(a), PaneItem::session(b)]
         );
         assert_eq!(state.topology.get().leaves(), vec![other, LeafId(0)]);
+    });
+}
+
+#[test]
+fn a_git_window_tab_is_a_draggable_dock_resource() {
+    run(|state, _, _| {
+        let workspace = state.model.with_untracked(|m| m.selected.clone().unwrap());
+        let request = state.model.with_untracked(|m| m.request);
+        let item = PaneItem::git(GitTile {
+            scope: GitScope {
+                workspace,
+                request,
+                incarnation: 1,
+            },
+            target: None,
+        });
+        let neighbour = state.split_leaf(Axis::Horizontal).unwrap();
+        let pane = Pane::new(&state.for_leaf(0));
+        pane.open(item.clone());
+        assert!(pane.items().with(|items| items.contains(&item)));
+        // A Git window owns no backend resource, but it is placed like any other
+        // dock tab: capture, split and drop carry the same tab.
+        let capture = state
+            .for_leaf(0)
+            .capture_tab_drag(item.clone())
+            .expect("a Git tab is a draggable dock resource");
+        let destination = state
+            .drop_tab_at(&capture, neighbour, Edge::Bottom)
+            .expect("a captured Git tab splits the target pane");
+        assert_eq!(
+            Pane::new(&state.for_leaf(destination.0)).items().get(),
+            vec![item.clone()]
+        );
+        assert!(
+            !Pane::new(&state.for_leaf(0))
+                .items()
+                .with(|items| items.contains(&item))
+        );
     });
 }

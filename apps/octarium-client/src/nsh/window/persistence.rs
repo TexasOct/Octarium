@@ -604,7 +604,10 @@ impl ViewState {
             if &resource.workspace != workspace {
                 return true;
             }
-            let item = super::kinds::pane::item(&resource.identity);
+            let Some(item) = super::kinds::pane::item(&resource.identity) else {
+                // A dock-local window is never saved, so nothing on disk owns it.
+                return false;
+            };
             if let Some(((_, owner), _)) = destinations
                 .iter()
                 .find(|((key, _), tabs)| key == workspace && tabs.items.contains(&item))

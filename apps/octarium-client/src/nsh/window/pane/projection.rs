@@ -428,6 +428,17 @@ impl ViewState {
             next.bodies.insert(host, id);
         }
         let known = next.destinations.entry((workspace, id)).or_default();
+        // A merge-retarget also supersedes the tab it replaces in this leaf, so
+        // showing another commit of the same Git window switches that window in
+        // place instead of appending a second tab. A tab that is already placed
+        // is never reordered by opening it again.
+        let retired = known
+            .items
+            .iter()
+            .position(|candidate| candidate != &item && moves_item(candidate));
+        if let Some(index) = retired {
+            known.items[index] = item.clone();
+        }
         moved.push(item.clone());
         for candidate in moved {
             if !known.items.contains(&candidate) {
@@ -704,6 +715,9 @@ impl Pane {
                                 .as_ref()
                                 == Some(binding_request)
                         }
+                        // A dock-local window owns nothing a backend could
+                        // confirm.
+                        ResourceIdentity::Dock { .. } => false,
                     })
         }) || !self
             .state
@@ -813,12 +827,13 @@ impl Pane {
                         }
                 });
                 if !replacement
+                    && let Some(item) = item.as_ref()
                     && let Some(known) = p
                         .destinations
                         .get_mut(&(resource.workspace.clone(), capture.leaf))
                 {
-                    known.items.retain(|known| known != &item);
-                    if known.selected.as_ref() == Some(&item) {
+                    known.items.retain(|known| known != item);
+                    if known.selected.as_ref() == Some(item) {
                         known.selected = known.items.last().cloned();
                     }
                     self.state.closed_tabs.update(|closed| {

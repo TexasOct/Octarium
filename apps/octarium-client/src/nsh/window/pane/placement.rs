@@ -57,6 +57,7 @@ impl ResourceIdentity {
             Self::Session { .. } => "session",
             Self::File { .. } => "file",
             Self::Terminal { .. } => "terminal",
+            Self::Dock { kind, .. } => kind,
         }
     }
 }
@@ -150,6 +151,13 @@ pub(crate) enum ResourceIdentity {
     },
     Terminal {
         binding_request: u64,
+    },
+    /// A kind that renders entirely inside the Dock and owns no backend
+    /// resource of the window's own. Its registered merge key is the whole
+    /// placement identity: every tab of that kind with one key is one window.
+    Dock {
+        kind: &'static str,
+        key: String,
     },
 }
 #[cfg(test)]

@@ -4,18 +4,24 @@ use std::rc::Rc;
 
 use nsh_core::prelude::*;
 
-use crate::nsh::window::{ViewState, pane::item::PaneItem, tab_body::TabCopy};
+use crate::nsh::window::{
+    ViewState, pane::item::PaneItem, pane::projection::Pane, tab_body::TabCopy,
+};
 
 /// Build the Git window body for `item`, mounting its registered Dock page.
 pub(in crate::nsh) fn git(state: ViewState, item: PaneItem, copy: TabCopy) -> AnyElement {
     use octarium_ui_git::view::git::{GIT_DOCK, GitDockProps, Submit, tiled::TileControls};
 
-    let Some(window) = item.as_git().cloned() else {
+    if item.as_git().is_none() {
         return view().into_element();
-    };
+    }
     let leaf = state.leaf_id();
     let maximized = computed(move || state.maximized_leaf.get() == Some(leaf));
-    let tile = computed(move || Some(window.clone()));
+    // The Dock mounts one body per kind and keeps it mounted while the
+    // selected tab's kind is unchanged, so a retarget publishes a new tab item
+    // without rebuilding this body: the window identity must stay reactive.
+    let selected = Pane::new(&state).selected();
+    let tile = computed(move || selected.get().and_then(|item| item.as_git().cloned()));
     let connection = state.connection.clone();
     let submit: Submit = Rc::new(move |intent| {
         connection

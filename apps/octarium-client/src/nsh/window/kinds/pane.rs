@@ -34,8 +34,16 @@ pub(crate) fn identity(
             incarnation: document.incarnation,
         });
     }
-    Some(ResourceIdentity::Terminal {
-        binding_request: item.as_terminal()?,
+    if let Some(request) = item.as_terminal() {
+        return Some(ResourceIdentity::Terminal {
+            binding_request: request,
+        });
+    }
+    // A kind that renders entirely inside the Dock owns no backend resource:
+    // its registered merge key is the whole placement identity.
+    Some(ResourceIdentity::Dock {
+        kind: item.kind(),
+        key: state.tab_kinds.merge_key(item.kind(), item.identity())?,
     })
 }
 
@@ -53,14 +61,19 @@ pub(crate) fn item_owns_resource(item: &PaneItem, identity: &ResourceIdentity) -
             item.as_terminal() == Some(*binding_request)
         }
         ResourceIdentity::Session { .. } => false,
+        // A dock-local window moves through its tab, never through the
+        // placement map: it is not a backend resource.
+        ResourceIdentity::Dock { .. } => false,
     }
 }
 
 /// The tab that represents `identity`.
-pub(crate) fn item(identity: &ResourceIdentity) -> PaneItem {
-    match identity {
+pub(crate) fn item(identity: &ResourceIdentity) -> Option<PaneItem> {
+    Some(match identity {
         ResourceIdentity::Session { key, .. } => PaneItem::session(key.clone()),
         ResourceIdentity::File { file, .. } => PaneItem::file(file.clone()),
         ResourceIdentity::Terminal { binding_request } => PaneItem::terminal(*binding_request),
-    }
+        // A dock-local window is transient; nothing saved owns it.
+        ResourceIdentity::Dock { .. } => return None,
+    })
 }

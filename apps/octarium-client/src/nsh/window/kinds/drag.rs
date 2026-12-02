@@ -205,9 +205,17 @@ pub(crate) fn capture(state: &ViewState, item: &PaneItem) -> Option<ResourcePlac
                 file: file.clone(),
                 incarnation: document.incarnation,
             }
-        } else {
+        } else if let Some(request) = item.as_terminal() {
             ResourceIdentity::Terminal {
-                binding_request: item.as_terminal()?,
+                binding_request: request,
+            }
+        } else {
+            // A kind that renders entirely inside the Dock owns no backend
+            // resource of its own; its registered merge key is the identity
+            // a drag carries, so a retarget moves the same window.
+            ResourceIdentity::Dock {
+                kind: item.kind(),
+                key: state.tab_kinds.merge_key(item.kind(), item.identity())?,
             }
         };
         Some(ResourcePlacementId {
