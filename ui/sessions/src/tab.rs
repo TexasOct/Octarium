@@ -11,8 +11,8 @@ use octarium_api::terminal_agents::TerminalAgentKind;
 use octarium_domain::RuntimeState;
 use octarium_i18n::message::{MessageId, UiText, UiValue};
 use octarium_ui_surface::window::{
-    close::{CloseKind, ClosePrompt, Closeable},
-    rename::{Renamable, RenameError, RenameLabel},
+    close::{CloseKind, ClosePrompt},
+    rename::RenameError,
     tab::Tab,
 };
 use octarium_ui_theme::{
@@ -21,9 +21,6 @@ use octarium_ui_theme::{
 };
 
 pub type Copy = ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>;
-/// The crate's own rename commit, injected by the host.
-pub type CommitRename = Rc<dyn Fn(&str) -> Result<(), UiText>>;
-
 /// The session's observed settings entry, when the window has one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SettingsFacts {
@@ -100,7 +97,6 @@ pub struct SessionTab {
     pub status: Option<Memo<StatusLight>>,
     /// Localized copy, absent when the host only asks for close policy.
     pub copy: Option<Copy>,
-    pub commit_rename: Option<CommitRename>,
 }
 
 impl SessionTab {
@@ -124,12 +120,6 @@ impl SessionTab {
         } else {
             raw
         }
-    }
-
-    fn running(&self) -> bool {
-        self.state
-            .as_ref()
-            .is_some_and(|state| state.blocks_archive())
     }
 
     /// A session that may still be running asks before stopping; any other
@@ -202,36 +192,6 @@ impl Tab for SessionTab {
                 octarium_ui_surface::dock::marks::status_mark(status, brand(agent)).into_element()
             }
             None => brand(agent),
-        }
-    }
-}
-
-impl Closeable for SessionTab {
-    fn close_kind(&self) -> CloseKind {
-        Self::close_kind(self)
-    }
-
-    fn active(&self) -> bool {
-        self.running()
-    }
-}
-
-impl Renamable for SessionTab {
-    fn label(&self) -> RenameLabel {
-        RenameLabel {
-            field: UiText::message(MessageId::NavigatorRenameNewName),
-            confirm: UiText::message(MessageId::NavigatorSave),
-        }
-    }
-
-    fn validate(&self, candidate: &str) -> Result<(), RenameError> {
-        validate_session_title(candidate)
-    }
-
-    fn commit(&self, candidate: &str) -> Result<(), UiText> {
-        match &self.commit_rename {
-            Some(commit) => commit(candidate),
-            None => Err(UiText::message(MessageId::NavigatorRenameUnavailable)),
         }
     }
 }
@@ -310,7 +270,6 @@ impl octarium_ui_surface::window::tab::TabKind for Kind {
             state: host.state,
             status: host.status,
             copy: host.copy,
-            commit_rename: None,
         }))
     }
 }

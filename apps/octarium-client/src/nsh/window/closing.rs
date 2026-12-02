@@ -11,9 +11,7 @@ use octarium_ui_files::editor::EditorAction;
 pub(crate) use octarium_ui_surface::window::close::{CloseKind, ClosePhase, ClosePrompt};
 use octarium_ui_surface::{
     dock::tiling::LeafId,
-    window::close::{
-        CloseDecision, CloseHandle, CloseOrder, CloseProgress, ClosePromptItem, CloseScope,
-    },
+    window::close::{CloseDecision, CloseHandle, CloseOrder, CloseProgress, ClosePromptItem},
 };
 
 use super::{
@@ -62,12 +60,6 @@ pub(crate) struct CloseCapture {
     /// Backend must independently prepare/revalidate these exact identities.
     pub(crate) background: Vec<ResourcePlacementId>,
     pub(crate) whole_leaf: bool,
-}
-
-impl CloseScope for CloseCapture {
-    fn close_scope(&self) -> u64 {
-        self.leaf.0 as u64
-    }
 }
 
 /// Origin of a window-level close request.

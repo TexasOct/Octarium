@@ -9,7 +9,7 @@
 
 use nsh_core::prelude::{AnyElement, IntoElement};
 use octarium_i18n::message::MessageId;
-use octarium_ui_surface::{Page, PageDescriptor, PageId, WindowPage};
+use octarium_ui_surface::{Page, PageDescriptor, PageId};
 
 /// Window-owned toast delivery; settings never reserve layout for feedback.
 #[derive(Clone)]
@@ -64,8 +64,6 @@ impl Page for SettingsPage {
         self.0.page().into_element()
     }
 }
-
-impl WindowPage for SettingsPage {}
 
 pub mod copy;
 mod fonts;

@@ -118,7 +118,6 @@ pub(in crate::nsh) fn session_tab_presentation(
             state: row.map(|row| row.state.clone()),
             status: None,
             copy: Some(copy.read_only()),
-            commit_rename: None,
         };
         (tab.title(), tab.agent(), row.is_some())
     })

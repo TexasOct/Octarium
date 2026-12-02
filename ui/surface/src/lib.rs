@@ -43,7 +43,3 @@ pub trait Page: 'static {
     /// Build the element under the host's current NSH owner.
     fn mount(self) -> AnyElement;
 }
-
-pub trait WindowPage: Page {}
-pub trait DockPage: Page {}
-pub trait DrawerPage: Page {}

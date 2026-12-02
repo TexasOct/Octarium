@@ -8,8 +8,8 @@ use nsh_core::prelude::*;
 use octarium_domain::{files::valid_entry_name, workspace::WorkspaceFileId};
 use octarium_i18n::message::{MessageId, UiText, UiValue};
 use octarium_ui_surface::window::{
-    close::{CloseKind, ClosePrompt, Closeable},
-    rename::{Renamable, RenameError, RenameLabel},
+    close::{CloseKind, ClosePrompt},
+    rename::RenameError,
     tab::Tab,
 };
 use octarium_ui_theme::style::dimension;
@@ -18,10 +18,6 @@ use super::icons::file_source;
 use crate::view::editor::FileTabLabel;
 
 pub type Copy = ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>;
-/// The crate's own commit, injected by the host: it already owns the exact
-/// workspace lane and the tree mutation receipt.
-pub type CommitRename = Rc<dyn Fn(&str) -> Result<(), UiText>>;
-
 /// One retained file tab. `label` is the active editor's presentation, absent
 /// for files that are not the active document.
 pub struct FileTab<'a> {
@@ -31,17 +27,11 @@ pub struct FileTab<'a> {
     pub connected: bool,
     /// Localized copy, absent when the host only asks for close policy.
     pub copy: Option<Copy>,
-    /// Injected rename commit; `None` when this tab cannot rename.
-    pub commit_rename: Option<CommitRename>,
 }
 
 impl FileTab<'_> {
     pub fn entry_name(&self) -> String {
-        let path = self.file.as_path();
-        path.file_name()
-            .unwrap_or(path.as_os_str())
-            .to_string_lossy()
-            .into_owned()
+        file_entry_name(self.file)
     }
 
     fn title(&self) -> String {
@@ -61,11 +51,6 @@ impl FileTab<'_> {
 
     fn dirty(&self) -> bool {
         self.label.as_ref().is_some_and(|label| label.dirty)
-    }
-
-    /// Whether this buffer has unsaved edits.
-    pub fn needs_saving(&self) -> bool {
-        self.dirty()
     }
 
     /// Ask for a save decision on a connected lane; otherwise only an unsaved
@@ -121,37 +106,15 @@ impl Tab for FileTab<'_> {
     }
 }
 
-impl Closeable for FileTab<'_> {
-    fn close_kind(&self) -> CloseKind {
-        Self::close_kind(self)
-    }
-
-    fn active(&self) -> bool {
-        self.needs_saving()
-    }
+pub fn file_entry_name(file: &WorkspaceFileId) -> String {
+    let path = file.as_path();
+    path.file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy()
+        .into_owned()
 }
 
-impl Renamable for FileTab<'_> {
-    fn label(&self) -> RenameLabel {
-        RenameLabel {
-            field: UiText::message(MessageId::FileResourceRename),
-            confirm: UiText::message(MessageId::NavigatorSave),
-        }
-    }
-
-    fn validate(&self, candidate: &str) -> Result<(), RenameError> {
-        validate_entry_rename(&self.entry_name(), candidate)
-    }
-
-    fn commit(&self, candidate: &str) -> Result<(), UiText> {
-        match &self.commit_rename {
-            Some(commit) => commit(candidate),
-            None => Err(UiText::message(MessageId::FileResourceRenameUnavailable)),
-        }
-    }
-}
-
-/// The tree's rename rules, shared by the tab contract and the window's form:
+/// The tree's rename rules, shared by the tab and the window's form:
 /// the name must be a valid entry name and must differ from the current one.
 pub fn validate_entry_name(candidate: &str) -> Result<(), RenameError> {
     if candidate.is_empty() {
@@ -306,7 +269,6 @@ impl octarium_ui_surface::window::tab::TabKind for Kind {
             label: host.label,
             connected: host.connected,
             copy: host.copy,
-            commit_rename: None,
         }))
     }
 }
@@ -338,7 +300,6 @@ impl octarium_ui_surface::window::close::CloseKindSource for CloseSource {
                 label: host.label.clone(),
                 connected: host.connected,
                 copy: None,
-                commit_rename: None,
             }
             .close_kind(),
         )

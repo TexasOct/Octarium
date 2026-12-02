@@ -3,7 +3,7 @@ use std::{
     fmt,
 };
 
-use super::{AnyElement, DockPage, DrawerPage, Page, PageDescriptor, PageId, Surface, WindowPage};
+use super::{AnyElement, Page, PageDescriptor, PageId, Surface};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DuplicatePage(pub PageId);
@@ -34,27 +34,6 @@ pub struct Registry {
 }
 
 impl Registry {
-    pub fn register_window<P: WindowPage>(
-        &mut self,
-        page: impl Fn() -> P + 'static,
-    ) -> Result<(), DuplicatePage> {
-        self.register(Surface::Window, page)
-    }
-
-    pub fn register_dock<P: DockPage>(
-        &mut self,
-        page: impl Fn() -> P + 'static,
-    ) -> Result<(), DuplicatePage> {
-        self.register(Surface::Dock, page)
-    }
-
-    pub fn register_drawer<P: DrawerPage>(
-        &mut self,
-        page: impl Fn() -> P + 'static,
-    ) -> Result<(), DuplicatePage> {
-        self.register(Surface::Drawer, page)
-    }
-
     pub fn descriptor(&self, surface: Surface, id: PageId) -> Option<PageDescriptor> {
         self.contribution(surface, id).map(|page| page.descriptor)
     }
@@ -67,7 +46,7 @@ impl Registry {
         self.pages.get(&id).filter(|page| page.surface == surface)
     }
 
-    fn register<P: Page>(
+    pub fn register<P: Page>(
         &mut self,
         surface: Surface,
         page: impl Fn() -> P + 'static,

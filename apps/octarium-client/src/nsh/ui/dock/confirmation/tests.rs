@@ -29,10 +29,10 @@ fn Fixture() -> impl IntoElement {
         whole_leaf: true,
     };
     state.closes.update(|q| {
-        q.request(capture.clone(), Default::default());
+        q.request(capture.leaf.0 as u64, capture.clone(), Default::default());
         let mut second = capture;
         second.leaf = LeafId(1);
-        q.request(second, Default::default());
+        q.request(second.leaf.0 as u64, second, Default::default());
     });
     let copy = signal_with(
         Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
@@ -827,6 +827,7 @@ fn bounded_queue_does_not_evict_an_exact_pending_capture() {
     for leaf in 0..8 {
         assert!(
             q.request(
+                leaf as u64,
                 CloseCapture {
                     leaf: LeafId(leaf),
                     workspace: None,
@@ -846,6 +847,7 @@ fn bounded_queue_does_not_evict_an_exact_pending_capture() {
     q.confirm(id);
     assert!(
         q.request(
+            9,
             CloseCapture {
                 leaf: LeafId(9),
                 ..capture.clone()

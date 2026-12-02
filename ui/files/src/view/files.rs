@@ -20,8 +20,8 @@ pub mod form;
 pub use dialogs::{CreateCopy, DeleteCopy, DeleteStatus, create_copy, delete_copy, delete_status};
 mod tab;
 pub use tab::{
-    CLOSE_SOURCE, CloseHost, CloseSnapshot, CloseSource, CommitRename, FileTab, KIND, Kind,
-    RenameDraft, RenameStatus, SUMMARY, Summary, TabHost, file_close_prompt, rename_caret_end,
+    CLOSE_SOURCE, CloseHost, CloseSnapshot, CloseSource, FileTab, KIND, Kind, RenameDraft,
+    RenameStatus, SUMMARY, Summary, TabHost, file_close_prompt, file_entry_name, rename_caret_end,
     unsaved_documents, validate_entry_name, validate_entry_rename,
 };
 mod toolbar;

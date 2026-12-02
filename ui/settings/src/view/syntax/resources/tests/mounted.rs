@@ -46,7 +46,7 @@ fn Fixture() -> impl IntoElement {
     let mut pages = Registry::default();
     let settings = panel.clone();
     pages
-        .register_window(move || SettingsPage(settings.clone()))
+        .register(Surface::Window, move || SettingsPage(settings.clone()))
         .unwrap();
     let page = pages
         .mount(Surface::Window, SettingsPage::DESCRIPTOR.id)

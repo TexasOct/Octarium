@@ -5,7 +5,7 @@ use nsh_base::resize_handle;
 use nsh_core::{AccessibilityActionDef, AccessibilityValue, geometry::Axis, prelude::*};
 use octarium_ui_theme::style::{self, ColorRole, dimension};
 
-use crate::window::resize::{Resizable, ResizeLimits, resize_target};
+use crate::window::resize::ResizeLimits;
 
 const RATIO_LIMITS: ResizeLimits = ResizeLimits::new(0.0, 1.0);
 
@@ -55,14 +55,7 @@ pub fn splitter(
     label: impl Fn() -> String + 'static,
     resize: impl Fn(f32) + 'static,
 ) -> impl IntoElement {
-    build_splitter(
-        axis,
-        layout,
-        blocked,
-        label,
-        resize_target(RATIO_LIMITS, resize),
-        None::<fn()>,
-    )
+    build_splitter(axis, layout, blocked, label, resize, None::<fn()>)
 }
 
 /// The same interactive grip with a one-point resting divider.
@@ -74,14 +67,7 @@ pub fn hairline_splitter(
     reset: impl Fn() + 'static,
     resize: impl Fn(f32) + 'static,
 ) -> impl IntoElement {
-    build_splitter(
-        axis,
-        layout,
-        blocked,
-        label,
-        resize_target(RATIO_LIMITS, resize),
-        Some(reset),
-    )
+    build_splitter(axis, layout, blocked, label, resize, Some(reset))
 }
 
 fn build_splitter(
@@ -89,14 +75,13 @@ fn build_splitter(
     layout: Memo<SplitterLayout>,
     blocked: Memo<bool>,
     label: impl Fn() -> String + 'static,
-    target: impl Resizable + 'static,
+    resize: impl Fn(f32) + 'static,
     reset: Option<impl Fn() + 'static>,
 ) -> impl IntoElement {
     let hairline = reset.is_some();
     let gesture = signal(Gesture::default());
-    let limits = target.limits();
-    let target = Rc::new(target);
-    let drag_target = target.clone();
+    let resize = Rc::new(resize);
+    let drag_resize = resize.clone();
     // The wide grip is invisible; only the stroke answers with a thicker line,
     // so a state change never paints the whole reach.
     let hovered = signal(false);
@@ -120,13 +105,13 @@ fn build_splitter(
         };
         gesture.set(current);
         if let Some(value) = value {
-            drag_target.apply(limits.clamp(value));
+            drag_resize(RATIO_LIMITS.clamp(value));
         }
     };
     let drag_move = update.clone();
     let step = move |delta: f32| {
         if !blocked.get_untracked() {
-            target.apply(limits.clamp(layout.get_untracked().ratio + delta));
+            resize(RATIO_LIMITS.clamp(layout.get_untracked().ratio + delta));
         }
     };
     let focus = element_ref();
@@ -240,8 +225,8 @@ fn build_splitter(
         .optional_label(move || Some(label().into()))
         .accessibility_value(move || {
             Some(AccessibilityValue {
-                min: Some(limits.min() * 100.0),
-                max: Some(limits.max() * 100.0),
+                min: Some(RATIO_LIMITS.min() * 100.0),
+                max: Some(RATIO_LIMITS.max() * 100.0),
                 now: Some(layout.get().ratio * 100.0),
                 ..Default::default()
             })

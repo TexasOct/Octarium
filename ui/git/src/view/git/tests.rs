@@ -172,12 +172,14 @@ fn drawer_fixture(model: Signal<Model>, submit: Submit, copy: GitCopy) -> AnyEle
     let blocked = computed(move || model.with(|m| m.blocked));
     let visible = computed(|| true);
     pages
-        .register_drawer(move || GitDrawerPage {
-            model,
-            submit: submit.clone(),
-            blocked,
-            visible,
-            copy,
+        .register(octarium_ui_surface::Surface::Drawer, move || {
+            GitDrawerPage {
+                model,
+                submit: submit.clone(),
+                blocked,
+                visible,
+                copy,
+            }
         })
         .unwrap();
     let drawer = octarium_ui_surface::Surface::Drawer;
@@ -190,7 +192,7 @@ fn git_window_registers_as_a_dock_page() {
 
     let mut pages = Registry::default();
     pages
-        .register_dock(super::GitDockPage::<Model>::from_context)
+        .register(Surface::Dock, super::GitDockPage::<Model>::from_context)
         .expect("unique Git dock page");
     assert_eq!(
         pages.descriptor(Surface::Dock, super::GIT_DOCK.id),

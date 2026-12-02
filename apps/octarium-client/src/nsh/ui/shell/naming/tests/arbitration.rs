@@ -7,6 +7,7 @@ use crate::nsh::window::closing::CloseCapture;
 pub(super) fn queue_close(state: &ViewState) {
     state.closes.update(|q| {
         q.request(
+            0,
             CloseCapture {
                 leaf: LeafId(0),
                 workspace: None,

@@ -88,17 +88,11 @@ pub enum ClosePhase {
     Unknown(String),
 }
 
-/// What a host captures at admission. The host owns the contents; the queue
-/// only needs a scope so one leaf (or window) keeps one outstanding close.
-pub trait CloseScope: Clone + PartialEq {
-    /// Requests with equal scopes are never admitted twice, even at capacity.
-    fn close_scope(&self) -> u64;
-}
-
 /// One admitted close: its exact capture, prompt, phase and visibility.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CloseRequest<C> {
     pub id: u64,
+    scope: u64,
     pub capture: C,
     pub phase: ClosePhase,
     pub prompt: ClosePrompt,
@@ -126,10 +120,10 @@ impl<C> Default for CloseQueue<C> {
     }
 }
 
-impl<C: CloseScope> CloseQueue<C> {
+impl<C: Clone + PartialEq> CloseQueue<C> {
     /// Admits a close whose prompt stays visible while it settles.
-    pub fn request(&mut self, capture: C, prompt: ClosePrompt) -> Option<u64> {
-        self.enqueue(capture, prompt, true)
+    pub fn request(&mut self, scope: u64, capture: C, prompt: ClosePrompt) -> Option<u64> {
+        self.enqueue(scope, capture, prompt, true)
     }
 
     /// The request the dialog shows, newest first: progress a caller asked to
@@ -147,13 +141,14 @@ impl<C: CloseScope> CloseQueue<C> {
 
     /// Admits one close. A pending original is never replaced or replayed by a
     /// new click, even when the queue is at capacity.
-    pub fn enqueue(&mut self, capture: C, prompt: ClosePrompt, show_progress: bool) -> Option<u64> {
-        let scope = capture.close_scope();
-        if self
-            .requests
-            .iter()
-            .any(|request| request.capture.close_scope() == scope)
-        {
+    pub fn enqueue(
+        &mut self,
+        scope: u64,
+        capture: C,
+        prompt: ClosePrompt,
+        show_progress: bool,
+    ) -> Option<u64> {
+        if self.requests.iter().any(|request| request.scope == scope) {
             return None;
         }
         let Some(id) = self.next.checked_add(1).filter(|_| self.requests.len() < 8) else {
@@ -163,6 +158,7 @@ impl<C: CloseScope> CloseQueue<C> {
         self.next = id;
         self.requests.push(CloseRequest {
             id,
+            scope,
             capture,
             phase: ClosePhase::Confirming,
             prompt,
@@ -421,36 +417,4 @@ impl std::fmt::Debug for CloseHandle {
     }
 }
 
-/// One closeable window resource: a tab, or a window-scoped target.
-///
-/// The crate owns whether consent is needed, the copy, and how the close runs;
-/// the host owns admission, ordering and settlement.
-pub trait Closeable {
-    fn close_kind(&self) -> CloseKind;
-
-    /// Whether this tab still holds live work: a running session, a live
-    /// process, unsaved edits. Window-level prompts count these instead of
-    /// re-deriving resource state.
-    fn active(&self) -> bool;
-}
-
-/// The single erasure point for a closeable value. `into_kind`
-/// consumes it, so a borrowed target never outlives one admission.
-pub struct CloseTarget<'a>(Option<Box<dyn Closeable + 'a>>);
-
-impl<'a> CloseTarget<'a> {
-    pub fn new(target: impl Closeable + 'a) -> Self {
-        Self(Some(Box::new(target)))
-    }
-
-    /// The consent kind, once per target. Execution is the host's, so no job
-    /// is derived here.
-    pub fn into_kind(mut self) -> Option<CloseKind> {
-        Some(self.0.take()?.close_kind())
-    }
-}
-
-const _: () = {
-    #[allow(dead_code, reason = "compile-time object-safety assertion")]
-    fn assert_object_safe(_: &dyn Closeable, _: &dyn CloseJob) {}
-};
+const _: fn(&dyn CloseJob) = |_| {};

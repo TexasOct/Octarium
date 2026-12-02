@@ -285,8 +285,7 @@ impl ViewState {
     }
 
     pub(crate) fn confirm_file_rename(&self, original: &Rc<()>) {
-        use octarium_ui_files::view::files::{FileTab, validate_entry_rename};
-        use octarium_ui_surface::window::rename::RenameTarget;
+        use octarium_ui_files::view::files::{file_entry_name, validate_entry_rename};
 
         let Some(mutation @ FileMutation::Rename { .. }) = self.file_mutation.get_untracked()
         else {
@@ -313,27 +312,15 @@ impl ViewState {
             return;
         }
         let new_name = value.get_untracked();
-        if let Some(guard) = tab_guard {
-            if !guard() {
-                error.set(Some("The original file tab is no longer current".into()));
-                return;
-            }
-            let state = self.clone();
-            let submission = mutation.clone();
-            let target = RenameTarget::new(FileTab {
-                file: file_id,
-                label: None,
-                connected: true,
-                copy: None,
-                commit_rename: Some(Rc::new(move |name| {
-                    state.submit_file_rename(submission.clone(), name.to_owned());
-                    Ok(())
-                })),
-            });
-            if target.validate(&new_name).is_ok() {
-                let _ = target.commit(&new_name);
-            }
-        } else if validate_entry_rename(current_name, &new_name).is_ok() {
+        if let Some(guard) = tab_guard
+            && !guard()
+        {
+            error.set(Some("The original file tab is no longer current".into()));
+            return;
+        }
+        let guarded_name = tab_guard.as_ref().map(|_| file_entry_name(file_id));
+        let current_name = guarded_name.as_deref().unwrap_or(current_name);
+        if validate_entry_rename(current_name, &new_name).is_ok() {
             self.submit_file_rename(mutation, new_name);
         }
     }

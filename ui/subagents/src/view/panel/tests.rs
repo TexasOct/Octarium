@@ -100,7 +100,7 @@ fn Fixture() -> impl IntoElement {
     let visible = computed(|| true);
     let mut pages = Registry::default();
     pages
-        .register_drawer(move || SubagentsDrawerPage {
+        .register(Surface::Drawer, move || SubagentsDrawerPage {
             source,
             visible,
             composing,

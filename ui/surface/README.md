@@ -8,7 +8,7 @@ In-process page contributions from feature crates to the NSH shell.
 
 | Module | Owns |
 | --- | --- |
-| `registry/` | page contribution registry and lookup |
+| `registry.rs` | page contributions via `Registry::register(Surface, factory)` and surface-scoped lookup |
 | `dock/` | dock model shared by the shell and features |
 | `drawer/` | drawer pages and segments |
 | `menu/` | menu contributions |
@@ -19,7 +19,9 @@ In-process page contributions from feature crates to the NSH shell.
 
 ## Boundaries
 
-- A feature registers a page; it never reaches into the shell's window tree.
+- A feature provides a `Page`; the shell registers its factory at an explicit `Surface` and owns mounting.
+- The shell passes the close queue an explicit deduplication key; settlement still checks the captured target.
+- Splitters report clamped ratios through callbacks. Rename validation belongs to the feature, and the shell owns the dialog and submission.
 - No business state lives here. Panel payload values come from `octarium-domain`.
 - Resources are referenced by key. An unavailable resource keeps its panel and reports a
   reason instead of being removed.

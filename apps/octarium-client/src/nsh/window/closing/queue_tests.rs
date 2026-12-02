@@ -17,15 +17,22 @@ fn capture() -> CloseCapture {
 fn cancel_and_failure_never_resolve_or_replay_pending() {
     let mut q = CloseQueue::default();
     let target = capture();
-    let id = q.request(target.clone(), Default::default()).unwrap();
+    let id = q
+        .request(target.leaf.0 as u64, target.clone(), Default::default())
+        .unwrap();
     q.cancel(id);
     assert!(q.requests.is_empty());
-    let id = q.request(target.clone(), Default::default()).unwrap();
+    let id = q
+        .request(target.leaf.0 as u64, target.clone(), Default::default())
+        .unwrap();
     assert_eq!(q.confirm(id), Some(target.clone()));
     assert_eq!(q.confirm(id), None);
     q.cancel(id);
     assert_eq!(q.requests.len(), 1);
-    assert_eq!(q.request(target.clone(), Default::default()), None);
+    assert_eq!(
+        q.request(target.leaf.0 as u64, target.clone(), Default::default()),
+        None
+    );
     let mut stale = target.clone();
     stale.request += 1;
     assert!(!q.resolve(id, &stale));
@@ -34,7 +41,10 @@ fn cancel_and_failure_never_resolve_or_replay_pending() {
     q.cancel(id);
     assert_eq!(q.requests.len(), 1);
     assert_eq!(q.confirm(id), None);
-    assert_eq!(q.request(target.clone(), Default::default()), None);
+    assert_eq!(
+        q.request(target.leaf.0 as u64, target.clone(), Default::default()),
+        None
+    );
     assert!(q.fail(id, &target, "confirmed failure".into(), false));
     assert!(!q.resolve(id, &target));
     assert_eq!(
@@ -47,14 +57,19 @@ fn silent_close_only_takes_the_foreground_for_a_decision_or_exception() {
     use octarium_i18n::message::{MessageId, UiText};
 
     let mut q = CloseQueue::default();
-    let visible = q.request(capture(), ClosePrompt::default()).unwrap();
+    let first = capture();
+    let visible = q
+        .request(first.leaf.0 as u64, first, ClosePrompt::default())
+        .unwrap();
     let mut target = capture();
     target.leaf = LeafId(1);
     let prompt = ClosePrompt::new(
         UiText::message(MessageId::FileClose),
         UiText::message(MessageId::FileConfirmCloseDetail),
     );
-    let silent = q.enqueue(target.clone(), prompt.clone(), false).unwrap();
+    let silent = q
+        .enqueue(target.leaf.0 as u64, target.clone(), prompt.clone(), false)
+        .unwrap();
     assert_eq!(q.foreground(&[]).map(|r| r.id), Some(visible));
     assert_eq!(q.confirm(silent), Some(target.clone()));
     assert_eq!(q.foreground(&[]).map(|r| r.id), Some(visible));
@@ -76,7 +91,9 @@ fn silent_close_only_takes_the_foreground_for_a_decision_or_exception() {
 fn only_exact_pending_capture_can_resolve() {
     let mut q = CloseQueue::default();
     let target = capture();
-    let id = q.request(target.clone(), Default::default()).unwrap();
+    let id = q
+        .request(target.leaf.0 as u64, target.clone(), Default::default())
+        .unwrap();
     assert!(!q.resolve(id, &target));
     q.confirm(id);
     assert!(!q.resolve(id + 1, &target));

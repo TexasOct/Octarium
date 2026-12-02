@@ -6,11 +6,7 @@ use octarium_i18n::I18n;
 
 use super::*;
 
-fn fixture(
-    label: Option<FileTabLabel>,
-    connected: bool,
-    commit: Option<CommitRename>,
-) -> FileTab<'static> {
+fn fixture(label: Option<FileTabLabel>, connected: bool) -> FileTab<'static> {
     // Leaked on purpose: the tab borrows its label and signal, as it does in
     // the App; the guard still leaves the graph when this function returns.
     let runtime: &'static Runtime = Box::leak(Box::new(Runtime::default()));
@@ -30,13 +26,12 @@ fn fixture(
         label: Some(label),
         connected,
         copy: Some(copy.read_only()),
-        commit_rename: commit,
     }
 }
 
 #[test]
 fn a_connected_file_asks_for_a_save_decision() {
-    let tab = fixture(None, true, None);
+    let tab = fixture(None, true);
     assert!(matches!(tab.close_kind(), CloseKind::Decide(_)));
     assert_eq!(tab.title(), "main.rs");
     assert_eq!(tab.close_title(), "main.rs");
@@ -52,7 +47,6 @@ fn an_unsaved_buffer_of_a_disconnected_lane_asks_to_confirm() {
             dirty: true,
         }),
         false,
-        None,
     );
     let kind = tab.close_kind();
     assert!(matches!(kind, CloseKind::Confirm(_)));
@@ -62,33 +56,34 @@ fn an_unsaved_buffer_of_a_disconnected_lane_asks_to_confirm() {
 
 #[test]
 fn a_clean_file_closes_directly() {
-    let tab = fixture(None, false, None);
+    let tab = fixture(None, false);
     assert_eq!(tab.close_kind(), CloseKind::Direct);
 }
 
 #[test]
-fn rename_validation_reuses_the_tree_rules_and_refuses_the_same_name() {
-    let tab = fixture(None, false, None);
-    assert_eq!(tab.validate(""), Err(RenameError::Empty));
-    assert_eq!(tab.validate("main.rs"), Err(RenameError::Duplicate));
-    assert_eq!(tab.validate("a/b.rs"), Err(RenameError::Invalid));
-    let too_long = "x".repeat(256);
-    assert_eq!(tab.validate(&too_long), Err(RenameError::TooLong));
-    assert_eq!(tab.validate("lib.rs"), Ok(()));
-}
-
-#[test]
-fn rename_commit_uses_the_injected_tree_mutation() {
-    let called = Rc::new(RefCell::new(Vec::new()));
-    let sink = called.clone();
-    let commit: CommitRename = Rc::new(move |candidate| {
-        sink.borrow_mut().push(candidate.to_owned());
-        Ok(())
-    });
-    let tab = fixture(None, false, Some(commit));
-    tab.commit("lib.rs").unwrap();
-    assert_eq!(*called.borrow(), ["lib.rs"]);
-
-    let tab = fixture(None, false, None);
-    assert!(tab.commit("lib.rs").is_err());
+fn rename_validation_uses_path_basename_not_the_display_label() {
+    let tab = fixture(
+        Some(FileTabLabel {
+            name: "display.rs".into(),
+            directory: "src".into(),
+            dirty: false,
+        }),
+        false,
+    );
+    let name = file_entry_name(tab.file);
+    assert_eq!(tab.title(), "display.rs");
+    assert_eq!(validate_entry_rename(&name, ""), Err(RenameError::Empty));
+    assert_eq!(
+        validate_entry_rename(&name, "main.rs"),
+        Err(RenameError::Duplicate)
+    );
+    assert_eq!(
+        validate_entry_rename(&name, "a/b.rs"),
+        Err(RenameError::Invalid)
+    );
+    assert_eq!(
+        validate_entry_rename(&name, &"x".repeat(256)),
+        Err(RenameError::TooLong)
+    );
+    assert_eq!(validate_entry_rename(&name, "lib.rs"), Ok(()));
 }

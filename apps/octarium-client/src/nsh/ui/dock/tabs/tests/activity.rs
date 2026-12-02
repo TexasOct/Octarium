@@ -331,7 +331,6 @@ fn MarksFixture() -> impl IntoElement {
                 state: None,
                 status: Some(status),
                 copy: Some(copy),
-                commit_rename: None,
             }
             .decoration()
         };

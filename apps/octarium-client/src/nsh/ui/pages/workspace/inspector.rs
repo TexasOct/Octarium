@@ -2,6 +2,7 @@
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use nsh_core::prelude::*;
+use octarium_ui_surface::Surface;
 
 use crate::nsh::{
     ui::shell::{inspector, layout::Layout},
@@ -217,7 +218,7 @@ fn inspector_contents(
     use octarium_ui_files::view::files::FILES_DRAWER;
     use octarium_ui_git::view::git::GIT_DRAWER;
     use octarium_ui_subagents::view::SUBAGENTS_DRAWER;
-    use octarium_ui_surface::{Registry, Surface, drawer::Slide};
+    use octarium_ui_surface::{Registry, drawer::Slide};
 
     use crate::nsh::ui::shell::layout::AuxiliaryPage;
 
@@ -320,7 +321,7 @@ fn register_subagents(
             .and_then(|connection| connection.sessions().inspect_child(request, intent))
     });
     pages
-        .register_drawer(move || SubagentsDrawerPage {
+        .register(Surface::Drawer, move || SubagentsDrawerPage {
             source,
             visible: computed(|| true),
             composing: computed(|| false),
@@ -355,7 +356,7 @@ fn register_files(
     let inline = crate::nsh::ui::shell::naming::inline_file_create(state.clone(), copy);
     let inline_rename = crate::nsh::ui::shell::naming::inline_file_rename(state.clone(), copy);
     pages
-        .register_drawer(move || FilesDrawerPage {
+        .register(Surface::Drawer, move || FilesDrawerPage {
             model: state.model,
             submit: submit.clone(),
             open: open.clone(),
@@ -386,7 +387,7 @@ fn register_git(
     });
     let open = crate::nsh::ui::dock::git::workspace_open(&state, layout.navigation_overlay_open);
     pages
-        .register_drawer(move || {
+        .register(Surface::Drawer, move || {
             provide_context(open.clone());
             provide_context(octarium_ui_git::view::git::tiled::OpenGitTile(
                 crate::nsh::ui::dock::git::tile_opener(&state),

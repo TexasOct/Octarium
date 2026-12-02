@@ -3,28 +3,23 @@ use std::cell::Cell;
 use super::*;
 
 #[derive(Clone, Debug, PartialEq)]
-struct Capture(u64, u64);
-
-impl CloseScope for Capture {
-    fn close_scope(&self) -> u64 {
-        self.0
-    }
-}
+struct Capture(u64);
 
 #[test]
 fn unknown_close_keeps_the_original_and_does_not_admit_a_replacement() {
-    let original = Capture(3, 1);
-    let replacement = Capture(3, 2);
+    let scope = 3;
+    let original = Capture(1);
+    let replacement = Capture(2);
     let mut queue = CloseQueue::default();
     let id = queue
-        .request(original.clone(), ClosePrompt::default())
+        .request(scope, original.clone(), ClosePrompt::default())
         .unwrap();
     assert_eq!(queue.confirm(id), Some(original.clone()));
     assert_eq!(queue.confirm(id), None);
     assert!(queue.fail(id, &original, "receipt lost".into(), true));
     queue.cancel(id);
     assert_eq!(
-        queue.request(replacement.clone(), ClosePrompt::default()),
+        queue.request(scope, replacement.clone(), ClosePrompt::default()),
         None
     );
     assert!(!queue.resolve(id, &replacement));

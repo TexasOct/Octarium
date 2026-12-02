@@ -603,7 +603,7 @@ impl Pane {
             // if it is cancelled before the next frame observes the receipt.
             self.state.cancel_file_preparation();
             let mut queue = self.state.closes.get_untracked();
-            let id = queue.enqueue(capture, prompt, show_progress);
+            let id = queue.enqueue(capture.leaf.0 as u64, capture, prompt, show_progress);
             self.state.closes.set(queue);
             id
         } else {

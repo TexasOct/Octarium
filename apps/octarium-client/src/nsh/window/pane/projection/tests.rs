@@ -708,7 +708,7 @@ fn canonical_workspace_round_trip_uses_logical_owner_not_global_rect() {
             assert!(state.placements.get().owns_capture(&capture));
             assert!(state.closes.get_untracked().requests.is_empty());
             state.closes.update(|q| {
-                q.request(capture.clone(), Default::default());
+                q.request(capture.leaf.0 as u64, capture.clone(), Default::default());
             });
             let id = state.closes.get().requests[0].id;
             // Exercise exact result application with a test-authoritative
@@ -875,6 +875,7 @@ fn canonical_transfer_guards_all_workspace_sources_before_any_change() {
                 );
                 state.closes.update(|q| {
                     q.request(
+                        0,
                         CloseCapture {
                             leaf: LeafId(0),
                             workspace: Some(a.clone()),
@@ -1074,6 +1075,7 @@ fn replacement_cancel_completion_and_workspace_policy_keep_exact_fences() {
         assert!(state.place_resource(other.clone(), right));
         state.closes.update(|q| {
             q.request(
+                0,
                 CloseCapture {
                     leaf: LeafId(0),
                     workspace: Some(a),

@@ -99,13 +99,13 @@ pub(super) fn mount(
     let settings_page = settings.clone();
     pages
         .borrow_mut()
-        .register_window(move || SettingsPage(settings_page.clone()))
+        .register(Surface::Window, move || SettingsPage(settings_page.clone()))
         .expect("unique settings page");
     // Git is a Dock page: the card mounts it through the registry and only
     // provides the window identity it needs.
     pages
         .borrow_mut()
-        .register_dock(move || {
+        .register(Surface::Dock, move || {
             octarium_ui_git::view::git::GitDockPage::<crate::nsh::window::model::Model>::from_context()
         })
         .expect("unique git dock page");

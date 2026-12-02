@@ -1,6 +1,6 @@
 use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
-use octarium_ui_surface::{DrawerPage, Page, PageDescriptor, PageId};
+use octarium_ui_surface::{Page, PageDescriptor, PageId};
 
 use super::{Inspect, Source, SubagentsCopy, subagents_panel_localized};
 
@@ -32,5 +32,3 @@ impl Page for SubagentsDrawerPage {
         .into_element()
     }
 }
-
-impl DrawerPage for SubagentsDrawerPage {}

@@ -40,7 +40,7 @@ fn count(copy: GitCopy, id: MessageId, value: usize) -> String {
             .tr(id, &[("count", UiValue::Unsigned(value as u64))])
     })
 }
-use octarium_ui_surface::{DrawerPage, Page, PageDescriptor, PageId};
+use octarium_ui_surface::{Page, PageDescriptor, PageId};
 use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space, typography};
 
 use super::GitModel;
@@ -166,8 +166,6 @@ impl<M: GitModel> Page for GitDrawerPage<M> {
         .into_element()
     }
 }
-
-impl<M: GitModel> DrawerPage for GitDrawerPage<M> {}
 
 // Row ownership follows immutable authority, not an individual read operation.
 #[derive(Clone, PartialEq, Eq)]

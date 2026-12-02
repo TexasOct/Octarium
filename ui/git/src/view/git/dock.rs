@@ -3,7 +3,7 @@
 //! identity from the props the dock card provides.
 use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
-use octarium_ui_surface::{DockPage, Page, PageDescriptor, PageId};
+use octarium_ui_surface::{Page, PageDescriptor, PageId};
 
 use super::{
     GitCopy, Submit,
@@ -50,8 +50,6 @@ impl<M: GitModel> Page for GitDockPage<M> {
         self.props.mount()
     }
 }
-
-impl<M: GitModel> DockPage for GitDockPage<M> {}
 
 impl<M: GitModel> GitDockProps<M> {
     pub fn mount(self) -> AnyElement {
