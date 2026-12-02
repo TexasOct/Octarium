@@ -761,6 +761,9 @@ struct CapturedOrder {
     observation_sequence: Option<u64>,
     /// Sparse slot order is absent for almost every message, so an empty map
     /// costs nothing to capture or restore.
+    // A box keeps this row at 8 bytes instead of 24; the map is allocated only
+    // for messages that actually carry block sequences.
+    #[allow(clippy::box_collection)]
     block_sequences: Option<Box<BTreeMap<usize, u64>>>,
     sequence: Option<u64>,
 }

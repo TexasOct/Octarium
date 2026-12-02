@@ -548,10 +548,11 @@ pub fn migrate_backend_state_to_shards(
                 naming: crate::persistence::decode_naming_shard(naming_bytes.as_deref().unwrap())?,
             },
         )?;
-        if legacy_path.exists() && !backup_path.exists() {
-            if let Some(bytes) = read_optional_bounded(&legacy_path, limit)? {
-                write_atomic(&backup_path, &bytes)?;
-            }
+        if legacy_path.exists()
+            && !backup_path.exists()
+            && let Some(bytes) = read_optional_bounded(&legacy_path, limit)?
+        {
+            write_atomic(&backup_path, &bytes)?;
         }
         return Ok(BackendShardMigrationOutcome::AlreadySharded(Box::new(
             state,
@@ -657,9 +658,10 @@ pub fn write_generation_backend_state(
     Ok(())
 }
 
-fn encode_backend_shards(
-    state: &BackendStateV2,
-) -> Result<(Vec<u8>, Vec<u8>, Vec<u8>), MigrationError> {
+/// Registry, bindings and naming shard bytes, in write order.
+type BackendShardBytes = (Vec<u8>, Vec<u8>, Vec<u8>);
+
+fn encode_backend_shards(state: &BackendStateV2) -> Result<BackendShardBytes, MigrationError> {
     let shards = crate::persistence::shards_from_backend_state(state);
     let limit = octarium_api::workspace::provisioning::MAX_BACKEND_REGISTRY_BYTES;
     let reg = serde_json::to_vec_pretty(&shards.registry)
