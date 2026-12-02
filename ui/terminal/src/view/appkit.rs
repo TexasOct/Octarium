@@ -656,7 +656,9 @@ impl Grid {
         );
         let line_height_scale = injected
             .as_ref()
-            .map_or(1.0, |font| font.line_height_scale.scale());
+            .map(|font| font.line_height_scale)
+            .unwrap_or_default()
+            .scale();
         let font = injected
             .as_ref()
             .and_then(|font| font.family.as_deref())

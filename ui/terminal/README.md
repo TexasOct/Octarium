@@ -49,7 +49,7 @@ OCTARIUM_TERMINAL_GRID=native cargo run --locked --bin octarium     # native App
 The in-tree grid is the default. Settings → Fonts → Terminal sets the font
 family and size (8–32 pt, default 13 pt). The client-local
 `client-state-v4.json` also accepts `fonts.terminalLineHeightScale`: edit it
-with the client closed, then reopen the client. It defaults to `1.0` and is
+with the client closed, then reopen the client. It defaults to `1.10` and is
 clamped to `1.0–1.5` in `0.05` steps. Each font's ascent plus descent, not
 a fixed multiple of its point size, defines its `1.0` height. The optional
 Termini bridge accepts the size but uses Ghostty's own cell height.

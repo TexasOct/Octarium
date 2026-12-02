@@ -20,8 +20,14 @@ pub fn terminal_font_size(value: f64, fallback: f64) -> f64 {
 }
 
 /// Relative to the face's natural line height, in exact 0.05 increments.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TerminalLineHeight(u8);
+
+impl Default for TerminalLineHeight {
+    fn default() -> Self {
+        Self::new(1.10)
+    }
+}
 
 impl TerminalLineHeight {
     pub fn new(scale: f64) -> Self {
@@ -41,11 +47,9 @@ impl Serialize for TerminalLineHeight {
 
 impl<'de> Deserialize<'de> for TerminalLineHeight {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Ok(Self::new(
-            serde_json::Value::deserialize(deserializer)?
-                .as_f64()
-                .unwrap_or(1.0),
-        ))
+        Ok(serde_json::Value::deserialize(deserializer)?
+            .as_f64()
+            .map_or_else(Self::default, Self::new))
     }
 }
 
