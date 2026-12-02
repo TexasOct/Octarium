@@ -102,6 +102,7 @@ pub(crate) enum Page {
 
 #[derive(Clone)]
 pub(crate) struct ViewState {
+    owner: Owner,
     pub(crate) model: Signal<Model>,
     /// Registered resource kinds for window close summaries.
     pub(crate) close_groups: Rc<octarium_ui_surface::window::close::CloseGroups>,

@@ -196,6 +196,7 @@ pub(crate) fn page(
     };
 
     let pickers = super::pickers::Pickers {
+        owner: nsh_core::element::reactive::Owner::current(),
         selected_host,
         selected_project,
         target,

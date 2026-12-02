@@ -14,6 +14,7 @@ use octarium_ui_theme::style::{ColorRole, dimension};
 
 #[derive(Clone, Copy)]
 pub(super) struct Pickers {
+    pub owner: nsh_core::element::reactive::Owner,
     pub selected_host: Signal<Option<BackendId>>,
     pub selected_project: Signal<Option<(BackendId, ProjectId)>>,
     pub target: Signal<Option<WorkspaceDraftTarget>>,
@@ -49,9 +50,7 @@ impl Pickers {
     }
 
     fn blocked(self, state: &ViewState) -> bool {
-        self.sending.get()
-            || self.status.get() == DraftProjectAdd::Pending
-            || state.navigation_blocked()
+        self.sending.get() || self.status.get().is_busy() || state.navigation_blocked()
     }
 
     pub(super) fn host_label(self, model: Signal<Model>) -> Option<String> {
@@ -228,7 +227,13 @@ impl Pickers {
             ComposerPickerKind::Project,
             copy,
             move || tr(copy, MessageId::WorkspaceDraftProject),
-            move || self.project_label(model, copy),
+            move || {
+                if self.status.get() == DraftProjectAdd::Pending {
+                    tr(copy, MessageId::WorkspaceDraftProjectAdding)
+                } else {
+                    self.project_label(model, copy)
+                }
+            },
             move || {
                 model.with(|snapshot| {
                     let Some(service) = self.service(snapshot) else {
@@ -269,10 +274,13 @@ impl Pickers {
                         .collect()
                 })
             },
-            || {
-                style::icon("folder")
-                    .size(px(dimension::MENU_ICON))
-                    .into_element()
+            move || {
+                when(
+                    move || self.status.get() == DraftProjectAdd::Pending,
+                    || octarium_ui_component::surface::spinner(dimension::MENU_ICON),
+                )
+                .otherwise(|| style::icon("folder").size(px(dimension::MENU_ICON)))
+                .into_element()
             },
             PickerAction {
                 label: MessageId::NavigatorAddProject,
@@ -308,6 +316,7 @@ impl Pickers {
                             tr(copy, MessageId::NavigatorAddProjectFolder),
                             tr(copy, MessageId::NavigatorAddProject),
                             self.status,
+                            self.owner,
                         );
                     }
                 }),
@@ -427,16 +436,6 @@ impl Pickers {
                                         })),
                                 ),
                         )
-                },
-            ))
-            .child(when(
-                move || self.status.get() == DraftProjectAdd::Pending,
-                move || {
-                    dialog::notice(
-                        "loader",
-                        move || tr(copy, MessageId::WorkspaceDraftProjectAdding),
-                        ColorRole::Quiet,
-                    )
                 },
             ))
             .child(when(

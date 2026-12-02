@@ -147,6 +147,7 @@ impl ViewState {
         let mut tab_bodies = crate::nsh::window::tab_body::TabBodies::default();
         tab_bodies.register("git", std::rc::Rc::new(crate::nsh::ui::dock::body::git));
         let state = Self {
+            owner: Owner::current(),
             model,
             close_groups: Rc::new(close_groups),
             close_kind_sources: close_kind_sources.clone(),

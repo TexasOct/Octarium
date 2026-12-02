@@ -27,8 +27,15 @@ enum ProjectDestination {
 pub(crate) enum DraftProjectAdd {
     #[default]
     Idle,
+    Picking,
     Pending,
     Failed(String),
+}
+
+impl DraftProjectAdd {
+    pub(crate) fn is_busy(&self) -> bool {
+        matches!(self, Self::Picking | Self::Pending)
+    }
 }
 
 #[derive(Clone)]
@@ -104,48 +111,68 @@ impl ViewState {
         title: String,
         button: String,
         status: Signal<DraftProjectAdd>,
+        owner: Owner,
     ) {
-        if !self.can_add_draft_project(&service)
-            || status.get_untracked() == DraftProjectAdd::Pending
+        self.pick_draft_project_with(service, status, owner, async move {
+            nsh_core::element::pick_paths(
+                nsh_core::file_dialog::OpenDialog::folders()
+                    .title(title)
+                    .button_label(button),
+            )
+            .await
+            .map_err(|error| error.to_string())
+        });
+    }
+
+    pub(super) fn pick_draft_project_with(
+        &self,
+        service: ServiceId,
+        status: Signal<DraftProjectAdd>,
+        owner: Owner,
+        picker: impl std::future::Future<Output = Result<Option<Vec<std::path::PathBuf>>, String>>
+        + 'static,
+    ) {
+        if !owner.is_live()
+            || !self.can_add_draft_project(&service)
+            || status.get_untracked().is_busy()
         {
             return;
         }
         let state = self.clone();
         let request = self.workspace_selection.get_untracked().request();
         let visit = self.draft_visit.get_untracked();
-        status.set(DraftProjectAdd::Pending);
-        spawn(async move {
-            let picked = nsh_core::element::pick_paths(
-                nsh_core::file_dialog::OpenDialog::folders()
-                    .title(title)
-                    .button_label(button),
-            )
-            .await;
-            if state.draft_visit.get_untracked() != visit
-                || state.page.get_untracked() != Page::LocalDraft
-            {
-                status.set(DraftProjectAdd::Idle);
-                return;
-            }
-            match picked {
-                Ok(Some(paths))
-                    if state.workspace_selection.get_untracked().request() == request
-                        && state.can_add_draft_project(&service) =>
+        status.set(DraftProjectAdd::Picking);
+        // The menu can unmount before the picker first polls. The draft owns the task.
+        owner.run(|| {
+            spawn(async move {
+                let picked = picker.await;
+                if state.draft_visit.get_untracked() != visit
+                    || state.page.get_untracked() != Page::LocalDraft
                 {
-                    if let Some(root) = paths.into_iter().next() {
-                        state.register_project_on(
-                            root,
-                            request,
-                            service,
-                            ProjectDestination::SelectInDraft { visit, status },
-                        );
-                    } else {
-                        status.set(DraftProjectAdd::Idle);
-                    }
+                    status.set(DraftProjectAdd::Idle);
+                    return;
                 }
-                Err(error) => status.set(DraftProjectAdd::Failed(error.to_string())),
-                _ => status.set(DraftProjectAdd::Idle),
-            }
+                match picked {
+                    Ok(Some(paths))
+                        if state.workspace_selection.get_untracked().request() == request
+                            && state.can_add_draft_project(&service) =>
+                    {
+                        if let Some(root) = paths.into_iter().next() {
+                            status.set(DraftProjectAdd::Pending);
+                            state.register_project_on(
+                                root,
+                                request,
+                                service,
+                                ProjectDestination::SelectInDraft { visit, status },
+                            );
+                        } else {
+                            status.set(DraftProjectAdd::Idle);
+                        }
+                    }
+                    Err(error) => status.set(DraftProjectAdd::Failed(error)),
+                    _ => status.set(DraftProjectAdd::Idle),
+                }
+            })
         });
     }
 
@@ -178,9 +205,7 @@ impl ViewState {
         root: std::path::PathBuf,
         status: Signal<DraftProjectAdd>,
     ) {
-        if !self.can_add_draft_project(&service)
-            || status.get_untracked() == DraftProjectAdd::Pending
-        {
+        if !self.can_add_draft_project(&service) || status.get_untracked().is_busy() {
             return;
         }
         status.set(DraftProjectAdd::Pending);
@@ -249,7 +274,7 @@ impl ViewState {
                 self.model.update(|model| model.error = Some(error))
             }
             ProjectDestination::SelectInDraft { status, .. } => {
-                status.set(DraftProjectAdd::Failed(error))
+                status.try_set(DraftProjectAdd::Failed(error));
             }
         }
     }
@@ -268,7 +293,7 @@ impl ViewState {
             })
         {
             if let ProjectDestination::SelectInDraft { status, .. } = pending.destination {
-                status.set(DraftProjectAdd::Idle);
+                status.try_set(DraftProjectAdd::Idle);
             }
             return;
         }
@@ -306,8 +331,9 @@ impl ViewState {
                 }
                 ProjectDestination::SelectInDraft { status, .. } if !self.navigation_blocked() => {
                     batch(|| {
-                        self.draft_project.set(Some(selection));
-                        status.set(DraftProjectAdd::Idle);
+                        if status.try_set(DraftProjectAdd::Idle) {
+                            self.draft_project.set(Some(selection));
+                        }
                     });
                     return;
                 }

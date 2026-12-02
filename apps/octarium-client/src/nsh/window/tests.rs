@@ -165,8 +165,12 @@ fn emit(
     ));
 }
 
-#[test]
-fn daemon_new_workspace_composer_creates_and_sends_in_the_first_session() {
+fn draft_round_trip_daemon() -> (
+    tempfile::TempDir,
+    crate::LocalDaemon,
+    std::path::PathBuf,
+    std::path::PathBuf,
+) {
     let program = std::env::var_os("OCTARIUM_TEST_DAEMON")
         .expect("run through scripts/test_client_daemon.py to build the real daemon");
     let directory = tempfile::tempdir().unwrap();
@@ -186,6 +190,65 @@ fn daemon_new_workspace_composer_creates_and_sends_in_the_first_session() {
     )
     .unwrap();
     assert!(daemon.pid().is_some());
+    (directory, daemon, root, socket)
+}
+
+#[test]
+fn draft_project_picker_survives_menu_owner_disposal() {
+    let (directory, daemon, root, socket) = draft_round_trip_daemon();
+    let (mut core, driver) = mount_session_round_trip(socket, directory.path().join("client"));
+    let mut host = None;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !run(&mut core, driver, |s| s.model.get().connected) {
+        assert!(Instant::now() < deadline, "wait for the empty registry");
+        tick(&mut core, driver, &mut host);
+        thread::sleep(Duration::from_millis(10));
+    }
+    let project_root = root.clone();
+    let status = run(&mut core, driver, move |s| {
+        assert!(s.open_draft(None));
+        let service = s
+            .model
+            .with(|model| model.registry_service.clone())
+            .unwrap();
+        let status = signal(super::DraftProjectAdd::Idle);
+        let draft_owner = Owner::current();
+        let (menu_owner, ()) = create_root(|| {
+            s.pick_draft_project_with(service, status, draft_owner, async move {
+                Ok(Some(vec![project_root]))
+            });
+        });
+        assert!(status.get() == super::DraftProjectAdd::Picking);
+        // Model the menu exiting before the picker task gets its first poll.
+        menu_owner.dispose();
+        assert!(!menu_owner.is_live());
+        status
+    });
+    core.run_component_tasks();
+    while !run(&mut core, driver, |s| s.draft_project.get().is_some()) {
+        assert!(
+            Instant::now() < deadline,
+            "adding a project should select it in the existing draft"
+        );
+        tick(&mut core, driver, &mut host);
+        thread::sleep(Duration::from_millis(10));
+    }
+    let registry = daemon.control().registry_snapshot().unwrap();
+    assert_eq!(registry.projects.len(), 1);
+    assert!(registry.workspaces.is_empty());
+    let project = registry.projects[0].id.clone();
+    run(&mut core, driver, move |s| {
+        assert!(status.get() == super::DraftProjectAdd::Idle);
+        assert_eq!(s.page.get(), Page::LocalDraft);
+        assert_eq!(s.draft_project.get().unwrap().2, project);
+        assert!(s.model.get().workspaces.is_empty());
+        assert!(!s.workspace_creation_blocked().get());
+    });
+}
+
+#[test]
+fn daemon_new_workspace_composer_creates_and_sends_in_the_first_session() {
+    let (directory, daemon, root, socket) = draft_round_trip_daemon();
     let (mut core, driver) = mount_session_round_trip(socket, directory.path().join("client"));
     let mut host = None;
     let deadline = Instant::now() + Duration::from_secs(30);
