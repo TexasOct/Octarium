@@ -281,9 +281,9 @@ pub(super) fn spawn_writer_async(
                 }
                 context
             });
-            let result = serde_json::to_vec(&command).and_then(|mut bytes| {
+            let result = serde_json::to_vec(&command).map(|mut bytes| {
                 bytes.push(b'\n');
-                Ok(bytes)
+                bytes
             });
             let result = match result {
                 Ok(bytes) => write_command_async(&mut async_stdin, &bytes, &reaped, &mut reaped_rx)

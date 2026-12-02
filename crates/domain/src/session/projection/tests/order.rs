@@ -179,9 +179,11 @@ fn duplicated_identity_lends_no_order_from_either_row() {
     // A history row that reuses the same producer identity but a fresh entry ID.
     let mut replay = message(MessageRole::Assistant, "dup", "third body");
     replay.source_entry_id = Some("entry-1".into());
-    let mut probe = ConversationState::default();
-    probe.timeline = vec![TimelineItem::HistoryMessage(replay)];
-    probe.timeline_sequences = vec![None];
+    let mut probe = ConversationState {
+        timeline: vec![TimelineItem::HistoryMessage(replay)],
+        timeline_sequences: vec![None],
+        ..ConversationState::default()
+    };
     probe.restore_timeline_order(&capture);
     let TimelineItem::HistoryMessage(restored) = &probe.timeline[0] else {
         panic!("history row retained");
@@ -213,9 +215,11 @@ fn either_source_identity_reattaches_order() {
     replay.producer_message_id = None;
     replay.source_entry_id = Some("entry-1".into());
     assert_eq!(replay.observation_sequence, None);
-    let mut probe = ConversationState::default();
-    probe.timeline = vec![TimelineItem::HistoryMessage(replay)];
-    probe.timeline_sequences = vec![None];
+    let mut probe = ConversationState {
+        timeline: vec![TimelineItem::HistoryMessage(replay)],
+        timeline_sequences: vec![None],
+        ..ConversationState::default()
+    };
     probe.restore_timeline_order(&capture);
     assert_eq!(probe.timeline_sequences, [expected]);
     let TimelineItem::HistoryMessage(restored) = &probe.timeline[0] else {
@@ -243,9 +247,11 @@ fn marker_identity_reattaches_its_sequence() {
     let capture = state.capture_timeline_order();
     let mut replacement = marker;
     replacement.title = "retitled".into();
-    let mut probe = ConversationState::default();
-    probe.timeline = vec![TimelineItem::Marker(replacement)];
-    probe.timeline_sequences = vec![None];
+    let mut probe = ConversationState {
+        timeline: vec![TimelineItem::Marker(replacement)],
+        timeline_sequences: vec![None],
+        ..ConversationState::default()
+    };
     probe.restore_timeline_order(&capture);
     assert_eq!(probe.timeline_sequences, [Some(7)]);
 }

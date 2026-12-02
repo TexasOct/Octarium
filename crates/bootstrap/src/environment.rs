@@ -140,8 +140,7 @@ fn last_path_line(bytes: &[u8]) -> Option<OsString> {
     let candidate = bytes[..end]
         .split(|byte| *byte == b'\n')
         .map(|line| line.trim_ascii())
-        .filter(|line| !line.is_empty())
-        .next_back()?;
+        .rfind(|line| !line.is_empty())?;
     if !candidate.contains(&b'/') {
         return None;
     }
