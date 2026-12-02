@@ -58,21 +58,11 @@ impl FileMutation {
 
 /// Bounded window-owned state: a transient context menu must never own the form's signals.
 #[derive(Clone, Copy)]
-pub(in crate::nsh::window) struct Fields {
-    value: Signal<String>,
-    composing: Signal<bool>,
-    pending: Signal<bool>,
-    error: Signal<Option<String>>,
-}
+pub(in crate::nsh::window) struct Fields(octarium_ui_files::view::files::form::MutationFields);
 
 impl Fields {
     pub(in crate::nsh::window) fn new() -> Self {
-        Self {
-            value: signal(String::new()),
-            composing: signal(false),
-            pending: signal(false),
-            error: signal(None),
-        }
+        Self(Default::default())
     }
 
     fn open_rename(
@@ -83,10 +73,7 @@ impl Fields {
         entry_name: String,
         trigger: ElementRef,
     ) -> FileMutation {
-        self.value.set(entry_name.clone());
-        self.composing.set(false);
-        self.pending.set(false);
-        self.error.set(None);
+        self.0.reset(entry_name.clone());
         FileMutation::Rename {
             token: Rc::new(()),
             key: target.key,
@@ -95,10 +82,10 @@ impl Fields {
             file_id,
             is_directory: target.kind == TreeProjectionKind::Directory,
             current_name: entry_name,
-            value: self.value,
-            composing: self.composing,
-            pending: self.pending,
-            error: self.error,
+            value: self.0.name.value,
+            composing: self.0.name.composing,
+            pending: self.0.pending,
+            error: self.0.error,
             restore_focus: Rc::new(move || trigger.focus()),
         }
     }
@@ -112,10 +99,7 @@ impl Fields {
         is_directory: bool,
         trigger: ElementRef,
     ) -> FileMutation {
-        self.value.set(String::new());
-        self.composing.set(false);
-        self.pending.set(false);
-        self.error.set(None);
+        self.0.reset(String::new());
         FileMutation::Delete {
             token: Rc::new(()),
             scope,
@@ -123,8 +107,8 @@ impl Fields {
             file_id,
             entry_name,
             is_directory,
-            pending: self.pending,
-            error: self.error,
+            pending: self.0.pending,
+            error: self.0.error,
             restore_focus: Rc::new(move || trigger.focus()),
         }
     }
@@ -271,7 +255,6 @@ impl ViewState {
             is_directory,
             current_name,
             value,
-            composing,
             pending,
             error,
             restore_focus,
@@ -280,7 +263,7 @@ impl ViewState {
         else {
             return;
         };
-        if composing.get_untracked() || pending.get_untracked() {
+        if !self.file_mutation_fields.0.available() {
             return;
         }
         let new_name = value.get_untracked();
@@ -293,8 +276,9 @@ impl ViewState {
             error.set(Some("Files connection unavailable".into()));
             return;
         };
-        pending.set(true);
-        error.set(None);
+        if !self.file_mutation_fields.0.begin() {
+            return;
+        }
         let state = self.clone();
         spawn(async move {
             let result = connection
@@ -336,8 +320,9 @@ impl ViewState {
             error.set(Some("Files connection unavailable".into()));
             return;
         };
-        pending.set(true);
-        error.set(None);
+        if !self.file_mutation_fields.0.begin() {
+            return;
+        }
         let state = self.clone();
         spawn(async move {
             let result = connection

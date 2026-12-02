@@ -16,6 +16,7 @@ pub use resources::{Delete, Rename, ResourceMutators, ResourceTarget};
 mod errors;
 pub use errors::ResourceError;
 mod dialogs;
+pub mod form;
 pub use dialogs::{CreateCopy, DeleteCopy, DeleteStatus, create_copy, delete_copy, delete_status};
 mod tab;
 pub use tab::{

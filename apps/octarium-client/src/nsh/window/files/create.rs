@@ -32,8 +32,7 @@ pub(crate) struct Report {
 }
 #[derive(Clone)]
 pub(in crate::nsh::window) struct Fields {
-    value: Signal<String>,
-    composing: Signal<bool>,
+    name: octarium_ui_files::view::files::form::NameFields,
     visible: Signal<bool>,
     report: Signal<Report>,
     receipts: Signal<receipts::Receipts>,
@@ -53,8 +52,7 @@ impl Fields {
             }
         });
         Self {
-            value: signal(String::new()),
-            composing: signal(false),
+            name: Default::default(),
             visible: signal(false),
             report: signal(Report::default()),
             receipts: signal(receipts::Receipts::default()),
@@ -72,8 +70,7 @@ impl Fields {
         trigger: ElementRef,
         ticket: RootTicket,
     ) -> Naming {
-        self.value.set(String::new());
-        self.composing.set(false);
+        self.name.reset(String::new());
         self.visible.set(true);
         self.report.set(Report::default());
         self.receipts.set(receipts::Receipts::default());
@@ -94,8 +91,8 @@ impl Fields {
                 trigger.focus();
             }),
             ticket,
-            value: self.value,
-            composing: self.composing,
+            value: self.name.value,
+            composing: self.name.composing,
             visible: self.visible,
             report: self.report,
             receipts: self.receipts,
