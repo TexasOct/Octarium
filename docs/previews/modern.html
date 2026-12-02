@@ -18,22 +18,22 @@
   color-scheme: dark;
   /* Modern-inspired warm graphite; Octarium keeps its blue focus and UI typography.
      All material effects below are browser-only, not native window settings. */
-  --shell: #191b1c;
-  --canvas: #26302c; --sidebar: var(--shell); --surface: #101214;
-  --chrome: #1d2022; --inset: #24282a; --raised: #31363a; --hover: #272c2f;
+  --shell: #1b1d23;
+  --canvas: #26302c; --sidebar: var(--shell); --surface: #111317;
+  --chrome: #1e2128; --inset: #17191f; --raised: #292d37; --hover: #20232b;
   --text: #ffffffeb; --body: #ffffffd9; --muted: #ffffff8f; --quiet: #ffffff54;
   --shell-muted: #b2b7b4; --shell-quiet: #a3a9a6;
   --line: #ffffff0f; --soft-line: #ffffff0f; --input-line: #ffffff17;
-  --window-edge: #383e42;
+  --window-edge: #323640;
   --accent: #9bbfe0; --accent-surface: #273b46; --accent-border: #4f6a7c; --focus: #9bbfe0;
   --on-accent: #14232c; --success: #9bc79d; --success-surface: #253b2b; --danger: #ff9993;
   --warning: #e0b25a;
   --danger-surface: #462c2c; --code: var(--body); --scrim: #00000080;
   --message-surface: #ffffff13; --message-border: #ffffff14;
-  --composer-surface: #1a1e20;
-  --composer-border: #3e4549; --composer-radius: .9rem;
+  --composer-surface: #17191f;
+  --composer-border: #363a44; --composer-radius: .9rem;
   --composer-shadow: 0 .3rem 1rem rgb(0 0 0 / .18);
-  --overlay-surface: #1d2022;
+  --overlay-surface: #1e2128;
   --workspace-shadow: 0 2rem 6rem rgb(0 0 0 / .38), 0 .35rem 1.4rem rgb(0 0 0 / .22);
   --desktop-image: url("assets/modern-landscape.svg");
   --window-blur: 0px; --material-opacity: .72;
@@ -60,20 +60,20 @@
 }
 :root[data-theme="light"] {
   color-scheme: light;
-  --shell: #f2f3f5;
+  --shell: #eceef2;
   --canvas: #d5d8de; --sidebar: var(--shell); --surface: #ffffff;
-  --chrome: #f9fafb; --inset: #f3f4f6; --raised: #e4e6ea; --hover: #ebedf0;
-  --text: #18191b; --body: #373a40; --muted: #5d6169; --quiet: #0f172a61;
+  --chrome: #f7f8fa; --inset: #f4f6fa; --raised: #e8ebf0; --hover: #eef1f6;
+  --text: #0f141e; --body: #161c28; --muted: #6c727e; --quiet: #0f172a61;
   --shell-muted: #5d6169; --shell-quiet: #686c74;
   --line: #0f172a14; --soft-line: #0f172a14; --input-line: #0f172a1c;
-  --window-edge: #d5d8de;
+  --window-edge: #dce0e8;
   --accent: #0a5ca8; --accent-surface: #e8eef4; --accent-border: #a9c2d8; --focus: #0a5ca8;
   --on-accent: #ffffff; --success: #1f6a3a; --success-surface: #e7f1e8; --danger: #b03a30;
   --warning: #8a5a00;
   --danger-surface: #fbe9e6; --scrim: #00000050;
   --message-surface: #0f172a0f; --message-border: #0f172a14;
   --composer-surface: #ffffff;
-  --composer-border: #d5d8de;
+  --composer-border: #d2d7e0;
   --composer-shadow: 0 .3rem 1rem rgb(18 22 30 / .05);
   --overlay-surface: #ffffff;
   --workspace-shadow: 0 2rem 6rem rgb(18 22 30 / .16), 0 .35rem 1.4rem rgb(18 22 30 / .08);
@@ -85,14 +85,14 @@
    Effective material may fall back to opaque without losing the user's choice. */
 :root[data-effective-material="transparent"],
 :root[data-effective-material="blurred"] {
-  --shell: rgb(23 26 28 / var(--material-opacity));
+  --shell: rgb(27 29 35 / var(--material-opacity));
   --workspace-reading: rgb(15 17 19 / calc(.70 + .30 * var(--material-opacity)));
-  --surface: rgb(15 17 19 / .92);
+  --surface: rgb(17 19 23 / .92);
   --shell-muted: #d8dcd9; --shell-quiet: #d8dcd9;
 }
 :root[data-theme="light"][data-effective-material="transparent"],
 :root[data-theme="light"][data-effective-material="blurred"] {
-  --shell: rgb(242 243 245 / var(--material-opacity));
+  --shell: rgb(236 238 242 / var(--material-opacity));
   --workspace-reading: rgb(255 255 255 / calc(.78 + .22 * var(--material-opacity)));
   --surface: rgb(255 255 255 / .94);
   --shell-muted: #222725; --shell-quiet: #222725;
