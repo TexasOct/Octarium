@@ -6,10 +6,7 @@ use octarium_ui_sessions::row::{RowRecord, SessionRow};
 use octarium_ui_surface::dock::tiling::LeafId;
 
 use crate::{
-    nsh::window::{
-        closing::{queue::ClosePhase, *},
-        pane::item::PaneItem,
-    },
+    nsh::window::{closing::*, pane::item::PaneItem},
     runtime::session::closing::tests::{Harness, Transport, finish, key, prepared},
 };
 

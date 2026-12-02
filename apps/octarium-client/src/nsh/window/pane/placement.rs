@@ -6,6 +6,25 @@ use octarium_domain::workspace::WorkspaceFileId;
 use octarium_ui_surface::dock::tiling::LeafId;
 
 use super::item::PaneItem;
+use crate::nsh::window::closing::CloseCapture;
+
+impl Placements {
+    /// Shared exact-leaf fence for fresh captures and later confirmation.
+    pub(crate) fn owns_capture(&self, capture: &CloseCapture) -> bool {
+        capture
+            .background
+            .iter()
+            .all(|resource| self.resources.get(resource) == Some(&capture.leaf))
+            && capture.resources.iter().all(|(_, identity)| {
+                capture.workspace.as_ref().is_some_and(|workspace| {
+                    self.resources.get(&ResourcePlacementId {
+                        workspace: workspace.clone(),
+                        identity: identity.clone(),
+                    }) == Some(&capture.leaf)
+                })
+            })
+    }
+}
 
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct Destinations {

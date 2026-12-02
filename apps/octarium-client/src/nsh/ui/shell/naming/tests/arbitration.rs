@@ -2,7 +2,7 @@
 use octarium_ui_surface::dock::tiling::LeafId;
 
 use super::*;
-use crate::nsh::window::closing::queue::CloseCapture;
+use crate::nsh::window::closing::CloseCapture;
 
 pub(super) fn queue_close(state: &ViewState) {
     state.closes.update(|q| {

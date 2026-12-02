@@ -16,7 +16,7 @@ use octarium_i18n::message::MessageId;
 use super::Locale;
 use crate::nsh::window::{
     ViewState,
-    closing::policy::WindowCloseKind,
+    closing::WindowCloseKind,
     model::{Model, Status},
 };
 
@@ -460,14 +460,14 @@ mod tests {
         }
         #[component]
         fn Confirmation() -> impl IntoElement {
-            use crate::nsh::window::closing::policy::{ClosePrompt, CloseRequirement};
+            use crate::nsh::window::closing::{CloseKind, ClosePrompt};
             use octarium_i18n::message::UiText;
 
             let state = ViewState::fixture_unavailable();
             let request = state.window_close;
             let app_owner = Owner::current();
             state.request_window_close_with(
-                CloseRequirement::Confirm(ClosePrompt::new(
+                CloseKind::Confirm(ClosePrompt::new(
                     UiText::verbatim("Quit"),
                     UiText::verbatim("Stop the service"),
                 )),

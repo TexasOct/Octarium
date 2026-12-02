@@ -411,7 +411,7 @@ fn daemon_new_workspace_composer_creates_and_sends_in_the_first_session() {
         );
         assert_eq!(
             queue.requests.last().unwrap().phase,
-            crate::nsh::window::closing::queue::ClosePhase::Pending,
+            crate::nsh::window::closing::ClosePhase::Pending,
             "the idle session should close without confirmation"
         );
     });
@@ -450,7 +450,7 @@ fn daemon_new_workspace_composer_creates_and_sends_in_the_first_session() {
         pane.close(&item);
         assert_eq!(
             s.closes.get().requests.last().unwrap().phase,
-            crate::nsh::window::closing::queue::ClosePhase::Pending,
+            crate::nsh::window::closing::ClosePhase::Pending,
             "the clean editor should close without confirmation"
         );
     });

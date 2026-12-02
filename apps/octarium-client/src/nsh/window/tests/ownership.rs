@@ -13,7 +13,7 @@ use octarium_ui_sessions::{
 };
 
 use crate::nsh::window::{
-    closing::queue::ClosePhase,
+    closing::ClosePhase,
     pane::{item::PaneItem, projection::Pane},
     tests::*,
 };

@@ -55,7 +55,7 @@ fn same_host_publication_refreshes_exact_close_identity_without_reopening() {
             );
             Pane::new(&state).close_with(
                 &PaneItem::session(old.id.key),
-                crate::nsh::window::closing::policy::CloseRequirement::Confirm(Default::default()),
+                crate::nsh::window::closing::CloseKind::Confirm(Default::default()),
             );
             let queue = state.closes.get();
             assert_eq!(
@@ -65,7 +65,7 @@ fn same_host_publication_refreshes_exact_close_identity_without_reopening() {
             );
             assert_eq!(
                 queue.requests[0].phase,
-                crate::nsh::window::closing::queue::ClosePhase::Confirming
+                crate::nsh::window::closing::ClosePhase::Confirming
             );
             assert_eq!(queue.requests[0].capture.resources[0].1, expected.identity);
         });
@@ -74,7 +74,7 @@ fn same_host_publication_refreshes_exact_close_identity_without_reopening() {
 
 #[test]
 fn same_host_observation_refresh_preserves_every_original_close_capture() {
-    use crate::nsh::window::{closing::queue::ClosePhase, pane::projection::Pane};
+    use crate::nsh::window::{closing::ClosePhase, pane::projection::Pane};
 
     for phase in [
         ClosePhase::Confirming,
@@ -275,7 +275,7 @@ fn accepted_publication_replaces_selected_incarnation_without_reopening() {
 fn accepted_publication_defers_every_close_phase_and_recovers_on_poll() {
     use octarium_i18n::message::MessageId;
 
-    use crate::nsh::window::{closing::queue::ClosePhase, pane::projection::Pane};
+    use crate::nsh::window::{closing::ClosePhase, pane::projection::Pane};
     for phase in [
         ClosePhase::Confirming,
         ClosePhase::Pending,
@@ -332,7 +332,7 @@ fn accepted_publication_defers_every_close_phase_and_recovers_on_poll() {
 fn accepted_publication_respects_duplicate_tab_and_selection_close_reservations() {
     use octarium_i18n::message::MessageId;
 
-    use crate::nsh::window::{closing::queue::ClosePhase, pane::projection::Pane};
+    use crate::nsh::window::{closing::ClosePhase, pane::projection::Pane};
     for selected_reservation in [false, true] {
         for phase in [
             ClosePhase::Confirming,

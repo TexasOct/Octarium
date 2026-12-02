@@ -4,7 +4,6 @@ use std::{any::Any, rc::Rc};
 
 use octarium_ui_surface::window::close::{CloseKind, CloseKindSources, CloseSnapshots};
 
-use super::policy::{CloseRequirement, map_kind};
 use crate::nsh::window::{ViewState, pane::item::PaneItem};
 
 type Requirement = fn(&ViewState, &dyn Any) -> Option<CloseKind>;
@@ -51,10 +50,10 @@ impl CloseTargets {
         self.kits.iter().find(|kit| kit.id == id)
     }
 
-    pub(crate) fn requirement(&self, state: &ViewState, item: &PaneItem) -> CloseRequirement {
+    pub(crate) fn requirement(&self, state: &ViewState, item: &PaneItem) -> CloseKind {
         self.kit(item.kind())
             .and_then(|kit| (kit.requirement)(state, item.identity()))
-            .map_or(CloseRequirement::Direct, map_kind)
+            .unwrap_or(CloseKind::Direct)
     }
 
     /// Pane-scoped snapshots, so the registered kinds count only these tabs.

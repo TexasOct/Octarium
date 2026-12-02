@@ -9,7 +9,7 @@ use octarium_domain::{SessionId, workspace::WorkspaceId};
 use octarium_ui_sessions::row::{RowRecord, SessionRow};
 use octarium_ui_surface::dock::tiling::Axis;
 
-use crate::nsh::window::{closing::queue::ClosePhase, drag::*};
+use crate::nsh::window::{closing::ClosePhase, drag::*};
 
 pub(super) fn run(test: impl FnOnce(ViewState, SessionKey, SessionKey)) {
     let runtime = Runtime::default();

@@ -8,7 +8,7 @@ use octarium_ui_surface::dock::tiling::{Edge, LeafId, Tiling};
 
 use super::{
     ViewState,
-    closing::queue::CloseQueue,
+    closing::CloseQueue,
     pane::{
         item::PaneItem,
         placement::{CanonicalHost, Placements, ResourceIdentity, ResourcePlacementId},

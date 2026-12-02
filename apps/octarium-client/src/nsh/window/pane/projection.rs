@@ -1,18 +1,40 @@
 //! Leaf-local navigation with shared canonical placement and real-close custody.
 use nsh_core::prelude::*;
 use octarium_api::{SessionKey, WorkspaceKey};
+use octarium_i18n::message::{MessageId, UiText};
+use octarium_ui_surface::window::close::{CloseKind, ClosePhase, ClosePrompt};
 
 use super::placement::{
     CanonicalHost, Destinations, Placements, ResourceIdentity, ResourcePlacementId,
 };
 pub(crate) use crate::nsh::window::pane::item::PaneItem;
-use crate::nsh::window::{
-    ViewState,
-    closing::{
-        policy::{self, ClosePolicy, ClosePrompt, CloseRequirement},
-        queue::{CloseCapture, ClosePhase},
-    },
-};
+use crate::nsh::window::{ViewState, closing::CloseCapture};
+
+/// Evaluates all tabs in a pane to decide whether closing the whole pane needs confirmation.
+fn assess_leaf_close(state: &ViewState, items: &[PaneItem]) -> CloseKind {
+    if items.is_empty() {
+        return CloseKind::Direct;
+    }
+    if items.len() == 1 {
+        return state.close_targets.requirement(state, &items[0]);
+    }
+    let summary = state
+        .close_groups
+        .rows(&state.close_targets.snapshots(state, items));
+    if summary.is_empty() {
+        return CloseKind::Direct;
+    }
+    CloseKind::Confirm(
+        ClosePrompt::new(
+            UiText::message(MessageId::WorkspaceClosePaneConfirm),
+            UiText::message(MessageId::WorkspaceCloseExplanation),
+        )
+        .with_confirm_label(UiText::message(MessageId::WorkspaceClosePaneConfirm))
+        .with_danger(true)
+        .with_icon("triangle-alert")
+        .with_items(summary),
+    )
+}
 #[derive(Clone)]
 pub(crate) struct Pane {
     state: ViewState,
@@ -464,11 +486,14 @@ impl Pane {
         if self.close_unopened_file(item) {
             return;
         }
-        self.dispatch_close(Some(item), item.close_requirement(&self.state));
+        self.dispatch_close(
+            Some(item),
+            self.state.close_targets.requirement(&self.state, item),
+        );
     }
 
     /// Closes a tab with caller-supplied confirmation policy and injected copy.
-    pub(crate) fn close_with(&self, item: &PaneItem, requirement: CloseRequirement) {
+    pub(crate) fn close_with(&self, item: &PaneItem, requirement: CloseKind) {
         if self.close_unopened_file(item) {
             return;
         }
@@ -486,12 +511,12 @@ impl Pane {
             return;
         }
         let items = self.items.get_untracked();
-        let requirement = policy::assess_leaf_close(&self.state, &items);
+        let requirement = assess_leaf_close(&self.state, &items);
         self.dispatch_close(None, requirement);
     }
 
     /// Closes the entire pane with caller-supplied confirmation policy and copy.
-    pub(crate) fn close_leaf_with(&self, requirement: CloseRequirement) {
+    pub(crate) fn close_leaf_with(&self, requirement: CloseKind) {
         self.dispatch_close(None, requirement);
     }
 
@@ -500,14 +525,14 @@ impl Pane {
     /// The same capture the × queues is confirmed at once: nothing can be lost
     /// by a process that is gone, so a decision dialog would only ask again.
     pub(crate) fn close_settled(&self, item: &PaneItem) {
-        self.close_with(item, CloseRequirement::Direct);
+        self.close_with(item, CloseKind::Direct);
     }
 
-    fn dispatch_close(&self, item: Option<&PaneItem>, requirement: CloseRequirement) {
+    fn dispatch_close(&self, item: Option<&PaneItem>, requirement: CloseKind) {
         let (prompt, needs_consent) = match requirement {
-            CloseRequirement::Direct => (ClosePrompt::default(), false),
-            CloseRequirement::DirectWithPrompt(prompt) => (prompt, false),
-            CloseRequirement::Confirm(prompt) => (prompt, true),
+            CloseKind::Direct => (ClosePrompt::default(), false),
+            CloseKind::Decide(prompt) => (prompt, false),
+            CloseKind::Confirm(prompt) => (prompt, true),
         };
         batch(|| {
             if let Some(id) = self.request_close(item, prompt, needs_consent)

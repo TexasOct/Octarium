@@ -8,7 +8,7 @@ use octarium_ui_surface::dock::tiling::LeafId;
 
 use crate::nsh::{
     ui::dock::confirmation::*,
-    window::closing::queue::{CloseCapture, CloseQueue},
+    window::closing::{CloseCapture, CloseQueue},
 };
 
 thread_local! { static STATE: RefCell<Option<ViewState>> = const { RefCell::new(None) }; }

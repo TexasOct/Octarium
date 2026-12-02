@@ -52,7 +52,7 @@ use octarium_ui_surface::dock::tiling::{Axis, LeafId, Tiling};
 use selection::{SelectionPublication, WorkspaceSelection};
 pub(crate) use workspace::DraftProjectAdd;
 
-use self::{closing::queue::CloseQueue, pane::placement::Placements};
+use self::{closing::CloseQueue, pane::placement::Placements};
 use crate::runtime::{Connection, snapshot::WorkspaceRow};
 pub(in crate::nsh) use crate::runtime::{
     DAEMON_DISCONNECTED, DraftSettingsReceipt, DraftSettingsResult, ProfileChange,
@@ -196,7 +196,7 @@ pub(crate) struct ViewState {
     pub(crate) closes: Signal<CloseQueue>,
     close_jobs: closing::Jobs,
     pub(crate) close_decisions: Signal<Vec<u64>>,
-    pub(crate) window_close: Signal<Option<closing::policy::WindowCloseRequest>>,
+    pub(crate) window_close: Signal<Option<closing::WindowCloseRequest>>,
     window_close_sequence: Cell<u64>,
     /// Retained focus-return targets; populated once by each flat pane card.
     pub(crate) leaf_focus: Signal<std::collections::HashMap<LeafId, ElementRef>>,

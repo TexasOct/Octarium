@@ -1,28 +1,154 @@
 //! Window-retained close operations, independent of the mounted pane body.
-pub(crate) mod policy;
 mod targets;
 pub(crate) use targets::CloseTargets;
-pub(crate) mod queue;
 
 use std::{cell::RefCell, rc::Rc};
 
-use octarium_api::WorkspaceKey;
+use octarium_api::{ServiceId, WorkspaceKey};
+use octarium_i18n::message::{MessageId, UiText};
 use octarium_sync::PoisonExt;
 use octarium_ui_files::editor::{CloseStatus, Editor, EditorAction, FileClose};
-use octarium_ui_surface::window::close::{
-    CloseDecision, CloseHandle, CloseJob, CloseOrder, CloseProgress,
+pub(crate) use octarium_ui_surface::window::close::{CloseKind, ClosePhase, ClosePrompt};
+use octarium_ui_surface::{
+    dock::tiling::LeafId,
+    window::close::{
+        CloseDecision, CloseHandle, CloseJob, CloseOrder, CloseProgress, ClosePromptItem,
+        CloseScope,
+    },
 };
 use octarium_ui_terminal::controller::TerminalState;
-use queue::CloseCapture;
 
 use super::{
     ViewState,
     pane::{
+        item::PaneItem,
         placement::{ResourceIdentity, ResourcePlacementId},
         projection::Pane,
     },
 };
 use crate::runtime::{SessionCloseResult, TerminalBinding};
+
+pub(crate) type CloseQueue = octarium_ui_surface::window::close::CloseQueue<CloseCapture>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CloseCapture {
+    pub(crate) leaf: LeafId,
+    pub(crate) workspace: Option<WorkspaceKey>,
+    pub(crate) request: u64,
+    pub(crate) service: Option<ServiceId>,
+    pub(crate) resources: Vec<(PaneItem, ResourceIdentity)>,
+    /// Whole-dock close also owns parked resources from other workspaces.
+    /// Backend must independently prepare/revalidate these exact identities.
+    pub(crate) background: Vec<ResourcePlacementId>,
+    pub(crate) whole_leaf: bool,
+}
+
+impl CloseScope for CloseCapture {
+    fn close_scope(&self) -> u64 {
+        self.leaf.0 as u64
+    }
+}
+
+/// Origin of a window-level close request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WindowCloseKind {
+    CloseWindow,
+    /// Close the client only: the local service and its terminals keep running.
+    QuitApp,
+    /// Quit the client and stop the local service it launched.
+    QuitService,
+}
+
+/// Pending window-level close decision presented by the global confirmation dialog.
+#[derive(Clone)]
+pub(crate) struct WindowCloseRequest {
+    pub(crate) id: u64,
+    pub(crate) prompt: ClosePrompt,
+    pub(crate) on_confirm: Rc<dyn Fn()>,
+    pub(crate) on_cancel: Rc<dyn Fn()>,
+}
+
+impl PartialEq for WindowCloseRequest {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id && self.prompt == other.prompt
+    }
+}
+
+impl WindowCloseKind {
+    fn copy(self) -> WindowCloseCopy {
+        let (title, detail, action) = match self {
+            Self::CloseWindow => (
+                MessageId::WindowConfirmCloseTitle,
+                MessageId::WindowConfirmCloseDetail,
+                MessageId::WindowConfirmCloseAction,
+            ),
+            Self::QuitApp => (
+                MessageId::WindowConfirmQuitTitle,
+                MessageId::WindowConfirmQuitDetail,
+                MessageId::WindowConfirmQuitAction,
+            ),
+            Self::QuitService => (
+                MessageId::WindowConfirmQuitServiceTitle,
+                MessageId::WindowConfirmQuitServiceDetail,
+                MessageId::WindowConfirmQuitServiceAction,
+            ),
+        };
+        WindowCloseCopy {
+            title: UiText::message(title),
+            detail: UiText::message(detail),
+            action: UiText::message(action),
+        }
+    }
+}
+
+/// The copy for a window-scoped close, supplied by the caller.
+struct WindowCloseCopy {
+    pub(crate) title: UiText,
+    pub(crate) detail: UiText,
+    pub(crate) action: UiText,
+}
+
+/// Assesses a window-wide close without knowing which window action asked:
+/// the caller supplies the prompt copy, the tabs supply the live state.
+fn assess_window_close(state: &ViewState, copy: WindowCloseCopy) -> CloseKind {
+    let snapshots = state.close_targets.window_snapshots(state);
+
+    let pending_close = state.closes.with_untracked(|q| {
+        q.requests
+            .iter()
+            .any(|r| matches!(r.phase, ClosePhase::Pending | ClosePhase::Unknown(_)))
+    });
+    let creating_workspace =
+        state.first_send_pending() || state.workspace_creation.with_untracked(|c| c.is_some());
+
+    let mut items = state.close_groups.rows(&snapshots);
+    if creating_workspace {
+        items.push(ClosePromptItem {
+            icon: "loader-circle",
+            label: UiText::message(MessageId::WindowCloseWorkspacePending),
+            danger: false,
+        });
+    }
+    if pending_close {
+        items.push(ClosePromptItem {
+            icon: "clock",
+            label: UiText::message(MessageId::WindowCloseClosingPending),
+            danger: false,
+        });
+    }
+
+    if items.is_empty() {
+        return CloseKind::Direct;
+    }
+
+    CloseKind::Confirm(
+        ClosePrompt::new(copy.title, copy.detail)
+            .with_confirm_label(copy.action)
+            .with_danger(true)
+            .with_icon("triangle-alert")
+            .with_items(items),
+    )
+}
 
 /// Unsaved-file decisions settle before any session or process stops; the
 /// order is a surface contract, not a client-local ranking.
@@ -43,6 +169,8 @@ pub(super) struct Job {
     completed: Vec<ResourcePlacementId>,
     terminal: bool,
 }
+#[cfg(test)]
+mod queue_tests;
 #[cfg(test)]
 mod tests;
 struct SessionJob(SessionCloseResult);
@@ -344,33 +472,33 @@ impl ViewState {
     /// Evaluates window-level state and either closes immediately or opens confirmation.
     pub(crate) fn request_window_close(
         &self,
-        kind: policy::WindowCloseKind,
+        kind: WindowCloseKind,
         on_confirm: Rc<dyn Fn()>,
         on_cancel: Rc<dyn Fn()>,
     ) {
-        let requirement = policy::assess_window_close(self, kind.copy());
+        let requirement = assess_window_close(self, kind.copy());
         self.request_window_close_with(requirement, on_confirm, on_cancel);
     }
 
     /// Presents or bypasses window close confirmation using caller-supplied policy and copy.
     pub(crate) fn request_window_close_with(
         &self,
-        requirement: policy::CloseRequirement,
+        requirement: CloseKind,
         on_confirm: Rc<dyn Fn()>,
         on_cancel: Rc<dyn Fn()>,
     ) {
         match requirement {
-            policy::CloseRequirement::Direct | policy::CloseRequirement::DirectWithPrompt(_) => {
+            CloseKind::Direct | CloseKind::Decide(_) => {
                 self.window_close.set(None);
                 on_confirm();
             }
-            policy::CloseRequirement::Confirm(prompt) => {
+            CloseKind::Confirm(prompt) => {
                 if self.window_close.with_untracked(|w| w.is_some()) {
                     return;
                 }
                 let id = self.window_close_sequence.get().wrapping_add(1);
                 self.window_close_sequence.set(id);
-                self.window_close.set(Some(policy::WindowCloseRequest {
+                self.window_close.set(Some(WindowCloseRequest {
                     id,
                     prompt,
                     on_confirm,

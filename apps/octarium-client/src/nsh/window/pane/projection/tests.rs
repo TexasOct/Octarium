@@ -254,7 +254,7 @@ fn workspace_destinations_and_canonical_placement_move_without_duplicate_tabs() 
         // Without a retained controller/projection it cannot settle as success.
         right.close_with(
             &PaneItem::terminal(10),
-            crate::nsh::window::closing::policy::CloseRequirement::Confirm(Default::default()),
+            crate::nsh::window::closing::CloseKind::Confirm(Default::default()),
         );
         assert_eq!(right.items().get(), vec![PaneItem::terminal(10)]);
         let requests = state.closes.get().requests;
@@ -524,9 +524,9 @@ fn closing_empty_primary_or_last_closes_directly_and_confirmed_leaves_new_empty_
     run(|| {
         let state = ViewState::fixture_unavailable();
         let pane = Pane::new(&state.for_leaf(0));
-        pane.close_leaf_with(
-            crate::nsh::window::closing::policy::CloseRequirement::Confirm(Default::default()),
-        );
+        pane.close_leaf_with(crate::nsh::window::closing::CloseKind::Confirm(
+            Default::default(),
+        ));
         let request = state.closes.get().requests[0].clone();
         assert!(state.topology.get().contains(LeafId(0)));
         pane.cancel_close(request.id);
@@ -555,9 +555,9 @@ fn closing_current_pane_does_not_capture_or_retire_parked_resources() {
         });
         state.selected.set(None);
         let pane = Pane::new(&state);
-        pane.close_leaf_with(
-            crate::nsh::window::closing::policy::CloseRequirement::Confirm(Default::default()),
-        );
+        pane.close_leaf_with(crate::nsh::window::closing::CloseKind::Confirm(
+            Default::default(),
+        ));
         let request = state.closes.get().requests[0].clone();
         assert!(request.capture.resources.is_empty());
         assert!(request.capture.background.is_empty());

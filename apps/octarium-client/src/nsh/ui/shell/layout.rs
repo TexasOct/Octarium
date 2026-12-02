@@ -614,8 +614,8 @@ impl Layout {
                     .map(|r| {
                         matches!(
                             r.phase,
-                            crate::nsh::window::closing::queue::ClosePhase::Confirming
-                                | crate::nsh::window::closing::queue::ClosePhase::Failed(_)
+                            crate::nsh::window::closing::ClosePhase::Confirming
+                                | crate::nsh::window::closing::ClosePhase::Failed(_)
                         )
                     })
                     .or_else(|| q.unavailable.then_some(true))

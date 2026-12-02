@@ -7,7 +7,7 @@
 use octarium_ui_surface::dock::tiling::Axis;
 
 use crate::nsh::window::{
-    closing::queue::ClosePhase,
+    closing::ClosePhase,
     pane::{item::PaneItem, projection::Pane},
     session::hosts::{tests::*, *},
 };

@@ -277,9 +277,9 @@ fn flat_native_inputs_keep_ids_drafts_and_window_owned_signals_through_topology_
         assert_eq!(probe.inputs.borrow()[&LeafId(0)].1.get(), "retained draft");
         assert_eq!(probe.inputs.borrow()[&second].1.get(), "second draft");
         let pane = Pane::new(&probe.state.for_leaf(third.0));
-        pane.close_leaf_with(
-            crate::nsh::window::closing::policy::CloseRequirement::Confirm(Default::default()),
-        );
+        pane.close_leaf_with(crate::nsh::window::closing::CloseKind::Confirm(
+            Default::default(),
+        ));
         let id = probe.state.closes.get().requests[0].id;
         pane.confirm_close(id).unwrap();
     });

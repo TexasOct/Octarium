@@ -22,7 +22,7 @@ use octarium_ui_files::{
 use octarium_ui_surface::dock::tiling::Axis;
 
 use crate::nsh::window::{
-    closing::queue::ClosePhase,
+    closing::ClosePhase,
     pane::{item::PaneItem, projection::Pane},
     *,
 };
@@ -591,8 +591,7 @@ fn completed_preparation_close_cancel_never_replays_or_becomes_fallback_selectio
         assert_eq!(e.view().active, Some(file("x")));
         let before = s.placements.get();
         let pane = Pane::new(&s);
-        let confirm =
-            crate::nsh::window::closing::policy::CloseRequirement::Confirm(Default::default());
+        let confirm = crate::nsh::window::closing::CloseKind::Confirm(Default::default());
         pane.close_with(&PaneItem::file(file("x")), confirm.clone());
         assert!(s.file_navigation.borrow().is_none());
         let id = s.closes.get().requests[0].id;

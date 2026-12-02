@@ -179,7 +179,7 @@ fn install_window_close_guard(state: &ViewState) {
     native_window.on_close_press(move |_| {
         let window = close_window.clone();
         close_state.request_window_close(
-            crate::nsh::window::closing::policy::WindowCloseKind::CloseWindow,
+            crate::nsh::window::closing::WindowCloseKind::CloseWindow,
             Rc::new(move || window.close()),
             Rc::new(|| {}),
         );
@@ -188,7 +188,7 @@ fn install_window_close_guard(state: &ViewState) {
     let quit_state = state.clone();
     nsh_core::element::desktop::on_quit_request(move || {
         quit_state.request_window_close(
-            crate::nsh::window::closing::policy::WindowCloseKind::QuitApp,
+            crate::nsh::window::closing::WindowCloseKind::QuitApp,
             Rc::new(desktop::quit_client),
             Rc::new(nsh_core::element::desktop::cancel_quit_request),
         );
