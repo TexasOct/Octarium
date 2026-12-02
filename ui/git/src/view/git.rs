@@ -1713,7 +1713,13 @@ fn commit_detail<M: GitModel>(
                     ),
             )
     } else {
-        diff.gap(px(space::XS)).child(toolbar).child(patch)
+        // The card takes the column's whole height, so a short diff never leaves
+        // the pane empty below it; the diff scrolls inside the card.
+        diff.flex_1()
+            .min_h(px(0.0))
+            .gap(px(space::XS))
+            .child(toolbar)
+            .child(style::quiet_scroll().flex_1().min_h(px(0.0)).child(patch))
     };
     if maximized.is_some() {
         let body_width = signal(0.0_f32);
@@ -1823,8 +1829,9 @@ fn commit_detail<M: GitModel>(
                     .child(diff)
                     .into_element()
             } else {
-                style::quiet_scroll()
+                view()
                     .test_id("git-detail-patch")
+                    .flex_col()
                     .min_w(px(0.0))
                     .min_h(px(0.0))
                     .flex_1()
