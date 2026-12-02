@@ -282,19 +282,15 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                         octarium_ui_component::button::ButtonSize::Default,
                         "check",
                     )
-                    .accessibility_label(move || {
-                            Some(copy.text(T::SessionSettingsApply).into())
-                        })
-                        .disabled(move || {
-                            interaction_blocked.get() || draft.get().trim().is_empty()
-                        })
-                        .on_press(move || {
-                            if !interaction_blocked.get() {
-                                apply.choose_font(target, Some(draft.get()));
-                                custom.set(false);
-                            }
-                        })
-                        .child(text(move || copy.text(T::SessionSettingsApply))),
+                    .accessibility_label(move || Some(copy.text(T::SessionSettingsApply).into()))
+                    .disabled(move || interaction_blocked.get() || draft.get().trim().is_empty())
+                    .on_press(move || {
+                        if !interaction_blocked.get() {
+                            apply.choose_font(target, Some(draft.get()));
+                            custom.set(false);
+                        }
+                    })
+                    .child(text(move || copy.text(T::SessionSettingsApply))),
                 )
                 .child(
                     octarium_ui_component::button::labeled_button(
@@ -303,13 +299,13 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                         "close",
                     )
                     .accessibility_label(move || Some(copy.text(T::SessionCancel).into()))
-                        .disabled(move || interaction_blocked.get())
-                        .on_press(move || {
-                            if !interaction_blocked.get() {
-                                custom.set(false);
-                            }
-                        })
-                        .child(text(move || copy.text(T::SessionCancel))),
+                    .disabled(move || interaction_blocked.get())
+                    .on_press(move || {
+                        if !interaction_blocked.get() {
+                            custom.set(false);
+                        }
+                    })
+                    .child(text(move || copy.text(T::SessionCancel))),
                 ),
         )
         .child(
@@ -361,22 +357,22 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                         "rotate-ccw",
                     )
                     .accessibility_label(move || {
-                            Some(
-                                format!(
-                                    "{} — {}",
-                                    copy.text(title),
-                                    copy.text(T::SettingsFontSizeReset)
-                                )
-                                .into(),
+                        Some(
+                            format!(
+                                "{} — {}",
+                                copy.text(title),
+                                copy.text(T::SettingsFontSizeReset)
                             )
-                        })
-                        .disabled(move || interaction_blocked.get())
-                        .on_press(move || {
-                            if !interaction_blocked.get() {
-                                reset.choose_font_size(target, None);
-                            }
-                        })
-                        .child(text(move || copy.text(T::SettingsFontSizeReset))),
+                            .into(),
+                        )
+                    })
+                    .disabled(move || interaction_blocked.get())
+                    .on_press(move || {
+                        if !interaction_blocked.get() {
+                            reset.choose_font_size(target, None);
+                        }
+                    })
+                    .child(text(move || copy.text(T::SettingsFontSizeReset))),
                 )
             },
         ))
@@ -456,14 +452,14 @@ fn font_size_stepper(panel: SettingsPanel, target: FontTarget) -> impl IntoEleme
             icon,
         )
         .test_id(&format!("{prefix}-font-size-{suffix}"))
-            .accessibility_label(move || Some(label(generic, terminal).into()))
-            .disabled(move || blocked.get() || composing.get() || size() == limit)
-            .on_press(move || {
-                let size = size();
-                if !composing.get() && size != limit {
-                    update(if increase { size + 1 } else { size - 1 });
-                }
-            })
+        .accessibility_label(move || Some(label(generic, terminal).into()))
+        .disabled(move || blocked.get() || composing.get() || size() == limit)
+        .on_press(move || {
+            let size = size();
+            if !composing.get() && size != limit {
+                update(if increase { size + 1 } else { size - 1 });
+            }
+        })
     };
     view()
         .test_id(&format!("{prefix}-font-size-stepper"))

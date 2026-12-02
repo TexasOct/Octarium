@@ -157,13 +157,13 @@ pub fn host<K: Copy + Eq + Hash + 'static>(
                                     "refresh-cw",
                                 )
                                 .accessibility_label({
-                                        let label = action.label.clone();
-                                        move || Some(render(&label).into())
-                                    })
-                                    .disabled(move || !enabled())
-                                    .on_press(move || invoke())
-                                    .child(text(move || render(&action.label)))
-                                    .into_element()
+                                    let label = action.label.clone();
+                                    move || Some(render(&label).into())
+                                })
+                                .disabled(move || !enabled())
+                                .on_press(move || invoke())
+                                .child(text(move || render(&action.label)))
+                                .into_element()
                             }
                             None => view().into_element(),
                         }))

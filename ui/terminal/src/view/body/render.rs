@@ -333,18 +333,18 @@ pub fn terminal_body(
                         "close",
                     )
                     .accessibility_label({
-                            let copy = copy.clone();
-                            move || Some(copy(TerminalPageText::Cancel).into())
-                        })
-                        .disabled(move || !can_cancel.get())
-                        .on_press({
-                            let cancel = actions.cancel_close.clone();
-                            move || cancel()
-                        })
-                        .child(text({
-                            let copy = copy.clone();
-                            move || copy(TerminalPageText::Cancel)
-                        })),
+                        let copy = copy.clone();
+                        move || Some(copy(TerminalPageText::Cancel).into())
+                    })
+                    .disabled(move || !can_cancel.get())
+                    .on_press({
+                        let cancel = actions.cancel_close.clone();
+                        move || cancel()
+                    })
+                    .child(text({
+                        let copy = copy.clone();
+                        move || copy(TerminalPageText::Cancel)
+                    })),
                 )
                 .child(
                     octarium_ui_component::button::labeled_button(
@@ -449,22 +449,22 @@ pub fn terminal_body(
                         "refresh-cw",
                     )
                     .accessibility_label({
-                            let copy = copy.clone();
-                            move || Some(copy(TerminalPageText::Resume).into())
-                        })
-                        .disabled(move || !recovery.can_resume.get())
-                        .on_press({
-                            let resume = recovery.resume.clone();
-                            move || {
-                                if let Some(id) = failure_id.get() {
-                                    resume(id);
-                                }
+                        let copy = copy.clone();
+                        move || Some(copy(TerminalPageText::Resume).into())
+                    })
+                    .disabled(move || !recovery.can_resume.get())
+                    .on_press({
+                        let resume = recovery.resume.clone();
+                        move || {
+                            if let Some(id) = failure_id.get() {
+                                resume(id);
                             }
-                        })
-                        .child(text({
-                            let copy = copy.clone();
-                            move || copy(TerminalPageText::Resume)
-                        })),
+                        }
+                    })
+                    .child(text({
+                        let copy = copy.clone();
+                        move || copy(TerminalPageText::Resume)
+                    })),
                 ),
         );
     let notice_text = computed({
@@ -510,8 +510,16 @@ pub fn terminal_body(
         move || {
             octarium_ui_component::surface::empty_state(
                 "terminal",
-                move || notice_text.get().map_or_else(String::new, |(title, _)| title),
-                move || notice_text.get().map_or_else(String::new, |(_, detail)| detail),
+                move || {
+                    notice_text
+                        .get()
+                        .map_or_else(String::new, |(title, _)| title)
+                },
+                move || {
+                    notice_text
+                        .get()
+                        .map_or_else(String::new, |(_, detail)| detail)
+                },
             )
         },
     );

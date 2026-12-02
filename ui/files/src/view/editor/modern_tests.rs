@@ -564,7 +564,10 @@ fn image_document_mounts_image_tab_surface_instead_of_text_editor() {
         {
             break;
         }
-        assert!(std::time::Instant::now() < deadline, "image tab did not mount");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "image tab did not mount"
+        );
         std::thread::sleep(std::time::Duration::from_millis(4));
     }
     assert!(

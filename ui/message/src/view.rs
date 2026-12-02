@@ -1388,9 +1388,9 @@ fn payload_toggle(
         icon,
     )
     .accessibility_label(move || Some(label().into()))
-        .selected(move || value.get())
-        .on_press(move || value.update(|on| *on = !*on))
-        .child(text(label))
+    .selected(move || value.get())
+    .on_press(move || value.update(|on| *on = !*on))
+    .child(text(label))
 }
 
 fn section_copy(

@@ -147,19 +147,19 @@ impl Drawer {
                                 "chevron-left",
                             )
                             .disabled(move || blocked.get())
-                                .accessibility_label(move || {
-                                    Some(
-                                        copy.with(|i18n| {
-                                            i18n.borrow_mut().tr(MessageId::ShellHideInspector, &[])
-                                        })
-                                        .into(),
-                                    )
-                                })
-                                .on_press(move || {
-                                    if let Some(close) = &close {
-                                        close();
-                                    }
-                                })
+                            .accessibility_label(move || {
+                                Some(
+                                    copy.with(|i18n| {
+                                        i18n.borrow_mut().tr(MessageId::ShellHideInspector, &[])
+                                    })
+                                    .into(),
+                                )
+                            })
+                            .on_press(move || {
+                                if let Some(close) = &close {
+                                    close();
+                                }
+                            })
                         }
                     }))
                     .child(

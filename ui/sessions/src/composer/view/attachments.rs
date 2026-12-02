@@ -343,9 +343,9 @@ fn preview(
                         "close",
                     )
                     .on_press(close)
-                        .child(text(move || {
-                            tr(copy, MessageId::ComposerAttachmentClosePreview, &[])
-                        })),
+                    .child(text(move || {
+                        tr(copy, MessageId::ComposerAttachmentClosePreview, &[])
+                    })),
                 )
                 .child(
                     octarium_ui_theme::style::quiet_scroll()

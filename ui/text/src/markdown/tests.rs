@@ -231,8 +231,16 @@ fn data_image_uri_and_external_url_policies_stay_bounded() {
     assert_eq!(valid.label(), "tiny");
 
     assert!(decode_data_image_uri("assets/chart.png", "local").is_none());
-    assert!(decode_data_image_uri("data:text/plain;base64,SGk=", "text").unwrap().is_err());
-    assert!(decode_data_image_uri("data:image/svg+xml,<svg/>", "svg").unwrap().is_err());
+    assert!(
+        decode_data_image_uri("data:text/plain;base64,SGk=", "text")
+            .unwrap()
+            .is_err()
+    );
+    assert!(
+        decode_data_image_uri("data:image/svg+xml,<svg/>", "svg")
+            .unwrap()
+            .is_err()
+    );
 
     assert!(is_external_image_url("https://example.com/a.png"));
     assert!(is_external_image_url("http://example.com/a.png"));
@@ -242,11 +250,11 @@ fn data_image_uri_and_external_url_policies_stay_bounded() {
 
 #[test]
 fn image_source_host_deduplicates_fetches_and_isolates_scopes() {
+    use nsh_core::{MountItem, element::Root, prelude::*};
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
     };
-    use nsh_core::{MountItem, element::Root, prelude::*};
 
     static CALLS: AtomicUsize = AtomicUsize::new(0);
 
@@ -291,7 +299,11 @@ fn image_source_host_deduplicates_fetches_and_isolates_scopes() {
                             &[1_u8; 8]
                         );
                         *verify_scope.borrow_mut() = SharedString::from("daemon-b:ws-2");
-                        assert!(verify_host.cached_request("assets/demo.png", "demo").is_none());
+                        assert!(
+                            verify_host
+                                .cached_request("assets/demo.png", "demo")
+                                .is_none()
+                        );
                     }),
             )
             .into_element()

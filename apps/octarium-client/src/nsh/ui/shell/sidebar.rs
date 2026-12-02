@@ -1354,19 +1354,17 @@ fn host_menu_pill(
             view()
                 .flex_none()
                 .tooltip(presentation::hint(move || tr(MessageId::ShellReconnect)))
-                .child(
-                    octarium_ui_component::button::with_availability(
-                        presentation::toolbar_icon("refresh-cw")
-                            .style_when(
-                                move || compact.get(),
-                                |s| s.size(px(dimension::MOBILE_TOUCH)),
-                            )
-                            .accessibility_label(move || Some(tr(MessageId::ShellReconnect).into()))
-                            .disabled(move || reconnect_unavailable || composing.get())
-                            .on_press(move || reconnect.reconnect()),
-                        computed(move || reconnect_unavailable),
-                    ),
-                ),
+                .child(octarium_ui_component::button::with_availability(
+                    presentation::toolbar_icon("refresh-cw")
+                        .style_when(
+                            move || compact.get(),
+                            |s| s.size(px(dimension::MOBILE_TOUCH)),
+                        )
+                        .accessibility_label(move || Some(tr(MessageId::ShellReconnect).into()))
+                        .disabled(move || reconnect_unavailable || composing.get())
+                        .on_press(move || reconnect.reconnect()),
+                    computed(move || reconnect_unavailable),
+                )),
         )
 }
 

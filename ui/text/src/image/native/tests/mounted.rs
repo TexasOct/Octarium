@@ -539,5 +539,7 @@ fn mount_tab_image_decodes_full_image_and_opens_viewer_on_press() {
         .find(|(_, label)| label.contains("Open image · tab.png"))
         .unwrap();
     m.press(&mut core, canvas_trigger);
-    m.pump(&mut core, |m| m.labels.values().any(|l| l == "Close preview"));
+    m.pump(&mut core, |m| {
+        m.labels.values().any(|l| l == "Close preview")
+    });
 }

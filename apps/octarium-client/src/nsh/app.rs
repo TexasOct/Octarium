@@ -154,8 +154,7 @@ fn mount_window(
             copy,
         ))
         .child(crate::nsh::ui::shell::naming::file_mutation_dialogs(
-            overlays,
-            copy,
+            overlays, copy,
         ))
         .child(notifications.host(copy))
         .child(close_choice)

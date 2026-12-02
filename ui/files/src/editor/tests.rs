@@ -481,7 +481,8 @@ fn opening_an_image_file_loads_readonly_image_document_and_reloads_on_stat_chang
             } else {
                 b"updated-png-payload"
             });
-            let service = WorkspaceService::for_workspace(&self.dir, self.workspace.clone()).unwrap();
+            let service =
+                WorkspaceService::for_workspace(&self.dir, self.workspace.clone()).unwrap();
             service.load_image(&self.workspace, &self.file)
         }
         fn save(
@@ -497,13 +498,17 @@ fn opening_an_image_file_loads_readonly_image_document_and_reloads_on_stat_chang
             } else {
                 b"updated-png-payload"
             });
-            let service = WorkspaceService::for_workspace(&self.dir, self.workspace.clone()).unwrap();
+            let service =
+                WorkspaceService::for_workspace(&self.dir, self.workspace.clone()).unwrap();
             service.stat_file(&self.workspace, &self.file)
         }
     }
 
     let scope = scope();
-    let dir = std::env::temp_dir().join(format!("octarium-ui-files-img-{}", scope.workspace.workspace));
+    let dir = std::env::temp_dir().join(format!(
+        "octarium-ui-files-img-{}",
+        scope.workspace.workspace
+    ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let file = WorkspaceFileId::new("assets/demo.png").unwrap();
@@ -529,7 +534,10 @@ fn opening_an_image_file_loads_readonly_image_document_and_reloads_on_stat_chang
     assert!(!opened.editable);
     assert!(!opened.dirty);
     assert!(opened.error.is_none());
-    assert_eq!(opened.image.as_ref().unwrap().0.bytes().as_ref(), b"initial-png-payload");
+    assert_eq!(
+        opened.image.as_ref().unwrap().0.bytes().as_ref(),
+        b"initial-png-payload"
+    );
 
     source.version.store(2, Ordering::SeqCst);
     action(&editor, &scope, &opened, EditorAction::CheckDisk);

@@ -959,7 +959,9 @@ mod tests {
                 panic!("expected paragraph");
             };
             assert!(
-                !content.iter().any(|inline| matches!(inline, Inline::Image(_))),
+                !content
+                    .iter()
+                    .any(|inline| matches!(inline, Inline::Image(_))),
                 "image must wait until preceding text finishes revealing"
             );
 
@@ -975,7 +977,9 @@ mod tests {
                 panic!("expected paragraph");
             };
             assert!(
-                content.iter().any(|inline| matches!(inline, Inline::Image(_))),
+                content
+                    .iter()
+                    .any(|inline| matches!(inline, Inline::Image(_))),
                 "image reveals once preceding text finishes"
             );
         });

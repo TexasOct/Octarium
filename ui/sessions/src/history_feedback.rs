@@ -100,27 +100,25 @@ pub fn history_feedback(feedback: PagingFeedback) -> impl IntoElement {
                         .border_color(style::tint(ColorRole::Warning, 0.45))
                 })
                 .active(|s| s.bg(style::color(ColorRole::Hover)))
-                    .on_press(move || {
-                        if owner.is_live() {
-                            retry();
-                        }
+                .on_press(move || {
+                    if owner.is_live() {
+                        retry();
+                    }
+                })
+                .child(
+                    style::icon("refresh-cw")
+                        .w(px(12.0))
+                        .h(px(12.0))
+                        .text_color(style::color(ColorRole::Warning))
+                        .accessibility_elements_hidden(true),
+                )
+                .child(
+                    text(move || {
+                        copy.with(|i18n| i18n.borrow_mut().tr(MessageId::SessionHistoryFailed, &[]))
                     })
-                    .child(
-                        style::icon("refresh-cw")
-                            .w(px(12.0))
-                            .h(px(12.0))
-                            .text_color(style::color(ColorRole::Warning))
-                            .accessibility_elements_hidden(true),
-                    )
-                    .child(
-                        text(move || {
-                            copy.with(|i18n| {
-                                i18n.borrow_mut().tr(MessageId::SessionHistoryFailed, &[])
-                            })
-                        })
-                        .modern_type(typography::TOOL_META)
-                        .text_color(style::color(ColorRole::Body)),
-                    )
+                    .modern_type(typography::TOOL_META)
+                    .text_color(style::color(ColorRole::Body)),
+                )
             },
         ));
     view()

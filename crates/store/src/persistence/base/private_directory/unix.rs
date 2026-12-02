@@ -79,11 +79,7 @@ impl Directory {
         Ok(unsafe { File::from_raw_fd(fd) })
     }
 
-    pub fn lock(
-        &self,
-        stem: &str,
-        create: bool,
-    ) -> Result<Option<File>, BackendError> {
+    pub fn lock(&self, stem: &str, create: bool) -> Result<Option<File>, BackendError> {
         let name = CString::new(format!("{stem}.lock")).expect("hashed lock name");
         let file = match self
             .open_entry(&name, libc::O_RDWR | if create { libc::O_CREAT } else { 0 })
@@ -132,11 +128,7 @@ impl Directory {
     /// Caller retains this stem's stable exclusive lock across the entire write.
     /// One fixed temporary bounds crash residue; it is never a receipt and can
     /// only be reclaimed after no previous writer can still own the lock.
-    pub fn write(
-        &self,
-        stem: &str,
-        bytes: &[u8],
-    ) -> Result<(), BackendError> {
+    pub fn write(&self, stem: &str, bytes: &[u8]) -> Result<(), BackendError> {
         let destination = CString::new(format!("{stem}.json")).expect("hashed document name");
         let temporary = CString::new(format!(".{stem}.tmp")).expect("hashed temporary name");
         match self.open_entry(&temporary, libc::O_RDONLY) {

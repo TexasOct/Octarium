@@ -52,14 +52,14 @@ pub(in crate::nsh) fn workspace_landing(
                             "folder",
                         )
                         .on_press(move || {
-                                let key = row.get_untracked().key;
-                                if select.is_current_workspace(&key) {
-                                    return;
-                                }
-                                select.select_workspace(key);
-                                workspace_layout.open_session(&select);
-                            })
-                            .child(text(move || row.get().title))
+                            let key = row.get_untracked().key;
+                            if select.is_current_workspace(&key) {
+                                return;
+                            }
+                            select.select_workspace(key);
+                            workspace_layout.open_session(&select);
+                        })
+                        .child(text(move || row.get().title))
                     },
                 ))
                 .child(
@@ -69,11 +69,11 @@ pub(in crate::nsh) fn workspace_landing(
                         "plus",
                     )
                     .on_press(move || {
-                            if draft.open_draft(None) {
-                                drawer.set(false);
-                            }
-                        })
-                        .child(text(move || tr(MessageId::WorkspaceDraftOpen))),
+                        if draft.open_draft(None) {
+                            drawer.set(false);
+                        }
+                    })
+                    .child(text(move || tr(MessageId::WorkspaceDraftOpen))),
                 ),
         )
 }

@@ -545,14 +545,14 @@ impl SettingsPanel {
             "settings",
         )
         .disabled(move || unavailable() || interaction_blocked.get())
-            .accessibility_label(move || Some(copy.text(T::SettingsTitle).into()))
-            .selected(move || open.get())
-            .on_press(move || {
-                if !blocked() && !interaction_blocked.get() {
-                    open.update(|open| *open = !*open);
-                }
-            })
-            .child(text(move || copy.text(T::SettingsTitle)))
+        .accessibility_label(move || Some(copy.text(T::SettingsTitle).into()))
+        .selected(move || open.get())
+        .on_press(move || {
+            if !blocked() && !interaction_blocked.get() {
+                open.update(|open| *open = !*open);
+            }
+        })
+        .child(text(move || copy.text(T::SettingsTitle)))
     }
     /// Retained Settings navigation; mount once beside `page`.
     pub fn sidebar(&self) -> impl IntoElement + use<> {

@@ -143,48 +143,47 @@ impl Details {
                     "refresh-cw",
                 )
                 .disabled(move || {
-                        composing.get()
-                            || self.current.get().is_none_or(|current| {
-                                !inspection_available(&current.source, &current.selected)
-                            })
-                    })
-                    .accessibility_label(move || {
-                        Some(SharedString::from(tr(
-                            copy,
-                            inspect_label(self.current.get().as_ref()),
-                        )))
-                    })
-                    .child(text(move || {
-                        tr(copy, inspect_label(self.current.get().as_ref()))
-                    }))
-                    .on_press(move || {
-                        if composing.get_untracked() {
-                            return;
-                        }
-                        let Some(current) = self.current.get_untracked() else {
-                            return;
-                        };
-                        let source = current.source;
-                        let selected = current.selected;
-                        if !inspection_available(&source, &selected) {
-                            return;
-                        }
-                        let view = source.view.inspection;
-                        let (Some(scope), Some(target)) = (view.scope, selected.target.clone())
-                        else {
-                            return;
-                        };
-                        let result = inspect(
-                            source.scope.request,
-                            InspectionIntent {
-                                scope,
-                                target,
-                                generation: view.generation,
-                            },
-                        );
-                        self.local_error
-                            .set(result.err().map(|error| (selected, view.generation, error)));
-                    }),
+                    composing.get()
+                        || self.current.get().is_none_or(|current| {
+                            !inspection_available(&current.source, &current.selected)
+                        })
+                })
+                .accessibility_label(move || {
+                    Some(SharedString::from(tr(
+                        copy,
+                        inspect_label(self.current.get().as_ref()),
+                    )))
+                })
+                .child(text(move || {
+                    tr(copy, inspect_label(self.current.get().as_ref()))
+                }))
+                .on_press(move || {
+                    if composing.get_untracked() {
+                        return;
+                    }
+                    let Some(current) = self.current.get_untracked() else {
+                        return;
+                    };
+                    let source = current.source;
+                    let selected = current.selected;
+                    if !inspection_available(&source, &selected) {
+                        return;
+                    }
+                    let view = source.view.inspection;
+                    let (Some(scope), Some(target)) = (view.scope, selected.target.clone()) else {
+                        return;
+                    };
+                    let result = inspect(
+                        source.scope.request,
+                        InspectionIntent {
+                            scope,
+                            target,
+                            generation: view.generation,
+                        },
+                    );
+                    self.local_error
+                        .set(result.err().map(|error| (selected, view.generation, error)));
+                }),
             )
     }
 

@@ -1211,18 +1211,15 @@ fn transcript_inner<Feedback: IntoElement>(
                 .w_full()
                 .min_w(px(0.0))
                 .px(move || px(inset.get()))
-                .child(
-                    octarium_ui_component::surface::reading_column()
-                        .child(each(
-                            move || bound.get().into_iter().collect::<Vec<_>>(),
-                            |row| row.id,
-                            move |row, _| {
-                                // A recycled cell position is not message identity:
-                                // callbacks and disclosure ownership rebind under RowId.
-                                reading.message_row(row, disclosures, RowStyle::Session, copy)
-                            },
-                        )),
-                )
+                .child(octarium_ui_component::surface::reading_column().child(each(
+                    move || bound.get().into_iter().collect::<Vec<_>>(),
+                    |row| row.id,
+                    move |row, _| {
+                        // A recycled cell position is not message identity:
+                        // callbacks and disclosure ownership rebind under RowId.
+                        reading.message_row(row, disclosures, RowStyle::Session, copy)
+                    },
+                )))
         },
     )
     .flex_1()

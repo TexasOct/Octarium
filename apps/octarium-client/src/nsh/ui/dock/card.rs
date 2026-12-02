@@ -92,22 +92,20 @@ pub(in crate::nsh::ui) fn pane_card(
                                 "chevron-left",
                             )
                             .disabled_style(|s| s.opacity(1.0))
-                                .accessibility_label(move || {
-                                    Some(
-                                        back_copy
-                                            .with(|i18n| {
-                                                i18n.borrow_mut().tr(
-                                                    octarium_i18n::message::MessageId::ShellBack,
-                                                    &[],
-                                                )
-                                            })
-                                            .into(),
-                                    )
-                                })
-                                .disabled(move || {
-                                    !interactive.get() || disabled.navigation_blocked()
-                                })
-                                .on_press(move || layout.back(&state)),
+                            .accessibility_label(move || {
+                                Some(
+                                    back_copy
+                                        .with(|i18n| {
+                                            i18n.borrow_mut().tr(
+                                                octarium_i18n::message::MessageId::ShellBack,
+                                                &[],
+                                            )
+                                        })
+                                        .into(),
+                                )
+                            })
+                            .disabled(move || !interactive.get() || disabled.navigation_blocked())
+                            .on_press(move || layout.back(&state)),
                         )
                     },
                 ))

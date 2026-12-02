@@ -606,23 +606,23 @@ fn archive_host_chip(
             .text_color(style::color(ColorRole::Text))
     })
     .on_press(on_press)
-        .child(when(
-            move || dot.is_some(),
-            move || {
-                let (idx, online) = dot.unwrap_or((0, true));
-                octarium_ui_component::badge::host_dot(move || idx, move || online)
-            },
-        ))
-        .child(
-            text(label)
-                .modern_type(typography::WORKSPACE_METADATA)
-                .truncate(),
-        )
-        .child(
-            text(count.to_string())
-                .modern_type(typography::WORKSPACE_METADATA)
-                .text_color(style::color(ColorRole::Quiet)),
-        )
+    .child(when(
+        move || dot.is_some(),
+        move || {
+            let (idx, online) = dot.unwrap_or((0, true));
+            octarium_ui_component::badge::host_dot(move || idx, move || online)
+        },
+    ))
+    .child(
+        text(label)
+            .modern_type(typography::WORKSPACE_METADATA)
+            .truncate(),
+    )
+    .child(
+        text(count.to_string())
+            .modern_type(typography::WORKSPACE_METADATA)
+            .text_color(style::color(ColorRole::Quiet)),
+    )
 }
 
 pub(super) fn manager(
@@ -659,32 +659,31 @@ pub(super) fn manager(
             .child(
                 view().flex_1().min_w(px(0.0)).child(
                     octarium_ui_component::button::with_availability(
-                        footer_action("inbox")
-                            .disabled(move || unavailable.get() || blocked.get()),
+                        footer_action("inbox").disabled(move || unavailable.get() || blocked.get()),
                         unavailable,
                     )
                     .selected(move || opened.get())
-                        .on_press(move || {
-                            if opened.get_untracked() {
-                                opened.set(false);
-                            } else {
-                                opened.set(true);
-                                refresh_archives(&open, scope.get_untracked());
-                            }
-                        })
-                        .child(text(move || tr(MessageId::NavigatorDaemonArchives)).truncate())
-                        .child(when(
-                            move || {
-                                model.with(|m| {
-                                    m.archive.scope == scope.get() && !m.archive.rows.is_empty()
-                                })
-                            },
-                            move || {
-                                octarium_ui_component::badge::count_badge(move || {
-                                    model.with(|m| m.archive.rows.len().to_string())
-                                })
-                            },
-                        )),
+                    .on_press(move || {
+                        if opened.get_untracked() {
+                            opened.set(false);
+                        } else {
+                            opened.set(true);
+                            refresh_archives(&open, scope.get_untracked());
+                        }
+                    })
+                    .child(text(move || tr(MessageId::NavigatorDaemonArchives)).truncate())
+                    .child(when(
+                        move || {
+                            model.with(|m| {
+                                m.archive.scope == scope.get() && !m.archive.rows.is_empty()
+                            })
+                        },
+                        move || {
+                            octarium_ui_component::badge::count_badge(move || {
+                                model.with(|m| m.archive.rows.len().to_string())
+                            })
+                        },
+                    )),
                 ),
             )
             .child(settings_button),

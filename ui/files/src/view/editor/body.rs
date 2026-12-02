@@ -199,9 +199,9 @@ pub(super) fn mode_bar(
         .child(when(
             move || row.with(|document| document.image.is_none()),
             move || {
-                button(UiText::message(MessageId::FileSave), EditorAction::Save).disabled(move || {
-                    composing.get() || !row.get().dirty || row.get().saving || !current()
-                })
+                button(UiText::message(MessageId::FileSave), EditorAction::Save).disabled(
+                    move || composing.get() || !row.get().dirty || row.get().saving || !current(),
+                )
             },
         ))
         .child(
@@ -232,24 +232,24 @@ pub(super) fn mode_bar(
                         icon,
                     )
                     .accessibility_label(move || {
-                            Some(copy.with(|i18n| i18n.borrow_mut().tr(target, &[])).into())
-                        })
-                        .disabled(move || composing.get() || !current())
-                        .on_press(move || {
-                            if preview_available.get_untracked()
-                                && !composing.get_untracked()
-                                && current()
-                            {
-                                let open = !showing_preview.get_untracked();
-                                if open {
-                                    preview_kind.set(preview_for(
-                                        row.get().file.as_path(),
-                                        detected.get().is_some(),
-                                    ));
-                                }
-                                preview_open.set(open);
+                        Some(copy.with(|i18n| i18n.borrow_mut().tr(target, &[])).into())
+                    })
+                    .disabled(move || composing.get() || !current())
+                    .on_press(move || {
+                        if preview_available.get_untracked()
+                            && !composing.get_untracked()
+                            && current()
+                        {
+                            let open = !showing_preview.get_untracked();
+                            if open {
+                                preview_kind.set(preview_for(
+                                    row.get().file.as_path(),
+                                    detected.get().is_some(),
+                                ));
                             }
-                        })
+                            preview_open.set(open);
+                        }
+                    })
                 };
                 view()
                     .flex_row()

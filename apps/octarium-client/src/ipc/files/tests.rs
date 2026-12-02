@@ -329,7 +329,8 @@ fn rename_and_delete_entry_async_round_trip_over_wire() {
         peer.control.bootstrap(),
     );
     let old = WorkspaceFileId::new("old.txt").unwrap();
-    let renamed = crate::async_runtime::block_on(files.rename_entry_async(&old, "new.txt")).unwrap();
+    let renamed =
+        crate::async_runtime::block_on(files.rename_entry_async(&old, "new.txt")).unwrap();
     assert_eq!(renamed.as_path(), Path::new("new.txt"));
     crate::async_runtime::block_on(files.delete_entry_async(&renamed)).unwrap();
 }

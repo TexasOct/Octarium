@@ -823,11 +823,11 @@ fn mounted_user_messages_have_one_exact_source_copy_across_sections_media_locale
 
 #[test]
 fn assistant_markdown_image_loads_through_host_deduplicates_and_opens_viewer() {
+    use base64::Engine as _;
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
     };
-    use base64::Engine as _;
 
     static CALLS: AtomicUsize = AtomicUsize::new(0);
 

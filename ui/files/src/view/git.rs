@@ -965,23 +965,10 @@ pub fn git_panel_localized<M: FilesModel>(
                     "arrow-down",
                 )
                 .w_full()
-                    .justify_center()
-                    .disabled(move || disabled.get())
-                    .accessibility_label(move || {
-                        Some(
-                            tr(
-                                copy,
-                                if model.with(|m| m.git().loading) {
-                                    MessageId::GitLoadingOlder
-                                } else {
-                                    MessageId::GitLoadOlder
-                                },
-                            )
-                            .into(),
-                        )
-                    })
-                    .on_press(move || footer_load_older())
-                    .child(text(move || {
+                .justify_center()
+                .disabled(move || disabled.get())
+                .accessibility_label(move || {
+                    Some(
                         tr(
                             copy,
                             if model.with(|m| m.git().loading) {
@@ -990,7 +977,20 @@ pub fn git_panel_localized<M: FilesModel>(
                                 MessageId::GitLoadOlder
                             },
                         )
-                    })),
+                        .into(),
+                    )
+                })
+                .on_press(move || footer_load_older())
+                .child(text(move || {
+                    tr(
+                        copy,
+                        if model.with(|m| m.git().loading) {
+                            MessageId::GitLoadingOlder
+                        } else {
+                            MessageId::GitLoadOlder
+                        },
+                    )
+                })),
             ),
     )
     .empty(
@@ -1310,28 +1310,26 @@ pub fn git_panel_localized<M: FilesModel>(
                                                             .clone()
                                                             .map(|s| (s, view.generation))
                                                     })
+                                                });
+                                                if let Some(Some((scope, generation))) = ready {
+                                                    pending_log_refresh.set(false);
+                                                    asked_older.set(None);
+                                                    asked_newer.set(None);
+                                                    let _ = back_submit(GitIntent {
+                                                        scope,
+                                                        generation,
+                                                        action: GitAction::Log(GitLogPage::Latest(
+                                                            LOG_PAGE,
+                                                        )),
                                                     });
-                                                    if let Some(Some((scope, generation))) = ready {
-                                                        pending_log_refresh.set(false);
-                                                        asked_older.set(None);
-                                                        asked_newer.set(None);
-                                                        let _ = back_submit(GitIntent {
-                                                            scope,
-                                                            generation,
-                                                            action: GitAction::Log(
-                                                                GitLogPage::Latest(LOG_PAGE),
-                                                            ),
-                                                        });
-                                                    } else {
-                                                        pending_log_refresh.set(true);
-                                                    }
-                                                })
-                                                .child(
-                                                    text(move || {
-                                                        tr(copy, MessageId::GitBackToLatest)
-                                                    })
+                                                } else {
+                                                    pending_log_refresh.set(true);
+                                                }
+                                            })
+                                            .child(
+                                                text(move || tr(copy, MessageId::GitBackToLatest))
                                                     .truncate(),
-                                                ),
+                                            ),
                                         )
                                     }
                                 },

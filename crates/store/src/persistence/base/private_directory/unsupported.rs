@@ -17,11 +17,7 @@ impl Directory {
     pub fn verify_path(&self, _: &Path) -> Result<(), BackendError> {
         unavailable()
     }
-    pub fn lock(
-        &self,
-        _: &str,
-        _: bool,
-    ) -> Result<Option<File>, BackendError> {
+    pub fn lock(&self, _: &str, _: bool) -> Result<Option<File>, BackendError> {
         unavailable()
     }
     pub fn read(&self, _: &str) -> Result<Option<File>, BackendError> {

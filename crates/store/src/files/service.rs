@@ -40,12 +40,12 @@ pub enum WorkspaceError {
     Unreadable(String),
 }
 
+#[cfg(test)]
+pub use octarium_domain::files::MAX_EDITABLE_LOGICAL_LINES;
 pub use octarium_domain::files::{
     DEFAULT_HISTORY_PREVIEW_BYTES, EditableText, FileConflict, FileFingerprint, FileOperationError,
     LineEnding, MAX_EDITABLE_BYTES, MAX_PREVIEW_BYTES,
 };
-#[cfg(test)]
-pub use octarium_domain::files::MAX_EDITABLE_LOGICAL_LINES;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceNode {

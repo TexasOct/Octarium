@@ -284,21 +284,23 @@ fn card<M: FilesModel>(
                             octarium_ui_component::button::ButtonTone::Primary,
                             octarium_ui_component::button::ButtonSize::Default,
                         )
-                        .accessibility_label(move || Some(tr(copy, MessageId::GitSetupCreate).into()))
+                        .accessibility_label(move || {
+                            Some(tr(copy, MessageId::GitSetupCreate).into())
+                        })
                         .disabled(move || model.with(|m| m.git().loading))
-                            .on_press(move || {
-                                let branch = drafts.branch_or_default();
-                                if branch.is_empty() {
-                                    return;
-                                }
-                                admit(&model, &submit, || {
-                                    GitAction::Init(GitInitRequest {
-                                        initial_branch: branch.clone(),
-                                        identity: drafts.identity(),
-                                    })
-                                });
-                            })
-                            .child(text(move || tr(copy, MessageId::GitSetupCreate))),
+                        .on_press(move || {
+                            let branch = drafts.branch_or_default();
+                            if branch.is_empty() {
+                                return;
+                            }
+                            admit(&model, &submit, || {
+                                GitAction::Init(GitInitRequest {
+                                    initial_branch: branch.clone(),
+                                    identity: drafts.identity(),
+                                })
+                            });
+                        })
+                        .child(text(move || tr(copy, MessageId::GitSetupCreate))),
                     )
                     .into_element()
             },
@@ -332,17 +334,17 @@ fn card<M: FilesModel>(
                             Some(tr(copy, MessageId::GitSetupSaveIdentity).into())
                         })
                         .disabled(move || model.with(|m| m.git().loading))
-                            .on_press(move || {
-                                let Some(identity) = drafts.identity() else {
-                                    return;
-                                };
-                                admit(&model, &submit, || {
-                                    GitAction::Mutate(GitMutation::SetIdentity {
-                                        identity: identity.clone(),
-                                    })
-                                });
-                            })
-                            .child(text(move || tr(copy, MessageId::GitSetupSaveIdentity))),
+                        .on_press(move || {
+                            let Some(identity) = drafts.identity() else {
+                                return;
+                            };
+                            admit(&model, &submit, || {
+                                GitAction::Mutate(GitMutation::SetIdentity {
+                                    identity: identity.clone(),
+                                })
+                            });
+                        })
+                        .child(text(move || tr(copy, MessageId::GitSetupSaveIdentity))),
                     )
                     .into_element()
             },
@@ -384,27 +386,27 @@ fn card<M: FilesModel>(
                             Some(tr(copy, MessageId::GitSetupCommitNow).into())
                         })
                         .disabled(move || {
-                                model.with(|m| {
-                                    m.git().loading
-                                        || m.git()
-                                            .status()
-                                            .is_none_or(|status| commit_paths(status).is_empty())
-                                })
+                            model.with(|m| {
+                                m.git().loading
+                                    || m.git()
+                                        .status()
+                                        .is_none_or(|status| commit_paths(status).is_empty())
                             })
-                            .on_press(move || {
-                                let paths = model.with_untracked(|m| {
-                                    m.git().status().map(commit_paths).unwrap_or_default()
-                                });
-                                if paths.is_empty() {
-                                    return;
-                                }
-                                let message = drafts.message();
-                                admit(&model, &submit, || GitAction::FirstCommit {
-                                    paths: paths.clone(),
-                                    message: message.clone(),
-                                });
-                            })
-                            .child(text(move || tr(copy, MessageId::GitSetupCommitNow))),
+                        })
+                        .on_press(move || {
+                            let paths = model.with_untracked(|m| {
+                                m.git().status().map(commit_paths).unwrap_or_default()
+                            });
+                            if paths.is_empty() {
+                                return;
+                            }
+                            let message = drafts.message();
+                            admit(&model, &submit, || GitAction::FirstCommit {
+                                paths: paths.clone(),
+                                message: message.clone(),
+                            });
+                        })
+                        .child(text(move || tr(copy, MessageId::GitSetupCommitNow))),
                     )
                     .into_element()
             },
@@ -443,37 +445,32 @@ fn card<M: FilesModel>(
                                     Some(tr(copy, MessageId::GitSetupWorktreeCreate).into())
                                 })
                                 .disabled({
-                                        let drafts = drafts.clone();
-                                        move || {
-                                            model.with(|m| m.git().loading)
-                                                || drafts.worktree_path.get().trim().is_empty()
-                                                || drafts.worktree_branch.get().trim().is_empty()
-                                        }
-                                    })
-                                    .on_press(move || {
-                                        let path =
-                                            drafts.worktree_path.get_untracked().trim().to_owned();
-                                        let branch = drafts
-                                            .worktree_branch
-                                            .get_untracked()
-                                            .trim()
-                                            .to_owned();
-                                        if path.is_empty() || branch.is_empty() {
-                                            return;
-                                        }
-                                        admit(&model, &submit, || {
-                                            GitAction::Mutate(GitMutation::AddWorktree {
-                                                path: std::path::PathBuf::from(path.clone()),
-                                                checkout: GitWorktreeCheckout::NewBranch {
-                                                    name: branch.clone(),
-                                                    start_point: None,
-                                                },
-                                            })
-                                        });
-                                    })
-                                    .child(text(move || {
-                                        tr(copy, MessageId::GitSetupWorktreeCreate)
-                                    })),
+                                    let drafts = drafts.clone();
+                                    move || {
+                                        model.with(|m| m.git().loading)
+                                            || drafts.worktree_path.get().trim().is_empty()
+                                            || drafts.worktree_branch.get().trim().is_empty()
+                                    }
+                                })
+                                .on_press(move || {
+                                    let path =
+                                        drafts.worktree_path.get_untracked().trim().to_owned();
+                                    let branch =
+                                        drafts.worktree_branch.get_untracked().trim().to_owned();
+                                    if path.is_empty() || branch.is_empty() {
+                                        return;
+                                    }
+                                    admit(&model, &submit, || {
+                                        GitAction::Mutate(GitMutation::AddWorktree {
+                                            path: std::path::PathBuf::from(path.clone()),
+                                            checkout: GitWorktreeCheckout::NewBranch {
+                                                name: branch.clone(),
+                                                start_point: None,
+                                            },
+                                        })
+                                    });
+                                })
+                                .child(text(move || tr(copy, MessageId::GitSetupWorktreeCreate))),
                             )
                             .child(
                                 octarium_ui_component::button::button(
@@ -484,19 +481,17 @@ fn card<M: FilesModel>(
                                     Some(tr(copy, MessageId::GitSetupWorktreeLater).into())
                                 })
                                 .on_press(move || {
-                                        // A form the toolbar opened closes by itself;
-                                        // only the onboarding prompt records a dismissal.
-                                        if requested.get_untracked().is_some() {
-                                            requested.set(None);
-                                        } else {
-                                            admit(&model, &later, || {
-                                                GitAction::DismissSetup(SetupStep::Worktree)
-                                            });
-                                        }
-                                    })
-                                    .child(text(move || {
-                                        tr(copy, MessageId::GitSetupWorktreeLater)
-                                    })),
+                                    // A form the toolbar opened closes by itself;
+                                    // only the onboarding prompt records a dismissal.
+                                    if requested.get_untracked().is_some() {
+                                        requested.set(None);
+                                    } else {
+                                        admit(&model, &later, || {
+                                            GitAction::DismissSetup(SetupStep::Worktree)
+                                        });
+                                    }
+                                })
+                                .child(text(move || tr(copy, MessageId::GitSetupWorktreeLater))),
                             ),
                     )
                     .into_element()
@@ -533,26 +528,26 @@ fn card<M: FilesModel>(
                                 Some(tr(copy, MessageId::GitSetupWorktreeOpen).into())
                             })
                             .on_press(move || {
-                                    let Some(path) = worktree_path(&model) else {
-                                        return;
-                                    };
-                                    match &open {
-                                        Some(open) => {
-                                            if let Err(error) = (open.0)(path) {
-                                                let _ = submit(GitIntent {
-                                                    scope: model
-                                                        .with_untracked(|m| m.git().scope.clone())
-                                                        .expect("pane scope"),
-                                                    generation: model
-                                                        .with_untracked(|m| m.git().generation),
-                                                    action: GitAction::ReportSetupRefusal(error),
-                                                });
-                                            }
+                                let Some(path) = worktree_path(&model) else {
+                                    return;
+                                };
+                                match &open {
+                                    Some(open) => {
+                                        if let Err(error) = (open.0)(path) {
+                                            let _ = submit(GitIntent {
+                                                scope: model
+                                                    .with_untracked(|m| m.git().scope.clone())
+                                                    .expect("pane scope"),
+                                                generation: model
+                                                    .with_untracked(|m| m.git().generation),
+                                                action: GitAction::ReportSetupRefusal(error),
+                                            });
                                         }
-                                        None => {}
                                     }
-                                })
-                                .child(text(move || tr(copy, MessageId::GitSetupWorktreeOpen)))
+                                    None => {}
+                                }
+                            })
+                            .child(text(move || tr(copy, MessageId::GitSetupWorktreeOpen)))
                         },
                     ))
                     .into_element()
@@ -592,27 +587,26 @@ fn card<M: FilesModel>(
                                     Some(tr(copy, MessageId::GitSetupRemoteAdd).into())
                                 })
                                 .disabled({
-                                        let drafts = drafts.clone();
-                                        move || {
-                                            model.with(|m| m.git().loading)
-                                                || drafts.remote_url.get().trim().is_empty()
-                                        }
-                                    })
-                                    .on_press(move || {
-                                        let name = drafts.remote_name_or_default();
-                                        let url =
-                                            drafts.remote_url.get_untracked().trim().to_owned();
-                                        if url.is_empty() {
-                                            return;
-                                        }
-                                        admit(&model, &submit, || {
-                                            GitAction::Mutate(GitMutation::AddRemote {
-                                                name: name.clone(),
-                                                url: url.clone(),
-                                            })
-                                        });
-                                    })
-                                    .child(text(move || tr(copy, MessageId::GitSetupRemoteAdd))),
+                                    let drafts = drafts.clone();
+                                    move || {
+                                        model.with(|m| m.git().loading)
+                                            || drafts.remote_url.get().trim().is_empty()
+                                    }
+                                })
+                                .on_press(move || {
+                                    let name = drafts.remote_name_or_default();
+                                    let url = drafts.remote_url.get_untracked().trim().to_owned();
+                                    if url.is_empty() {
+                                        return;
+                                    }
+                                    admit(&model, &submit, || {
+                                        GitAction::Mutate(GitMutation::AddRemote {
+                                            name: name.clone(),
+                                            url: url.clone(),
+                                        })
+                                    });
+                                })
+                                .child(text(move || tr(copy, MessageId::GitSetupRemoteAdd))),
                             )
                             .child(
                                 octarium_ui_component::button::button(
@@ -623,15 +617,15 @@ fn card<M: FilesModel>(
                                     Some(tr(copy, MessageId::GitSetupLater).into())
                                 })
                                 .on_press(move || {
-                                        if requested.get_untracked().is_some() {
-                                            requested.set(None);
-                                        } else {
-                                            admit(&model, &later, || {
-                                                GitAction::DismissSetup(SetupStep::Remote)
-                                            });
-                                        }
-                                    })
-                                    .child(text(move || tr(copy, MessageId::GitSetupLater))),
+                                    if requested.get_untracked().is_some() {
+                                        requested.set(None);
+                                    } else {
+                                        admit(&model, &later, || {
+                                            GitAction::DismissSetup(SetupStep::Remote)
+                                        });
+                                    }
+                                })
+                                .child(text(move || tr(copy, MessageId::GitSetupLater))),
                             ),
                     )
                     .into_element()
@@ -657,7 +651,7 @@ fn card<M: FilesModel>(
                     )
                     .accessibility_label(move || Some(tr(copy, MessageId::GitSetupRetry).into()))
                     .on_press(move || admit(&model, &submit, || GitAction::Probe))
-                        .child(text(move || tr(copy, MessageId::GitSetupRetry))),
+                    .child(text(move || tr(copy, MessageId::GitSetupRetry))),
                 )
             },
         ))
@@ -741,7 +735,7 @@ fn details<M: FilesModel>(model: Signal<M>, copy: GitCopy, submit: Submit) -> im
                 )
                 .accessibility_label(move || Some(tr(copy, MessageId::GitSetupRetry).into()))
                 .on_press(move || admit(&model, &submit, || GitAction::Probe))
-                    .child(text(move || tr(copy, MessageId::GitSetupRetry)))
+                .child(text(move || tr(copy, MessageId::GitSetupRetry)))
             },
         ))
 }

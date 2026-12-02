@@ -575,26 +575,24 @@ fn loaded_document_surface(
                             "code",
                         )
                         .accessibility_label(move || {
-                                Some(
-                                    copy.with(|i18n| {
-                                        i18n.borrow_mut().tr(
-                                            octarium_i18n::message::MessageId::FileShowSource,
-                                            &[],
-                                        )
-                                    })
-                                    .into(),
-                                )
-                            })
-                            .selected(move || !showing_preview.get())
-                            .disabled(move || composing.get() || !current())
-                            .on_press(move || {
-                                if preview_available.get_untracked()
-                                    && !composing.get_untracked()
-                                    && current()
-                                {
-                                    preview_open.set(false);
-                                }
-                            })
+                            Some(
+                                copy.with(|i18n| {
+                                    i18n.borrow_mut()
+                                        .tr(octarium_i18n::message::MessageId::FileShowSource, &[])
+                                })
+                                .into(),
+                            )
+                        })
+                        .selected(move || !showing_preview.get())
+                        .disabled(move || composing.get() || !current())
+                        .on_press(move || {
+                            if preview_available.get_untracked()
+                                && !composing.get_untracked()
+                                && current()
+                            {
+                                preview_open.set(false);
+                            }
+                        })
                     },
                 ))
                 .child(when(
@@ -606,27 +604,27 @@ fn loaded_document_surface(
                             "eye",
                         )
                         .accessibility_label(move || {
-                                Some(
-                                    copy.with(|i18n| {
-                                        i18n.borrow_mut().tr(MessageId::FileShowPreview, &[])
-                                    })
-                                    .into(),
-                                )
-                            })
-                            .selected(move || showing_preview.get())
-                            .disabled(move || composing.get() || !current())
-                            .on_press(move || {
-                                if preview_available.get_untracked()
-                                    && !composing.get_untracked()
-                                    && current()
-                                {
-                                    preview_kind.set(preview_for(
-                                        row.get().file.as_path(),
-                                        detected.get().is_some(),
-                                    ));
-                                    preview_open.set(true);
-                                }
-                            })
+                            Some(
+                                copy.with(|i18n| {
+                                    i18n.borrow_mut().tr(MessageId::FileShowPreview, &[])
+                                })
+                                .into(),
+                            )
+                        })
+                        .selected(move || showing_preview.get())
+                        .disabled(move || composing.get() || !current())
+                        .on_press(move || {
+                            if preview_available.get_untracked()
+                                && !composing.get_untracked()
+                                && current()
+                            {
+                                preview_kind.set(preview_for(
+                                    row.get().file.as_path(),
+                                    detected.get().is_some(),
+                                ));
+                                preview_open.set(true);
+                            }
+                        })
                     },
                 ))
                 .child(

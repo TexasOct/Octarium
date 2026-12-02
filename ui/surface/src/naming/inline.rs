@@ -188,31 +188,35 @@ pub fn inline_naming(
                                 .gap(px(2.0))
                                 .flex_none()
                                 .child(
-                                    octarium_ui_component::button::toolbar_icon_button("check", 20.0)
-                                        .text_color(move || {
-                                            style::color(if confirmable.get() {
-                                                ColorRole::Accent
-                                            } else {
-                                                ColorRole::Quiet
-                                            })
+                                    octarium_ui_component::button::toolbar_icon_button(
+                                        "check", 20.0,
+                                    )
+                                    .text_color(move || {
+                                        style::color(if confirmable.get() {
+                                            ColorRole::Accent
+                                        } else {
+                                            ColorRole::Quiet
                                         })
-                                        .accessibility_label(move || Some(confirm_text().into()))
-                                        .disabled(move || !confirmable.get())
-                                        .on_press(move || {
-                                            if confirm_current() && confirmable.get_untracked() {
-                                                confirm();
-                                            }
-                                        }),
+                                    })
+                                    .accessibility_label(move || Some(confirm_text().into()))
+                                    .disabled(move || !confirmable.get())
+                                    .on_press(move || {
+                                        if confirm_current() && confirmable.get_untracked() {
+                                            confirm();
+                                        }
+                                    }),
                                 )
                                 .child(
-                                    octarium_ui_component::button::toolbar_icon_button("close", 20.0)
-                                        .accessibility_label(move || Some(dismiss_text().into()))
-                                        .disabled(move || !cancellable.get())
-                                        .on_press(move || {
-                                            if cancel_current() && cancellable.get_untracked() {
-                                                dismiss();
-                                            }
-                                        }),
+                                    octarium_ui_component::button::toolbar_icon_button(
+                                        "close", 20.0,
+                                    )
+                                    .accessibility_label(move || Some(dismiss_text().into()))
+                                    .disabled(move || !cancellable.get())
+                                    .on_press(move || {
+                                        if cancel_current() && cancellable.get_untracked() {
+                                            dismiss();
+                                        }
+                                    }),
                                 ),
                         ),
                 ),
@@ -258,14 +262,14 @@ pub fn inline_naming(
                                 "refresh-cw",
                             )
                             .accessibility_label(move || Some(check_label().into()))
-                                .style_when(move || !check_visible.get(), |s| s.hidden())
-                                .disabled(move || !check_enabled.get())
-                                .on_press(move || {
-                                    if inspect_current() && check_enabled.get_untracked() {
-                                        check();
-                                    }
-                                })
-                                .child(text(move || check_text())),
+                            .style_when(move || !check_visible.get(), |s| s.hidden())
+                            .disabled(move || !check_enabled.get())
+                            .on_press(move || {
+                                if inspect_current() && check_enabled.get_untracked() {
+                                    check();
+                                }
+                            })
+                            .child(text(move || check_text())),
                         ),
                 ),
         )

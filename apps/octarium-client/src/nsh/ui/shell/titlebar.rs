@@ -43,19 +43,19 @@ fn naming_status(
             unavailable,
         )
         .accessibility_label(move || {
-                Some(
-                    copy.with(|i| i.borrow_mut().tr(MessageId::NavigatorRenameStatus, &[]))
-                        .into(),
-                )
-            })
-            .style_when(
-                move || naming.with(|n| n.as_ref().is_none_or(|n| n.visible.get())),
-                |s| s.hidden(),
+            Some(
+                copy.with(|i| i.borrow_mut().tr(MessageId::NavigatorRenameStatus, &[]))
+                    .into(),
             )
-            .disabled(move || !resume_guard.can_resume_name())
-            .on_press(move || {
-                resume.resume_name();
-            }),
+        })
+        .style_when(
+            move || naming.with(|n| n.as_ref().is_none_or(|n| n.visible.get())),
+            |s| s.hidden(),
+        )
+        .disabled(move || !resume_guard.can_resume_name())
+        .on_press(move || {
+            resume.resume_name();
+        }),
     )
 }
 

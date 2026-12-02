@@ -939,15 +939,21 @@ fn host_auto_approve_turbo_mode_exits_plan_and_bypasses_permission_prompts() {
         )
         .unwrap();
     let events = pump(host.as_mut(), &rx, |events| {
-        events.iter().any(|event| matches!(
-            &event.kind,
-            AgentEvent::Session(octarium_domain::session::event::SessionEvent::AgentSettled)
-        ))
+        events.iter().any(|event| {
+            matches!(
+                &event.kind,
+                AgentEvent::Session(octarium_domain::session::event::SessionEvent::AgentSettled)
+            )
+        })
     });
     assert!(
-        events
-            .iter()
-            .any(|event| matches!(&event.kind, AgentEvent::PermissionSettled { timed_out: false, .. })),
+        events.iter().any(|event| matches!(
+            &event.kind,
+            AgentEvent::PermissionSettled {
+                timed_out: false,
+                ..
+            }
+        )),
         "switching to turbo mid-turn must settle pending permission prompt"
     );
     assert!(

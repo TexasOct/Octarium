@@ -80,11 +80,7 @@ impl WorkspaceService {
             return Err(FileOperationError::ChangedDuringOperation);
         }
         let fingerprint = fingerprint(&after, &bytes);
-        Ok(FileImage::from_verified(
-            file_id,
-            bytes.into(),
-            fingerprint,
-        ))
+        Ok(FileImage::from_verified(file_id, bytes.into(), fingerprint))
     }
 }
 
