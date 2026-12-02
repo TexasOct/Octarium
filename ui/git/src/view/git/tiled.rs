@@ -428,7 +428,7 @@ pub fn pane<M: GitModel>(
         scoped,
         hide_graph,
         read,
-        (controls.open.clone(), submit, maximized),
+        controls.open.clone(),
         copy,
         branch,
         graph_reload,
@@ -769,15 +769,13 @@ fn graph<M: GitModel>(
     tile: Memo<Option<GitTile>>,
     detail: Memo<bool>,
     read: Read,
-    (open, submit, maximized): (Open, Submit, Memo<bool>),
+    open: Open,
     copy: GitCopy,
     branch: Signal<Option<String>>,
     reload: Signal<u64>,
 ) -> impl IntoElement {
     let width = signal(0.0_f32);
     let table = computed(move || width.get() >= GRAPH_TABLE_AT);
-    let content_size = signal(Size::new(Points(0.0), Points(0.0)));
-    let preview_ratio = signal(None::<f32>);
     let initial = model
         .with_untracked(|m| m.git().graph_filter.clone())
         .unwrap_or_default();
@@ -968,56 +966,13 @@ fn graph<M: GitModel>(
             }
         }
     };
-    let selected = signal(None::<GitCommitTarget>);
+    // The window's own commit is the graph's selection until the reader moves
+    // it, so returning from the detail still shows which commit is open.
+    let selected =
+        signal(tile.with_untracked(|tile| tile.as_ref().and_then(|tile| tile.target.clone())));
     let preview = computed(move || {
         let target = selected.get()?;
         rows.with(|rows| rows.iter().any(|(_, row)| row == &target).then_some(target))
-    });
-    effect({
-        let read = read.clone();
-        move || {
-            if detail.get() {
-                return;
-            }
-            let Some(target) = preview.get() else {
-                return;
-            };
-            if model.with(|m| {
-                !m.git().loading
-                    && m.git().target.as_ref() != Some(&target)
-                    && m.git().knows_commit(&target)
-            }) {
-                read(GitAction::Changes(target));
-            }
-        }
-    });
-    let blocked = computed(move || model.with(|m| m.composing()));
-    let has_preview = computed(move || !detail.get() && preview.with(Option::is_some));
-    let split = computed(move || {
-        let size = content_size.get();
-        let seam = if has_preview.get() {
-            dimension::RESIZE_HANDLE.min(size.height.0)
-        } else {
-            0.0
-        };
-        let available = (size.height.0 - seam).max(0.0);
-        let graph = if seam > 0.0 {
-            let min = (3.0 * ROW).min(available / 2.0);
-            let preview_height = if size.width.0 >= super::dimension::GIT_DETAIL_STACK_AT {
-                (available * 0.32).clamp(224.0, 300.0)
-            } else {
-                (available * 0.52).clamp(300.0, 372.0)
-            };
-            let default = (available - preview_height) / available.max(1.0);
-            (available * preview_ratio.get().unwrap_or(default)).clamp(min, available - min)
-        } else {
-            available
-        };
-        octarium_ui_surface::dock::splitter::SplitterLayout {
-            bounds: [0.0, graph, size.width.0, seam],
-            available,
-            ratio: graph / available.max(1.0),
-        }
     });
     let graph_focus = element_ref();
     let show_commit = {
@@ -1028,7 +983,6 @@ fn graph<M: GitModel>(
             }
         }
     };
-    let open_preview = open.clone();
     let show_key = show_commit.clone();
     let scroll_older = load_older.clone();
     let list = virtual_list(
@@ -1070,13 +1024,14 @@ fn graph<M: GitModel>(
                                     .border_color(style::selection_border())
                             },
                         )
-                        .on_press(move |event: &nsh_core::element::PressEvent| {
+                        .on_press(move |_: &nsh_core::element::PressEvent| {
                             let target = entry.get_untracked().1;
                             selected.set(Some(target.clone()));
                             graph_focus.focus();
-                            if event.clicks >= 2 {
-                                show_commit(target);
-                            }
+                            // A click asks this window for that commit: the same
+                            // retarget the selector uses, so the detail, its title
+                            // and the tab label move together.
+                            show_commit(target);
                         })
                         .child(
                             view()
@@ -1490,15 +1445,10 @@ fn graph<M: GitModel>(
                 .flex_1()
                 .min_h(px(0.0))
                 .overflow_hidden()
-                .on_layout(move |frame: &Bounds<Points>| {
-                    if content_size.get_untracked() != frame.size {
-                        content_size.set(frame.size);
-                    }
-                })
                 .child(
                     view()
                         .flex_col()
-                        .h(move || px(split.get().bounds[1]))
+                        .flex_1()
                         .min_h(px(0.0))
                         .overflow_hidden()
                         .focusable(true)
@@ -1548,38 +1498,7 @@ fn graph<M: GitModel>(
                             }
                         })
                         .child(list),
-                )
-                .child(when(
-                    move || has_preview.get(),
-                    move || {
-                        preview_panel(
-                            model,
-                            tile,
-                            preview,
-                            selected,
-                            split,
-                            blocked,
-                            maximized,
-                            submit.clone(),
-                            open_preview.clone(),
-                            graph_focus,
-                            copy,
-                        )
-                    },
-                ))
-                .child(when(
-                    move || has_preview.get(),
-                    move || {
-                        octarium_ui_surface::dock::splitter::hairline_splitter(
-                            nsh_core::geometry::Axis::Vertical,
-                            split,
-                            blocked,
-                            move || tr(copy, MessageId::WorkspaceResizePane),
-                            move || preview_ratio.set(None),
-                            move |ratio| preview_ratio.set(Some(ratio)),
-                        )
-                    },
-                )),
+                ),
         )
 }
 
@@ -1658,180 +1577,6 @@ fn graph_subject(
                 .truncate()
                 .text_color(style::color(ColorRole::Body)),
         )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn preview_panel<M: GitModel>(
-    model: Signal<M>,
-    tile: Memo<Option<GitTile>>,
-    preview: Memo<Option<GitCommitTarget>>,
-    selected: Signal<Option<GitCommitTarget>>,
-    split: Memo<octarium_ui_surface::dock::splitter::SplitterLayout>,
-    blocked: Memo<bool>,
-    maximized: Memo<bool>,
-    submit: Submit,
-    open: Open,
-    graph_focus: ElementRef,
-    copy: GitCopy,
-) -> impl IntoElement {
-    let ready = computed(move || {
-        let Some((tile, target)) = tile.get().zip(preview.get()) else {
-            return false;
-        };
-        model.with(|m| {
-            let git = m.git();
-            git.scope.as_ref() == Some(&tile.scope)
-                && git.target.as_ref() == Some(&target)
-                && git.changes.as_ref().is_some_and(|changes| {
-                    changes.commit == target.commit && changes.base == target.comparison_base()
-                })
-                && git.knows_commit(&target)
-        })
-    });
-    let disabled =
-        computed(move || !ready.get() || blocked.get() || model.with(|m| m.git().loading));
-    let totals = computed(move || {
-        model.with(|m| {
-            m.git()
-                .changes
-                .as_deref()
-                .and_then(super::commit_line_totals)
-        })
-    });
-    let files = computed(move || {
-        model.with(|m| {
-            m.git()
-                .changes
-                .as_ref()
-                .map(|changes| changes.files.len())
-                .unwrap_or(0)
-        })
-    });
-    let summary = view()
-        .flex_col()
-        .min_w(px(0.0))
-        .gap(px(space::XS))
-        .pb(px(space::SM))
-        .child(
-            text(move || preview.get().map(|t| t.commit.subject).unwrap_or_default())
-                .modern_type(style::typography::HEADING),
-        )
-        .child(
-            text(move || {
-                preview
-                    .get()
-                    .map(|t| {
-                        head::commit_meta(
-                            copy,
-                            &t.commit.oid,
-                            &t.commit.author,
-                            t.commit.committed_at,
-                        )
-                    })
-                    .unwrap_or_default()
-            })
-            .modern_secondary()
-            .truncate(),
-        )
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(space::XS))
-                .flex_wrap()
-                .child(when(
-                    move || files.get() > 0,
-                    move || {
-                        octarium_ui_component::badge::chip(
-                            octarium_ui_component::badge::BadgeTone::Neutral,
-                        )
-                        .child(
-                            style::icon("file")
-                                .size(px(dimension::COMPACT_ICON))
-                                .text_color(style::color(ColorRole::Quiet)),
-                        )
-                        .child(
-                            text(move || files.get().to_string())
-                                .modern_type(style::typography::SECONDARY)
-                                .tabular_nums(),
-                        )
-                    },
-                ))
-                .child(when(
-                    move || totals.get().is_some(),
-                    move || super::line_counts(totals.get().unwrap_or_default()),
-                )),
-        )
-        .child(when(
-            move || {
-                ready.get()
-                    && model.with(|m| m.git().changes.as_ref().is_some_and(|c| !c.body.is_empty()))
-            },
-            move || {
-                text(move || {
-                    model.with(|m| {
-                        m.git()
-                            .changes
-                            .as_ref()
-                            .map(|c| c.body.clone())
-                            .unwrap_or_default()
-                    })
-                })
-                .modern_secondary()
-            },
-        ));
-    let dismiss = move || {
-        selected.set(None);
-        graph_focus.focus();
-    };
-    view()
-        .test_id("git-graph-preview")
-        .absolute()
-        .left(px(0.0))
-        .right(px(0.0))
-        .bottom(px(0.0))
-        .top(move || {
-            let bounds = split.get().bounds;
-            px(bounds[1] + bounds[3])
-        })
-        .flex_col()
-        .min_h(px(0.0))
-        .overflow_hidden()
-        .bg(style::color(ColorRole::Chrome))
-        .child(commit_detail(
-            model,
-            submit,
-            disabled,
-            copy,
-            Some(maximized),
-            Some(super::AttachedCommit {
-                summary: summary.into_element(),
-                header: super::patch_view::PatchHeader {
-                    ready,
-                    actions: view()
-                        .flex_row()
-                        .flex_none()
-                        .items_center()
-                        .gap(px(space::XS))
-                        .child(
-                            icon_action("external-link", copy, MessageId::GitOpenCommitDetails)
-                                .disabled(move || blocked.get())
-                                .on_press(move || {
-                                    if let Some((tile, target)) =
-                                        tile.get_untracked().zip(preview.get_untracked())
-                                    {
-                                        open(tile.scope, Some(target));
-                                    }
-                                }),
-                        )
-                        .child(
-                            icon_action("close", copy, MessageId::GitGraphClosePreview)
-                                .on_press(dismiss),
-                        )
-                        .into_element(),
-                },
-            }),
-        ))
 }
 
 fn graph_action(filter: GitGraphFilter, cursor: Option<GitGraphCursor>) -> GitAction {

@@ -431,7 +431,7 @@ fn tiled_graph_continuation_failure_requires_explicit_retry() {
 }
 
 #[test]
-fn tiled_graph_row_previews_then_opens_exact_commit() {
+fn tiled_graph_row_click_focuses_the_window_on_that_commit() {
     let mut ui = Mounted::mount(true);
     ui.update(|| {
         let scope = MODEL.with(|slot| {
@@ -465,172 +465,72 @@ fn tiled_graph_row_previews_then_opens_exact_commit() {
         };
         query
     });
-    ui.update(move || {
-        MODEL.with(|slot| {
-            slot.borrow().unwrap().update(|m| {
-                let snapshot = m.git.snapshot.as_ref().unwrap();
-                let older = GitCommit {
-                    oid: "b".repeat(40),
-                    subject: "other commit".into(),
-                    ..snapshot.value.log[0].clone()
-                };
-                let commit = GitCommit {
-                    oid: "a".repeat(40),
-                    parents: vec![older.oid.clone()],
-                    subject: "graph-only commit".into(),
-                    ..older.clone()
-                };
-                m.git.graph_filter = Some(query.filter);
-                m.git.graph = Some(Arc::new(GitObservation {
-                    workspace: snapshot.workspace.clone(),
-                    service: snapshot.service.clone(),
-                    repository: snapshot.repository.clone(),
-                    revision: 2,
-                    observed_at: snapshot.observed_at,
-                    value: GitGraphPage {
-                        branches: vec![],
-                        commits: vec![commit, older],
-                        next: None,
-                        topology: None,
-                    },
-                }));
+    let clicked = "a".repeat(40);
+    let subject = "graph-only commit";
+    ui.update({
+        let clicked = clicked.clone();
+        move || {
+            MODEL.with(|slot| {
+                slot.borrow().unwrap().update(|m| {
+                    let snapshot = m.git.snapshot.as_ref().unwrap();
+                    let older = GitCommit {
+                        oid: "b".repeat(40),
+                        subject: "other commit".into(),
+                        ..snapshot.value.log[0].clone()
+                    };
+                    let commit = GitCommit {
+                        oid: clicked,
+                        parents: vec![older.oid.clone()],
+                        subject: subject.into(),
+                        ..older.clone()
+                    };
+                    m.git.graph_filter = Some(query.filter);
+                    m.git.graph = Some(Arc::new(GitObservation {
+                        workspace: snapshot.workspace.clone(),
+                        service: snapshot.service.clone(),
+                        repository: snapshot.repository.clone(),
+                        revision: 2,
+                        observed_at: snapshot.observed_at,
+                        value: GitGraphPage {
+                            branches: vec![],
+                            commits: vec![commit, older],
+                            next: None,
+                            topology: None,
+                        },
+                    }));
+                })
             })
-        })
+        }
     });
     let header = ui.text_bounds("Commit & refs");
-    let subject = ui.text_bounds("graph-only commit");
-    assert!((header.page.x.0 - subject.page.x.0).abs() <= 1.0);
-    assert!(header.page.y.0 < subject.page.y.0);
-    let row_label = format!("graph-only commit · {}", head::short_oid(&"a".repeat(40)));
-    let row = ui.target(&row_label);
-    ui.press_with_clicks(row, 1);
-    let target = INTENTS.with(|slot| {
-        let mut intents = slot.borrow_mut();
-        assert_eq!(intents.len(), 1);
-        let GitAction::Changes(target) = intents.pop().unwrap().action else {
-            panic!("expected preview read")
-        };
-        assert_eq!(target.commit.oid, "a".repeat(40));
-        target
-    });
-    let file = GitCommitFile {
-        path: GitPath::new(b"src/git/preview.rs").unwrap(),
-        original_path: None,
-        change: GitChange::Modified,
-        old_mode: "100644".into(),
-        new_mode: "100644".into(),
-        old_oid: "c".repeat(40),
-        new_oid: "d".repeat(40),
-    };
-    let manifest_file = file.clone();
-    let preview_target = target.clone();
+    let row_subject = ui.text_bounds(subject);
+    assert!((header.page.x.0 - row_subject.page.x.0).abs() <= 1.0);
+    assert!(header.page.y.0 < row_subject.page.y.0);
+    let row_label = format!("{subject} · {}", head::short_oid(&clicked));
+    // One click asks this window for the commit; it never opens a preview pane,
+    // so nothing here depends on a second click or on a host retarget.
+    ui.press(ui.target(&row_label));
+    let want = clicked.clone();
     ui.update(move || {
-        MODEL.with(|slot| {
-            slot.borrow().unwrap().update(|m| {
-                m.git.changes = Some(Arc::new(GitCommitChanges {
-                    commit: preview_target.commit.clone(),
-                    base: preview_target.comparison_base(),
-                    files: vec![manifest_file],
-                    parent_commits: Vec::new(),
-                    author_email: String::new(),
-                    body: "mounted fixture commit body".into(),
-                    refs: Vec::new(),
-                    lines: Vec::new(),
-                }));
-                m.git.target = Some(preview_target);
+        let target = TILE
+            .with(|slot| {
+                slot.borrow()
+                    .unwrap()
+                    .with_untracked(|tile| tile.as_ref().and_then(|tile| tile.target.clone()))
             })
-        })
+            .expect("a click retargets the window");
+        assert_eq!(target.commit.oid, want);
     });
-    ui.press(ui.target("Modified · src/git/preview.rs"));
+    // The window now shows that commit's detail instead of the graph.
     INTENTS.with(|slot| {
         let mut intents = slot.borrow_mut();
         assert_eq!(intents.len(), 1);
-        assert!(matches!(&intents.pop().unwrap().action, GitAction::Diff(t, f, false) if t == &target && f == &file));
+        let GitAction::Changes(target) = intents.pop().unwrap().action else {
+            panic!("expected the focused commit read")
+        };
+        assert_eq!(target.commit.oid, clicked);
     });
-    ui.update(move || {
-        MODEL.with(|slot| {
-            slot.borrow().unwrap().update(|m| {
-                m.git.diff = Some(Arc::new(GitCommitDiff {
-                    base: target.comparison_base(),
-                    oid: target.commit.oid,
-                    file,
-                    content: GitDiffContent::Text(
-                        "@@ -1 +1 @@\n-old\n+exact_preview_patch\n".into(),
-                    ),
-                }));
-            })
-        })
-    });
-    assert!(ui.has("+exact_preview_patch"));
-    let summary = ui.text_bounds("mounted fixture commit body");
-    let close = ui.core.measure(ui.target("Close commit preview")).unwrap();
-    assert!(close.page.x.0 > summary.page.x.0 + summary.frame.size.width.0);
-    ui.press(ui.target("Toggle file list"));
-    assert!(ui.has("mounted fixture commit body"));
-    assert!(ui.has("+exact_preview_patch"));
-    ui.press(ui.target("Toggle file list"));
-    ui.core
-        .set_viewport(Size::new(Points(360.0), Points(700.0)));
-    ui.commit();
-    let summary = ui.text_bounds("mounted fixture commit body");
-    let close = ui.core.measure(ui.target("Close commit preview")).unwrap();
-    assert!(close.page.y.0 > summary.page.y.0);
-    assert!(close.page.x.0 + close.frame.size.width.0 <= 361.0);
-
-    // Reflow the same mounted preview, with an accepted patch and all actions.
-    // At this width the path gets its own line; icon hit areas do not shrink.
-    ui.core
-        .set_viewport(Size::new(Points(280.0), Points(700.0)));
-    ui.commit();
-    let identity = ui.text_bounds("src/git/preview.rs");
-    let actions = [
-        "Copy file path",
-        "Ignore whitespace",
-        "Wrap lines",
-        "Toggle side-by-side diff",
-        "Open commit details",
-        "Close commit preview",
-    ]
-    .map(|label| {
-        ui.labels
-            .iter()
-            .filter(|(_, value)| value.as_str() == label)
-            .filter_map(|(id, _)| ui.core.measure(*id))
-            .find(|bounds| bounds.frame.size.width.0 > 0.0 && bounds.frame.size.height.0 > 0.0)
-            .unwrap_or_else(|| panic!("missing laid-out action {label}"))
-    });
-    assert!(
-        actions[0].page.y.0 >= identity.page.y.0 + identity.frame.size.height.0,
-        "identity {identity:?}, actions {actions:?}"
-    );
-    for action in actions {
-        assert!(action.frame.size.width.0 >= 24.0 && action.frame.size.height.0 >= 24.0);
-        assert!(action.page.x.0 >= 0.0 && action.page.x.0 + action.frame.size.width.0 <= 281.0);
-    }
-    for pair in actions.windows(2) {
-        assert!(pair[0].page.x.0 + pair[0].frame.size.width.0 <= pair[1].page.x.0);
-    }
-    ui.press(ui.target("Close commit preview"));
-    assert!(!ui.has("exact_preview_patch"));
-    assert!(INTENTS.with(|slot| slot.borrow().is_empty()));
-    ui.press_with_clicks(ui.target(&row_label), 1);
-    ui.update(|| {
-        TILE.with(|slot| {
-            assert!(
-                slot.borrow().unwrap().with_untracked(|tile| tile
-                    .as_ref()
-                    .unwrap()
-                    .target
-                    .is_none())
-            );
-        })
-    });
-    ui.press_with_clicks(ui.target(&row_label), 2);
-    assert!(ui.has("mounted fixture commit body"));
-    assert!(
-        INTENTS.with(|slot| slot.borrow().is_empty()),
-        "opening cached preview must not issue another read"
-    );
+    assert!(!ui.has(&row_label));
 }
 
 #[test]
