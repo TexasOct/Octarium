@@ -154,7 +154,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .sessions
                 .get_mut(id)
                 .expect("matched owner")
-                .set_name(Some(pending.name));
+                .set_observed_name(Some(pending.name));
             // Publication cannot undo an acknowledged native effect or cause resubmission.
             if self.publish_session(id).is_err() {
                 let _ = self.inner.hub.close();

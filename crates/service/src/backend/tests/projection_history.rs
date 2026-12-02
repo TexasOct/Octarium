@@ -162,7 +162,7 @@ fn correlated_state_names_clear_explicit_title_and_keep_first_prompt() {
             .sessions
             .get_mut(&id)
             .unwrap()
-            .set_name(Some("Previous".into()));
+            .set_observed_name(Some("Previous".into()));
         let request = h
             .worker
             .state

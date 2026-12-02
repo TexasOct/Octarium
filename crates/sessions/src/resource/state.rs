@@ -30,7 +30,9 @@ impl SessionResource {
             history_source: super::HistorySource::allocate(),
             viewport_custody: Some(super::ViewportCustody::default()),
             settings: Default::default(),
+            observed_name: summary.name.clone(),
             summary,
+            user_title: None,
             native_session_id: None,
             runtime: RuntimeSlot::default(),
             permissions: Vec::new(),
@@ -162,10 +164,26 @@ impl SessionResource {
         &self.summary
     }
 
-    /// Renames the session. The stable [`SessionId`] and workspace root cannot
-    /// be changed through this resource.
-    pub fn set_name(&mut self, name: Option<String>) {
-        self.summary.name = crate::domain::session::catalog::explicit_name(name.as_deref());
+    /// Sets or clears the daemon-owned override, independently of native metadata.
+    pub fn set_user_title(&mut self, title: Option<String>) {
+        self.user_title = title;
+        self.refresh_name();
+    }
+
+    /// Records a native/history name without overriding a user title.
+    pub fn set_observed_name(&mut self, name: Option<String>) {
+        self.observed_name = crate::domain::session::catalog::explicit_name(name.as_deref());
+        if self.user_title.is_none() {
+            self.refresh_name();
+        }
+    }
+
+    pub(super) fn refresh_name(&mut self) {
+        self.summary.name = self
+            .user_title
+            .as_ref()
+            .or(self.observed_name.as_ref())
+            .cloned();
         self.summary.name_display = self
             .summary
             .name

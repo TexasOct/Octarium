@@ -106,7 +106,7 @@ fn stale_source_success_never_adopts_old_history_and_keeps_the_live_body() {
     let reads = h.command_count("get_entries");
     let resource = h.worker.state.sessions.get_mut(&key.session).unwrap();
     resource.set_session_file(Some("/source/old".into()));
-    resource.set_name(Some("before".into()));
+    resource.set_observed_name(Some("before".into()));
     let baseline = public_snapshot(&mut h, &key);
     let baseline_bodies = body_rows(&h, &key);
     let baseline_settings = h.settings_snapshot(&key);
@@ -336,7 +336,7 @@ fn equal_source_readoption_and_title_change_do_not_reject_accepted_history() {
     let resource = h.worker.state.sessions.get_mut(&key.session).unwrap();
     resource.adopt_native_session_id(actual_native.clone());
     resource.set_session_file(actual_file.clone());
-    resource.set_name(Some("renamed title".into()));
+    resource.set_observed_name(Some("renamed title".into()));
     assert!(
         source.same_source(&resource.history_source()),
         "equal source re-adoption and title change keep the marker"

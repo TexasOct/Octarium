@@ -92,7 +92,7 @@ fn resource() -> SessionResource {
 #[test]
 fn stale_and_foreign_name_events_cannot_mutate_metadata() {
     let mut r = resource();
-    r.set_name(Some("Saved".into()));
+    r.set_observed_name(Some("Saved".into()));
     for (session_id, generation) in [(SessionId::new("foreign"), 1), (r.session_id().clone(), 2)] {
         assert!(matches!(
             r.route_runtime_event(

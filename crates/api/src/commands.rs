@@ -96,10 +96,8 @@ pub enum Command {
         expected_service: ServiceId,
         expected_opening_incarnation: u64,
     },
-    /// Updates retained dormant display metadata without Pi or history-file IO.
-    /// History must be settled and runtime/start/close/preparation ownership absent.
-    /// None or blank uses the existing implicit-title fallback. Later native or
-    /// history observations may refresh this cache; client persistence is separate.
+    /// Persists a retained session's display title without invoking the agent.
+    /// None clears the user override and restores native/history title discovery.
     SetSessionTitle {
         session: SessionKey,
         name: Option<String>,

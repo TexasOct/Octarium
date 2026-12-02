@@ -727,7 +727,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             let rotated = {
                 let resource = self.state.sessions.get_mut(id).expect("retained");
                 if let Some(name) = name {
-                    resource.set_name(name);
+                    resource.set_observed_name(name);
                 }
                 file.and_then(|path| {
                     let before = resource.history_source();
@@ -796,7 +796,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     };
                     for effect in resource.apply_labeled_history_batch(batch, mode) {
                         match effect {
-                            HistoryEffect::SessionName(name) => resource.set_name(name),
+                            HistoryEffect::SessionName(name) => resource.set_observed_name(name),
                         }
                     }
                     if current

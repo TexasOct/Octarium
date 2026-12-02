@@ -406,6 +406,8 @@ pub struct SessionResource {
     viewport_custody: Option<ViewportCustody>,
     pub settings: settings::SessionSettings,
     summary: SessionSummary,
+    user_title: Option<String>,
+    observed_name: Option<String>,
     native_session_id: Option<SessionId>,
     runtime: RuntimeSlot,
     permissions: Vec<octarium_domain::session::permission::PermissionRequest>,

@@ -510,7 +510,6 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             | Command::Prompt { session, .. }
             | Command::PromptWithImages { session, .. }
             | Command::RenameSession { session, .. }
-            | Command::SetSessionTitle { session, .. }
             | Command::Settings { session, .. }
             | Command::PrepareSessionClose { session }
             | Command::PrepareSessionCloseAt { session, .. }

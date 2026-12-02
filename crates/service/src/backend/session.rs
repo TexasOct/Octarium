@@ -139,53 +139,22 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         name: Option<String>,
     ) -> Result<CommandResult, BackendError> {
         self.validate_session(&session)?;
-        let resource = self
-            .state
-            .sessions
-            .sessions
-            .get(&session.session)
-            .ok_or_else(|| BackendError::new(ErrorCode::NotOpen, "session is not open"))?;
-        if !matches!(
-            resource.runtime_state(),
-            crate::domain::RuntimeState::Dormant
-        ) || resource.runtime_generation().is_some()
-            || self
-                .state
-                .services
-                .runtime
-                .generation(&session.session)
-                .is_some()
-            || self.state.services.runtime.is_starting(&session.session)
-            || !matches!(
-                resource.close_phase(),
-                crate::sessions::resource::ClosePhase::Open
-            )
-            || resource.workspace_switch_prepared()
-            || !self.session_preparations(&session).is_empty()
-            || self
-                .state
-                .services
-                .runtime
-                .history_pending(&session.session)
-            || self
-                .state
-                .sessions
-                .opening
-                .snapshot(&session.session)
-                .is_some_and(|opening| opening.history_loading)
-        {
-            return Err(BackendError::new(
-                ErrorCode::Busy,
-                "session title requires an unprepared dormant session without pending history",
-            ));
+        if !self.state.sessions.sessions.contains_key(&session.session) {
+            return Err(BackendError::new(ErrorCode::NotOpen, "session is not open"));
         }
+        let title = name.as_deref().map(|title| title.trim().to_owned());
+        let result = self
+            .state
+            .services
+            .registry
+            .set_session_title(&session.session, name)?;
         let resource = self
             .state
             .sessions
             .sessions
             .get_mut(&session.session)
             .expect("validated retained session");
-        resource.set_name(name);
+        resource.set_user_title(title);
         let summary = resource.summary().clone();
         if let Some(existing) = self
             .state
@@ -197,7 +166,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             *existing = summary;
         }
         self.publish_session(&session.session)?;
-        Ok(CommandResult::Applied { revision: 0 })
+        Ok(result)
     }
 
     pub(super) fn clear_queue(

@@ -161,10 +161,11 @@ fn title_rejects_a_genuinely_registered_foreign_workspace_without_effects() {
 }
 
 #[test]
-fn title_refuses_real_starting_attached_and_closed_without_execution_effects() {
+fn title_accepts_starting_and_attached_but_rejects_closed() {
     let mut h = harness();
     let temp = h._dir.path().to_path_buf();
     let key = h.session_key("title-runtime");
+    register_title_member(&h, &key);
     h.worker.open_session(key.clone()).unwrap();
     let prompt = admit_test_prompt(&mut h, &key, "new negative setup only");
     assert!(h.worker.state.services.runtime.is_starting(&key.session));
@@ -176,7 +177,7 @@ fn title_refuses_real_starting_attached_and_closed_without_execution_effects() {
             .generation(&key.session)
             .is_none()
     );
-    refused_title(&mut h, key.clone(), &key, ErrorCode::Busy);
+    apply_title(&mut h, &key, "Starting title");
     while let Some(job) = h.jobs.lock().unwrap().pop_front() {
         std::thread::spawn(job).join().unwrap();
     }
@@ -195,7 +196,20 @@ fn title_refuses_real_starting_attached_and_closed_without_execution_effects() {
             .get(&key.session),
         Some(&generation)
     );
-    refused_title(&mut h, key.clone(), &key, ErrorCode::Busy);
+    apply_title(&mut h, &key, "Running title");
+    h.trace.lock().unwrap().events.push(RuntimeEvent {
+        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        session_id: key.session.clone(),
+        generation,
+        kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
+            serde_json::json!({"type":"session_info_changed","name":"native title"}),
+        )),
+    });
+    h.drain_runtime();
+    assert_eq!(
+        public_snapshot(&mut h, &key).summary.name.as_deref(),
+        Some("Running title")
+    );
     let prepare = h
         .backend
         .command(Command::PrepareSessionClose {
@@ -291,6 +305,35 @@ fn title_refuses_real_starting_attached_and_closed_without_execution_effects() {
     assert!(!temp.exists());
 }
 
+fn register_title_member(h: &Harness, key: &octarium_api::SessionKey) {
+    h.worker
+        .state
+        .services
+        .registry
+        .bind_session_agent(
+            &key.workspace.workspace,
+            key.session.clone(),
+            Some("pi"),
+            "pi",
+        )
+        .unwrap();
+}
+
+fn apply_title(h: &mut Harness, key: &octarium_api::SessionKey, name: &str) {
+    let request = h
+        .backend
+        .command(Command::SetSessionTitle {
+            session: key.clone(),
+            name: Some(name.into()),
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    assert!(
+        matches!(request.try_poll().unwrap(), RequestPoll::Ready(Ok(octarium_api::CommandResult::Applied { revision })) if revision > 0)
+    );
+    assert_eq!(public_snapshot(h, key).summary.name.as_deref(), Some(name));
+}
+
 fn refused_title(
     h: &mut Harness,
     target: octarium_api::SessionKey,
@@ -373,9 +416,10 @@ fn refused_title(
 }
 
 #[test]
-fn title_scope_and_real_preparations_refuse_without_mutation() {
+fn title_checks_scope_but_allows_close_preparations() {
     let mut h = harness();
     let key = h.session_key("title-negative");
+    register_title_member(&h, &key);
     h.worker.open_session(key.clone()).unwrap();
     let missing = h.session_key("title-missing");
     refused_title(&mut h, missing.clone(), &key, ErrorCode::NotOpen);
@@ -397,7 +441,7 @@ fn title_scope_and_real_preparations_refuse_without_mutation() {
     else {
         panic!("real session preparation")
     };
-    refused_title(&mut h, key.clone(), &key, ErrorCode::Busy);
+    apply_title(&mut h, &key, "Session prepared");
     let cancel = h
         .backend
         .command(Command::CancelSessionClose { token })
@@ -408,7 +452,7 @@ fn title_scope_and_real_preparations_refuse_without_mutation() {
         RequestPoll::Ready(Ok(_))
     ));
     let preparation = exact_preparation(&mut h);
-    refused_title(&mut h, key.clone(), &key, ErrorCode::Busy);
+    apply_title(&mut h, &key, "Workspace prepared");
     let cancel = h
         .backend
         .command(Command::CancelWorkspaceRelease {
@@ -433,6 +477,7 @@ fn dormant_title_metadata_is_scoped_normalized_and_never_starts_runtime() {
         Ok(catalog)
     });
     let key = h.session_key("cached-title");
+    register_title_member(&h, &key);
     let open = h
         .backend
         .command(Command::OpenSessionAt {
@@ -480,7 +525,6 @@ fn dormant_title_metadata_is_scoped_normalized_and_never_starts_runtime() {
     let commands = h.trace.lock().unwrap().commands.clone();
     for (name, expected) in [
         (Some("  Dock created  ".to_owned()), Some("Dock created")),
-        (Some("  ".to_owned()), None),
         (None, None),
     ] {
         let handle = h
@@ -552,9 +596,10 @@ fn dormant_title_metadata_is_scoped_normalized_and_never_starts_runtime() {
 }
 
 #[test]
-fn dormant_title_refuses_real_held_offline_history_then_accepts_new_request() {
+fn title_applied_while_history_is_pending_survives_loading() {
     let mut h = harness();
     let key = h.session_key("held-title");
+    register_title_member(&h, &key);
     h.saved_fixture(&key.session.0);
     h.held_saved_open(&key);
     h.run_held_job(0);
@@ -568,58 +613,14 @@ fn dormant_title_refuses_real_held_offline_history_then_accepts_new_request() {
             .unwrap()
             .history_loading
     );
-    let before = h.worker.state.sessions.sessions[&key.session]
-        .summary()
-        .clone();
-    let refused = h
-        .backend
-        .command(Command::SetSessionTitle {
-            session: key.clone(),
-            name: Some("new title".into()),
-        })
-        .unwrap();
-    let id = refused.id().clone();
-    h.worker.inner.run_once();
-    assert!(
-        matches!(refused.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Busy)
-    );
-    assert_eq!(
-        h.worker.state.sessions.sessions[&key.session]
-            .summary()
-            .name,
-        before.name
-    );
+    apply_title(&mut h, &key, "New title");
     h.run_jobs();
     h.worker.inner.pump();
-    let accepted = h
-        .backend
-        .command(Command::SetSessionTitle {
-            session: key.clone(),
-            name: Some("new title".into()),
-        })
-        .unwrap();
-    h.worker.inner.run_once();
-    assert!(matches!(
-        accepted.try_poll().unwrap(),
-        RequestPoll::Ready(Ok(_))
-    ));
     assert_eq!(
         public_snapshot(&mut h, &key).summary.name.as_deref(),
-        Some("new title")
-    );
-    assert_eq!(refused.id(), &id);
-    assert!(
-        matches!(refused.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Busy)
+        Some("New title")
     );
     assert_eq!(h.trace.lock().unwrap().start_calls, 0);
-    let outcome = h
-        .backend
-        .query(Query::RequestOutcome { request: id })
-        .unwrap();
-    h.worker.run_once();
-    assert!(
-        matches!(outcome.try_poll().unwrap(), RequestPoll::Ready(Ok(QueryResult::RequestOutcome(octarium_api::requests::RetainedOutcome::Command(Err(error))))) if error.code == ErrorCode::Busy)
-    );
     assert!(h.trace.lock().unwrap().commands.is_empty());
 }
 

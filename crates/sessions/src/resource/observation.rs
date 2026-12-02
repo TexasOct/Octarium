@@ -49,6 +49,11 @@ impl SessionResource {
             self.history_source = super::HistorySource::allocate();
         }
         self.summary = snapshot.summary;
+        if self.user_title.is_some() {
+            self.refresh_name();
+        } else {
+            self.observed_name = self.summary.name.clone();
+        }
         self.summary.runtime_state = snapshot.runtime;
         if self.presentation.is_active() {
             self.summary.unread_activity = false;

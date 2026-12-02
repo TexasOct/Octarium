@@ -308,7 +308,7 @@ impl SessionResource {
         let before = crate::instrumentation::state(&self.summary.runtime_state);
         let parent_was_settled = self.runtime.parent_settled;
         if let SessionEvent::SessionInfoChanged { name } = pi_event {
-            self.set_name(name);
+            self.set_observed_name(name);
             observation.trace(
                 self.logger.as_ref(),
                 &self.summary.id.0,
@@ -329,7 +329,9 @@ impl SessionResource {
             }
             for effect in self.conversation.apply_appended_entry(entry) {
                 match effect {
-                    octarium_domain::HistoryEffect::SessionName(name) => self.set_name(name),
+                    octarium_domain::HistoryEffect::SessionName(name) => {
+                        self.set_observed_name(name)
+                    }
                 }
             }
             // Committed entries can replace prior live rows. Invalidate source

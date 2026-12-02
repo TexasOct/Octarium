@@ -235,7 +235,7 @@ fn duplicate_open_focuses_the_retained_resource() {
 #[test]
 fn catalog_identity_is_read_only_while_mutable_fields_have_setters() {
     let mut resource = resource("session-1");
-    resource.set_name(Some("Renamed".into()));
+    resource.set_observed_name(Some("Renamed".into()));
     resource.set_session_file(Some(PathBuf::from("/sessions/session-1.jsonl")));
     resource.set_unread_activity(true);
     resource.set_last_activity(42);
@@ -388,7 +388,7 @@ fn title_activity_and_runtime_changes_keep_history_source() {
     let mut resource = resource("session-1");
     let source = resource.history_source();
 
-    resource.set_name(Some("Renamed".into()));
+    resource.set_observed_name(Some("Renamed".into()));
     resource.set_unread_activity(true);
     resource.set_last_activity(42);
     assert!(resource.history_source().same_source(&source));

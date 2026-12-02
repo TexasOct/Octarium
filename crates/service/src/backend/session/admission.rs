@@ -114,6 +114,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
         let mut resource = SessionResource::new(summary.clone())
             .with_logger(self.state.services.runtime.logger().cloned());
+        if let Some(title) = self.state.services.registry.session_title(&key.session)? {
+            resource.set_user_title(Some(title));
+            summary = resource.summary().clone();
+        }
         if let Some(logger) = self.state.services.runtime.logger() {
             resource = resource.with_session_identity(&crate::instrumentation::service_context(
                 logger,

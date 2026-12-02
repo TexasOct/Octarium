@@ -295,7 +295,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                     conversation.context_tokens = window.context_tokens_before;
                                     resource.cache_first_message_title(window.first_message);
                                     if let Some(name) = window.name_update {
-                                        resource.set_name(name);
+                                        resource.set_observed_name(name);
                                     }
                                     let cold = ColdHistory {
                                         pin,
@@ -356,7 +356,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             for effect in resource.apply_labeled_history_batch(batch, mode) {
                                 if cold.is_none() {
                                     let HistoryEffect::SessionName(name) = effect;
-                                    resource.set_name(name);
+                                    resource.set_observed_name(name);
                                 }
                             }
                             let conversation = resource.conversation_mut();

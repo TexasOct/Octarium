@@ -96,6 +96,17 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 ));
             }
             staged.insert(saved.summary.id.clone(), saved.clone());
+            if let Some(title) = self
+                .state
+                .services
+                .registry
+                .session_title(&saved.summary.id)?
+            {
+                saved.summary.name_display = Some(std::sync::Arc::from(
+                    crate::domain::session::catalog::display_title(&title),
+                ));
+                saved.summary.name = Some(title);
+            }
             published.push(saved.summary);
         }
         self.state.sessions.opening.discovered = staged;
