@@ -316,7 +316,7 @@ fn visible_tiles_park_readings_without_releasing_sessions() {
     // file or terminal surface is showing instead of the session panes.
     run(&mut app, |s, _, _| {
         for id in s.retained_leaf_ids() {
-            s.for_leaf(id.0).session_surface.set(false);
+            s.for_leaf(id.0).primary_surface.set(false);
         }
     });
     wait_for(&mut app, "no session surfaces", |s| {

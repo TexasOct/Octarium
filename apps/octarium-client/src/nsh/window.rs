@@ -131,8 +131,9 @@ pub(crate) struct ViewState {
     pub(crate) tab_foreground: Signal<bool>,
     pub(crate) tab_foreground_revision: Signal<u64>,
     pub(crate) selected: Signal<Option<SessionKey>>,
-    /// Presentation pin only; the Pane derives its selected Session from `selected`.
-    pub(crate) session_surface: Signal<bool>,
+    /// Presentation pin: the leaf shows its primary reading, not a native-body
+    /// tab. The Pane derives the primary item from the registered kind.
+    pub(crate) primary_surface: Signal<bool>,
     pub(crate) file_composing: Signal<bool>,
     /// Incremented whenever a user-initiated file open publishes placement.
     pub(crate) file_opened: Signal<u64>,
@@ -242,7 +243,7 @@ pub(crate) struct ViewState {
 #[derive(Clone)]
 struct LeafState {
     selected: Signal<Option<SessionKey>>,
-    session_surface: Signal<bool>,
+    primary_surface: Signal<bool>,
     selection_revision: Signal<u64>,
     agent_selection: Signal<agent::Selection>,
     agent_awaiting: Signal<Option<u64>>,

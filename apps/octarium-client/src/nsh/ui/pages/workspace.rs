@@ -167,7 +167,7 @@ pub(in crate::nsh) fn workspace_tiles(
                                     }
                                     let owner = state.for_leaf(leaf.0);
                                     let key = owner
-                                        .session_surface
+                                        .primary_surface
                                         .get()
                                         .then(|| owner.selected.get())
                                         .flatten()?;
@@ -275,7 +275,7 @@ pub(in crate::nsh) fn workspace_tiles(
                 let owner = reading_state.for_leaf(leaf.0);
                 workspace_visible.get()
                     && rect.get().is_some()
-                    && owner.session_surface.get()
+                    && owner.primary_surface.get()
                     && owner.selected_host().is_some_and(|selected| {
                         hosts.with(|hosts| hosts.iter().any(|host| host.id == selected.id))
                     })

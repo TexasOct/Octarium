@@ -108,7 +108,7 @@ impl ViewState {
             m.selected.as_ref() == Some(&workspace)
                 && m.request == intent.authority
                 && m.service == intent.service
-        }) && !self.for_leaf(intent.leaf.0).session_surface.get_untracked()
+        }) && !self.for_leaf(intent.leaf.0).primary_surface.get_untracked()
             && self
                 .topology
                 .with_untracked(|tree| tree.contains(intent.leaf) && tree.active() == intent.leaf)

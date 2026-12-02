@@ -49,7 +49,7 @@ enum Stage {
 #[derive(Clone)]
 struct LeafSelection {
     leaf: LeafId,
-    session_surface: bool,
+    primary_surface: bool,
     selected: Option<SessionKey>,
 }
 
@@ -57,7 +57,7 @@ impl LeafSelection {
     fn capture(owner: &ViewState) -> Self {
         Self {
             leaf: owner.leaf_id(),
-            session_surface: owner.session_surface.get_untracked(),
+            primary_surface: owner.primary_surface.get_untracked(),
             selected: owner.selected.get_untracked(),
         }
     }
@@ -65,7 +65,7 @@ impl LeafSelection {
     fn matches(&self, state: &ViewState) -> bool {
         let active = state.active();
         active.leaf_id() == self.leaf
-            && active.session_surface.get_untracked() == self.session_surface
+            && active.primary_surface.get_untracked() == self.primary_surface
             && active.selected.get_untracked() == self.selected
     }
 }
@@ -301,7 +301,7 @@ impl ViewState {
         let session = self.model.with(|model| self.first_send_reading(model))?;
         let active = self.active();
         (active.leaf_id() == leaf
-            && active.session_surface.get()
+            && active.primary_surface.get()
             && active
                 .selected
                 .with(|selected| selected.as_ref() == Some(&session)))
@@ -361,7 +361,7 @@ impl ViewState {
                 let owner = self.active();
                 scope.matches(model)
                     && owner.leaf_id() == *leaf
-                    && owner.session_surface.get_untracked()
+                    && owner.primary_surface.get_untracked()
                     && owner.selected.get_untracked().as_ref() == Some(session)
                     && model
                         .sessions

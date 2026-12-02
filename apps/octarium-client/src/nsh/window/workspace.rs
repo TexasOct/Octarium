@@ -88,7 +88,7 @@ impl ViewState {
         for leaf in self.leaves.get_untracked() {
             leaf.selection_revision.update(|revision| *revision += 1);
             leaf.selected.set(None);
-            leaf.session_surface.set(true);
+            leaf.primary_surface.set(true);
             leaf.session_awaiting.set(None);
             leaf.agent_awaiting.set(None);
             leaf.agent_selection.set(agent::Selection::default());

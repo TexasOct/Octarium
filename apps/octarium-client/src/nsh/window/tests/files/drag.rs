@@ -56,8 +56,8 @@ fn inactive_file_drag_waits_for_actor_ack_and_moves_only_the_captured_file() {
             };
             assert_eq!(current.resources.get(identity), Some(&expected));
         }
-        assert!(!state.session_surface.get());
-        assert!(!destination.session_surface.get());
+        assert!(!state.primary_surface.get());
+        assert!(!destination.primary_surface.get());
         assert!(state.closes.get().requests.is_empty());
     });
 }
@@ -170,7 +170,7 @@ fn terminal_drag_selects_the_remaining_file_without_moving_its_resource() {
                     .clone()),
             Some(PaneItem::file(file("y")))
         );
-        assert!(!state.session_surface.get());
+        assert!(!state.primary_surface.get());
         let destination = state.for_leaf(target.0);
         assert_eq!(
             Pane::new(&destination).items().get(),

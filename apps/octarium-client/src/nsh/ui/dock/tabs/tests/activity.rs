@@ -64,9 +64,9 @@ fn ActivityFixture() -> impl IntoElement {
     let left = state.for_leaf(0);
     let other = state.for_leaf(right.0);
     left.selected.set(Some(key("a")));
-    left.session_surface.set(true);
+    left.primary_surface.set(true);
     other.selected.set(Some(key("b")));
-    other.session_surface.set(true);
+    other.primary_surface.set(true);
     left.activate();
     let activity = state.clone();
     effect(move || {

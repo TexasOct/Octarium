@@ -68,7 +68,7 @@ fn session_selection(state: &ViewState, item: &PaneItem) -> bool {
         .model
         .with_untracked(|model| model.sessions.iter().any(|row| &row.key == key));
     state.selected.set(known.then(|| key.clone()));
-    state.session_surface.set(true);
+    state.primary_surface.set(true);
     true
 }
 

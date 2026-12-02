@@ -96,7 +96,7 @@ fn terminal_eligibility_revocation_never_activates_the_inactive_tab() {
         ui.settle();
         assert_eq!(CALLS.with(Cell::get), 0);
         run(&mut ui, |state| {
-            assert!(state.session_surface.get_untracked());
+            assert!(state.primary_surface.get_untracked());
             assert_eq!(
                 state.selected.get_untracked().unwrap().session,
                 SessionId::new("b")
@@ -116,7 +116,7 @@ fn eligible_terminal_action_activates_only_its_captured_binding_once() {
         ui.press(&caption);
         assert_eq!(CALLS.with(Cell::get), 1);
         run(&mut ui, |state| {
-            assert!(!state.session_surface.get_untracked());
+            assert!(!state.primary_surface.get_untracked());
             assert_eq!(
                 Pane::new(&state).selected().get_untracked(),
                 Some(PaneItem::terminal(10))
@@ -222,7 +222,7 @@ fn retired_terminal_projection_or_binding_cannot_inherit_an_old_menu() {
         run(&mut ui, |state| {
             assert_eq!(state.topology.get_untracked().leaves().len(), 1);
             assert!(state.closes.get_untracked().requests.is_empty());
-            assert!(state.session_surface.get_untracked());
+            assert!(state.primary_surface.get_untracked());
         });
     }
 }

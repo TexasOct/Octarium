@@ -37,7 +37,7 @@ fn LongTitleFixture() -> impl IntoElement {
         })];
     });
     state.selected.set(Some(key));
-    state.session_surface.set(true);
+    state.primary_surface.set(true);
     let pane = Pane::new(&state);
     let layout = Layout::new(&state, &pane);
     let copy = signal_with(

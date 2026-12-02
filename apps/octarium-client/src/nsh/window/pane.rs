@@ -10,7 +10,7 @@ impl ViewState {
     pub(super) fn leaf(&self) -> LeafState {
         LeafState {
             selected: self.selected,
-            session_surface: self.session_surface,
+            primary_surface: self.primary_surface,
             selection_revision: self.selection_revision,
             agent_selection: self.agent_selection,
             agent_awaiting: self.agent_awaiting,
@@ -22,7 +22,7 @@ impl ViewState {
         let leaf = self.leaves.with_untracked(|leaves| leaves[index].clone());
         Self {
             selected: leaf.selected,
-            session_surface: leaf.session_surface,
+            primary_surface: leaf.primary_surface,
             selection_revision: leaf.selection_revision,
             agent_selection: leaf.agent_selection,
             agent_awaiting: leaf.agent_awaiting,
@@ -75,7 +75,7 @@ impl ViewState {
             if removed_selection {
                 destinations.selected = destinations.items.last().cloned();
                 if destinations.selected.is_none() {
-                    self.for_leaf(key.1.0).session_surface.set(true);
+                    self.for_leaf(key.1.0).primary_surface.set(true);
                 }
             }
             if removed_selection && self.maximized_leaf.get_untracked() == Some(key.1) {
@@ -191,7 +191,7 @@ impl ViewState {
         let selection_revision = signal(0);
         let leaf = LeafState {
             selected,
-            session_surface: signal(true),
+            primary_surface: signal(true),
             selection_revision,
             agent_selection: signal(agent::Selection::default()),
             agent_awaiting: signal(None),

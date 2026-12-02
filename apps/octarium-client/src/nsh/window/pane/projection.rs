@@ -57,7 +57,7 @@ impl Pane {
         let placements = state.placements;
         let workspace = state.selected_workspace;
         let id = state.leaf_id();
-        let surface = state.session_surface;
+        let surface = state.primary_surface;
         let primaries = state.clone();
         let primary_selection = state.clone();
         #[cfg(test)]
@@ -142,7 +142,7 @@ impl Pane {
         // Transient kinds are never stored and never restored against an
         // older controller incarnation. The remaining tabs keep the layout.
         items.retain(|item| state.tab_kinds.persisted(item.kind()));
-        let mut selected = if state.session_surface.get_untracked() {
+        let mut selected = if state.primary_surface.get_untracked() {
             primary
                 .clone()
                 .filter(|item| items.contains(item))
@@ -162,9 +162,9 @@ impl Pane {
 
     /// Read the selection for reconciliation without creating memos or cloning the tab list.
     pub(in crate::nsh::window) fn snapshot_selection(state: &ViewState) -> Option<PaneItem> {
-        let session_surface = state.session_surface.get_untracked();
+        let primary_surface = state.primary_surface.get_untracked();
         let workspace = state.selected_workspace.get_untracked()?;
-        if session_surface && let Some(item) = state.tab_primaries.item_for(state, Some(&workspace))
+        if primary_surface && let Some(item) = state.tab_primaries.item_for(state, Some(&workspace))
         {
             return Some(item);
         }
@@ -172,7 +172,7 @@ impl Pane {
             p.destinations
                 .get(&(workspace, state.leaf_id()))
                 .and_then(|d| d.selected.clone())
-                .filter(|item| !session_surface || state.tab_primaries.present(item.kind()))
+                .filter(|item| !primary_surface || state.tab_primaries.present(item.kind()))
         })
     }
 
@@ -314,7 +314,7 @@ impl ViewState {
         batch(|| {
             self.placements.set(next);
             self.activate();
-            self.session_surface.set(false);
+            self.primary_surface.set(false);
         });
     }
     /// Pure preflight/plan. No editor command or placement mutation precedes it.
@@ -496,7 +496,7 @@ impl Pane {
                 .is_none_or(|destinations| destinations.items.is_empty())
         });
         if empty {
-            self.state.for_leaf(leaf.0).session_surface.set(true);
+            self.state.for_leaf(leaf.0).primary_surface.set(true);
         }
         true
     }
@@ -851,7 +851,7 @@ impl Pane {
                 && leaf.selected.get_untracked().as_ref() == Some(key)
             {
                 leaf.selected.set(None);
-                leaf.session_surface.set(true);
+                leaf.primary_surface.set(true);
             }
         });
         true

@@ -704,7 +704,7 @@ impl ViewState {
                 .is_some_and(|item| self.tab_restores.selection(&owner, item));
             if !restored {
                 owner.selected.set(None);
-                owner.session_surface.set(false);
+                owner.primary_surface.set(false);
             }
         }
     }
@@ -742,7 +742,7 @@ impl ViewState {
             });
             self.activate();
             self.selected.set(None);
-            self.session_surface.set(true);
+            self.primary_surface.set(true);
             self.selection_revision.update(|revision| *revision += 1);
         });
         self.reconcile_dock_tabs();

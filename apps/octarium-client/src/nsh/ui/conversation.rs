@@ -36,7 +36,7 @@ pub(crate) fn conversation_transition(
         return state.session_transition(); // Pane fallback remains leaf-local.
     };
     let owner = state.for_leaf(state.host_leaf(&host.id)?.0);
-    if owner.selected.get().as_ref() != Some(&host.id.key) || !owner.session_surface.get() {
+    if owner.selected.get().as_ref() != Some(&host.id.key) || !owner.primary_surface.get() {
         return None;
     }
     owner.session_transition()
@@ -460,7 +460,7 @@ pub(crate) fn conversation_reading(
                                 }
                                 let id = window.host_leaf(&host.id)?;
                                 let leaf = window.for_leaf(id.0);
-                                (leaf.session_surface.get_untracked()
+                                (leaf.primary_surface.get_untracked()
                                     && leaf
                                         .selected_host()
                                         .is_some_and(|current| current.id == host.id))

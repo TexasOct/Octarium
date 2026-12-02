@@ -31,7 +31,7 @@ fn selected(state: &ViewState, key: &DocumentKey) -> Option<LeafId> {
     if state
         .model
         .with(|model| model.selected.as_ref() != Some(&key.workspace))
-        || state.for_leaf(leaf.0).session_surface.get()
+        || state.for_leaf(leaf.0).primary_surface.get()
     {
         return None;
     }

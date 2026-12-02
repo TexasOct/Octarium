@@ -200,7 +200,7 @@ impl Layout {
             let workspace = model.with(|m| m.selected.clone())?;
             let leaf = topology.with(|t| t.active());
             let owner = file_state.for_leaf(leaf.0);
-            if owner.session_surface.get() {
+            if owner.primary_surface.get() {
                 return None;
             }
             placements.with(|p| {
@@ -609,8 +609,8 @@ impl Layout {
         let pane = Pane::new(leaf);
         if let Some(session) = leaf.selected.get_untracked() {
             pane.select(PaneItem::session(session));
-            if !leaf.session_surface.get_untracked() {
-                leaf.session_surface.set(true);
+            if !leaf.primary_surface.get_untracked() {
+                leaf.primary_surface.set(true);
             }
             return;
         }
@@ -624,7 +624,7 @@ impl Layout {
             pane.select(item);
             return;
         }
-        leaf.session_surface.set(true);
+        leaf.primary_surface.set(true);
     }
 
     /// Install editable-focus Escape only while it has work. A feature decision

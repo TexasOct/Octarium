@@ -416,7 +416,7 @@ impl ViewState {
                                 if nav.restoring {
                                     nsh_core::prelude::batch(|| {
                                         self.placements.set(plan);
-                                        owner.session_surface.set(false);
+                                        owner.primary_surface.set(false);
                                     });
                                 } else {
                                     nsh_core::prelude::batch(|| {

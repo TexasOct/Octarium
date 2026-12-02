@@ -101,7 +101,7 @@ impl ViewState {
             model.with_untracked(|model| model.request),
         ));
         let selected = signal(None::<SessionKey>);
-        let session_surface = signal(true);
+        let primary_surface = signal(true);
         let file_composing = signal(false);
         let agent_selection = signal(agent::Selection::default());
         let selection_revision = signal(0_u64);
@@ -167,7 +167,7 @@ impl ViewState {
             tab_foreground: signal(true),
             tab_foreground_revision: signal(0),
             selected,
-            session_surface,
+            primary_surface,
             file_composing,
             file_opened: signal(0),
             file_activating: signal(false),
@@ -268,9 +268,9 @@ impl ViewState {
             cleanup(move || stopping.stop());
         }
         let previous_navigation =
-            signal((session_surface.get_untracked(), selected.get_untracked()));
+            signal((primary_surface.get_untracked(), selected.get_untracked()));
         effect(move || {
-            let navigation = (session_surface.get(), selected.get());
+            let navigation = (primary_surface.get(), selected.get());
             if previous_navigation.get_untracked() != navigation {
                 previous_navigation.set(navigation);
                 selection_revision.update(|revision| *revision += 1);

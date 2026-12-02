@@ -109,7 +109,7 @@ pub(crate) fn retained(
                     return false;
                 }
                 let leaf = host_state.for_leaf(id.0);
-                !leaf.session_surface.get()
+                !leaf.primary_surface.get()
                     && placements.with(|p| {
                         p.destinations
                             .get(&(workspace.clone(), id))

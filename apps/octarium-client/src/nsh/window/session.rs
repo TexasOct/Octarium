@@ -90,15 +90,15 @@ impl ViewState {
         let model = self.model;
         for (index, leaf) in self.leaves.get_untracked().into_iter().enumerate() {
             let owner = self.for_leaf(index);
-            let (selected, session_surface, selection_revision, agent_selection) = (
+            let (selected, primary_surface, selection_revision, agent_selection) = (
                 leaf.selected,
-                leaf.session_surface,
+                leaf.primary_surface,
                 leaf.selection_revision,
                 leaf.agent_selection,
             );
             agent_selection.update(|selection| {
                 selection.observe(created.clone());
-                if !session_surface.get_untracked() {
+                if !primary_surface.get_untracked() {
                     selection.pending = None;
                     selection.created = None;
                 }
@@ -125,7 +125,7 @@ impl ViewState {
                             .selected_host()
                             .is_some_and(|host| host.composer.composing().get_untracked())
                             || self.file_composing.get_untracked()
-                            || !session_surface.get_untracked()
+                            || !primary_surface.get_untracked()
                             || self.navigation_blocked()
                             || owner
                                 .selected_host()
@@ -288,7 +288,7 @@ impl ViewState {
             target.activate();
             target.selection_revision.update(|revision| *revision += 1);
             target.selected.set(Some(key));
-            target.session_surface.set(true);
+            target.primary_surface.set(true);
         });
         true
     }

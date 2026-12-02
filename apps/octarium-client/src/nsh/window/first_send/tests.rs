@@ -106,7 +106,7 @@ fn assert_first_send_visibility(animate: bool) {
             .model
             .update(|model| model.sessions.push(row(key.clone(), 1)));
         state.selected.set(Some(key.clone()));
-        state.session_surface.set(true);
+        state.primary_surface.set(true);
         state.first_send_followed(1, key.clone(), Some(1));
         state.poll_first_send();
     });

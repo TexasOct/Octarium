@@ -103,7 +103,7 @@ impl ViewState {
     /// This is presentation, not permission to use the old native host.
     pub(crate) fn session_transition(&self) -> Option<octarium_i18n::message::MessageId> {
         use octarium_i18n::message::MessageId;
-        if self.selected_host().is_some() || !self.session_surface.get() {
+        if self.selected_host().is_some() || !self.primary_surface.get() {
             return None;
         }
         let workspace = self.selected_workspace.get()?;

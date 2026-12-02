@@ -175,7 +175,7 @@ impl ViewState {
                 .map(|leaf| {
                     (
                         leaf.selected.get(),
-                        leaf.session_surface.get(),
+                        leaf.primary_surface.get(),
                         leaf.selection_revision.get(),
                     )
                 })
@@ -396,7 +396,7 @@ impl ViewState {
                         .selected
                         .set(super::kinds::drag::last_session(&source_items));
                 }
-                origin.session_surface.set(
+                origin.primary_surface.set(
                     source_fallback
                         .as_ref()
                         .and_then(super::kinds::drag::session_key)
@@ -410,9 +410,9 @@ impl ViewState {
             origin.selection_revision.update(|revision| *revision += 1);
             if let Some(key) = super::kinds::drag::session_key(&item) {
                 destination.selected.set(Some(key.clone()));
-                destination.session_surface.set(true);
+                destination.primary_surface.set(true);
             } else {
-                destination.session_surface.set(false);
+                destination.primary_surface.set(false);
             }
             destination
                 .selection_revision

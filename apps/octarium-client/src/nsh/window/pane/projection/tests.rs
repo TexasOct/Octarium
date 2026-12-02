@@ -24,7 +24,7 @@ fn unrelated_model_and_resource_updates_do_not_recompute_pane_navigation() {
             m.sessions = vec![session];
         });
         state.selected.set(Some(key.clone()));
-        state.session_surface.set(false);
+        state.primary_surface.set(false);
         state.placements.update(|p| {
             let destination = p
                 .destinations
@@ -80,7 +80,7 @@ fn unrelated_model_and_resource_updates_do_not_recompute_pane_navigation() {
             .selected = Some(PaneItem::session(key.clone()));
     });
     assert_eq!(pane.selected().get(), Some(PaneItem::session(key.clone())));
-    state.session_surface.set(true);
+    state.primary_surface.set(true);
     assert_eq!(pane.selected().get(), Some(PaneItem::session(key.clone())));
     state.selected.set(None);
     // Clearing the observed binding does not clear the selected logical tab.
@@ -98,7 +98,7 @@ fn unrelated_model_and_resource_updates_do_not_recompute_pane_navigation() {
         items,
         "workspace return restores destinations"
     );
-    state.session_surface.set(false);
+    state.primary_surface.set(false);
     assert_eq!(pane.selected().get(), Some(PaneItem::session(key)));
     state.model.update(|m| m.selected = None);
     assert!(pane.items().get().is_empty());
@@ -312,7 +312,7 @@ fn mixed_axis_sessions_focus_existing_host_and_reveal_over_terminal() {
         let third = secondary.split_leaf(Axis::Vertical).unwrap();
         let third = state.for_leaf(third.0);
         Pane::new(&primary).open_terminal_binding(10);
-        assert!(!primary.session_surface.get());
+        assert!(!primary.primary_surface.get());
         third.select_session(a.key.clone());
         assert_eq!(
             state
@@ -324,7 +324,7 @@ fn mixed_axis_sessions_focus_existing_host_and_reveal_over_terminal() {
             "refocusing in another pane must reuse the logical reader"
         );
         assert!(primary.is_active().get());
-        assert!(primary.session_surface.get());
+        assert!(primary.primary_surface.get());
         assert_eq!(primary.selected.get(), Some(a.key.clone()));
         assert_eq!(third.selected.get(), None);
         assert_eq!(state.topology.get().leaves().len(), 3);

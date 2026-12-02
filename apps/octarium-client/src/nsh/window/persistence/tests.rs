@@ -432,7 +432,7 @@ fn repeated_dock_reconciliation_does_not_construct_pane_projections() {
         let terminal_leaf = state.drop_tab_at(&capture, LeafId(0), Edge::Left).unwrap();
         state.model.update(|m| m.status = Status::Observing);
         state.topology.update(|tree| tree.focus(LeafId(0)));
-        state.for_leaf(terminal_leaf.0).session_surface.set(false);
+        state.for_leaf(terminal_leaf.0).primary_surface.set(false);
         let item = PaneItem::terminal(7);
         let workspace = a.workspace;
         state.placements.update(|p| {

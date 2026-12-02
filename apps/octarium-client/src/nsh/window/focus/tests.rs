@@ -26,7 +26,7 @@ fn explicit_terminal_focus_waits_for_registration_and_consumes_only_on_ack() {
             d.items.push(item.clone());
             d.selected = Some(item.clone());
         });
-        state.session_surface.set(false);
+        state.primary_surface.set(false);
         state.request_terminal_focus(42);
         state.try_terminal_focus(41, true);
         assert!(state.terminal_focus_request.get_untracked().is_some());
