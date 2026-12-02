@@ -198,37 +198,23 @@ pub fn rename_caret_end(name: &str, is_directory: bool) -> u32 {
     u32::try_from(slice.encode_utf16().count()).unwrap_or(u32::MAX)
 }
 
-/// This kind's row in a window close summary.
-pub struct Summary;
 /// One flag per retained document: whether it has unsaved edits.
 #[derive(Default)]
 pub struct CloseSnapshot {
     pub documents: Vec<bool>,
 }
-impl octarium_ui_surface::window::close::CloseSummary for Summary {
-    fn id(&self) -> &'static str {
-        "file"
-    }
 
-    fn count(&self, snapshots: &dyn octarium_ui_surface::window::close::CloseSnapshots) -> usize {
-        snapshots
-            .snapshot(self.id())
-            .and_then(|snapshot| snapshot.downcast_ref::<CloseSnapshot>())
-            .map_or(0, |snapshot| {
-                snapshot.documents.iter().filter(|dirty| **dirty).count()
-            })
-    }
-
-    fn row(&self, count: usize) -> Option<octarium_ui_surface::window::close::ClosePromptItem> {
-        (count > 0).then(|| octarium_ui_surface::window::close::ClosePromptItem {
-            icon: "file-text",
-            label: UiText::message(MessageId::WorkspaceCloseCountFiles)
-                .with_arg("count", UiValue::Unsigned(count as u64)),
-            danger: false,
-        })
-    }
+pub fn close_summary(
+    snapshot: &CloseSnapshot,
+) -> Option<octarium_ui_surface::window::close::ClosePromptItem> {
+    let count = snapshot.documents.iter().filter(|dirty| **dirty).count();
+    (count > 0).then(|| octarium_ui_surface::window::close::ClosePromptItem {
+        icon: "file-text",
+        label: UiText::message(MessageId::WorkspaceCloseCountFiles)
+            .with_arg("count", UiValue::Unsigned(count as u64)),
+        danger: false,
+    })
 }
-pub const SUMMARY: Summary = Summary;
 
 /// How many retained documents of one editor snapshot have unsaved edits.
 /// Window prompts count this instead of testing documents themselves.
@@ -273,39 +259,6 @@ impl octarium_ui_surface::window::tab::TabKind for Kind {
     }
 }
 pub const KIND: Kind = Kind;
-
-/// Facts the window publishes for a file's close consent.
-pub struct CloseHost {
-    pub label: Option<FileTabLabel>,
-    pub connected: bool,
-}
-
-/// This kind's close-consent implementation.
-pub struct CloseSource;
-impl octarium_ui_surface::window::close::CloseKindSource for CloseSource {
-    fn id(&self) -> &'static str {
-        "file"
-    }
-
-    fn close_kind(
-        &self,
-        identity: &dyn std::any::Any,
-        host: Option<&dyn std::any::Any>,
-    ) -> Option<CloseKind> {
-        let file = identity.downcast_ref::<WorkspaceFileId>()?;
-        let host = host?.downcast_ref::<CloseHost>()?;
-        Some(
-            FileTab {
-                file,
-                label: host.label.clone(),
-                connected: host.connected,
-                copy: None,
-            }
-            .close_kind(),
-        )
-    }
-}
-pub const CLOSE_SOURCE: CloseSource = CloseSource;
 
 /// The confirmation copy for closing one file. A connected editor asks for a
 /// decision; an unsaved buffer of a disconnected lane asks to confirm.

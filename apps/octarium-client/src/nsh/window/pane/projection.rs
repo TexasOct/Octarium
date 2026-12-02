@@ -5,7 +5,7 @@ use octarium_ui_surface::window::close::{CloseKind, ClosePhase, ClosePrompt};
 
 use super::placement::{Destinations, Placements, ResourceIdentity, ResourcePlacementId};
 pub(crate) use crate::nsh::window::pane::item::PaneItem;
-use crate::nsh::window::{ViewState, closing::CloseCapture};
+use crate::nsh::window::{ViewState, closing::CloseCapture, kinds};
 
 /// Evaluates all tabs in a pane to decide whether closing the whole pane needs confirmation.
 fn assess_leaf_close(state: &ViewState, items: &[PaneItem]) -> CloseKind {
@@ -13,11 +13,9 @@ fn assess_leaf_close(state: &ViewState, items: &[PaneItem]) -> CloseKind {
         return CloseKind::Direct;
     }
     if items.len() == 1 {
-        return state.close_targets.requirement(state, &items[0]);
+        return kinds::close_requirement(state, &items[0]);
     }
-    let summary = state
-        .close_groups
-        .rows(&state.close_targets.snapshots(state, items));
+    let summary = kinds::close_rows(state, Some(items));
     if summary.is_empty() {
         return CloseKind::Direct;
     }
@@ -79,9 +77,7 @@ impl Pane {
             }
             let items =
                 destination.with(|d| d.as_ref().map(|d| d.items.clone()).unwrap_or_default());
-            let primary = primaries
-                .tab_primaries
-                .item_for(&primaries, workspace.get().as_ref());
+            let primary = kinds::primary(&primaries, workspace.get().as_ref());
             Self::tab_items(items, primary)
         });
         let selected = computed(move || {
@@ -92,13 +88,8 @@ impl Pane {
             }
             let logical = || destination.with(|d| d.as_ref().and_then(|d| d.selected.clone()));
             if surface.get() {
-                return primary_selection
-                    .tab_primaries
-                    .item_for(&primary_selection, None)
-                    .or_else(|| {
-                        logical()
-                            .filter(|item| primary_selection.tab_primaries.present(item.kind()))
-                    });
+                return kinds::primary(&primary_selection, None)
+                    .or_else(|| logical().filter(|item| kinds::is_primary(item.kind())));
             }
             logical()
         });
@@ -137,16 +128,16 @@ impl Pane {
                 })
                 .unwrap_or_default()
         });
-        let primary = state.tab_primaries.item_for(state, workspace.as_ref());
+        let primary = kinds::primary(state, workspace.as_ref());
         let mut items = Self::tab_items(items, primary.clone());
         // Transient kinds are never stored and never restored against an
         // older controller incarnation. The remaining tabs keep the layout.
-        items.retain(|item| state.tab_kinds.persisted(item.kind()));
+        items.retain(|item| kinds::persisted(item.kind()));
         let mut selected = if state.primary_surface.get_untracked() {
             primary
                 .clone()
                 .filter(|item| items.contains(item))
-                .or_else(|| selected.filter(|item| state.tab_primaries.present(item.kind())))
+                .or_else(|| selected.filter(|item| kinds::is_primary(item.kind())))
         } else {
             selected
         };
@@ -164,15 +155,14 @@ impl Pane {
     pub(in crate::nsh::window) fn snapshot_selection(state: &ViewState) -> Option<PaneItem> {
         let primary_surface = state.primary_surface.get_untracked();
         let workspace = state.selected_workspace.get_untracked()?;
-        if primary_surface && let Some(item) = state.tab_primaries.item_for(state, Some(&workspace))
-        {
+        if primary_surface && let Some(item) = kinds::primary(state, Some(&workspace)) {
             return Some(item);
         }
         state.placements.with_untracked(|p| {
             p.destinations
                 .get(&(workspace, state.leaf_id()))
                 .and_then(|d| d.selected.clone())
-                .filter(|item| !primary_surface || state.tab_primaries.present(item.kind()))
+                .filter(|item| !primary_surface || kinds::is_primary(item.kind()))
         })
     }
 
@@ -188,8 +178,8 @@ impl Pane {
         }
         // Selecting a tab runs its kind's registered side effect; kinds with
         // none simply become the leaf selection.
-        if let Some(select) = self.state.tab_selects.for_kind(item.kind()) {
-            (select.on_select)(&self.state, &item);
+        if let Some(select) = kinds::selection(item.kind()) {
+            select(&self.state, &item);
         } else if let Some(next) = self.plan_navigation(item.clone()) {
             self.publish_navigation(next);
         }
@@ -332,24 +322,21 @@ impl ViewState {
         }
         // A native body id is a client mechanism; the kind only names which
         // body it grows into. Kinds without one render inside the dock.
-        let host = self.tab_kinds.native_body(item.kind());
+        let host = kinds::native_body(item.kind());
         // A merge key makes an open retarget the existing window instead of
         // duplicating it (one Git window per scope).
-        let merge = self.tab_kinds.merge_key(item.kind(), item.identity());
+        let merge = kinds::merge_key(item.kind(), item.identity());
         // File bodies are independently retained. Move only this logical file,
         // including stale incarnations, rather than its workspace's other tabs.
         let moves_item = |candidate: &PaneItem| {
             if let Some(key) = &merge {
                 candidate.kind() == item.kind()
-                    && self
-                        .tab_kinds
-                        .merge_key(candidate.kind(), candidate.identity())
-                        .as_ref()
+                    && kinds::merge_key(candidate.kind(), candidate.identity()).as_ref()
                         == Some(key)
             } else if super::kinds::pane::is_resource_tab(&item) {
                 candidate == &item
             } else {
-                host.is_some_and(|host| self.tab_kinds.native_body(candidate.kind()) == Some(host))
+                host.is_some_and(|host| kinds::native_body(candidate.kind()) == Some(host))
             }
         };
         let moves_resource =
@@ -457,13 +444,10 @@ impl Pane {
         if self.close_local(item) {
             return;
         }
-        if self.state.tab_closes.handles(&self.state, item) {
+        if kinds::pre_close(&self.state, item) {
             return;
         }
-        self.dispatch_close(
-            Some(item),
-            self.state.close_targets.requirement(&self.state, item),
-        );
+        self.dispatch_close(Some(item), kinds::close_requirement(&self.state, item));
     }
 
     /// Closes a tab with caller-supplied confirmation policy and injected copy.
@@ -471,7 +455,7 @@ impl Pane {
         if self.close_local(item) {
             return;
         }
-        if self.state.tab_closes.handles(&self.state, item) {
+        if kinds::pre_close(&self.state, item) {
             return;
         }
         self.dispatch_close(Some(item), requirement);
@@ -479,9 +463,7 @@ impl Pane {
 
     /// A local tab owns no backend job: close it now, never through the queue.
     fn close_local(&self, item: &PaneItem) -> bool {
-        if self.state.tab_kinds.requires_backend(item.kind())
-            || !self.items.with(|items| items.contains(item))
-        {
+        if kinds::requires_backend(item.kind()) || !self.items.with(|items| items.contains(item)) {
             return false;
         }
         if self.state.navigation_blocked() || self.state.leaf_close_locked() {
@@ -575,7 +557,7 @@ impl Pane {
             let mut resources = Vec::new();
             for item in items {
                 // Local tabs close directly; they own no resource to capture.
-                if !self.state.tab_kinds.requires_backend(item.kind()) {
+                if !kinds::requires_backend(item.kind()) {
                     continue;
                 }
                 let identity = super::kinds::pane::identity(&self.state, m, &item)?;
@@ -744,7 +726,7 @@ impl Pane {
             || capture
                 .resources
                 .iter()
-                .any(|(item, _)| self.state.tab_kinds.requires_backend(item.kind()));
+                .any(|(item, _)| kinds::requires_backend(item.kind()));
         if !backend_bound {
             self.resolve_close(id, &capture);
         } else if self.state.connection.is_some() {

@@ -152,8 +152,6 @@ impl Tab for TerminalTab {
     }
 }
 
-/// This kind's row in a window close summary.
-pub struct Summary;
 /// What the window knows about terminals, for counting.
 #[derive(Default)]
 pub struct CloseSnapshot {
@@ -165,45 +163,33 @@ pub struct ControllerSnapshot {
     pub state: Option<crate::controller::TerminalState>,
     pub generation: u64,
 }
-impl octarium_ui_surface::window::close::CloseSummary for Summary {
-    fn id(&self) -> &'static str {
-        "terminal"
-    }
 
-    fn count(&self, snapshots: &dyn octarium_ui_surface::window::close::CloseSnapshots) -> usize {
-        snapshots
-            .snapshot(self.id())
-            .and_then(|snapshot| snapshot.downcast_ref::<CloseSnapshot>())
-            .map_or(0, |snapshot| {
-                snapshot
-                    .tabs
-                    .iter()
-                    .filter(|state| TerminalTab::is_active(**state))
-                    .count()
-                    + snapshot
-                        .controllers
-                        .iter()
-                        .filter(|controller| {
-                            controller
-                                .state
-                                .map_or(controller.generation != 0, |state| {
-                                    TerminalTab::is_active_controller(state)
-                                })
-                        })
-                        .count()
+pub fn close_summary(
+    snapshot: &CloseSnapshot,
+) -> Option<octarium_ui_surface::window::close::ClosePromptItem> {
+    let count = snapshot
+        .tabs
+        .iter()
+        .filter(|state| TerminalTab::is_active(**state))
+        .count()
+        + snapshot
+            .controllers
+            .iter()
+            .filter(|controller| {
+                controller
+                    .state
+                    .map_or(controller.generation != 0, |state| {
+                        TerminalTab::is_active_controller(state)
+                    })
             })
-    }
-
-    fn row(&self, count: usize) -> Option<octarium_ui_surface::window::close::ClosePromptItem> {
-        (count > 0).then(|| octarium_ui_surface::window::close::ClosePromptItem {
-            icon: "terminal",
-            label: UiText::message(MessageId::WorkspaceCloseCountTerminals)
-                .with_arg("count", UiValue::Unsigned(count as u64)),
-            danger: true,
-        })
-    }
+            .count();
+    (count > 0).then(|| octarium_ui_surface::window::close::ClosePromptItem {
+        icon: "terminal",
+        label: UiText::message(MessageId::WorkspaceCloseCountTerminals)
+            .with_arg("count", UiValue::Unsigned(count as u64)),
+        danger: true,
+    })
 }
-pub const SUMMARY: Summary = Summary;
 
 /// Facts the window publishes to build a terminal tab.
 pub struct TabHost {
@@ -240,38 +226,6 @@ impl octarium_ui_surface::window::tab::TabKind for Kind {
     }
 }
 pub const KIND: Kind = Kind;
-
-/// Facts the window publishes for a terminal's close consent.
-pub struct CloseHost {
-    pub projection: Option<TabProjection>,
-}
-
-/// This kind's close-consent implementation.
-pub struct CloseSource;
-impl octarium_ui_surface::window::close::CloseKindSource for CloseSource {
-    fn id(&self) -> &'static str {
-        "terminal"
-    }
-
-    fn close_kind(
-        &self,
-        identity: &dyn std::any::Any,
-        host: Option<&dyn std::any::Any>,
-    ) -> Option<CloseKind> {
-        identity.downcast_ref::<u64>()?;
-        let host = host?.downcast_ref::<CloseHost>()?;
-        Some(
-            TerminalTab {
-                projection: host.projection.clone(),
-                agent_kind: None,
-                status: None,
-                copy: None,
-            }
-            .close_kind(),
-        )
-    }
-}
-pub const CLOSE_SOURCE: CloseSource = CloseSource;
 
 /// The confirmation copy for a terminal that may still be running.
 pub fn terminal_close_prompt(projection: Option<&TabProjection>) -> ClosePrompt {

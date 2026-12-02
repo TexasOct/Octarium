@@ -702,7 +702,7 @@ impl ViewState {
             });
             let restored = item
                 .as_ref()
-                .is_some_and(|item| self.tab_restores.selection(&owner, item));
+                .is_some_and(|item| super::kinds::restore_selection(&owner, item));
             if !restored {
                 owner.selected.set(None);
                 owner.primary_surface.set(false);
@@ -973,7 +973,7 @@ impl ViewState {
         for id in leaves {
             let owner = self.for_leaf(id.0);
             if let Some(item) = Pane::snapshot_selection(&owner) {
-                self.tab_restores.host(&owner, &item, workspace);
+                super::kinds::restore_host(&owner, &item, workspace);
             }
         }
     }

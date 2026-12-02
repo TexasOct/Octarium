@@ -8,36 +8,7 @@ use crate::nsh::window::{
     pane::{item::PaneItem, placement::ResourceIdentity},
 };
 
-pub(crate) struct KindClose {
-    pub(crate) id: &'static str,
-    pub(crate) pre_close: fn(&ViewState, &PaneItem) -> bool,
-}
-
-pub(crate) fn all() -> Vec<KindClose> {
-    vec![KindClose {
-        id: "file",
-        pre_close: unopened_file,
-    }]
-}
-
-#[derive(Default)]
-pub(crate) struct TabCloses(Vec<KindClose>);
-
-impl TabCloses {
-    pub(crate) fn new() -> Self {
-        Self(all())
-    }
-
-    /// True when this kind handled the close without the resource queue.
-    pub(crate) fn handles(&self, state: &ViewState, item: &PaneItem) -> bool {
-        self.0
-            .iter()
-            .find(|close| close.id == item.kind())
-            .is_some_and(|close| (close.pre_close)(state, item))
-    }
-}
-
-fn unopened_file(state: &ViewState, item: &PaneItem) -> bool {
+pub(super) fn unopened_file(state: &ViewState, item: &PaneItem) -> bool {
     let Some(file) = item.as_file() else {
         return false;
     };

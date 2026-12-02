@@ -157,6 +157,3 @@ octarium-daemon [--listen <path|tcp://host:port>] [--listen-remote ...]
 - 已实现：SPKI pin 信任、单流 framed lane、禁 0-RTT/datagram、禁连接迁移。
 - 未实现：远程认证（监听端 `RemoteNoAuth`）、远程生命周期管理、远程 workspace 管理。
 - 客户端可以保存远程条目，但**不能**据此声称可以连接。
-
-相关计划保留在 [plans/11-10-quic-direct-remote](../plans/11-10-quic-direct-remote/README.md)，
-那是设计记录，不是当前行为。

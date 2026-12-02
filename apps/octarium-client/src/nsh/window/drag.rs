@@ -9,7 +9,7 @@ use octarium_ui_surface::dock::tiling::{Edge, LeafId, Tiling};
 use super::{
     ViewState,
     closing::CloseQueue,
-    kinds::drag::{PollResult, Preparation},
+    kinds::{self, PollResult, Preparation},
     pane::{
         item::PaneItem,
         placement::{Placements, ResourcePlacementId},
@@ -255,10 +255,7 @@ impl ViewState {
             return None;
         }
 
-        match self
-            .tab_preparations
-            .prepare(self, capture, target, edge, index)
-        {
+        match kinds::prepare(self, capture, target, edge, index) {
             Preparation::Ready => {}
             Preparation::Waiting | Preparation::Refused => return None,
         }
@@ -269,7 +266,7 @@ impl ViewState {
         let Some(activation) = self.drag_activation.borrow_mut().take() else {
             return;
         };
-        match self.tab_preparations.poll(self, &activation) {
+        match kinds::poll(self, &activation) {
             PollResult::Waiting => {
                 *self.drag_activation.borrow_mut() = Some(activation);
             }
@@ -362,7 +359,7 @@ impl ViewState {
         destination.selected = Some(item.clone());
         let resource = capture.resource.clone()?;
         placements.resources.insert(resource.clone(), next);
-        if let Some(body) = self.tab_kinds.native_body(item.kind()) {
+        if let Some(body) = kinds::native_body(item.kind()) {
             placements.bodies.insert(body, next);
             placements.canonical.insert(body, resource);
         }

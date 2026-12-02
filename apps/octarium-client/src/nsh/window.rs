@@ -25,7 +25,6 @@ pub(crate) mod rename;
 mod selection;
 pub(crate) mod session;
 pub(super) mod tab_activity;
-pub(crate) mod tab_body;
 mod workspace;
 use session::{agent, hosts as session_hosts, reconcile_selection};
 
@@ -104,17 +103,6 @@ pub(crate) enum Page {
 pub(crate) struct ViewState {
     owner: Owner,
     pub(crate) model: Signal<Model>,
-    /// Registered resource kinds for window close summaries.
-    pub(crate) close_groups: Rc<octarium_ui_surface::window::close::CloseGroups>,
-    pub(crate) close_kind_sources: Rc<octarium_ui_surface::window::close::CloseKindSources>,
-    pub(crate) close_targets: crate::nsh::window::closing::CloseTargets,
-    pub(crate) tab_kinds: Rc<octarium_ui_surface::window::tab::TabKinds>,
-    pub(crate) tab_bodies: Rc<tab_body::TabBodies>,
-    pub(crate) tab_selects: Rc<kinds::select::TabSelects>,
-    pub(crate) tab_primaries: Rc<kinds::primary::TabPrimaries>,
-    pub(crate) tab_restores: Rc<kinds::restore::TabRestores>,
-    pub(crate) tab_closes: Rc<kinds::close::TabCloses>,
-    /// Dock navigation observes workspace changes, not transcript publications.
     pub(crate) selected_workspace: Memo<Option<octarium_api::WorkspaceKey>>,
     pub(crate) page: Signal<Page>,
     explicit_workspace_navigation: Signal<bool>,
@@ -144,7 +132,6 @@ pub(crate) struct ViewState {
     pub(crate) file_line_jump: Signal<Option<octarium_ui_files::view::editor::DocumentLineJump>>,
     drag_activation: Rc<std::cell::RefCell<Option<drag::Activation>>>,
     pub(crate) dock_drag: drag::Coordinator,
-    pub(crate) tab_preparations: Rc<kinds::drag::TabPreparations>,
     /// Aggregate of identity-local retained terminal marked-text pins.
     pub(crate) terminal_composing: Signal<bool>,
     /// The app's shell copy, set before any session host exists so authored
@@ -204,7 +191,6 @@ pub(crate) struct ViewState {
     pub(crate) file_mutation: Signal<Option<files::mutate::FileMutation>>,
     file_mutation_fields: files::mutate::Fields,
     pub(crate) closes: Signal<CloseQueue>,
-    pub(crate) close_kinds: Rc<closing::CloseKinds>,
     close_jobs: closing::Jobs,
     pub(crate) close_decisions: Signal<Vec<u64>>,
     pub(crate) window_close: Signal<Option<closing::WindowCloseRequest>>,

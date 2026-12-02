@@ -125,39 +125,9 @@ impl ViewState {
         let (leaf_owner, ()) = create_root(|| ());
         // create_root is detached from parent disposal in NSH 0.5.0.
         cleanup(move || leaf_owner.dispose());
-        let mut close_groups = octarium_ui_surface::window::close::CloseGroups::default();
-        close_groups.register(&octarium_ui_sessions::tab::SUMMARY);
-        close_groups.register(&octarium_ui_terminal::view::SUMMARY);
-        close_groups.register(&octarium_ui_files::view::files::SUMMARY);
-        let mut close_kind_sources =
-            octarium_ui_surface::window::close::CloseKindSources::default();
-        close_kind_sources.register(&octarium_ui_sessions::tab::CLOSE_SOURCE);
-        close_kind_sources.register(&octarium_ui_terminal::view::CLOSE_SOURCE);
-        close_kind_sources.register(&octarium_ui_files::view::files::CLOSE_SOURCE);
-        let close_kind_sources = Rc::new(close_kind_sources);
-        let mut tab_kinds = octarium_ui_surface::window::tab::TabKinds::default();
-        tab_kinds.register(&octarium_ui_sessions::tab::KIND);
-        tab_kinds.register(&octarium_ui_terminal::view::KIND);
-        tab_kinds.register(&octarium_ui_files::view::files::KIND);
-        tab_kinds.register(&octarium_ui_git::view::git::tab::KIND);
-        let tab_selects = crate::nsh::window::kinds::select::TabSelects::new();
-        let tab_primaries = crate::nsh::window::kinds::primary::TabPrimaries::new();
-        let tab_restores = crate::nsh::window::kinds::restore::TabRestores::new();
-        let tab_closes = crate::nsh::window::kinds::close::TabCloses::new();
-        let mut tab_bodies = crate::nsh::window::tab_body::TabBodies::default();
-        tab_bodies.register("git", std::rc::Rc::new(crate::nsh::ui::dock::body::git));
         let state = Self {
             owner: Owner::current(),
             model,
-            close_groups: Rc::new(close_groups),
-            close_kind_sources: close_kind_sources.clone(),
-            close_targets: crate::nsh::window::closing::CloseTargets::new(close_kind_sources),
-            tab_kinds: Rc::new(tab_kinds),
-            tab_bodies: Rc::new(tab_bodies),
-            tab_selects: Rc::new(tab_selects),
-            tab_primaries: Rc::new(tab_primaries),
-            tab_restores: Rc::new(tab_restores),
-            tab_closes: Rc::new(tab_closes),
             selected_workspace,
             page: signal(Page::Workspace),
             explicit_workspace_navigation: signal(false),
@@ -176,7 +146,6 @@ impl ViewState {
             file_line_jump: signal(None),
             drag_activation: Rc::default(),
             dock_drag: drag::Coordinator::new(),
-            tab_preparations: Rc::new(crate::nsh::window::kinds::drag::TabPreparations::new()),
             terminal_composing: signal(false),
             copy: Rc::default(),
             terminal_pins: signal(Vec::new()),
@@ -207,7 +176,6 @@ impl ViewState {
             file_mutation: signal_with(None, SignalEquals::Never),
             file_mutation_fields: files::mutate::Fields::new(),
             closes: signal(CloseQueue::default()),
-            close_kinds: Rc::new(crate::nsh::window::closing::CloseKinds::new()),
             close_jobs: Default::default(),
             close_decisions: signal(Vec::new()),
             window_close: signal(None),

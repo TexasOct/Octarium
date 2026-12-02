@@ -4,7 +4,7 @@ Octarium 是一个 macOS 桌面客户端，通过本地 IPC（可选 QUIC 远程
 daemon：daemon 拥有会话、agent 进程、工作区文件、Git 与 PTY，客户端只负责呈现与
 用户意图。本文档集描述这套系统的**架构**、**业务设计**和**工程约定**。
 
-按任务读文档，不要一次加载全部内容。
+按任务读文档，不要一次加载全部内容。界面文案和架构讨论中的概念用词查 [项目术语表](../GLOSSARY.md)。
 
 ## 我要做什么
 
@@ -19,6 +19,7 @@ daemon：daemon 拥有会话、agent 进程、工作区文件、Git 与 PTY，�
 | 改模型目录、子代理观察 | [Agent](business/agents.md) | `agents/*`、`crates/agents` | `cargo nextest run -p octarium-agent-protocol` |
 | 改 Git、终端、PTY | [代码与终端](business/code-and-terminal.md) | `crates/git`、`crates/terminal-agents`、`ui/terminal` | 该文档的验证入口 |
 | 加依赖、搬模块、写测试、跑质量门禁 | [工程约定](engineering.md) | 受影响 crate | 该文档的命令 |
+| 接入 UI 模块，或改窗口、焦点、输入事件、标签行为 | [窗口与事件](architecture/window-and-events.md) · [行为契约与归属](architecture/window-and-events.md#通用行为契约与代码归属) | `apps/octarium-client/src/nsh`、`ui/surface`、功能 crate | 文档中的模块与原生宿主验证 |
 | 改界面视觉与交互 | [DESIGN.md](../DESIGN.md) | `ui/theme`、`ui/surface`、`apps/octarium-client/src/nsh` | 原生人工验收 |
 
 ## 目录
@@ -28,10 +29,11 @@ daemon：daemon 拥有会话、agent 进程、工作区文件、Git 与 PTY，�
 | [architecture/](architecture/README.md) | 系统由哪些进程与 crate 组成，为什么这样分层 |
 | [architecture/runtime.md](architecture/runtime.md) | 一次启动到关闭之间发生了什么 |
 | [architecture/persistence.md](architecture/persistence.md) | 哪些状态落盘、归属谁、如何迁移与恢复 |
+| [architecture/window-and-events.md](architecture/window-and-events.md) | NSH 窗口和事件如何工作，功能页面如何接入 Shell |
 | [business/](business/README.md) | 领域对象是什么、有哪些状态机与不变量 |
 | [engineering.md](engineering.md) | 怎么改、怎么编译、怎么验证、怎么发布 |
 | [agent-adapters.md](agent-adapters.md) | 会话 Agent 与 Terminal Agent 的能力定义、接入验证与逐维报表要求 |
-| [plans/](plans/) | 历史任务计划；只作记录，不是规则 |
+| [plans/](plans/) | 尚有待办或仍需决策的计划；不是当前契约 |
 | [previews/](previews/README.md) | 浏览器里的视觉参考；不替代行为契约 |
 
 每个 package 的 `README.md` 只写它自己的入口、边界与测试目标，不重复本文档集的
@@ -46,4 +48,4 @@ daemon：daemon 拥有会话、agent 进程、工作区文件、Git 与 PTY，�
 - **改代码时同步改文档**：仅当责任、边界、状态机或入口变化时才改；纯实现重构不改文档。
 - **语言**：`docs/` 正文用中文，标识符、路径、命令保持英文；crate README 用英文，与源码注释一致。
 
-历史记录只保留在 `plans/`。写在那里的事实按当时范围成立，不被当作当前契约。
+计划完成或被替代后，把仍适用的实现说明移入对应的架构或业务文档，再删除过时计划及其链接。`plans/` 不作为当前行为的依据。

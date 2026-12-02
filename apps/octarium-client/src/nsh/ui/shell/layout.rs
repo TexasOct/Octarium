@@ -365,10 +365,9 @@ impl Layout {
         let terminal = state.terminal_composing;
         let placements = state.placements;
         let id = state.leaf_id();
-        let tab_kinds = state.tab_kinds.clone();
         let editor_here = computed(move || {
             selected.get().as_ref().is_some_and(|item| {
-                tab_kinds.native_body(item.kind()).is_some_and(|body| {
+                crate::nsh::window::kinds::native_body(item.kind()).is_some_and(|body| {
                     placements.with(|placements| placements.bodies.get(body) == Some(&id))
                 })
             })

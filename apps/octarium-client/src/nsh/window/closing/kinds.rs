@@ -1,13 +1,11 @@
 //! Close admission per built-in native kind. The queue, polling and settlement
 //! stay in `closing`; this file is the only place that knows how a session,
 //! file or terminal is asked to close.
-use std::any::Any;
-
 use octarium_api::WorkspaceKey;
 use octarium_sync::PoisonExt;
 use octarium_ui_files::editor::{CloseStatus, Editor, EditorAction, FileClose};
 use octarium_ui_surface::window::close::{
-    CloseDecision, CloseHandle, CloseJob, CloseOrder, CloseProgress,
+    CloseDecision, CloseHandle, CloseJob, CloseOrder, CloseProgress, ClosePromptItem,
 };
 use octarium_ui_terminal::controller::TerminalState;
 
@@ -21,63 +19,41 @@ use crate::{
     runtime::{Connection, SessionCloseResult, TerminalBinding},
 };
 
-use super::targets::Kit;
-
 type CloseAdmit =
     fn(&Connection, u64, &WorkspaceKey, &ResourceIdentity) -> Result<Option<CloseHandle>, String>;
 
-/// One kind's close behavior. `order` decides whether a decision precedes a
-/// process close; `checkpoint` requests a layout checkpoint after settling.
-pub(crate) struct KindCloser {
-    pub(crate) id: &'static str,
+/// A kind's consent, summary and execution share registration, not state.
+pub(crate) struct CloseBehavior {
+    pub(crate) requirement: fn(&ViewState, &PaneItem) -> CloseKind,
+    pub(crate) summary: fn(&ViewState, Option<&[PaneItem]>) -> Option<ClosePromptItem>,
     pub(crate) admit: CloseAdmit,
     pub(crate) order: CloseOrder,
     pub(crate) checkpoint: bool,
 }
 
-/// The tab-level close kits: requirement + snapshot per kind.
-pub(crate) fn kits() -> Vec<Kit> {
-    vec![
-        Kit {
-            id: "session",
-            requirement: session_requirement,
-            snapshot: session_snapshot,
-        },
-        Kit {
-            id: "terminal",
-            requirement: terminal_requirement,
-            snapshot: terminal_snapshot,
-        },
-        Kit {
-            id: "file",
-            requirement: file_requirement,
-            snapshot: file_snapshot,
-        },
-    ]
-}
+pub(crate) const SESSION_CLOSE: CloseBehavior = CloseBehavior {
+    requirement: session_requirement,
+    summary: session_summary,
+    admit: session,
+    order: CloseOrder::Process,
+    checkpoint: false,
+};
 
-pub(crate) fn all() -> Vec<KindCloser> {
-    vec![
-        KindCloser {
-            id: "session",
-            admit: session,
-            order: CloseOrder::Process,
-            checkpoint: false,
-        },
-        KindCloser {
-            id: "file",
-            admit: file,
-            order: CloseOrder::Decision,
-            checkpoint: false,
-        },
-        KindCloser {
-            id: "terminal",
-            admit: terminal,
-            order: CloseOrder::Process,
-            checkpoint: true,
-        },
-    ]
-}
+pub(crate) const TERMINAL_CLOSE: CloseBehavior = CloseBehavior {
+    requirement: terminal_requirement,
+    summary: terminal_summary,
+    admit: terminal,
+    order: CloseOrder::Process,
+    checkpoint: true,
+};
+
+pub(crate) const FILE_CLOSE: CloseBehavior = CloseBehavior {
+    requirement: file_requirement,
+    summary: file_summary,
+    admit: file,
+    order: CloseOrder::Decision,
+    checkpoint: false,
+};
 
 fn session(
     connection: &Connection,
@@ -240,12 +216,7 @@ impl CloseJob for TerminalJob {
     }
 }
 
-pub(crate) fn window_snapshots(state: &ViewState) -> WindowSnapshots {
-    let sessions = octarium_ui_sessions::tab::CloseSnapshot {
-        states: state
-            .model
-            .with_untracked(|model| model.sessions.iter().map(|row| row.state.clone()).collect()),
-    };
+fn window_terminals(state: &ViewState) -> octarium_ui_terminal::view::CloseSnapshot {
     let controllers = state.connection.as_ref().and_then(|connection| {
         connection.terminal_bindings().map(|bindings| {
             bindings
@@ -257,7 +228,7 @@ pub(crate) fn window_snapshots(state: &ViewState) -> WindowSnapshots {
                 .collect::<Vec<_>>()
         })
     });
-    let terminals = match controllers {
+    match controllers {
         Some(controllers) => octarium_ui_terminal::view::CloseSnapshot {
             tabs: Vec::new(),
             controllers,
@@ -271,8 +242,11 @@ pub(crate) fn window_snapshots(state: &ViewState) -> WindowSnapshots {
             }),
             controllers: Vec::new(),
         },
-    };
-    let documents = if let Some(editors) = state
+    }
+}
+
+fn window_documents(state: &ViewState) -> Vec<bool> {
+    if let Some(editors) = state
         .connection
         .as_ref()
         .and_then(|connection| connection.retained_editors())
@@ -307,28 +281,6 @@ pub(crate) fn window_snapshots(state: &ViewState) -> WindowSnapshots {
         {
             Vec::new()
         }
-    };
-    WindowSnapshots {
-        sessions,
-        terminals,
-        files: octarium_ui_files::view::files::CloseSnapshot { documents },
-    }
-}
-
-pub(crate) struct WindowSnapshots {
-    sessions: octarium_ui_sessions::tab::CloseSnapshot,
-    terminals: octarium_ui_terminal::view::CloseSnapshot,
-    files: octarium_ui_files::view::files::CloseSnapshot,
-}
-
-impl octarium_ui_surface::window::close::CloseSnapshots for WindowSnapshots {
-    fn snapshot(&self, kind: &'static str) -> Option<&dyn std::any::Any> {
-        match kind {
-            "session" => Some(&self.sessions),
-            "terminal" => Some(&self.terminals),
-            "file" => Some(&self.files),
-            _ => None,
-        }
     }
 }
 
@@ -340,110 +292,108 @@ fn file_label(state: &ViewState) -> Option<octarium_ui_files::view::editor::File
         .and_then(|editor| octarium_ui_files::view::editor::file_tab_label(&editor.view()))
 }
 
-fn session_host(
-    state: &ViewState,
-    key: &octarium_api::SessionKey,
-) -> octarium_ui_sessions::tab::CloseHost {
+fn session_requirement(state: &ViewState, item: &PaneItem) -> CloseKind {
+    let Some(key) = item.as_session() else {
+        return CloseKind::Direct;
+    };
     let saved = state.saved_session_tab_labels.get_untracked();
     let cached = saved
         .as_ref()
         .filter(|(workspace, _)| workspace == &key.workspace)
         .and_then(|(_, labels)| labels.get(&key.session.0))
         .cloned();
-    state
-        .model
-        .with_untracked(|model| octarium_ui_sessions::tab::CloseHost {
-            title: model.session_tab_label(key, cached.as_ref()).0,
-            state: model
-                .sessions
-                .iter()
-                .find(|row| &row.key == key)
-                .map(|row| row.state.clone()),
-        })
-}
-
-fn session_requirement(state: &ViewState, identity: &dyn Any) -> Option<CloseKind> {
-    let key = identity.downcast_ref::<octarium_api::SessionKey>()?;
-    let host = session_host(state, key);
-    state
-        .close_kind_sources
-        .close_kind("session", identity, Some(&host))
-}
-
-fn session_snapshot(state: &ViewState, items: &[PaneItem]) -> Option<Box<dyn Any>> {
-    Some(Box::new(octarium_ui_sessions::tab::CloseSnapshot {
-        states: items
+    state.model.with_untracked(|model| {
+        let title = model.session_tab_label(key, cached.as_ref()).0;
+        let runtime = model
+            .sessions
             .iter()
-            .filter_map(session_key)
-            .filter_map(|key| {
-                state.model.with_untracked(|model| {
-                    model
-                        .sessions
-                        .iter()
-                        .find(|row| row.key == *key)
-                        .map(|row| row.state.clone())
-                })
-            })
-            .collect(),
-    }))
+            .find(|row| &row.key == key)
+            .map(|row| &row.state);
+        octarium_ui_sessions::tab::SessionTab::close_kind_for(runtime, &title)
+    })
 }
 
-fn session_key(item: &PaneItem) -> Option<&octarium_api::SessionKey> {
-    item.as_session()
+fn session_summary(state: &ViewState, pane: Option<&[PaneItem]>) -> Option<ClosePromptItem> {
+    use octarium_ui_sessions::tab::{CloseSnapshot, close_summary};
+    state.model.with_untracked(|model| {
+        let states = match pane {
+            Some(items) => items
+                .iter()
+                .filter_map(PaneItem::as_session)
+                .filter_map(|key| model.sessions.iter().find(|row| &row.key == key))
+                .map(|row| row.state.clone())
+                .collect(),
+            None => model.sessions.iter().map(|row| row.state.clone()).collect(),
+        };
+        close_summary(&CloseSnapshot { states })
+    })
 }
 
-fn terminal_requirement(state: &ViewState, identity: &dyn Any) -> Option<CloseKind> {
-    let request = identity.downcast_ref::<u64>()?;
-    let host = octarium_ui_terminal::view::CloseHost {
+fn terminal_requirement(state: &ViewState, item: &PaneItem) -> CloseKind {
+    let Some(request) = item.as_terminal() else {
+        return CloseKind::Direct;
+    };
+    octarium_ui_terminal::view::TerminalTab {
         projection: state
             .terminal_projection
-            .with_untracked(|projection| projection.get(request).cloned()),
+            .with_untracked(|projection| projection.get(&request).cloned()),
+        agent_kind: None,
+        status: None,
+        copy: None,
+    }
+    .close_kind()
+}
+
+fn terminal_summary(state: &ViewState, pane: Option<&[PaneItem]>) -> Option<ClosePromptItem> {
+    use octarium_ui_terminal::view::{CloseSnapshot, close_summary};
+    let snapshot = match pane {
+        Some(items) => CloseSnapshot {
+            tabs: state.terminal_projection.with_untracked(|projection| {
+                items
+                    .iter()
+                    .filter_map(PaneItem::as_terminal)
+                    .filter_map(|request| projection.get(&request))
+                    .map(|entry| entry.state.get_untracked())
+                    .collect()
+            }),
+            controllers: Vec::new(),
+        },
+        None => window_terminals(state),
     };
-    state
-        .close_kind_sources
-        .close_kind("terminal", identity, Some(&host))
+    close_summary(&snapshot)
 }
 
-fn terminal_snapshot(state: &ViewState, items: &[PaneItem]) -> Option<Box<dyn Any>> {
-    Some(Box::new(octarium_ui_terminal::view::CloseSnapshot {
-        tabs: items
-            .iter()
-            .filter_map(|item| {
-                let request = item.as_terminal()?;
-                state.terminal_projection.with_untracked(|projection| {
-                    projection.get(&request).map(|p| p.state.get_untracked())
-                })
-            })
-            .collect(),
-        controllers: Vec::new(),
-    }))
-}
-
-fn file_requirement(state: &ViewState, identity: &dyn Any) -> Option<CloseKind> {
-    let host = octarium_ui_files::view::files::CloseHost {
+fn file_requirement(state: &ViewState, item: &PaneItem) -> CloseKind {
+    let Some(file) = item.as_file() else {
+        return CloseKind::Direct;
+    };
+    octarium_ui_files::view::files::FileTab {
+        file,
         label: file_label(state),
         connected: state.connection.is_some(),
-    };
-    state
-        .close_kind_sources
-        .close_kind("file", identity, Some(&host))
+        copy: None,
+    }
+    .close_kind()
 }
 
-fn file_snapshot(state: &ViewState, items: &[PaneItem]) -> Option<Box<dyn Any>> {
-    let label = file_label(state);
-    Some(Box::new(octarium_ui_files::view::files::CloseSnapshot {
-        documents: items
-            .iter()
-            .map(|item| {
-                item.as_file().is_some_and(|file| {
-                    label.as_ref().is_some_and(|label| {
-                        label.dirty
-                            && state
-                                .model
-                                .with_untracked(|model| model.active_file.as_ref() == Some(file))
+fn file_summary(state: &ViewState, pane: Option<&[PaneItem]>) -> Option<ClosePromptItem> {
+    use octarium_ui_files::view::files::{CloseSnapshot, close_summary};
+    let documents = match pane {
+        Some(items) => {
+            let dirty = file_label(state).is_some_and(|label| label.dirty);
+            state.model.with_untracked(|model| {
+                items
+                    .iter()
+                    .map(|item| {
+                        dirty
+                            && item
+                                .as_file()
+                                .is_some_and(|file| model.active_file.as_ref() == Some(file))
                     })
-                })
+                    .collect()
             })
-            .collect(),
-    }))
+        }
+        None => window_documents(state),
+    };
+    close_summary(&CloseSnapshot { documents })
 }

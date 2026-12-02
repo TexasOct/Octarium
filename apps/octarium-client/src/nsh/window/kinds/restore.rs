@@ -7,60 +7,7 @@ use crate::nsh::window::{
     pane::{item::PaneItem, placement::ResourceIdentity},
 };
 
-pub(crate) struct KindRestore {
-    pub(crate) id: &'static str,
-    pub(crate) selection: fn(&ViewState, &PaneItem) -> bool,
-    pub(crate) host: fn(&ViewState, &PaneItem, &WorkspaceKey),
-}
-
-pub(crate) fn all() -> Vec<KindRestore> {
-    vec![
-        KindRestore {
-            id: "session",
-            selection: session_selection,
-            host: session_host,
-        },
-        KindRestore {
-            id: "file",
-            selection: no_selection,
-            host: file_host,
-        },
-        KindRestore {
-            id: "terminal",
-            selection: no_selection,
-            host: terminal_host,
-        },
-    ]
-}
-
-#[derive(Default)]
-pub(crate) struct TabRestores(Vec<KindRestore>);
-
-impl TabRestores {
-    pub(crate) fn new() -> Self {
-        Self(all())
-    }
-
-    /// True when the kind restored the leaf's primary state itself.
-    pub(crate) fn selection(&self, state: &ViewState, item: &PaneItem) -> bool {
-        self.0
-            .iter()
-            .find(|restore| restore.id == item.kind())
-            .is_some_and(|restore| (restore.selection)(state, item))
-    }
-
-    pub(crate) fn host(&self, state: &ViewState, item: &PaneItem, workspace: &WorkspaceKey) {
-        if let Some(restore) = self.0.iter().find(|restore| restore.id == item.kind()) {
-            (restore.host)(state, item, workspace);
-        }
-    }
-}
-
-fn no_selection(_: &ViewState, _: &PaneItem) -> bool {
-    false
-}
-
-fn session_selection(state: &ViewState, item: &PaneItem) -> bool {
+pub(super) fn session_selection(state: &ViewState, item: &PaneItem) -> bool {
     let Some(key) = item.as_session() else {
         return false;
     };
@@ -72,7 +19,7 @@ fn session_selection(state: &ViewState, item: &PaneItem) -> bool {
     true
 }
 
-fn session_host(state: &ViewState, item: &PaneItem, _: &WorkspaceKey) {
+pub(super) fn session_host(state: &ViewState, item: &PaneItem, _: &WorkspaceKey) {
     let Some(key) = item.as_session() else {
         return;
     };
@@ -87,7 +34,7 @@ fn session_host(state: &ViewState, item: &PaneItem, _: &WorkspaceKey) {
     state.topology.update(|tree| tree.focus(active));
 }
 
-fn file_host(state: &ViewState, item: &PaneItem, workspace: &WorkspaceKey) {
+pub(super) fn file_host(state: &ViewState, item: &PaneItem, workspace: &WorkspaceKey) {
     let Some(file) = item.as_file() else {
         return;
     };
@@ -108,7 +55,7 @@ fn file_host(state: &ViewState, item: &PaneItem, workspace: &WorkspaceKey) {
     }
 }
 
-fn terminal_host(state: &ViewState, item: &PaneItem, workspace: &WorkspaceKey) {
+pub(super) fn terminal_host(state: &ViewState, item: &PaneItem, workspace: &WorkspaceKey) {
     let Some(request) = item.as_terminal() else {
         return;
     };

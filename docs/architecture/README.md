@@ -140,6 +140,10 @@ daemon 工作线程完成。UI 帧内不存在服务锁。
 | `octarium-ui-subagents` | 子代理库存与子会话阅读 |
 | `octarium-i18n` | 类型化消息与 Fluent 目录 |
 
+## 客户端窗口与 UI 模块
+
+窗口声明、宿主事件路由和页面接入步骤见 [窗口抽象、事件路由与 UI 模块接入](window-and-events.md)。
+
 ## 模块注册
 
 模块名等于文件名：`mod foo;` 与 `foo.rs` 并列，目录模块用 `foo/mod.rs`。`#[path]`

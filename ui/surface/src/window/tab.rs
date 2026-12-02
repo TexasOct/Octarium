@@ -57,51 +57,6 @@ pub trait TabKind {
     }
 }
 
-/// The registered tab kinds, keyed by identity id.
-#[derive(Default)]
-pub struct TabKinds {
-    kinds: Vec<(&'static str, &'static dyn TabKind)>,
-}
-
-impl TabKinds {
-    pub fn register(&mut self, kind: &'static dyn TabKind) {
-        self.kinds.push((kind.id(), kind));
-    }
-
-    pub fn tab<'a>(
-        &self,
-        id: &'static str,
-        identity: &'a dyn std::any::Any,
-        host: Option<Box<dyn std::any::Any>>,
-    ) -> Option<Box<dyn Tab + 'a>> {
-        self.kind(id).and_then(|kind| kind.tab(identity, host))
-    }
-
-    fn kind(&self, id: &str) -> Option<&'static dyn TabKind> {
-        self.kinds
-            .iter()
-            .find(|(key, _)| *key == id)
-            .map(|(_, kind)| *kind)
-    }
-
-    /// Unknown kinds keep the conservative behavior: persisted, backend-bound.
-    pub fn persisted(&self, id: &str) -> bool {
-        self.kind(id).is_none_or(|kind| kind.persisted())
-    }
-
-    pub fn requires_backend(&self, id: &str) -> bool {
-        self.kind(id).is_none_or(|kind| kind.requires_backend())
-    }
-
-    pub fn native_body(&self, id: &str) -> Option<&'static str> {
-        self.kind(id).and_then(|kind| kind.native_body())
-    }
-
-    pub fn merge_key(&self, id: &str, identity: &dyn std::any::Any) -> Option<String> {
-        self.kind(id).and_then(|kind| kind.merge_key(identity))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::any::Any;
@@ -152,19 +107,12 @@ mod tests {
     }
 
     #[test]
-    fn a_registered_kind_builds_from_its_own_identity_and_host() {
-        let mut kinds = TabKinds::default();
-        kinds.register(&Kind);
+    fn kind_builds_from_its_own_identity_and_host() {
         let identity = Identity("id");
-        let host = Host("host");
-        let tab = kinds
-            .tab("demo", &identity, Some(Box::new(host)))
-            .expect("registered");
+        let tab = Kind
+            .tab(&identity, Some(Box::new(Host("host"))))
+            .expect("typed input");
         assert_eq!(tab.title(), "demo");
-        assert!(
-            kinds
-                .tab("missing", &identity, Some(Box::new(Host("host"))))
-                .is_none()
-        );
+        assert!(Kind.tab(&0_u64, Some(Box::new(Host("host")))).is_none());
     }
 }

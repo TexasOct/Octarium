@@ -27,41 +27,6 @@ fn unknown_close_keeps_the_original_and_does_not_admit_a_replacement() {
     assert!(queue.requests.is_empty());
 }
 
-struct Summary(&'static str);
-
-impl CloseSummary for Summary {
-    fn id(&self) -> &'static str {
-        self.0
-    }
-
-    fn row(&self, count: usize) -> Option<ClosePromptItem> {
-        (count > 0).then(|| ClosePromptItem {
-            icon: self.0,
-            label: UiText::verbatim(count.to_string()),
-            danger: false,
-        })
-    }
-}
-
-#[test]
-fn summary_keeps_registration_order_and_omits_empty_groups() {
-    let mut groups = CloseGroups::default();
-    groups.register(&Summary("files"));
-    groups.register(&Summary("sessions"));
-    groups.register(&Summary("terminals"));
-    let rows = groups.rows_for(|id| match id {
-        "files" => 2,
-        "terminals" => 1,
-        _ => 0,
-    });
-    assert_eq!(
-        rows.iter().map(|row| row.icon).collect::<Vec<_>>(),
-        ["files", "terminals"]
-    );
-    assert_eq!(rows[0].label, UiText::verbatim("2"));
-    assert_eq!(rows[1].label, UiText::verbatim("1"));
-}
-
 #[test]
 fn save_decisions_sort_before_process_closes() {
     let mut kinds = [

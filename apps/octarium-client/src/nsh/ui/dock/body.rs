@@ -4,9 +4,7 @@ use std::rc::Rc;
 
 use nsh_core::prelude::*;
 
-use crate::nsh::window::{
-    ViewState, pane::item::PaneItem, pane::projection::Pane, tab_body::TabCopy,
-};
+use crate::nsh::window::{ViewState, kinds::TabCopy, pane::item::PaneItem, pane::projection::Pane};
 
 /// Build the Git window body for `item`, mounting its registered Dock page.
 pub(in crate::nsh) fn git(state: ViewState, item: PaneItem, copy: TabCopy) -> AnyElement {

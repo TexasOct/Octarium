@@ -29,64 +29,12 @@ pub(crate) enum PollResult {
     Failed(String),
 }
 
-pub(crate) struct KindPreparation {
-    pub(crate) id: &'static str,
-    pub(crate) prepare:
-        fn(&ViewState, &Capture, LeafId, Option<Edge>, Option<usize>) -> Preparation,
-    pub(crate) poll: fn(&ViewState, &dyn Any, &Capture) -> PollResult,
-}
-
-#[derive(Default)]
-pub(crate) struct TabPreparations(Vec<KindPreparation>);
-
-impl TabPreparations {
-    pub(crate) fn new() -> Self {
-        Self(vec![KindPreparation {
-            id: "file",
-            prepare: file_prepare,
-            poll: file_poll,
-        }])
-    }
-
-    pub(in crate::nsh::window) fn prepare(
-        &self,
-        state: &ViewState,
-        capture: &Capture,
-        target: LeafId,
-        edge: Option<Edge>,
-        index: Option<usize>,
-    ) -> Preparation {
-        let Some(item) = &capture.item else {
-            return Preparation::Ready;
-        };
-        self.0
-            .iter()
-            .find(|prepare| prepare.id == item.kind())
-            .map_or(Preparation::Ready, |prepare| {
-                (prepare.prepare)(state, capture, target, edge, index)
-            })
-    }
-
-    pub(in crate::nsh::window) fn poll(
-        &self,
-        state: &ViewState,
-        activation: &Activation,
-    ) -> PollResult {
-        self.0
-            .iter()
-            .find(|prepare| prepare.id == activation.kind)
-            .map_or(PollResult::Ready, |prepare| {
-                (prepare.poll)(state, activation.pending.as_ref(), &activation.capture)
-            })
-    }
-}
-
 struct FileActivation {
     editor: Editor,
     ticket: ActivationTicket,
 }
 
-fn file_prepare(
+pub(super) fn file_prepare(
     state: &ViewState,
     capture: &Capture,
     target: LeafId,
@@ -130,7 +78,7 @@ fn file_prepare(
     Preparation::Waiting
 }
 
-fn file_poll(_: &ViewState, pending: &dyn Any, capture: &Capture) -> PollResult {
+pub(super) fn file_poll(_: &ViewState, pending: &dyn Any, capture: &Capture) -> PollResult {
     let Some(active) = pending.downcast_ref::<FileActivation>() else {
         return PollResult::Failed("File activation state mismatch".into());
     };
@@ -215,7 +163,7 @@ pub(crate) fn capture(state: &ViewState, item: &PaneItem) -> Option<ResourcePlac
             // a drag carries, so a retarget moves the same window.
             ResourceIdentity::Dock {
                 kind: item.kind(),
-                key: state.tab_kinds.merge_key(item.kind(), item.identity())?,
+                key: super::merge_key(item.kind(), item.identity())?,
             }
         };
         Some(ResourcePlacementId {

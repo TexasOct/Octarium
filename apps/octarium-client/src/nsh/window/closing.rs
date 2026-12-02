@@ -1,7 +1,8 @@
 //! Window-retained close operations, independent of the mounted pane body.
 mod kinds;
-mod targets;
-pub(crate) use targets::CloseTargets;
+pub(crate) use kinds::{CloseBehavior, FILE_CLOSE, SESSION_CLOSE, TERMINAL_CLOSE};
+
+use super::kinds as tab_kinds;
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -25,28 +26,8 @@ use super::{
 
 pub(crate) type CloseQueue = octarium_ui_surface::window::close::CloseQueue<CloseCapture>;
 
-/// Registered close behavior per native kind. Mechanisms keep no kind names.
-#[derive(Default)]
-pub(crate) struct CloseKinds(Vec<kinds::KindCloser>);
-
-impl CloseKinds {
-    pub(crate) fn new() -> Self {
-        Self(kinds::all())
-    }
-
-    fn for_identity(&self, identity: &ResourceIdentity) -> Option<&kinds::KindCloser> {
-        self.0.iter().find(|closer| closer.id == identity.kind())
-    }
-
-    fn order(&self, identity: &ResourceIdentity) -> CloseOrder {
-        self.for_identity(identity)
-            .map_or(CloseOrder::Process, |closer| closer.order)
-    }
-
-    fn checkpoint(&self, identity: &ResourceIdentity) -> bool {
-        self.for_identity(identity)
-            .is_some_and(|closer| closer.checkpoint)
-    }
+fn close_order(identity: &ResourceIdentity) -> CloseOrder {
+    tab_kinds::closer(identity.kind()).map_or(CloseOrder::Process, |closer| closer.order)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -124,8 +105,6 @@ struct WindowCloseCopy {
 /// Assesses a window-wide close without knowing which window action asked:
 /// the caller supplies the prompt copy, the tabs supply the live state.
 fn assess_window_close(state: &ViewState, copy: WindowCloseCopy) -> CloseKind {
-    let snapshots = state.close_targets.window_snapshots(state);
-
     let pending_close = state.closes.with_untracked(|q| {
         q.requests
             .iter()
@@ -134,7 +113,7 @@ fn assess_window_close(state: &ViewState, copy: WindowCloseCopy) -> CloseKind {
     let creating_workspace =
         state.first_send_pending() || state.workspace_creation.with_untracked(|c| c.is_some());
 
-    let mut items = state.close_groups.rows(&snapshots);
+    let mut items = tab_kinds::close_rows(state, None);
     if creating_workspace {
         items.push(ClosePromptItem {
             icon: "loader-circle",
@@ -199,7 +178,7 @@ impl ViewState {
                 remaining.push(resource);
             }
         }
-        remaining.sort_by_key(|(_, r)| self.close_kinds.order(r));
+        remaining.sort_by_key(|(_, r)| close_order(r));
         self.close_jobs.borrow_mut().push(Job {
             id,
             capture,
@@ -293,10 +272,10 @@ impl ViewState {
             let Some((workspace, identity)) = job.remaining.pop() else {
                 let resolved = pane.resolve_close(job.id, &job.capture);
                 if resolved
-                    && job
-                        .completed
-                        .iter()
-                        .any(|resource| self.close_kinds.checkpoint(&resource.identity))
+                    && job.completed.iter().any(|resource| {
+                        tab_kinds::closer(resource.identity.kind())
+                            .is_some_and(|closer| closer.checkpoint)
+                    })
                     && let Some(checkpoint) = self.layout_checkpoint.borrow().as_ref()
                 {
                     checkpoint();
@@ -308,7 +287,7 @@ impl ViewState {
                 identity: identity.clone(),
             };
             let admitted: Result<Option<CloseHandle>, String> =
-                match self.close_kinds.for_identity(&identity) {
+                match tab_kinds::closer(identity.kind()) {
                     Some(closer) => (closer.admit)(connection, job.id, &workspace, &identity),
                     None => Err("Unsupported close kind".to_owned()),
                 };
@@ -406,10 +385,6 @@ mod order_tests {
     use octarium_domain::workspace::WorkspaceFileId;
 
     use super::*;
-
-    fn close_order(identity: &ResourceIdentity) -> CloseOrder {
-        CloseKinds::new().order(identity)
-    }
 
     /// A window close must offer unsaved-file decisions before it stops any
     /// session or terminal process.

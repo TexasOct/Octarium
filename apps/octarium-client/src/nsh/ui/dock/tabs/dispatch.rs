@@ -19,7 +19,6 @@ pub(super) struct Context<'a> {
     )>,
     pub(super) file_label: Option<&'a FileTabLabel>,
     pub(super) terminals: Signal<HashMap<u64, Projection>>,
-    pub(super) tab_kinds: &'a octarium_ui_surface::window::tab::TabKinds,
 }
 
 /// Build the tab from the registered kind, then hand back only the `Tab`
@@ -31,7 +30,7 @@ pub(super) fn tab<'a>(
 ) -> Option<Box<dyn Tab + 'a>> {
     // A Git tab carries its whole window identity; no host facts are needed.
     if item.as_git().is_some() {
-        return cx.tab_kinds.tab(item.kind(), item.identity(), None);
+        return crate::nsh::window::kinds::tab(item.kind(), item.identity(), None);
     }
     let host: Box<dyn std::any::Any> = if let Some(key) = item.as_session() {
         let cached = cx
@@ -69,7 +68,7 @@ pub(super) fn tab<'a>(
             copy: Some(cx.copy),
         })
     };
-    cx.tab_kinds.tab(item.kind(), item.identity(), Some(host))
+    crate::nsh::window::kinds::tab(item.kind(), item.identity(), Some(host))
 }
 
 pub(super) fn decoration(

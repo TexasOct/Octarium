@@ -1,12 +1,240 @@
-//! Composition root for built-in resource kinds.
-//!
-//! Behavior that reads an item's payload lives here, so drag, placement,
-//! closing and persistence can ask by kind id without matching the identity
-//! enum themselves.
-pub(crate) mod close;
-pub(crate) mod drag;
+//! Single registration table for built-in Dock tab behavior. The Shell owns
+//! dispatch and defaults; each hook keeps its resource-specific implementation.
+mod close;
+pub(super) mod drag;
 pub(crate) mod pane;
 pub(crate) mod persistence;
-pub(crate) mod primary;
-pub(crate) mod restore;
-pub(crate) mod select;
+mod primary;
+mod restore;
+mod select;
+
+use std::{any::Any, cell::RefCell, rc::Rc};
+
+use nsh_core::prelude::{AnyElement, ReadSignal};
+use octarium_api::WorkspaceKey;
+use octarium_ui_surface::{
+    dock::tiling::{Edge, LeafId},
+    window::{
+        close::{CloseKind, ClosePromptItem},
+        tab::{Tab, TabKind},
+    },
+};
+
+use super::{
+    ViewState,
+    closing::{CloseBehavior, FILE_CLOSE, SESSION_CLOSE, TERMINAL_CLOSE},
+    drag::{Activation, Capture},
+    pane::item::PaneItem,
+};
+use crate::nsh::ui::dock::body;
+
+pub(crate) use drag::{PollResult, Preparation};
+
+pub(crate) type TabCopy = ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>;
+type Body = fn(ViewState, PaneItem, TabCopy) -> AnyElement;
+type Select = fn(&ViewState, &PaneItem);
+type Primary = fn(&ViewState, Option<&WorkspaceKey>) -> Option<PaneItem>;
+type Logical = fn(&ViewState, &PaneItem) -> bool;
+type RestoreHost = fn(&ViewState, &PaneItem, &WorkspaceKey);
+type Prepare = fn(&ViewState, &Capture, LeafId, Option<Edge>, Option<usize>) -> Preparation;
+type Poll = fn(&ViewState, &dyn Any, &Capture) -> PollResult;
+
+struct DragBehavior {
+    prepare: Prepare,
+    poll: Poll,
+}
+
+struct TabBehavior {
+    tab: &'static dyn TabKind,
+    body: Option<Body>,
+    select: Option<Select>,
+    primary: Option<Primary>,
+    restore_selection: Option<Logical>,
+    restore_host: Option<RestoreHost>,
+    pre_close: Option<Logical>,
+    drag: Option<DragBehavior>,
+    close: Option<CloseBehavior>,
+}
+
+impl TabBehavior {
+    const fn new(tab: &'static dyn TabKind) -> Self {
+        Self {
+            tab,
+            body: None,
+            select: None,
+            primary: None,
+            restore_selection: None,
+            restore_host: None,
+            pre_close: None,
+            drag: None,
+            close: None,
+        }
+    }
+}
+
+// Declaration order also determines the session, terminal, file order in close summaries.
+const BUILT_INS: &[TabBehavior] = &[
+    TabBehavior {
+        select: Some(select::session),
+        primary: Some(primary::session),
+        restore_selection: Some(restore::session_selection),
+        restore_host: Some(restore::session_host),
+        close: Some(SESSION_CLOSE),
+        ..TabBehavior::new(&octarium_ui_sessions::tab::KIND)
+    },
+    TabBehavior {
+        select: Some(select::terminal),
+        restore_host: Some(restore::terminal_host),
+        close: Some(TERMINAL_CLOSE),
+        ..TabBehavior::new(&octarium_ui_terminal::view::KIND)
+    },
+    TabBehavior {
+        select: Some(select::file),
+        restore_host: Some(restore::file_host),
+        pre_close: Some(close::unopened_file),
+        drag: Some(DragBehavior {
+            prepare: drag::file_prepare,
+            poll: drag::file_poll,
+        }),
+        close: Some(FILE_CLOSE),
+        ..TabBehavior::new(&octarium_ui_files::view::files::KIND)
+    },
+    TabBehavior {
+        body: Some(body::git),
+        ..TabBehavior::new(&octarium_ui_git::view::git::tab::KIND)
+    },
+];
+
+fn behavior(kind: &str) -> Option<&'static TabBehavior> {
+    BUILT_INS.iter().find(|entry| entry.tab.id() == kind)
+}
+
+pub(crate) fn tab<'a>(
+    kind: &str,
+    identity: &'a dyn Any,
+    host: Option<Box<dyn Any>>,
+) -> Option<Box<dyn Tab + 'a>> {
+    behavior(kind)?.tab.tab(identity, host)
+}
+
+pub(crate) fn persisted(kind: &str) -> bool {
+    behavior(kind).is_none_or(|entry| entry.tab.persisted())
+}
+
+pub(crate) fn requires_backend(kind: &str) -> bool {
+    behavior(kind).is_none_or(|entry| entry.tab.requires_backend())
+}
+
+pub(crate) fn native_body(kind: &str) -> Option<&'static str> {
+    behavior(kind)?.tab.native_body()
+}
+
+pub(crate) fn merge_key(kind: &str, identity: &dyn Any) -> Option<String> {
+    behavior(kind)?.tab.merge_key(identity)
+}
+
+pub(crate) fn body(kind: &str) -> Option<Body> {
+    behavior(kind)?.body
+}
+
+pub(crate) fn selection(kind: &str) -> Option<Select> {
+    behavior(kind)?.select
+}
+
+pub(crate) fn primary(state: &ViewState, workspace: Option<&WorkspaceKey>) -> Option<PaneItem> {
+    BUILT_INS
+        .iter()
+        .filter_map(|entry| entry.primary)
+        .find_map(|primary| primary(state, workspace))
+}
+
+pub(crate) fn is_primary(kind: &str) -> bool {
+    behavior(kind).is_some_and(|entry| entry.primary.is_some())
+}
+
+pub(crate) fn restore_selection(state: &ViewState, item: &PaneItem) -> bool {
+    behavior(item.kind())
+        .and_then(|entry| entry.restore_selection)
+        .is_some_and(|restore| restore(state, item))
+}
+
+pub(crate) fn restore_host(state: &ViewState, item: &PaneItem, workspace: &WorkspaceKey) {
+    if let Some(restore) = behavior(item.kind()).and_then(|entry| entry.restore_host) {
+        restore(state, item, workspace);
+    }
+}
+
+pub(crate) fn pre_close(state: &ViewState, item: &PaneItem) -> bool {
+    behavior(item.kind())
+        .and_then(|entry| entry.pre_close)
+        .is_some_and(|close| close(state, item))
+}
+
+pub(crate) fn prepare(
+    state: &ViewState,
+    capture: &Capture,
+    target: LeafId,
+    edge: Option<Edge>,
+    index: Option<usize>,
+) -> Preparation {
+    capture
+        .item
+        .as_ref()
+        .and_then(|item| behavior(item.kind()))
+        .and_then(|entry| entry.drag.as_ref())
+        .map_or(Preparation::Ready, |drag| {
+            (drag.prepare)(state, capture, target, edge, index)
+        })
+}
+
+pub(crate) fn poll(state: &ViewState, activation: &Activation) -> PollResult {
+    behavior(activation.kind)
+        .and_then(|entry| entry.drag.as_ref())
+        .map_or(PollResult::Ready, |drag| {
+            (drag.poll)(state, activation.pending.as_ref(), &activation.capture)
+        })
+}
+
+pub(crate) fn closer(kind: &str) -> Option<&'static CloseBehavior> {
+    behavior(kind)?.close.as_ref()
+}
+
+pub(crate) fn close_requirement(state: &ViewState, item: &PaneItem) -> CloseKind {
+    closer(item.kind()).map_or(CloseKind::Direct, |close| (close.requirement)(state, item))
+}
+
+pub(crate) fn close_rows(state: &ViewState, pane: Option<&[PaneItem]>) -> Vec<ClosePromptItem> {
+    BUILT_INS
+        .iter()
+        .filter_map(|entry| entry.close.as_ref())
+        .filter_map(|close| (close.summary)(state, pane))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn built_in_close_kinds_follow_confirmation_row_order() {
+        let close_kinds: Vec<_> = BUILT_INS
+            .iter()
+            .filter(|entry| entry.close.is_some())
+            .map(|entry| entry.tab.id())
+            .collect();
+        assert_eq!(close_kinds, ["session", "terminal", "file"]);
+    }
+
+    #[test]
+    fn git_keeps_local_body_and_unknown_kinds_keep_conservative_defaults() {
+        assert!(body("git").is_some());
+        assert!(!persisted("git"));
+        assert!(!requires_backend("git"));
+        assert!(closer("git").is_none());
+        assert!(persisted("unknown"));
+        assert!(requires_backend("unknown"));
+        assert!(body("unknown").is_none());
+        assert!(selection("unknown").is_none());
+        assert!(closer("unknown").is_none());
+    }
+}

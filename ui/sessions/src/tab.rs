@@ -208,40 +208,26 @@ pub fn validate_session_title(name: &str) -> Result<(), RenameError> {
     Ok(())
 }
 
-/// This kind's row in a window close summary.
-pub struct Summary;
 /// What the window knows about sessions, for counting.
 pub struct CloseSnapshot {
     pub states: Vec<RuntimeState>,
 }
-impl octarium_ui_surface::window::close::CloseSummary for Summary {
-    fn id(&self) -> &'static str {
-        "session"
-    }
 
-    fn count(&self, snapshots: &dyn octarium_ui_surface::window::close::CloseSnapshots) -> usize {
-        snapshots
-            .snapshot(self.id())
-            .and_then(|snapshot| snapshot.downcast_ref::<CloseSnapshot>())
-            .map_or(0, |snapshot| {
-                snapshot
-                    .states
-                    .iter()
-                    .filter(|state| state.blocks_archive())
-                    .count()
-            })
-    }
-
-    fn row(&self, count: usize) -> Option<octarium_ui_surface::window::close::ClosePromptItem> {
-        (count > 0).then(|| octarium_ui_surface::window::close::ClosePromptItem {
-            icon: "message-square",
-            label: UiText::message(MessageId::WorkspaceCloseCountSessions)
-                .with_arg("count", UiValue::Unsigned(count as u64)),
-            danger: true,
-        })
-    }
+pub fn close_summary(
+    snapshot: &CloseSnapshot,
+) -> Option<octarium_ui_surface::window::close::ClosePromptItem> {
+    let count = snapshot
+        .states
+        .iter()
+        .filter(|state| state.blocks_archive())
+        .count();
+    (count > 0).then(|| octarium_ui_surface::window::close::ClosePromptItem {
+        icon: "message-square",
+        label: UiText::message(MessageId::WorkspaceCloseCountSessions)
+            .with_arg("count", UiValue::Unsigned(count as u64)),
+        danger: true,
+    })
 }
-pub const SUMMARY: Summary = Summary;
 
 /// Facts the window publishes to build a session tab.
 pub struct TabHost {
@@ -318,32 +304,6 @@ impl RenameCapture {
             && settings_agent == Some(self.agent.as_str())
     }
 }
-
-/// Facts the window publishes for a session's close consent.
-pub struct CloseHost {
-    /// The merged label the tab already shows.
-    pub title: String,
-    pub state: Option<RuntimeState>,
-}
-
-/// This kind's close-consent implementation.
-pub struct CloseSource;
-impl octarium_ui_surface::window::close::CloseKindSource for CloseSource {
-    fn id(&self) -> &'static str {
-        "session"
-    }
-
-    fn close_kind(
-        &self,
-        identity: &dyn std::any::Any,
-        host: Option<&dyn std::any::Any>,
-    ) -> Option<CloseKind> {
-        identity.downcast_ref::<octarium_api::SessionKey>()?;
-        let host = host?.downcast_ref::<CloseHost>()?;
-        Some(SessionTab::close_kind_for(host.state.as_ref(), &host.title))
-    }
-}
-pub const CLOSE_SOURCE: CloseSource = CloseSource;
 
 /// Confirmation copy for stopping a running session.
 pub fn session_close_prompt(title: &str) -> ClosePrompt {

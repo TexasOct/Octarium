@@ -39,12 +39,11 @@ pub(in crate::nsh::ui) fn pane_card(
     let back_copy = copy;
     // A registered kind may render its whole tab body inside the dock.
     let selected_item = pane.selected();
-    let tab_bodies = state.tab_bodies.clone();
     let has_body = computed(move || {
         selected_item.with(|selected| {
             selected
                 .as_ref()
-                .is_some_and(|item| tab_bodies.has(item.kind()))
+                .is_some_and(|item| crate::nsh::window::kinds::body(item.kind()).is_some())
         })
     });
     let body_state = state.clone();
@@ -123,9 +122,7 @@ pub(in crate::nsh::ui) fn pane_card(
                 let item = selected_item
                     .get_untracked()
                     .expect("a selected tab with a registered body");
-                let body = body_state
-                    .tab_bodies
-                    .body(item.kind())
+                let body = crate::nsh::window::kinds::body(item.kind())
                     .expect("the registered body for this kind");
                 body(body_state.clone(), item, copy)
             },
