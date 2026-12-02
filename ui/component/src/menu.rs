@@ -182,6 +182,24 @@ pub fn fit_menu_body(content_height: Signal<Option<f32>>) -> View {
         })
 }
 
+/// The room the reported viewport leaves along one axis, less its inset.
+///
+/// The report is the size of the window the host draws the app in. A host that
+/// draws the app in a window of its own reports something else instead — the
+/// GPUI Fast host reports the invisible 1 × 1 point runner window it hosts the
+/// engine in, or nothing before that lays out — so a popup clamped to it would
+/// collapse to its own padding. Room that no menu fits in bounds nothing:
+/// `None` leaves the caller's own limits in charge instead.
+fn room(axis: f32, floor: f32) -> Option<f32> {
+    let room = axis - dimension::COMPOSER_POPUP_VIEWPORT_INSET;
+    (room.is_finite() && room >= floor).then_some(room)
+}
+
+/// `limit`, unless the viewport is narrower and still wide enough for a menu.
+fn popup_width(limit: f32) -> f32 {
+    room(window().width.0, dimension::MENU_MIN_WIDTH).map_or(limit, |room| limit.min(room))
+}
+
 /// Unified menu surface clamped to the active window viewport.
 pub fn fit_menu_popup_style(
     style: nsh_core::element::StyleRefinement,
@@ -192,22 +210,13 @@ pub fn fit_menu_popup_style(
     let chrome = 2.0 * (dimension::COMPOSER_POPUP_INSET + dimension::BORDER);
     style
         .modern_menu_card()
-        .min_w(move || {
-            let viewport_max =
-                (window().width.0 - dimension::COMPOSER_POPUP_VIEWPORT_INSET).max(0.0);
-            px(min_width.min(viewport_max))
-        })
-        .max_w(move || {
-            let viewport_max =
-                (window().width.0 - dimension::COMPOSER_POPUP_VIEWPORT_INSET).max(0.0);
-            px(max_width.min(viewport_max))
-        })
+        .min_w(move || px(popup_width(min_width)))
+        .max_w(move || px(popup_width(max_width)))
         .min_h(move || {
-            let viewport_max =
-                (window().height.0 - dimension::COMPOSER_POPUP_VIEWPORT_INSET).max(0.0);
-            px(content_height
-                .get()
-                .map_or(0.0, |h| (h + chrome).min(viewport_max)))
+            px(content_height.get().map_or(0.0, |height| {
+                let natural = height + chrome;
+                room(window().height.0, 0.0).map_or(natural, |room| natural.min(room))
+            }))
         })
 }
 

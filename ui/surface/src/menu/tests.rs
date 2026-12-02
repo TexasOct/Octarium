@@ -142,12 +142,29 @@ fn ContextMenuFixture() -> impl IntoElement {
         )
 }
 
-#[test]
-fn fit_context_menu_expands_to_content_without_vertical_scroll_overflow() {
+/// What the fixture's context menu mounted: every frame, its scroll content
+/// sizes, and its scroll hosts.
+struct OpenMenu {
+    frames: HashMap<NodeId, nsh_core::Bounds<Points>>,
+    contents: HashMap<NodeId, Size<Points>>,
+    scrolls: Vec<NodeId>,
+}
+
+impl OpenMenu {
+    /// The menu's scroll host, its frame, and the content size in it.
+    fn menu(&self) -> (nsh_core::Bounds<Points>, Size<Points>) {
+        let scroll = *self.scrolls.last().expect("menu scroll host");
+        (self.frames[&scroll], self.contents[&scroll])
+    }
+}
+
+/// Opens the fixture's context menu with `window` as the platform's report of
+/// the window the app is drawn in.
+fn open_context_menu(window: Size<Points>) -> OpenMenu {
     let size = Size::new(px(800.0), px(600.0));
     let mut core = Core::new(ApproxTextEngine, size);
     core.set_environment(nsh_core::element::Environment {
-        window: size,
+        window,
         ..Default::default()
     });
     core.set_components(nsh_base::registry());
@@ -218,9 +235,16 @@ fn fit_context_menu_expands_to_content_without_vertical_scroll_overflow() {
             collect(batch, &mut None);
         }
     }
-    let scroll_id = *scroll_nodes.last().expect("menu scroll host");
-    let frame = frames[&scroll_id];
-    let content = scroll_contents[&scroll_id];
+    OpenMenu {
+        frames,
+        contents: scroll_contents,
+        scrolls: scroll_nodes,
+    }
+}
+
+#[test]
+fn fit_context_menu_expands_to_content_without_vertical_scroll_overflow() {
+    let (frame, content) = open_context_menu(Size::new(px(800.0), px(600.0))).menu();
     assert!(
         frame.size.width.0 > dimension::MENU_MIN_WIDTH,
         "menu should expand past min width to fit branch metadata: {frame:?}"
@@ -232,5 +256,27 @@ fn fit_context_menu_expands_to_content_without_vertical_scroll_overflow() {
     assert!(
         content.height.0 <= frame.size.height.0 + 0.01,
         "menu scroll content must fit inside viewport without scrolling: content={content:?}, frame={frame:?}"
+    );
+}
+
+/// The GPUI Fast host draws the app in a window root of its own and reports its
+/// invisible 1 × 1 point runner window as the viewport instead. The menu must
+/// keep its designed width there, not shrink to the card's own padding.
+#[test]
+fn fit_context_menu_keeps_its_width_when_the_host_reports_a_runner_window() {
+    let (frame, content) = open_context_menu(Size::new(px(1.0), px(1.0))).menu();
+    let narrowest =
+        dimension::MENU_MIN_WIDTH - 2.0 * (dimension::COMPOSER_POPUP_INSET + dimension::BORDER);
+    assert!(
+        frame.size.width.0 >= narrowest - 0.5,
+        "a viewport that cannot bound a menu must not squeeze it: {frame:?}"
+    );
+    assert!(
+        frame.size.width.0 <= 360.0,
+        "menu should respect max width cap: {frame:?}"
+    );
+    assert!(
+        content.width.0 <= frame.size.width.0 + 0.01,
+        "menu content must fit across the viewport: content={content:?}, frame={frame:?}"
     );
 }
