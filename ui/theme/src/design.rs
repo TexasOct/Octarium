@@ -116,20 +116,20 @@ pub enum ColorRole {
 /// The preview's semantic palette, with no per-feature color literals.
 pub const fn color(role: ColorRole) -> ColorPair {
     let (light, dark) = match role {
-        ColorRole::Shell => (0xf2f3f5, 0x191b1c),
-        ColorRole::Pane => (0xffffff, 0x101214),
-        ColorRole::Chrome => (0xf9fafb, 0x1d2022),
-        ColorRole::Inset => (0xf3f4f6, 0x24282a),
-        ColorRole::Raised => (0xe4e6ea, 0x31363a),
-        ColorRole::Hover => (0xebedf0, 0x272c2f),
-        ColorRole::Text => (0x18191b, 0xffffff),
-        ColorRole::Body => (0x373a40, 0xffffff),
-        ColorRole::ReadingHeading | ColorRole::TabActive => (0x18191b, 0xffffff),
-        ColorRole::InlineCode | ColorRole::ReplyActionHover => (0x272b33, 0xffffff),
+        ColorRole::Shell => (0xeceef2, 0x1b1d23),
+        ColorRole::Pane => (0xffffff, 0x111317),
+        ColorRole::Chrome => (0xf7f8fa, 0x1e2128),
+        ColorRole::Inset => (0xf4f6fa, 0x17191f),
+        ColorRole::Raised => (0xe8ebf0, 0x292d37),
+        ColorRole::Hover => (0xeef1f6, 0x20232b),
+        ColorRole::Text => (0x0f141e, 0xffffff),
+        ColorRole::Body => (0x161c28, 0xffffff),
+        ColorRole::ReadingHeading | ColorRole::TabActive => (0x0f141e, 0xffffff),
+        ColorRole::InlineCode | ColorRole::ReplyActionHover => (0x161c28, 0xffffff),
         ColorRole::ReplyAction | ColorRole::TabInactive | ColorRole::SidebarGroup => {
-            (0x5d6169, 0xffffff)
+            (0x686e7a, 0xffffff)
         }
-        ColorRole::Muted => (0x5d6169, 0xffffff),
+        ColorRole::Muted => (0x6c727e, 0xffffff),
         ColorRole::Quiet => (0x0f172a, 0xffffff),
         ColorRole::Border | ColorRole::SoftBorder | ColorRole::InputBorder => (0x0f172a, 0xffffff),
         ColorRole::Accent => (0x0a5ca8, 0x9bbfe0),
@@ -143,33 +143,33 @@ pub const fn color(role: ColorRole) -> ColorPair {
         ColorRole::SuccessSurface => (0xe7f1e8, 0x253b2b),
         ColorRole::Warning => (0x8a5a00, 0xe0b25a),
         ColorRole::Danger => (0xb03a30, 0xff9993),
-        ColorRole::OnDanger => (0xffffff, 0x18191b),
+        ColorRole::OnDanger => (0xffffff, 0x111317),
         ColorRole::DangerSurface => (0xfbe9e6, 0x462c2c),
         ColorRole::DangerWash => (0xdc2626, 0xef4444),
-        ColorRole::StopMark => (0x373a40, 0xffffff),
+        ColorRole::StopMark => (0x161c28, 0xffffff),
         // Git tints are their own family: a changed path stays legible on Pane,
         // Inset and Hover in both appearances, and the four kinds read apart at
         // a glance instead of collapsing into one amber warning.
-        ColorRole::GitAdded => (0x14713f, 0x7bd6a6),
-        ColorRole::GitModified => (0x8f5f00, 0xe3b341),
-        ColorRole::GitDeleted => (0xb4372c, 0xf28b82),
-        ColorRole::GitRenamed => (0x6639ba, 0xb69cf9),
-        ColorRole::GitConflict => (0xb93d0a, 0xf2915f),
+        ColorRole::GitAdded => (0x14723c, 0x52c47c),
+        ColorRole::GitModified => (0x905906, 0xe2b969),
+        ColorRole::GitDeleted => (0xb8323e, 0xe4757e),
+        ColorRole::GitRenamed => (0x673ab7, 0xc4a7f7),
+        ColorRole::GitConflict => (0xb83c0c, 0xf2915f),
         ColorRole::GitLaneBlue => (0x32649c, 0x8db6e2),
         ColorRole::GitLaneViolet => (0x704b9e, 0xbb9ce3),
         ColorRole::GitLaneGreen => (0x33704f, 0x86c4a2),
         ColorRole::GitLaneAmber => (0x975a26, 0xe1ad78),
         ColorRole::GitLaneCyan => (0x287482, 0x7cc6ce),
         ColorRole::GitLaneRose => (0x974b70, 0xd9a0bc),
-        ColorRole::Overlay => (0xffffff, 0x1d2022),
-        ColorRole::WindowEdge => (0xd5d8de, 0x383e42),
+        ColorRole::Overlay => (0xffffff, 0x1e2128),
+        ColorRole::WindowEdge => (0xdce0e8, 0x323640),
         ColorRole::UserMessage | ColorRole::UserMessageBorder => (0x0f172a, 0xffffff),
-        ColorRole::SecondaryControl => (0x373a40, 0xffffff),
+        ColorRole::SecondaryControl => (0x161c28, 0xffffff),
         ColorRole::AttachmentRemove => (0x0c0e12, 0x0c0e12),
         ColorRole::AttachmentRemoveInk => (0xffffff, 0xffffff),
         ColorRole::AttachmentRemoveHover => (0x292d35, 0x292d35),
-        ColorRole::Composer => (0xffffff, 0x1a1e20),
-        ColorRole::ComposerBorder => (0xd5d8de, 0x3e4549),
+        ColorRole::Composer => (0xffffff, 0x17191f),
+        ColorRole::ComposerBorder => (0xd2d7e0, 0x363a44),
     };
     ColorPair { light, dark }
 }
@@ -219,6 +219,8 @@ pub mod surfaces {
         Modal,
         DialogField,
         ToolGroup,
+        InputActive,
+        InputInactive,
     }
 
     #[derive(Clone, Copy, Debug, PartialEq)]
@@ -238,7 +240,9 @@ pub mod surfaces {
 
     pub(crate) const fn palette(mode: SurfaceMode, role: SurfaceRole, tint: f32) -> Palette {
         use SurfaceMode::{Solid, Vibrancy};
-        use SurfaceRole::{Canvas, Card, DialogField, Modal, Popover, Shell, ToolGroup};
+        use SurfaceRole::{
+            Canvas, Card, DialogField, InputActive, InputInactive, Modal, Popover, Shell, ToolGroup,
+        };
         let (light, dark) = match (mode, role) {
             (Solid, Shell) => (paint(0xeceef2, 1.0), paint(0x1b1d23, 1.0)),
             (Solid, Canvas) => (paint(0xffffff, 1.0), paint(0x111317, 1.0)),
@@ -248,6 +252,10 @@ pub mod surfaces {
             (Vibrancy, DialogField) => (paint(INK_LIGHT, 0.035), paint(INK_DARK, 0.04)),
             (Solid, ToolGroup) => (paint(0xf8f9fb, 1.0), paint(0x15171d, 1.0)),
             (Vibrancy, ToolGroup) => (paint(INK_LIGHT, 0.025), paint(INK_DARK, 0.03)),
+            (Solid, InputActive) => (paint(0xffffff, 1.0), paint(0x17191f, 1.0)),
+            (Vibrancy, InputActive) => (paint(0xffffff, 0.94), paint(INK_DARK, 0.038)),
+            (Solid, InputInactive) => (paint(0xf8f9fb, 1.0), paint(0x14161b, 1.0)),
+            (Vibrancy, InputInactive) => (paint(0xf8f9fc, 0.72), paint(INK_DARK, 0.02)),
             (Vibrancy, Shell) => {
                 let alpha = super::material::shell_opacity(tint);
                 (paint(0xf0f2f6, alpha), paint(0x22242a, alpha))
@@ -264,6 +272,8 @@ pub mod surfaces {
             (_, Popover | Modal) => (0.10, 0.11),
             (_, DialogField) => (0.11, 0.09),
             (_, ToolGroup) => (0.08, 0.065),
+            (_, InputActive) => (0.22, 0.16),
+            (_, InputInactive) => (0.09, 0.065),
         };
         Palette {
             fill: [light, dark],
@@ -344,27 +354,27 @@ pub mod surface {
     pub const WORKSPACE_SELECTED: [f32; 2] = [0.075, 0.075];
     pub const WORKSPACE_SELECTED_EDGE: [f32; 2] = [0.105, 0.09];
     pub const FOOTER_HOVER_EDGE: [f32; 2] = [0.12, 0.11];
-    pub const TAB_EDGE: [f32; 2] = [0.10, 0.10];
-    pub const TAB_INACTIVE_FILL: [f32; 2] = [0.035, 0.04];
-    pub const TAB_INACTIVE_EDGE: [f32; 2] = [0.06, 0.05];
-    pub const DRAWER_TAB_EDGE: [f32; 2] = [0.085, 0.08];
+    pub const TAB_EDGE: [f32; 2] = [0.11, 0.095];
+    pub const TAB_INACTIVE_FILL: [f32; 2] = [0.042, 0.05];
+    pub const TAB_INACTIVE_EDGE: [f32; 2] = [0.08, 0.065];
+    pub const DRAWER_TAB_EDGE: [f32; 2] = [0.11, 0.095];
     pub const CANVAS_RESIZE_HOVER: f32 = 0.36;
     pub const CANVAS_RESIZE_DRAG: f32 = 1.0;
-    pub const INLINE_CODE_FILL: [f32; 2] = [0.05, 0.065];
+    pub const INLINE_CODE_FILL: [f32; 2] = [0.055, 0.06];
     pub const TOOL_HOVER_EDGE: [f32; 2] = [0.105, 0.10];
-    pub const COMPOSER_IDLE_EDGE: [f32; 2] = [0.08, 0.06];
-    pub const COMPOSER_FOCUS_EDGE: [f32; 2] = [0.18, 0.13];
-    pub const COMPOSER_ACTION_FILL: [f32; 2] = [0.05, 0.055];
-    pub const COMPOSER_ACTION_EDGE: [f32; 2] = [0.10, 0.08];
+    pub const COMPOSER_IDLE_EDGE: [f32; 2] = [0.09, 0.065];
+    pub const COMPOSER_FOCUS_EDGE: [f32; 2] = [0.22, 0.16];
+    pub const COMPOSER_ACTION_FILL: [f32; 2] = [0.045, 0.05];
+    pub const COMPOSER_ACTION_EDGE: [f32; 2] = [0.11, 0.085];
     pub const COMPOSER_INACTIVE_INK: f32 = 0.55;
     pub const INSPECTOR_ACCENT_FILL: f32 = 0.16;
-    pub const TREE_GUIDE: [f32; 2] = [0.09, 0.06];
+    pub const TREE_GUIDE: [f32; 2] = [0.08, 0.065];
 
-    pub const GHOST_HOVER: [f32; 2] = [0.05, 0.06];
+    pub const GHOST_HOVER: [f32; 2] = [0.048, 0.055];
     pub const GROOVE: [f32; 2] = [0.035, 0.04];
     pub const ACTION_EDGE: [f32; 2] = [0.08, 0.07];
-    pub const ACTION_HOVER: [f32; 2] = [0.07, 0.08];
-    pub const ACTIVE_TAB: [f32; 2] = [0.075, 0.08];
+    pub const ACTION_HOVER: [f32; 2] = [0.085, 0.09];
+    pub const ACTIVE_TAB: [f32; 2] = [0.082, 0.095];
     pub const BADGE: [f32; 2] = [0.045, 0.05];
     pub const TOOL_HOVER: [f32; 2] = [0.04, 0.05];
     pub const MEDIA_EDGE: [f32; 2] = [0.10, 0.10];

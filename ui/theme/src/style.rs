@@ -666,17 +666,17 @@ pub fn settings_nav() -> nsh_base::ButtonElement {
         .py(px(dimension::SETTINGS_NAV_ROW_INSET_Y))
         .hover(|style| {
             style
-                .bg(color(ColorRole::Hover))
+                .bg(hover_surface())
                 .text_color(color(ColorRole::Text))
                 .selected(|style| {
                     style
-                        .bg(color(ColorRole::Raised))
+                        .bg(raised_surface())
                         .text_color(color(ColorRole::Text))
                 })
         })
         .selected_style(|style| {
             style
-                .bg(color(ColorRole::Raised))
+                .bg(raised_surface())
                 .text_color(color(ColorRole::Text))
                 .font_weight(weight::EMPHASIS)
         })
@@ -1367,12 +1367,22 @@ pub fn stop_action() -> nsh_base::ButtonElement {
     quiet_button()
         .size(px(dimension::COMPOSER_ACTION))
         .rounded_full()
-        .bg(color(ColorRole::Danger))
-        .text_color(color(ColorRole::OnDanger))
-        .hover(|s| s.opacity(0.88))
-        .active(|s| s.opacity(0.76))
-        .disabled_style(|s| s.opacity(0.45))
-        .child(icon("square").size(px(dimension::COMPOSER_ACTION_ICON)))
+        .bg(neutral(surface::COMPOSER_ACTION_FILL))
+        .border(px(dimension::BORDER))
+        .border_color(neutral(surface::COMPOSER_ACTION_EDGE))
+        .text_color(color(ColorRole::StopMark))
+        .hover(|s| {
+            s.bg(neutral(surface::ACTION_HOVER))
+                .text_color(color(ColorRole::Text))
+        })
+        .active(|s| s.bg(neutral(surface::GLASS_ACTIVE)))
+        .disabled_style(|s| s.opacity(disabled_opacity()))
+        .child(
+            view()
+                .size(px(dimension::COMPOSER_STOP_MARK))
+                .rounded(px(shape::STOP_MARK))
+                .bg(color(ColorRole::StopMark)),
+        )
 }
 
 /// Localized sidebar section copy, not a new hard-coded product string.
