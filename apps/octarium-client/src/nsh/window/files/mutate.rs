@@ -339,6 +339,9 @@ impl ViewState {
     }
 
     fn submit_file_rename(&self, mutation: FileMutation, new_name: String) {
+        if !self.owner.is_live() {
+            return;
+        }
         let FileMutation::Rename {
             token,
             scope,
@@ -360,23 +363,28 @@ impl ViewState {
             return;
         }
         let state = self.clone();
-        spawn(async move {
-            let result = connection
-                .rename_workspace_entry(&scope.workspace, &file_id, &new_name)
-                .await;
-            state.finish_tree_mutation(
-                token,
-                scope,
-                parent_key,
-                file_id,
-                is_directory,
-                restore_focus,
-                result.map(|_| ()),
-            );
+        self.owner.run(|| {
+            spawn(async move {
+                let result = connection
+                    .rename_workspace_entry(&scope.workspace, &file_id, &new_name)
+                    .await;
+                state.finish_tree_mutation(
+                    token,
+                    scope,
+                    parent_key,
+                    file_id,
+                    is_directory,
+                    restore_focus,
+                    result.map(|_| ()),
+                );
+            })
         });
     }
 
     pub(crate) fn confirm_file_delete(&self, original: &Rc<()>) {
+        if !self.owner.is_live() {
+            return;
+        }
         let Some(FileMutation::Delete {
             token,
             scope,
@@ -406,19 +414,21 @@ impl ViewState {
             return;
         }
         let state = self.clone();
-        spawn(async move {
-            let result = connection
-                .delete_workspace_entry(&scope.workspace, &file_id)
-                .await;
-            state.finish_tree_mutation(
-                token,
-                scope,
-                parent_key,
-                file_id,
-                is_directory,
-                restore_focus,
-                result,
-            );
+        self.owner.run(|| {
+            spawn(async move {
+                let result = connection
+                    .delete_workspace_entry(&scope.workspace, &file_id)
+                    .await;
+                state.finish_tree_mutation(
+                    token,
+                    scope,
+                    parent_key,
+                    file_id,
+                    is_directory,
+                    restore_focus,
+                    result,
+                );
+            })
         });
     }
 

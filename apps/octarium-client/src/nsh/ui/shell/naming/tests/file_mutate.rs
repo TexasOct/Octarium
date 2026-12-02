@@ -376,7 +376,15 @@ fn tab_rename_dialog_rejects_stale_callbacks_and_submits_once() {
     run(&mut ui, move |state| state.confirm_file_rename(&token));
     assert!(ui.has_test_id("shared-naming-dialog"));
     assert_eq!(renames.load(Ordering::SeqCst), 0);
-    ui.press("Save");
+    run(&mut ui, |state| {
+        let token = state.file_mutation.get_untracked().unwrap().token().clone();
+        let (listener, ()) = nsh_core::element::reactive::create_root(|| {
+            state.confirm_file_rename(&token);
+        });
+        // Drop the origin before the window pumps the asynchronous RPC.
+        listener.dispose();
+        assert!(!listener.is_live());
+    });
     pump_until(&mut ui, &mut harness, |ui| {
         !ui.has_test_id("shared-naming-dialog")
     });
