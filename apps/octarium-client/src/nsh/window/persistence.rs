@@ -731,18 +731,13 @@ impl ViewState {
                     .get(&(workspace.clone(), id))
                     .and_then(|d| d.selected.clone())
             });
-            owner.selected.set(
-                item.as_ref()
-                    .and_then(PaneItem::as_session)
-                    .filter(|key| {
-                        self.model
-                            .with_untracked(|m| m.sessions.iter().any(|row| &row.key == *key))
-                    })
-                    .cloned(),
-            );
-            owner
-                .session_surface
-                .set(item.as_ref().and_then(PaneItem::as_session).is_some());
+            let restored = item
+                .as_ref()
+                .is_some_and(|item| self.tab_restores.selection(&owner, item));
+            if !restored {
+                owner.selected.set(None);
+                owner.session_surface.set(false);
+            }
         }
     }
 
@@ -829,7 +824,7 @@ impl ViewState {
                 self.restore_leaf_selections(workspace);
             });
         }
-        self.restore_selected_hosts(model, workspace, leaves);
+        self.restore_selected_hosts(workspace, leaves);
     }
 
     fn session_restore_service<'a>(
@@ -1004,50 +999,12 @@ impl ViewState {
         })
     }
 
-    fn restore_selected_hosts(&self, model: &Model, workspace: &WorkspaceKey, leaves: Vec<LeafId>) {
-        // Only selected sessions need native hosts; background tabs stay logical.
+    fn restore_selected_hosts(&self, workspace: &WorkspaceKey, leaves: Vec<LeafId>) {
+        // Only the selected tab needs a native host; background tabs stay logical.
         for id in leaves {
             let owner = self.for_leaf(id.0);
-            match Pane::snapshot_selection(&owner) {
-                Some(item)
-                    if item.as_session().is_some()
-                        && model
-                            .sessions
-                            .iter()
-                            .any(|row| item.as_session() == Some(&row.key))
-                        && owner.selected_host().is_none() =>
-                {
-                    let key = item.as_session().cloned().unwrap();
-                    let active = self.topology.with_untracked(|tree| tree.active());
-                    owner.admit_session(key);
-                    self.topology.update(|tree| tree.focus(active));
-                }
-                Some(item) if item.as_file().is_some() => {
-                    let file = item.as_file().cloned().unwrap();
-                    if let Some(editor) = owner.file_editor(workspace) {
-                        let view = editor.view();
-                        let placed = self.placements.with_untracked(|p| p.resources.iter().any(|(r, leaf)| &r.workspace == workspace && *leaf == id && matches!(&r.identity, ResourceIdentity::File { file: known, incarnation } if known == &file && view.documents.iter().any(|d| d.file == file && d.incarnation == *incarnation))));
-                        if !placed && let Some(scope) = view.scope {
-                            owner.restore_selected_file(scope, file);
-                        }
-                    }
-                }
-                Some(item) if item.as_terminal().is_some() => {
-                    let request = item.as_terminal().unwrap();
-                    let placed = self.placements.with_untracked(|p| {
-                        p.resources.iter().any(|(r, leaf)| {
-                            &r.workspace == workspace
-                                && *leaf == id
-                                && matches!(r.identity, ResourceIdentity::Terminal { binding_request } if binding_request == request)
-                        })
-                    });
-                    if !placed {
-                        let active = self.topology.with_untracked(|tree| tree.active());
-                        owner.restore_pane_item(PaneItem::terminal(request));
-                        self.topology.update(|tree| tree.focus(active));
-                    }
-                }
-                _ => (),
+            if let Some(item) = Pane::snapshot_selection(&owner) {
+                self.tab_restores.host(&owner, &item, workspace);
             }
         }
     }

@@ -142,6 +142,7 @@ impl ViewState {
         tab_kinds.register(&octarium_ui_git::view::git::tab::KIND);
         let tab_selects = crate::nsh::window::kinds::select::TabSelects::new();
         let tab_primaries = crate::nsh::window::kinds::primary::TabPrimaries::new();
+        let tab_restores = crate::nsh::window::kinds::restore::TabRestores::new();
         let tab_closes = crate::nsh::window::kinds::close::TabCloses::new();
         let mut tab_bodies = crate::nsh::window::tab_body::TabBodies::default();
         tab_bodies.register("git", std::rc::Rc::new(crate::nsh::ui::dock::body::git));
@@ -154,6 +155,7 @@ impl ViewState {
             tab_bodies: Rc::new(tab_bodies),
             tab_selects: Rc::new(tab_selects),
             tab_primaries: Rc::new(tab_primaries),
+            tab_restores: Rc::new(tab_restores),
             tab_closes: Rc::new(tab_closes),
             selected_workspace,
             page: signal(Page::Workspace),

@@ -111,6 +111,7 @@ pub(crate) struct ViewState {
     pub(crate) tab_bodies: Rc<tab_body::TabBodies>,
     pub(crate) tab_selects: Rc<kinds::select::TabSelects>,
     pub(crate) tab_primaries: Rc<kinds::primary::TabPrimaries>,
+    pub(crate) tab_restores: Rc<kinds::restore::TabRestores>,
     pub(crate) tab_closes: Rc<kinds::close::TabCloses>,
     /// Dock navigation observes workspace changes, not transcript publications.
     pub(crate) selected_workspace: Memo<Option<octarium_api::WorkspaceKey>>,

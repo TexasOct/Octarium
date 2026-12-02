@@ -8,4 +8,5 @@ pub(crate) mod drag;
 pub(crate) mod pane;
 pub(crate) mod persistence;
 pub(crate) mod primary;
+pub(crate) mod restore;
 pub(crate) mod select;
