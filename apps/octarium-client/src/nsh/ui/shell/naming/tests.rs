@@ -539,16 +539,12 @@ fn session_form_keeps_composed_text_and_a_late_native_ack_hidden_without_optimis
     let commands = calls.lock().unwrap();
     assert_eq!(commands.len(), 1, "a hidden observer never replays");
     match &commands[0] {
-        Command::RenameSession {
+        Command::SetSessionTitle {
             session: sent,
             name,
-            expected_service,
-            expected_opening_incarnation,
         } => {
             assert_eq!(sent, &session.session);
-            assert_eq!(name, "拼");
-            assert_eq!(expected_service, &session.service);
-            assert_eq!(*expected_opening_incarnation, session.opening_incarnation);
+            assert_eq!(name.as_deref(), Some("拼"));
         }
         other => panic!("unexpected command {other:?}"),
     }

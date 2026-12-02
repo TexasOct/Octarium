@@ -705,43 +705,22 @@ pub(crate) fn session_model() -> (Snapshot, SessionCapture) {
         service: capture.service,
         session: key,
         opening_incarnation: 1,
-        agent: "pi".into(),
     };
     (model, capture)
 }
 
 #[test]
-fn session_capture_requires_exact_exposed_agent_and_original_observation() {
+fn session_capture_requires_original_observation_but_not_an_agent() {
     let (mut model, capture) = session_model();
     assert!(session_current(&capture, &model));
-    let mut codex = capture.clone();
-    codex.agent = "codex".into();
-    model
-        .session_tabs
-        .get_mut(&capture.session)
-        .unwrap()
-        .settings_agent = Some("codex".into());
-    assert!(
-        session_current(&codex, &model),
-        "both supported agents use the same caveat"
-    );
-    let mut acp = capture.clone();
-    acp.agent = "codex-acp".into();
-    assert!(
-        !session_current(&acp, &model),
-        "ACP Codex has no native rename lane"
-    );
     model
         .session_tabs
         .get_mut(&capture.session)
         .unwrap()
         .settings_agent = Some("codex-acp".into());
-    assert!(!session_current(&codex, &model));
-    model
-        .session_tabs
-        .get_mut(&capture.session)
-        .unwrap()
-        .settings_agent = Some("pi".into());
+    assert!(session_current(&capture, &model));
+    model.session_tabs.remove(&capture.session);
+    assert!(session_current(&capture, &model));
 
     let mut stale_request = capture.clone();
     stale_request.request += 1;
@@ -875,18 +854,17 @@ fn workspace_rename_rejects_ambiguous_rows_but_not_other_backends_names() {
 }
 
 #[test]
-fn session_reply_maps_only_a_native_applied_ack_to_completion() {
+fn session_reply_maps_a_registry_applied_receipt_to_completion() {
     assert_eq!(session_phase(Ok(RequestPoll::Pending)), Phase::Pending);
     assert_eq!(
         session_phase(Ok(RequestPoll::Ready(Ok(CommandResult::Applied {
-            revision: 0
+            revision: 9
         })))),
         Phase::Completed
     );
     let (_, capture) = model();
     let ambiguous = [
         receipt(&capture),
-        CommandResult::Applied { revision: 9 },
         CommandResult::SessionOpened(SessionKey {
             workspace: capture.workspace.clone(),
             session: octarium_domain::SessionId::new("other"),
@@ -926,7 +904,7 @@ fn session_reply_maps_only_a_native_applied_ack_to_completion() {
 }
 
 #[test]
-fn session_rename_uses_the_acquired_original_and_completes_only_on_native_ack() {
+fn session_rename_uses_the_acquired_original_and_completes_on_applied_receipt() {
     let calls = Arc::new(Mutex::new(Vec::new()));
     let captured = calls.clone();
     let peer = session_peer(move |request| {
@@ -940,7 +918,7 @@ fn session_rename_uses_the_acquired_original_and_completes_only_on_native_ack() 
             .unwrap()
             .push(Command::try_from(request.command).unwrap());
         Some(Outcome::Completed {
-            body: serde_json::to_value(WireCommandResult::Applied { revision: 0 }).unwrap(),
+            body: serde_json::to_value(WireCommandResult::Applied { revision: 9 }).unwrap(),
         })
     });
     let mut harness = Harness::new(peer.control.clone());
@@ -961,16 +939,9 @@ fn session_rename_uses_the_acquired_original_and_completes_only_on_native_ack() 
     let commands = calls.lock().unwrap();
     assert_eq!(commands.len(), 1);
     match &commands[0] {
-        Command::RenameSession {
-            session,
-            name,
-            expected_service,
-            expected_opening_incarnation,
-        } => {
+        Command::SetSessionTitle { session, name } => {
             assert_eq!(session, &capture.session);
-            assert_eq!(name, "Renamed");
-            assert_eq!(expected_service, &capture.service);
-            assert_eq!(*expected_opening_incarnation, capture.opening_incarnation);
+            assert_eq!(name.as_deref(), Some("Renamed"));
         }
         other => panic!("unexpected command {other:?}"),
     }

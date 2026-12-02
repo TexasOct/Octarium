@@ -13,14 +13,11 @@ struct Target {
 impl Target {
     fn capture(state: &ViewState, row: TabRow) -> Self {
         let rename = row.target.identity.as_ref().and_then(|id| {
-            state.model.with_untracked(|model| {
-                Some(crate::nsh::window::rename::SessionCapture {
-                    request: id.request,
-                    service: id.service.clone()?,
-                    session: id.key.clone(),
-                    opening_incarnation: id.incarnation?,
-                    agent: model.session_tabs.get(&id.key)?.settings_agent.clone()?,
-                })
+            Some(crate::nsh::window::rename::SessionCapture {
+                request: id.request,
+                service: id.service.clone()?,
+                session: id.key.clone(),
+                opening_incarnation: id.incarnation?,
             })
         });
         Self {

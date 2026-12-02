@@ -44,15 +44,7 @@ fn project_current(capture: &ProjectCapture, model: &Model) -> bool {
 }
 
 fn session_current(capture: &SessionCapture, model: &Model) -> bool {
-    capture.current(
-        model.request,
-        model.observed_scope(),
-        &model.sessions,
-        model
-            .session_tabs
-            .get(&capture.session)
-            .and_then(|tab| tab.settings_agent.as_deref()),
-    )
+    capture.current(model.request, model.observed_scope(), &model.sessions)
 }
 
 /// Bounded window-owned state: a transient menu must never own the form's signals.

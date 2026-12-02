@@ -418,15 +418,7 @@ pub(crate) fn validate_registry_name(name: &str) -> Result<(), NameError> {
 }
 
 fn session_current(capture: &SessionCapture, model: &Snapshot) -> bool {
-    capture.current(
-        model.request,
-        model.observed_scope(),
-        &model.sessions,
-        model
-            .session_tabs
-            .get(&capture.session)
-            .and_then(|tab| tab.settings_agent.as_deref()),
-    )
+    capture.current(model.request, model.observed_scope(), &model.sessions)
 }
 
 struct SessionOriginal {
@@ -546,9 +538,7 @@ impl Connection {
 fn session_phase(result: Result<RequestPoll<CommandResult>, octarium_api::BackendError>) -> Phase {
     match result {
         Ok(RequestPoll::Pending) => Phase::Pending,
-        // Applied with zero is the native ACK contract; other receipts are not
-        // proof that this original request changed the title.
-        Ok(RequestPoll::Ready(Ok(CommandResult::Applied { revision: 0 }))) => Phase::Completed,
+        Ok(RequestPoll::Ready(Ok(CommandResult::Applied { .. }))) => Phase::Completed,
         Ok(RequestPoll::Ready(Ok(_))) => {
             Phase::Unknown("The original reply does not prove this session rename".into())
         }
@@ -559,6 +549,7 @@ fn session_phase(result: Result<RequestPoll<CommandResult>, octarium_api::Backen
                     | ErrorCode::Unsupported
                     | ErrorCode::Denied
                     | ErrorCode::NotOpen
+                    | ErrorCode::Rejected
                     | ErrorCode::StaleGeneration
                     | ErrorCode::Busy
                     | ErrorCode::QueueFull

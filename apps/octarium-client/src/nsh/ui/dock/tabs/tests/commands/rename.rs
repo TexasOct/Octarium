@@ -8,7 +8,9 @@ use crate::{
     },
 };
 
-fn eligible_ui() -> (Harness, crate::ipc::fixtures::ScriptedControl, MenuHarness) {
+fn eligible_ui(
+    agent: Option<&'static str>,
+) -> (Harness, crate::ipc::fixtures::ScriptedControl, MenuHarness) {
     let peer = peer(|_| None);
     let mut harness = Harness::new(peer.control.clone());
     let connection = harness.detach();
@@ -17,16 +19,19 @@ fn eligible_ui() -> (Harness, crate::ipc::fixtures::ScriptedControl, MenuHarness
     let _ = connection.take();
     CONNECTION.with(|slot| *slot.borrow_mut() = Some(connection));
     let mut ui = ui();
-    run(&mut ui, |state| {
+    run(&mut ui, move |state| {
         state.model.update(|model| {
-            for row in &model.sessions {
-                model.session_tabs.insert(
-                    row.key.clone(),
-                    NativeTab {
-                        settings_agent: Some("pi".into()),
-                        ..NativeTab::default()
-                    },
-                );
+            model.session_tabs.clear();
+            if let Some(agent) = agent {
+                for row in &model.sessions {
+                    model.session_tabs.insert(
+                        row.key.clone(),
+                        NativeTab {
+                            settings_agent: Some(agent.into()),
+                            ..NativeTab::default()
+                        },
+                    );
+                }
             }
         });
     });
@@ -35,8 +40,8 @@ fn eligible_ui() -> (Harness, crate::ipc::fixtures::ScriptedControl, MenuHarness
 
 #[test]
 fn inactive_context_rename_opens_only_the_captured_session_without_activation_or_creation() {
-    for keyboard in [false, true] {
-        let (_harness, _peer, mut ui) = eligible_ui();
+    for (keyboard, agent) in [(false, None), (true, Some("codex-acp"))] {
+        let (_harness, _peer, mut ui) = eligible_ui(agent);
         open(&mut ui, "a", keyboard);
         assert!(!ui.accessibility[&ui.labels["Rename…"]].state.disabled);
         ui.press("Rename…");
@@ -51,7 +56,6 @@ fn inactive_context_rename_opens_only_the_captured_session_without_activation_or
             };
             assert_eq!(capture.session.session, SessionId::new("a"));
             assert_eq!(capture.opening_incarnation, 1);
-            assert_eq!(capture.agent, "pi");
             assert_eq!(
                 state.selected.get_untracked().unwrap().session,
                 SessionId::new("b")
@@ -67,9 +71,9 @@ fn inactive_context_rename_opens_only_the_captured_session_without_activation_or
 }
 
 #[test]
-fn queued_rename_menu_callback_refuses_replaced_authority_incarnation_or_agent() {
-    for mode in 0..4 {
-        let (_harness, _peer, mut ui) = eligible_ui();
+fn queued_rename_menu_callback_refuses_replaced_authority_or_incarnation() {
+    for mode in 0..3 {
+        let (_harness, _peer, mut ui) = eligible_ui(None);
         open(&mut ui, "a", false);
         let rename = ui.labels["Rename…"];
         assert!(!ui.accessibility[&rename].state.disabled);
@@ -78,11 +82,7 @@ fn queued_rename_menu_callback_refuses_replaced_authority_incarnation_or_agent()
                 0 => model.request += 1,
                 1 => model.service.as_mut().unwrap().epoch += 1,
                 2 => model.sessions[0].incarnation = Some(2),
-                _ => {
-                    let key = model.sessions[0].key.clone();
-                    model.session_tabs.get_mut(&key).unwrap().settings_agent =
-                        Some("codex-acp".into());
-                }
+                _ => unreachable!(),
             });
         });
         ui.core
