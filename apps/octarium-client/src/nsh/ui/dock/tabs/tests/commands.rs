@@ -89,10 +89,13 @@ fn Fixture() -> impl IntoElement {
             size.read_only(),
         ))
 }
-fn ui() -> MenuHarness {
+pub(in crate::nsh::ui::dock::tabs) fn ui() -> MenuHarness {
     MenuHarness::without_motion(&Root::new::<Fixture>(|| ()), 1600.0, 1000.0)
 }
-fn run(ui: &mut MenuHarness, action: impl FnOnce(ViewState) + 'static) {
+pub(in crate::nsh::ui::dock::tabs) fn run(
+    ui: &mut MenuHarness,
+    action: impl FnOnce(ViewState) + 'static,
+) {
     // Framework handlers catch panics; return assertions to the Rust test.
     let result = Rc::new(RefCell::new(None));
     let output = result.clone();

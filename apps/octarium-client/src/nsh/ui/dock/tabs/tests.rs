@@ -5,7 +5,7 @@ use octarium_i18n::I18n;
 use super::*;
 
 mod activity;
-mod commands;
+pub(super) mod commands;
 mod geometry;
 mod metadata;
 

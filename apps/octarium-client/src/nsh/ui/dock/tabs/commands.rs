@@ -11,13 +11,48 @@ struct Target {
     rename: Option<crate::nsh::window::rename::SessionCapture>,
     file_rename_scope: Option<octarium_ui_files::browser::FilesScope>,
 }
+#[cfg(test)]
+#[test]
+fn rename_inventory_does_not_rebind_a_stale_tab() {
+    use super::tests::commands::{run, ui};
+
+    run(&mut ui(), |state| {
+        let (item, scope, identity) = state.model.with_untracked(|model| {
+            let item = PaneItem::session(model.sessions[0].key.clone());
+            let scope = MenuScope::capture(model);
+            let identity = Identity::capture(&item, model);
+            (item, scope, identity)
+        });
+        let row = TabRow {
+            item,
+            scope,
+            identity,
+            title: String::new(),
+            close_title: String::new(),
+            accessibility: String::new(),
+            dirty: false,
+            indicator: Indicator::default(),
+        };
+        assert!(Target::capture(&state, row.clone()).rename.is_some());
+        state
+            .model
+            .update(|model| model.sessions[0].incarnation = Some(2));
+        assert!(Target::capture(&state, row).rename.is_none());
+    });
+}
+
 impl Target {
     fn capture(state: &ViewState, row: TabRow) -> Self {
-        let rename = row.identity.as_ref().and_then(|id| {
+        let rename = state.model.with_untracked(|model| {
+            let id = Identity::capture(&row.item, model)?;
+            // A delayed menu event must not grant the old tab a new identity.
+            if row.identity.as_ref() != Some(&id) || !id.present(model) {
+                return None;
+            }
             Some(crate::nsh::window::rename::SessionCapture {
                 request: id.request,
-                service: id.service.clone()?,
-                session: id.key.clone(),
+                service: id.service?,
+                session: id.key,
                 opening_incarnation: id.incarnation?,
             })
         });
