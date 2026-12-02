@@ -851,6 +851,9 @@ impl Grid {
                 })
             },
             cursor_style: Prop::new(nsh_core::element::Style::default()),
+            // Committed text only: the desktop input methods compose characters,
+            // so sending their letters as they change would send and erase them.
+            send_composing: Prop::new(false),
         })
         .component_ref(&self.terminal)
         .on_event(events)
@@ -1044,6 +1047,7 @@ mod tests {
                         accessibility_label: Prop::new(None),
                         cursor_class: Prop::new(None),
                         cursor_style: Prop::new(Default::default()),
+                        send_composing: Prop::new(false),
                     })
                     .on_event(|event: &TerminalEvent| {
                         if let TerminalEvent::Resize(cols, rows) = *event {

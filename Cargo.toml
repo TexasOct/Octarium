@@ -67,15 +67,15 @@ jiff = "=0.2.35"
 libc = "0.2"
 markdown = "=1.0.0"
 nix = { version = "0.28", features = ["fs", "user"] }
-nsh-base = { git = "https://github.com/TexasOct/nsh.git", rev = "5ac4ff0c818fda23d542cdb58cb5e7a96932d033", default-features = false, features = [
+nsh-base = { git = "https://github.com/TexasOct/nsh.git", rev = "80a76a3e94655a4294f8df62b8aa524b6667ae0f", default-features = false, features = [
     "editor",
 ] }
-nsh-core = { git = "https://github.com/TexasOct/nsh.git", rev = "5ac4ff0c818fda23d542cdb58cb5e7a96932d033" }
-nsh-engine = { git = "https://github.com/TexasOct/nsh.git", rev = "5ac4ff0c818fda23d542cdb58cb5e7a96932d033", default-features = false }
-nsh-ios-app = { git = "https://github.com/TexasOct/nsh.git", rev = "5ac4ff0c818fda23d542cdb58cb5e7a96932d033", default-features = false }
-nsh-platform-gpui = { git = "https://github.com/TexasOct/nsh.git", rev = "5ac4ff0c818fda23d542cdb58cb5e7a96932d033", default-features = false }
-nsh-platform-ios = { git = "https://github.com/TexasOct/nsh.git", rev = "5ac4ff0c818fda23d542cdb58cb5e7a96932d033", default-features = false }
-nsh-platform-macos = { git = "https://github.com/TexasOct/nsh.git", rev = "5ac4ff0c818fda23d542cdb58cb5e7a96932d033", default-features = false }
+nsh-core = { git = "https://github.com/TexasOct/nsh.git", rev = "80a76a3e94655a4294f8df62b8aa524b6667ae0f" }
+nsh-engine = { git = "https://github.com/TexasOct/nsh.git", rev = "80a76a3e94655a4294f8df62b8aa524b6667ae0f", default-features = false }
+nsh-ios-app = { git = "https://github.com/TexasOct/nsh.git", rev = "80a76a3e94655a4294f8df62b8aa524b6667ae0f", default-features = false }
+nsh-platform-gpui = { git = "https://github.com/TexasOct/nsh.git", rev = "80a76a3e94655a4294f8df62b8aa524b6667ae0f", default-features = false }
+nsh-platform-ios = { git = "https://github.com/TexasOct/nsh.git", rev = "80a76a3e94655a4294f8df62b8aa524b6667ae0f", default-features = false }
+nsh-platform-macos = { git = "https://github.com/TexasOct/nsh.git", rev = "80a76a3e94655a4294f8df62b8aa524b6667ae0f", default-features = false }
 quinn = { version = "=0.11.12", default-features = false, features = [
     "runtime-tokio",
     "rustls-ring",

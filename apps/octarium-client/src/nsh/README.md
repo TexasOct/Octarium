@@ -39,7 +39,7 @@ NSH 是当前唯一的 UI 实现。本目录承载 App、窗口、页面与原�
 
 ## 运行
 
-AppKit 和 GPUI 都使用 [NSH 集成分支](https://github.com/TexasOct/nsh/tree/integration/minipi-ui-gpui)，由工作区 `Cargo.toml` 和 `Cargo.lock` 固定到同一个 Git 提交。两个 macOS 宿主共用 Octarium 在主线程管理的原生 `NSStatusItem`、单色模板图标和菜单。托盘不会随窗口或菜单 effect 一起销毁。
+AppKit 和 GPUI 都使用 [NSH 集成分支](https://github.com/TexasOct/nsh/tree/integration/minipi-ui-gpui)，由工作区 `Cargo.toml` 和 `Cargo.lock` 固定到同一个 Git 提交。集成分支当前随 NSH 0.8.0。升级时先把上游 release tag 合入集成分支并推送，再一起更新 `Cargo.toml` 里 7 个 `nsh-*` 依赖的 `rev` 与 `Cargo.lock`；只改其中一处会让两个宿主取到不同提交。两个 macOS 宿主共用 Octarium 在主线程管理的原生 `NSStatusItem`、单色模板图标和菜单。托盘不会随窗口或菜单 effect 一起销毁。
 
 GPUI 的后台宿主窗以 1 × 1 点启动。可见主窗口由 NSH 的 `<Window>` 声明大小。GPUI 启动时还将 NSH 解码图片缓存的预算限制在 64 MiB 以内。正在显示的图片仍由视图持有，直到视图释放它们。
 
