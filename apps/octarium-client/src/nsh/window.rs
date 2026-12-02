@@ -142,6 +142,7 @@ pub(crate) struct ViewState {
     pub(crate) file_line_jump: Signal<Option<octarium_ui_files::view::editor::DocumentLineJump>>,
     drag_activation: Rc<std::cell::RefCell<Option<drag::Activation>>>,
     pub(crate) dock_drag: drag::Coordinator,
+    pub(crate) tab_preparations: Rc<kinds::drag::TabPreparations>,
     /// Aggregate of identity-local retained terminal marked-text pins.
     pub(crate) terminal_composing: Signal<bool>,
     /// The app's shell copy, set before any session host exists so authored

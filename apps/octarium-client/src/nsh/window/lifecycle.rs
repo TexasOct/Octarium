@@ -175,6 +175,7 @@ impl ViewState {
             file_line_jump: signal(None),
             drag_activation: Rc::default(),
             dock_drag: drag::Coordinator::new(),
+            tab_preparations: Rc::new(crate::nsh::window::kinds::drag::TabPreparations::new()),
             terminal_composing: signal(false),
             copy: Rc::default(),
             terminal_pins: signal(Vec::new()),

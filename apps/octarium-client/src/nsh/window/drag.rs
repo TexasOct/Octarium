@@ -3,15 +3,16 @@ mod gesture;
 pub(crate) use gesture::{Coordinator, overlay, tab};
 use nsh_core::prelude::*;
 use octarium_api::{ServiceId, WorkspaceKey};
-use octarium_ui_files::editor::{ActivationTicket, Editor, EditorAction, EditorIntent};
+use octarium_ui_files::editor::Editor;
 use octarium_ui_surface::dock::tiling::{Edge, LeafId, Tiling};
 
 use super::{
     ViewState,
     closing::CloseQueue,
+    kinds::drag::{PollResult, Preparation},
     pane::{
         item::PaneItem,
-        placement::{Placements, ResourceIdentity, ResourcePlacementId},
+        placement::{Placements, ResourcePlacementId},
         projection::Pane,
     },
 };
@@ -63,18 +64,34 @@ impl Capture {
         Some((topology, leaf))
     }
 
+    pub(in crate::nsh::window) fn workspace(&self) -> &WorkspaceKey {
+        &self.workspace
+    }
+
+    pub(in crate::nsh::window) fn file_authority(
+        &self,
+    ) -> Option<&(Editor, octarium_ui_files::browser::FilesScope)> {
+        self.file_authority.as_ref()
+    }
+
+    pub(in crate::nsh::window) fn resource(&self) -> Option<&ResourcePlacementId> {
+        self.resource.as_ref()
+    }
+
     pub(crate) fn can_drop(&self, target: LeafId, edge: Edge) -> bool {
         self.geometry.is_some() && self.proposal(target, edge).is_some()
     }
 }
 
+/// A drop waiting for its kind's asynchronous preparation. The pending state
+/// is opaque: only the registered kind knows what it is.
 pub(super) struct Activation {
-    capture: Capture,
-    target: LeafId,
-    edge: Option<Edge>,
-    index: Option<usize>,
-    editor: Editor,
-    ticket: ActivationTicket,
+    pub(in crate::nsh::window) capture: Capture,
+    pub(in crate::nsh::window) target: LeafId,
+    pub(in crate::nsh::window) edge: Option<Edge>,
+    pub(in crate::nsh::window) index: Option<usize>,
+    pub(in crate::nsh::window) kind: &'static str,
+    pub(in crate::nsh::window) pending: Box<dyn std::any::Any>,
 }
 
 impl ViewState {
@@ -238,34 +255,12 @@ impl ViewState {
             return None;
         }
 
-        if let Some(file) = capture.item.as_ref().and_then(PaneItem::as_file) {
-            let editor = self.file_editor(&capture.workspace)?;
-            let view = editor.view();
-            if view.active.as_ref() != Some(file) {
-                let ResourceIdentity::File { incarnation, .. } =
-                    &capture.resource.as_ref()?.identity
-                else {
-                    return None;
-                };
-                let ticket = editor
-                    .activate_observed(EditorIntent {
-                        scope: capture.file_authority.as_ref()?.1.clone(),
-                        file: file.clone(),
-                        incarnation: *incarnation,
-                        action: EditorAction::Activate,
-                    })
-                    .ok()?;
-                self.file_activating.set(true);
-                *self.drag_activation.borrow_mut() = Some(Activation {
-                    capture: capture.clone(),
-                    target,
-                    edge,
-                    index,
-                    editor,
-                    ticket,
-                });
-                return None;
-            }
+        match self
+            .tab_preparations
+            .prepare(self, capture, target, edge, index)
+        {
+            Preparation::Ready => {}
+            Preparation::Waiting | Preparation::Refused => return None,
         }
         self.commit_drag(capture, target, edge, index)
     }
@@ -274,25 +269,24 @@ impl ViewState {
         let Some(activation) = self.drag_activation.borrow_mut().take() else {
             return;
         };
-        let Some(result) = activation.ticket.result() else {
-            *self.drag_activation.borrow_mut() = Some(activation);
-            return;
-        };
-        self.file_activating.set(false);
-        match result {
-            Ok(()) => {
-                if let Some(file) = activation.capture.item.as_ref().and_then(PaneItem::as_file)
-                    && activation.editor.view().active.as_ref() == Some(file)
-                {
-                    self.commit_drag(
-                        &activation.capture,
-                        activation.target,
-                        activation.edge,
-                        activation.index,
-                    );
-                }
+        match self.tab_preparations.poll(self, &activation) {
+            PollResult::Waiting => {
+                *self.drag_activation.borrow_mut() = Some(activation);
             }
-            Err(error) => self.model.update(|m| m.error = Some(error)),
+            PollResult::Ready => {
+                self.file_activating.set(false);
+                self.commit_drag(
+                    &activation.capture,
+                    activation.target,
+                    activation.edge,
+                    activation.index,
+                );
+            }
+            PollResult::Cancelled => self.file_activating.set(false),
+            PollResult::Failed(error) => {
+                self.file_activating.set(false);
+                self.model.update(|m| m.error = Some(error));
+            }
         }
     }
 
