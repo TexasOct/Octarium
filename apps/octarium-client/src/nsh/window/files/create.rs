@@ -10,8 +10,8 @@ use octarium_ui_files::{
     TreeProjectionKey,
     browser::FilesScope,
     view::{
-        files::{CreateTarget, FileCreateKind},
-        new_file::{NewFilePhase, RefreshCreatedDirectory, can_confirm, can_edit},
+        files::{CreateTarget, FileCreateKind, form::CreateFields},
+        new_file::{NewFilePhase, RefreshCreatedDirectory, can_edit},
     },
 };
 use octarium_ui_theme::style::ColorRole;
@@ -32,13 +32,10 @@ pub(crate) struct Report {
 }
 #[derive(Clone)]
 pub(in crate::nsh::window) struct Fields {
-    name: octarium_ui_files::view::files::form::NameFields,
-    visible: Signal<bool>,
+    form: CreateFields,
     report: Signal<Report>,
     receipts: Signal<receipts::Receipts>,
     query: receipts::Query,
-    confirming: Signal<bool>,
-    receipt_view: Signal<bool>,
     /// Cleanup must not read signals after their reactive owner is disposed.
     custody: Rc<std::cell::RefCell<Option<RootTicket>>>,
 }
@@ -52,13 +49,10 @@ impl Fields {
             }
         });
         Self {
-            name: Default::default(),
-            visible: signal(false),
+            form: CreateFields::default(),
             report: signal(Report::default()),
             receipts: signal(receipts::Receipts::default()),
             query: Rc::new(std::cell::RefCell::new(None)),
-            confirming: signal(false),
-            receipt_view: signal(false),
             custody,
         }
     }
@@ -70,13 +64,10 @@ impl Fields {
         trigger: ElementRef,
         ticket: RootTicket,
     ) -> Naming {
-        self.name.reset(String::new());
-        self.visible.set(true);
+        self.form.reset();
         self.report.set(Report::default());
         self.receipts.set(receipts::Receipts::default());
         self.query.borrow_mut().take();
-        self.confirming.set(false);
-        self.receipt_view.set(false);
         *self.custody.borrow_mut() = Some(ticket.clone());
         Naming {
             token: Rc::new(()),
@@ -91,14 +82,13 @@ impl Fields {
                 trigger.focus();
             }),
             ticket,
-            value: self.name.value,
-            composing: self.name.composing,
-            visible: self.visible,
+            value: self.form.name.value,
+            composing: self.form.name.composing,
+            visible: self.form.visible,
+            form: self.form,
             report: self.report,
             receipts: self.receipts,
             query: self.query.clone(),
-            confirming: self.confirming,
-            receipt_view: self.receipt_view,
         }
     }
 }
@@ -117,10 +107,7 @@ pub(crate) struct Naming {
     pub(crate) report: Signal<Report>,
     receipts: Signal<receipts::Receipts>,
     query: receipts::Query,
-    confirming: Signal<bool>,
-    // Explicitly displaying an original is independent of foreground authority.
-    // This is never permission to confirm, recapture, inspect or replay.
-    receipt_view: Signal<bool>,
+    form: CreateFields,
 }
 impl Naming {
     pub(crate) fn kind(&self) -> FileCreateKind {
@@ -133,7 +120,7 @@ impl Naming {
 
     pub(crate) fn editable(&self) -> Memo<bool> {
         let report = self.report;
-        let confirming = self.confirming;
+        let confirming = self.form.confirming;
         computed(move || {
             !confirming.get()
                 && report.with(|r| {
@@ -147,7 +134,7 @@ impl Naming {
 
     pub(crate) fn ready(&self) -> Memo<bool> {
         let report = self.report;
-        let confirming = self.confirming;
+        let confirming = self.form.confirming;
         computed(move || {
             report.with(|r| {
                 let ready_until =
@@ -304,14 +291,7 @@ impl ViewState {
         let Some(file) = self.file_naming.get_untracked() else {
             return;
         };
-        if !file.visible.get_untracked()
-            || !can_confirm(
-                file.editable().get_untracked(),
-                file.composing.get_untracked(),
-                &file.value.get_untracked(),
-            )
-            || self.navigation_blocked()
-        {
+        if !file.form.confirmable(file.editable().get_untracked()) || self.navigation_blocked() {
             return;
         }
         // Remember this one Enter while the exact directory grant arrives.
@@ -319,7 +299,7 @@ impl ViewState {
             .report
             .with_untracked(|r| matches!(r.phase, None | Some(PreparationPhase::Capturing)))
         {
-            file.confirming.set(true);
+            file.form.confirming.set(true);
         } else {
             self.confirm_file_name();
         }
@@ -329,13 +309,8 @@ impl ViewState {
         let Some(file) = self.file_naming.get_untracked() else {
             return;
         };
-        if !file.visible.get_untracked()
-            || self.navigation_blocked()
-            || !can_confirm(
-                !file.confirming.get_untracked(),
-                file.composing.get_untracked(),
-                &file.value.get_untracked(),
-            )
+        if self.navigation_blocked()
+            || !file.form.confirmable(!file.form.confirming.get_untracked())
         {
             return;
         }
@@ -349,12 +324,12 @@ impl ViewState {
             });
             return;
         }
-        file.confirming.set(true);
+        file.form.confirming.set(true);
         if let Err(error) = file
             .ticket
             .confirm_kind(file.value.get_untracked(), file.kind())
         {
-            file.confirming.set(false);
+            file.form.confirming.set(false);
             file.report.update(|r| r.error = Some(error));
         }
     }
@@ -362,12 +337,10 @@ impl ViewState {
         let Some(file) = self.file_naming.get_untracked() else {
             return;
         };
-        if file.composing.get_untracked() {
+        if !file.form.hide() {
             return;
         }
         file.ticket.withdraw();
-        file.visible.set(false);
-        file.receipt_view.set(false);
         // Hiding an original never cancels it, starts a new form or steals focus
         // after navigation. Polling keeps the retained result independently.
         if self.file_target_current(&file.capture, &file.target)
@@ -399,8 +372,7 @@ impl ViewState {
             resumed.token = Rc::new(());
             batch(|| {
                 self.file_naming.set(Some(resumed.clone()));
-                resumed.receipt_view.set(has_original);
-                resumed.visible.set(true);
+                resumed.form.show(has_original);
             });
         }
         true
@@ -413,9 +385,7 @@ impl ViewState {
             file.ticket.withdraw();
             // Preserve marked text until its native owner ends composition.
             // No focus restoration belongs to this asynchronous invalidation.
-            if !file.receipt_view.get_untracked() && !file.composing.get_untracked() {
-                file.visible.set(false);
-            }
+            file.form.invalidate();
         }
         let next = match file.ticket.progress() {
             Ok(Some(p)) => Report {
@@ -436,13 +406,13 @@ impl ViewState {
             && file
                 .report
                 .with_untracked(|r| matches!(r.phase, None | Some(PreparationPhase::Capturing)));
-        let queued_enter = file.confirming.get_untracked();
-        if matches!(
-            next.phase,
-            Some(PreparationPhase::Ready | PreparationPhase::Finished)
-        ) {
-            file.confirming.set(false);
-        }
+        let submit_on_ready = file.form.advance(
+            became_ready,
+            matches!(
+                next.phase,
+                Some(PreparationPhase::Ready | PreparationPhase::Finished)
+            ),
+        );
         file.poll_receipts(next.execution.as_ref());
         file.refresh.after_completion(
             file.completed(),
@@ -474,7 +444,7 @@ impl ViewState {
         }
         // A queued Enter is consumed exactly once and only while its form owns
         // a freshly ready grant. Dismissal/target loss never dispatch it.
-        if file.visible.get_untracked() && queued_enter && became_ready {
+        if submit_on_ready {
             self.confirm_file_name();
         }
         // Do not discard unknown originals. Recovery UI is a separate explicit

@@ -59,6 +59,92 @@ impl MutationFields {
         self.error.set(None);
         true
     }
+
+    /// Settle only the presentation that started the operation. The host may
+    /// still apply workspace effects for an operation whose form has gone away.
+    pub fn finish(
+        self,
+        current: Option<&Rc<()>>,
+        submitted: &Rc<()>,
+        error: Option<String>,
+    ) -> bool {
+        if !current.is_some_and(|token| Rc::ptr_eq(token, submitted)) {
+            return false;
+        }
+        let succeeded = error.is_none();
+        let _ = self.pending.try_set(false);
+        if !succeeded {
+            let _ = self.error.try_set(error);
+        }
+        succeeded
+    }
+}
+
+/// Presentation state for a create form. A host grants or withdraws permission
+/// and supplies progress; the form never owns the operation or its receipt.
+#[derive(Clone, Copy)]
+pub struct CreateFields {
+    pub name: NameFields,
+    pub visible: Signal<bool>,
+    pub confirming: Signal<bool>,
+    receipt_view: Signal<bool>,
+}
+
+impl Default for CreateFields {
+    fn default() -> Self {
+        Self {
+            name: NameFields::default(),
+            visible: signal(false),
+            confirming: signal(false),
+            receipt_view: signal(false),
+        }
+    }
+}
+
+impl CreateFields {
+    pub fn reset(self) {
+        self.name.reset(String::new());
+        self.show(false);
+        self.confirming.set(false);
+    }
+
+    pub fn confirmable(self, editable: bool) -> bool {
+        self.visible.get_untracked()
+            && crate::view::new_file::can_confirm(
+                editable,
+                self.name.composing.get_untracked(),
+                &self.name.value.get_untracked(),
+            )
+    }
+
+    pub fn show(self, original_receipt: bool) {
+        self.receipt_view.set(original_receipt);
+        self.visible.set(true);
+    }
+
+    pub fn hide(self) -> bool {
+        if self.name.composing.get_untracked() {
+            return false;
+        }
+        self.visible.set(false);
+        self.receipt_view.set(false);
+        true
+    }
+
+    pub fn invalidate(self) {
+        if !self.receipt_view.get_untracked() && !self.name.composing.get_untracked() {
+            self.visible.set(false);
+        }
+    }
+
+    /// Consume a queued Enter exactly once at the ready/finished boundary.
+    pub fn advance(self, became_ready: bool, clear_confirming: bool) -> bool {
+        let queued = self.confirming.get_untracked();
+        if clear_confirming {
+            self.confirming.set(false);
+        }
+        self.visible.get_untracked() && queued && became_ready
+    }
 }
 
 use super::{

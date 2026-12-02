@@ -345,7 +345,6 @@ impl ViewState {
             parent_key,
             file_id,
             is_directory,
-            pending,
             error,
             restore_focus,
             ..
@@ -371,8 +370,6 @@ impl ViewState {
                 parent_key,
                 file_id,
                 is_directory,
-                pending,
-                error,
                 restore_focus,
                 result.map(|_| ()),
             );
@@ -419,8 +416,6 @@ impl ViewState {
                 parent_key,
                 file_id,
                 is_directory,
-                pending,
-                error,
                 restore_focus,
                 result,
             );
@@ -435,46 +430,43 @@ impl ViewState {
         parent_key: TreeProjectionKey,
         file_id: WorkspaceFileId,
         is_directory: bool,
-        pending: Signal<bool>,
-        error: Signal<Option<String>>,
         restore_focus: Rc<dyn Fn()>,
         result: Result<(), octarium_domain::files::FileOperationError>,
     ) {
-        if self.file_mutation_is_current(&token) {
-            let _ = pending.try_set(false);
+        let current = self
+            .file_mutation
+            .try_get()
+            .flatten()
+            .map(|form| form.token().clone());
+        let dismiss = self.file_mutation_fields.0.finish(
+            current.as_ref(),
+            &token,
+            result.as_ref().err().map(ToString::to_string),
+        );
+        if dismiss && self.file_mutation_is_current(&token) {
+            let _ = self.file_mutation.try_set(None);
+            restore_focus();
         }
-        match result {
-            Ok(()) => {
-                if self.file_mutation_is_current(&token) {
-                    let _ = self.file_mutation.try_set(None);
-                    restore_focus();
-                }
-                if let Some(connection) = &self.connection {
-                    let _ = connection.files(FilesIntent {
-                        scope: scope.clone(),
-                        key: parent_key,
-                        action: FilesAction::Refresh,
-                    });
-                    if let Some(editor) = connection.editor(&scope.workspace) {
-                        for doc in editor.view().documents {
-                            let affected = doc.file == file_id
-                                || (is_directory
-                                    && doc.file.as_path().starts_with(file_id.as_path()));
-                            if affected {
-                                let _ = editor.submit(octarium_ui_files::editor::EditorIntent {
-                                    scope: scope.clone(),
-                                    file: doc.file,
-                                    incarnation: doc.incarnation,
-                                    action: EditorAction::CheckDisk,
-                                });
-                            }
+        if result.is_ok() {
+            if let Some(connection) = &self.connection {
+                let _ = connection.files(FilesIntent {
+                    scope: scope.clone(),
+                    key: parent_key,
+                    action: FilesAction::Refresh,
+                });
+                if let Some(editor) = connection.editor(&scope.workspace) {
+                    for doc in editor.view().documents {
+                        let affected = doc.file == file_id
+                            || (is_directory && doc.file.as_path().starts_with(file_id.as_path()));
+                        if affected {
+                            let _ = editor.submit(octarium_ui_files::editor::EditorIntent {
+                                scope: scope.clone(),
+                                file: doc.file,
+                                incarnation: doc.incarnation,
+                                action: EditorAction::CheckDisk,
+                            });
                         }
                     }
-                }
-            }
-            Err(err) => {
-                if self.file_mutation_is_current(&token) {
-                    let _ = error.try_set(Some(err.to_string()));
                 }
             }
         }
