@@ -18,11 +18,13 @@ pub use app::App;
 #[cfg(all(test, target_os = "macos"))]
 pub(crate) use ui::shell::sidebar::assert_background_activity_row;
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "appkit"))]
 pub(crate) fn register_components(components: &nsh_platform_macos::Components) {
-    octarium_ui_sessions::composer::macos::register(components);
-    octarium_ui_terminal::view::register_over_workspace(components);
+    appkit_components::register(components);
 }
+
+#[cfg(all(target_os = "macos", feature = "appkit"))]
+mod appkit_components;
 
 /// The iOS shell draws its own Rust views: no native component of the app's
 /// is mounted yet, so the platform registry keeps only NSH's own.
@@ -148,7 +150,7 @@ fn finish_preferences(for_install: bool) -> bool {
     saved
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "appkit"))]
 pub fn run() -> std::process::ExitCode {
     use std::process::Termination;
 
