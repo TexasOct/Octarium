@@ -1,6 +1,6 @@
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod app;
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "gpui"))]
 mod gpui;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) mod host;
@@ -229,12 +229,12 @@ pub fn run() -> std::process::ExitCode {
 }
 
 /// Run the NSH app using the GPUI Fast host.
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "gpui"))]
 pub fn run_gpui() -> std::process::ExitCode {
     gpui::run()
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), feature = "gpui"))]
 pub fn run_gpui() -> std::process::ExitCode {
     eprintln!("The GPUI Fast host currently supports macOS only.");
     std::process::ExitCode::FAILURE

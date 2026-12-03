@@ -42,6 +42,7 @@ impl LaunchMode {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Host {
     AppKit,
+    #[cfg(feature = "gpui")]
     Gpui,
 }
 
@@ -49,6 +50,7 @@ impl Host {
     const fn as_str(self) -> &'static str {
         match self {
             Self::AppKit => "appkit",
+            #[cfg(feature = "gpui")]
             Self::Gpui => "gpui",
         }
     }

@@ -11,7 +11,8 @@ version.workspace = true
 [features]
 appkit  = []
 default = ["appkit"]
-gpui    = []
+gpui    = ["dep:nsh-platform-gpui"]
+gpui-probes = ["gpui", "dep:gpui_platform"]
 ota-preview = []
 
 [[bin]]
@@ -73,7 +74,9 @@ nsh-platform-ios = { workspace = true, features = ["editor", "term", "highlight"
 block2                       = "0.6.2"
 nsh-platform-macos.workspace = true
 # Runtime Metal compilation avoids requiring the separate Xcode Metal Toolchain.
-nsh-platform-gpui = { workspace = true, features = ["runtime-shaders"] }
+nsh-platform-gpui = { workspace = true, optional = true, features = ["runtime-shaders"] }
+# Direct platform factory for the composition probes.
+gpui_platform = { package = "gpui-fast-platform", version = "=0.1.19", default-features = false, optional = true, features = ["runtime_shaders"] }
 objc2-app-kit     = { version = "=0.3.2", default-features = false, features = ["NSFontManager"] }
 objc2-quartz-core = { version = "=0.3.2", default-features = false, features = ["CALayer", "CAMetalLayer"] }
 
@@ -82,6 +85,7 @@ objc2-quartz-core = { version = "=0.3.2", default-features = false, features = [
 harness = false
 name    = "gpui_native_edit"
 path    = "tests/gpui_native_edit/main.rs"
+required-features = ["gpui"]
 
 [[test]]
 harness = false
@@ -92,12 +96,7 @@ path    = "tests/gpui_native_navigation/main.rs"
 harness = false
 name    = "gpui_composition_input"
 path    = "tests/gpui_composition_input/main.rs"
-
-[target.'cfg(target_os = "macos")'.dev-dependencies]
-# Real, hidden GPUI composition regression; use the already locked runtime.
-gpui_platform = { package = "gpui-fast-platform", version = "=0.1.19", default-features = false, features = [
-    "runtime_shaders",
-] }
+required-features = ["gpui-probes"]
 
 [dev-dependencies]
 octarium-ui-message = { workspace = true, features = ["test-support"] }
