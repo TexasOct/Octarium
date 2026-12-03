@@ -509,6 +509,39 @@ impl RemoteWorkspace {
         &self.root
     }
 
+    /// Read session ownership from the acquired lane without waiting for UI
+    /// projection or opening a second subscription.
+    pub(crate) fn cached_session_keys(&self) -> Vec<octarium_api::SessionKey> {
+        let snapshot = self.backend.snapshot.lock_or_recover();
+        let mut keys: Vec<_> = snapshot
+            .sessions
+            .iter()
+            .filter(|session| session.key.workspace == self.key)
+            .map(|session| session.key.clone())
+            .collect();
+        if let Some(workspace) = snapshot
+            .registry
+            .workspaces
+            .iter()
+            .find(|workspace| workspace.id == self.key.workspace)
+        {
+            // Durable membership can arrive before the session rows. Put it
+            // first so callers preferring the newest live row still find it.
+            let mut registered: Vec<_> = workspace
+                .session_ids
+                .iter()
+                .filter(|id| !keys.iter().any(|key| &key.session == *id))
+                .map(|id| octarium_api::SessionKey {
+                    workspace: self.key.clone(),
+                    session: id.clone(),
+                })
+                .collect();
+            registered.append(&mut keys);
+            return registered;
+        }
+        keys
+    }
+
     pub fn backend(&self) -> BackendHandle {
         self.backend.clone()
     }

@@ -1,12 +1,18 @@
 //! File draft adapter contract and its split-generation implementation.
 //!
-//! File drafts belong to `(backend, workspace, session, file)` and live inside
-//! `client-drafts/<backend-digest>/<workspace-digest>/<session-digest>/drafts.redb`.
+//! File drafts belong to a session when one is captured, or to the workspace
+//! when no session is available. Both are scoped by backend and workspace;
+//! workspace-owned drafts use `workspace-drafts.redb` beside the session directories.
 //! Legacy workspace-scoped drafts under `<workspace-digest>/drafts.redb` are
 //! migrated once to the workspace's active/recent session when available, or
 //! preserved read-only with a diagnostic warning when no owning session exists.
 
-use std::{fs, path::Path};
+use std::{
+    collections::{HashMap, HashSet, hash_map::Entry},
+    fs,
+    path::Path,
+    sync::{Arc, Mutex, MutexGuard},
+};
 
 use octarium_domain::{
     SessionId,
@@ -36,13 +42,22 @@ struct LegacyWorkspaceDraftMigration {
     session_id: SessionId,
 }
 
-/// A file draft adapter that reads and writes the generation's session-scoped
-/// client draft namespace (`(backend, workspace, session, file)`).
+/// A generation-scoped file draft adapter. Existing workspace-owned drafts
+/// remain in that namespace even when a later editor is bound to a session.
 #[derive(Clone, Debug)]
 pub struct GenerationDraftStore {
     paths: SplitStorePaths,
     generation: String,
     scope: DraftScope,
+    // An open editor must keep using the recovered draft's lane, even after
+    // deleting that record. A repeated cleanup must not switch owners.
+    routes: Arc<Mutex<HashMap<WorkspaceFileId, DraftOwner>>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum DraftOwner {
+    Workspace,
+    Session,
 }
 
 impl GenerationDraftStore {
@@ -51,6 +66,7 @@ impl GenerationDraftStore {
             paths,
             generation: generation.into(),
             scope,
+            routes: Default::default(),
         }
     }
 
@@ -73,6 +89,58 @@ impl GenerationDraftStore {
             self.scope.workspace().as_str(),
             session.0.as_str(),
         )
+    }
+
+    fn workspace_store(&self) -> RedbDraftStore {
+        RedbDraftStore::new(self.workspace_dir().join("workspace-drafts.redb"))
+    }
+
+    fn load_workspace_owned_file(
+        &self,
+        key: &octarium_api::identity::FileKey,
+    ) -> Result<Option<FileDraft>, DraftAdapterError> {
+        self.workspace_store()
+            .load(&key.workspace.workspace, None, &key.file)
+            .map_err(|error| DraftAdapterError::Storage(format!("{error:#}")))
+    }
+
+    fn routes(
+        &self,
+    ) -> Result<MutexGuard<'_, HashMap<WorkspaceFileId, DraftOwner>>, DraftAdapterError> {
+        self.routes
+            .lock()
+            .map_err(|error| DraftAdapterError::Storage(error.to_string()))
+    }
+
+    fn active_store(
+        &self,
+        key: &octarium_api::identity::FileKey,
+    ) -> Result<(RedbDraftStore, Option<&SessionId>), DraftAdapterError> {
+        let Some(session) = self.scope.session() else {
+            return Ok((self.workspace_store(), None));
+        };
+        let store = self.session_store(session);
+        let mut routes = self.routes()?;
+        let owner = match routes.entry(key.file.clone()) {
+            Entry::Occupied(route) => *route.get(),
+            Entry::Vacant(route) => {
+                let owner = if store
+                    .load(&key.workspace.workspace, Some(session), &key.file)
+                    .map_err(|error| DraftAdapterError::Storage(error.to_string()))?
+                    .is_some()
+                    || self.load_workspace_owned_file(key)?.is_none()
+                {
+                    DraftOwner::Session
+                } else {
+                    DraftOwner::Workspace
+                };
+                *route.insert(owner)
+            }
+        };
+        match owner {
+            DraftOwner::Session => Ok((store, Some(session))),
+            DraftOwner::Workspace => Ok((self.workspace_store(), None)),
+        }
     }
 
     fn legacy_workspace_store(&self) -> RedbDraftStore {
@@ -202,29 +270,61 @@ impl FilesClientPersistence for GenerationDraftStore {
         workspace: &octarium_api::WorkspaceKey,
     ) -> Result<(Vec<FileDraft>, Vec<String>), DraftAdapterError> {
         self.scope.validate_workspace_key(workspace)?;
-        match self.scope.session() {
+        let (mut workspace_drafts, mut warnings) = self
+            .workspace_store()
+            .load_workspace(&workspace.workspace, None);
+        let (mut other, mut other_warnings) = match self.scope.session() {
             Some(session) => {
                 let (_, mut migration_warnings) =
                     self.migrate_legacy_workspace_drafts_to_session(session)?;
-                let (drafts, mut warnings) = self
+                let (session_drafts, mut session_warnings) = self
                     .session_store(session)
                     .load_workspace(&workspace.workspace, Some(session));
-                migration_warnings.append(&mut warnings);
-                Ok((drafts, migration_warnings))
+                migration_warnings.append(&mut session_warnings);
+                (session_drafts, migration_warnings)
             }
             None => {
-                let (drafts, mut warnings) = self
+                let (legacy, mut legacy_warnings) = self
                     .legacy_workspace_store()
                     .load_workspace(&workspace.workspace, None);
-                if !drafts.is_empty() {
-                    warnings.push(
+                if !legacy.is_empty() {
+                    legacy_warnings.push(
                         "Legacy workspace file drafts have no owning session and remain read-only"
                             .into(),
                     );
                 }
-                Ok((drafts, warnings))
+                (legacy, legacy_warnings)
             }
-        }
+        };
+        let drafts = if self.scope.session().is_some() {
+            let mut routes = self.routes()?;
+            other.retain(|draft| {
+                *routes
+                    .entry(draft.file_id.clone())
+                    .or_insert(DraftOwner::Session)
+                    == DraftOwner::Session
+            });
+            other.extend(workspace_drafts.into_iter().filter(|draft| {
+                *routes
+                    .entry(draft.file_id.clone())
+                    .or_insert(DraftOwner::Workspace)
+                    == DraftOwner::Workspace
+            }));
+            other
+        } else {
+            let active_files: HashSet<_> = workspace_drafts
+                .iter()
+                .map(|draft| draft.file_id.clone())
+                .collect();
+            workspace_drafts.extend(
+                other
+                    .into_iter()
+                    .filter(|draft| !active_files.contains(&draft.file_id)),
+            );
+            workspace_drafts
+        };
+        warnings.append(&mut other_warnings);
+        Ok((drafts, warnings))
     }
 
     fn load_file(
@@ -232,21 +332,19 @@ impl FilesClientPersistence for GenerationDraftStore {
         key: &octarium_api::identity::FileKey,
     ) -> Result<Option<FileDraft>, DraftAdapterError> {
         self.scope.validate_file_key(key)?;
-        if &key.workspace.workspace != self.scope.workspace() {
-            return Err(DraftAdapterError::WrongWorkspace);
+        if let Some(session) = self.scope.session() {
+            let _ = self.migrate_legacy_workspace_drafts_to_session(session)?;
+            let (store, owner) = self.active_store(key)?;
+            return store
+                .load(&key.workspace.workspace, owner, &key.file)
+                .map_err(|error| DraftAdapterError::Storage(error.to_string()));
         }
-        match self.scope.session() {
-            Some(session) => {
-                let _ = self.migrate_legacy_workspace_drafts_to_session(session)?;
-                self.session_store(session)
-                    .load(&key.workspace.workspace, Some(session), &file_from_key(key))
-                    .map_err(|error| DraftAdapterError::Storage(error.to_string()))
-            }
-            None => self
-                .legacy_workspace_store()
-                .load(&key.workspace.workspace, None, &file_from_key(key))
-                .map_err(|error| DraftAdapterError::Storage(error.to_string())),
+        if let Some(draft) = self.load_workspace_owned_file(key)? {
+            return Ok(Some(draft));
         }
+        self.legacy_workspace_store()
+            .load(&key.workspace.workspace, None, &key.file)
+            .map_err(|error| DraftAdapterError::Storage(error.to_string()))
     }
 
     fn store_file(
@@ -258,22 +356,13 @@ impl FilesClientPersistence for GenerationDraftStore {
         if draft.workspace_id != key.workspace.workspace || draft.file_id != file_from_key(key) {
             return Err(DraftAdapterError::IdentityMismatch);
         }
-        let Some(session) = self.scope.session() else {
-            return Err(DraftAdapterError::Storage(
-                "file drafts require an owning session".into(),
-            ));
-        };
-        if draft
-            .session_id
-            .as_ref()
-            .is_some_and(|existing| existing != session)
-        {
+        if draft.session_id.is_some() && draft.session_id.as_ref() != self.scope.session() {
             return Err(DraftAdapterError::IdentityMismatch);
         }
-        draft.session_id = Some(session.clone());
-        let store = self.session_store(session);
+        let (store, session) = self.active_store(key)?;
+        draft.session_id = session.cloned();
         store
-            .save(&draft, Some(session))
+            .save(&draft, session)
             .map_err(|error| DraftAdapterError::Storage(error.to_string()))?;
         Ok(draft.revision)
     }
@@ -284,15 +373,11 @@ impl FilesClientPersistence for GenerationDraftStore {
         revision: u64,
     ) -> Result<(), DraftAdapterError> {
         self.scope.validate_file_key(key)?;
-        let Some(session) = self.scope.session() else {
-            return Err(DraftAdapterError::Storage(
-                "file drafts require an owning session".into(),
-            ));
-        };
-        self.session_store(session)
+        let (store, session) = self.active_store(key)?;
+        store
             .remove_through_revision(
                 &key.workspace.workspace,
-                Some(session),
+                session,
                 &file_from_key(key),
                 revision,
             )

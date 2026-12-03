@@ -85,6 +85,91 @@ fn detached_client_drafts_restore_in_the_same_scoped_namespace_and_reject_foreig
 }
 
 #[test]
+fn workspace_owned_draft_survives_a_fresh_editor_with_a_session() {
+    let directory = tempfile::tempdir().unwrap();
+    let backend = BackendId::parse("editor-store").unwrap();
+    let workspace = WorkspaceKey {
+        backend: backend.clone(),
+        workspace: WorkspaceId::new(),
+    };
+    let key = FileKey {
+        workspace: workspace.clone(),
+        file: WorkspaceFileId::new("draft.rs").unwrap(),
+    };
+    let workspace_store = |workspace: &WorkspaceKey| {
+        GenerationDraftStore::new(
+            SplitStorePaths::new(directory.path()),
+            "gen-1",
+            DraftScope::new(workspace.backend.clone(), workspace.workspace.clone()),
+        )
+    };
+    let adapter = workspace_store(&workspace);
+    let mut draft = FileDraft {
+        workspace_id: workspace.workspace.clone(),
+        session_id: None,
+        file_id: key.file.clone(),
+        revision: 7,
+        text: "unsaved".into(),
+        baseline_text: None,
+        baseline_fingerprint: None,
+        line_ending: LineEnding::Lf,
+        source_state: DraftSourceState::Dirty,
+    };
+    assert_eq!(adapter.store_file(&key, draft.clone()).unwrap(), 7);
+    assert_eq!(
+        workspace_store(&workspace)
+            .load_file(&key)
+            .unwrap()
+            .unwrap()
+            .text,
+        "unsaved"
+    );
+
+    let foreign = WorkspaceKey {
+        backend: backend.clone(),
+        workspace: WorkspaceId::new(),
+    };
+    assert!(
+        workspace_store(&foreign)
+            .load_workspace(&foreign)
+            .unwrap()
+            .0
+            .is_empty()
+    );
+    assert!(matches!(
+        workspace_store(&foreign).load_file(&key),
+        Err(DraftAdapterError::WrongWorkspace)
+    ));
+
+    let session = SessionId::new("first-session");
+    let reopened = GenerationDraftStore::new(
+        SplitStorePaths::new(directory.path()),
+        "gen-1",
+        DraftScope::for_session(backend, workspace.workspace.clone(), session.clone()),
+    );
+    let (restored, warnings) = reopened.load_workspace(&workspace).unwrap();
+    assert!(warnings.is_empty());
+    assert_eq!(restored.len(), 1);
+    assert_eq!(restored[0].text, "unsaved");
+    assert_eq!(restored[0].session_id, None);
+    assert_eq!(reopened.load_file(&key).unwrap().unwrap().revision, 7);
+
+    // The editor supplies its captured session when writing a recovered file;
+    // that must not move the existing draft out of the workspace lane.
+    draft.session_id = Some(session);
+    draft.revision = 8;
+    draft.text = "continued after first session".into();
+    reopened.store_file(&key, draft).unwrap();
+    reopened.remove_file(&key, 7).unwrap();
+    let saved = adapter.load_file(&key).unwrap().unwrap();
+    assert_eq!(saved.text, "continued after first session");
+    assert_eq!(saved.session_id, None);
+    reopened.remove_file(&key, 8).unwrap();
+    assert!(adapter.load_file(&key).unwrap().is_none());
+    assert!(reopened.load_file(&key).unwrap().is_none());
+}
+
+#[test]
 fn legacy_workspace_drafts_migrate_to_active_session_or_stay_read_only_without_session() {
     let directory = tempfile::tempdir().unwrap();
     let paths = SplitStorePaths::new(directory.path());
@@ -118,15 +203,26 @@ fn legacy_workspace_drafts_migrate_to_active_session_or_stay_read_only_without_s
     );
     legacy_adapter.import_draft(&legacy_draft).unwrap();
 
-    // Unattributed reads (no owning session) surface a read-only diagnostic and reject writes.
+    // Unattributed legacy rows still surface a read-only diagnostic. Store
+    // and retirement for the same path change only the new workspace lane.
     let (read_only, warnings) = legacy_adapter.load_workspace(&workspace).unwrap();
     assert_eq!(read_only.len(), 1);
     assert_eq!(read_only[0].text, "legacy unsaved");
     assert!(warnings.iter().any(|w| w.contains("read-only")));
-    assert!(
-        legacy_adapter
-            .store_file(&key, legacy_draft.clone())
-            .is_err()
+    let current = FileDraft {
+        text: "new workspace edit".into(),
+        revision: 4,
+        ..legacy_draft
+    };
+    legacy_adapter.store_file(&key, current).unwrap();
+    assert_eq!(
+        legacy_adapter.load_file(&key).unwrap().unwrap().text,
+        "new workspace edit"
+    );
+    legacy_adapter.remove_file(&key, 4).unwrap();
+    assert_eq!(
+        legacy_adapter.load_file(&key).unwrap().unwrap().text,
+        "legacy unsaved"
     );
 
     // Binding a session attributes the legacy workspace drafts once, preserving legacy intact.

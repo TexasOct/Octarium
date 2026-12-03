@@ -1250,6 +1250,182 @@ fn registered_workspace_fixture(
 }
 
 #[test]
+fn editor_recovers_file_draft_from_a_preexisting_session() {
+    use octarium_api::commands::SessionOpenSource;
+    use octarium_domain::{SessionId, workspace::WorkspaceFileId};
+    use octarium_store::persistence::{
+        DraftScope, DraftSourceState, FileDraft, FilesClientPersistence,
+    };
+
+    let (connection, daemon, workspace, directory) = registered_workspace_fixture(|_| {});
+    let control = daemon.0.as_ref().unwrap().control();
+    let root = directory.path().join("project").canonicalize().unwrap();
+    let saved = root.join("existing.jsonl");
+    let header = serde_json::json!({"type":"session","version":3,"id":"existing","cwd":root});
+    std::fs::write(&saved, format!("{header}\n")).unwrap();
+    let session = SessionKey {
+        workspace: workspace.clone(),
+        session: SessionId::new("existing"),
+    };
+    let lane = control.open_workspace_key(workspace.clone()).unwrap();
+    let request = lane
+        .backend()
+        .command(Command::OpenSessionAt {
+            session: session.clone(),
+            source: SessionOpenSource::SavedFile(saved),
+            workspace_root: root,
+        })
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        match request.try_poll() {
+            Ok(RequestPoll::Ready(result)) => {
+                result.unwrap();
+                break;
+            }
+            Err(error) if error.code != octarium_api::ErrorCode::Busy => panic!("{error:?}"),
+            _ => {}
+        }
+        assert!(
+            Instant::now() < deadline,
+            "preexisting session did not open"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+    let preferences = crate::preferences::open_remote_preferences(
+        control,
+        &directory.path().join("client"),
+        workspace.backend.clone(),
+    )
+    .unwrap();
+    let drafts = preferences.file_drafts(DraftScope::for_session(
+        workspace.backend.clone(),
+        workspace.workspace.clone(),
+        session.session.clone(),
+    ));
+    let file = WorkspaceFileId::new("existing-draft.txt").unwrap();
+    drafts
+        .store_file(
+            &octarium_api::identity::FileKey {
+                workspace: workspace.clone(),
+                file: file.clone(),
+            },
+            FileDraft {
+                workspace_id: workspace.workspace.clone(),
+                session_id: Some(session.session),
+                file_id: file.clone(),
+                revision: 1,
+                text: "retained from existing session".into(),
+                baseline_text: None,
+                baseline_fingerprint: None,
+                line_ending: octarium_store::files::LineEnding::Lf,
+                source_state: DraftSourceState::Deleted,
+            },
+        )
+        .unwrap();
+    connection.select(workspace.clone()).unwrap();
+    wait_model(&connection, |model| model.files.scope.is_some());
+    let editor = connection.editor(&workspace).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let view = editor.view();
+        assert!(view.error.is_none(), "editor error: {:?}", view.error);
+        if view.documents.iter().any(|doc| {
+            doc.file == file && doc.text == "retained from existing session" && doc.dirty
+        }) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "session-owned draft was not restored"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn editor_recovers_file_draft_without_an_owning_session() {
+    use octarium_domain::workspace::WorkspaceFileId;
+    use octarium_store::persistence::{DraftScope, FilesClientPersistence};
+    use octarium_ui_files::editor::{EditorAction, EditorIntent};
+
+    let (connection, daemon, key, directory) = registered_workspace_fixture(|root| {
+        std::fs::write(root.join("draft.txt"), "on disk").unwrap();
+    });
+    let editor_for = |connection: &Connection| {
+        connection.select(key.clone()).unwrap();
+        let model = wait_model(connection, |model| model.files.scope.is_some());
+        assert!(model.sessions.is_empty());
+        (connection.editor(&key).unwrap(), model.files.scope.unwrap())
+    };
+    let wait = |condition: &mut dyn FnMut() -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !condition() {
+            assert!(Instant::now() < deadline, "file draft did not settle");
+            thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let file = WorkspaceFileId::new("draft.txt").unwrap();
+    let (editor, scope) = editor_for(&connection);
+    editor.open(scope, file.clone()).unwrap();
+    wait(&mut || editor.view().documents.iter().any(|doc| doc.loaded));
+    let incarnation = editor.view().documents[0].incarnation;
+    editor
+        .edit(file.clone(), incarnation, "unsaved changes".into())
+        .unwrap();
+
+    let client_dir = directory.path().join("client");
+    let preferences = crate::preferences::open_remote_preferences(
+        daemon.0.as_ref().unwrap().control(),
+        &client_dir,
+        key.backend.clone(),
+    )
+    .unwrap();
+    let drafts =
+        preferences.file_drafts(DraftScope::new(key.backend.clone(), key.workspace.clone()));
+    let file_key = octarium_api::identity::FileKey {
+        workspace: key.clone(),
+        file: file.clone(),
+    };
+    wait(&mut || {
+        drafts
+            .load_file(&file_key)
+            .unwrap()
+            .is_some_and(|draft| draft.text == "unsaved changes")
+    });
+    drop(editor);
+    drop(connection);
+
+    let reopened = Connection::start_isolated(directory.path().join("d.sock"), client_dir).unwrap();
+    wait_model(&reopened, |model| {
+        model.connected && model.status == Status::SelectWorkspace
+    });
+    let (editor, scope) = editor_for(&reopened);
+    wait(&mut || {
+        editor
+            .view()
+            .documents
+            .iter()
+            .any(|doc| doc.loaded && doc.dirty && doc.text == "unsaved changes")
+    });
+    editor
+        .submit(EditorIntent {
+            scope,
+            file,
+            incarnation: editor.view().documents[0].incarnation,
+            action: EditorAction::Save,
+        })
+        .unwrap();
+    wait(&mut || {
+        !editor.view().documents[0].dirty && drafts.load_file(&file_key).unwrap().is_none()
+    });
+    assert_eq!(
+        std::fs::read_to_string(directory.path().join("project/draft.txt")).unwrap(),
+        "unsaved changes"
+    );
+}
+
+#[test]
 fn deleting_project_removes_active_and_archived_workspaces_without_deleting_files() {
     let (connection, daemon, active, directory) = registered_workspace_fixture(|_| {});
     let control = daemon.0.as_ref().unwrap().control();

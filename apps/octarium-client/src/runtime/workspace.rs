@@ -632,7 +632,7 @@ impl Worker {
         editor_workspace: Arc<RemoteWorkspace>,
         seed_result: Result<Option<octarium_store::persistence::ClientStateV4>, String>,
     ) {
-        let session_id = self.resolve_file_draft_session(&scope.workspace);
+        let session_id = self.resolve_file_draft_session(&editor_workspace);
         let editor_result = seed_result.and_then(|seed| {
             let store = crate::preferences::open_remote_preferences_with_seed(
                 control,
@@ -672,28 +672,23 @@ impl Worker {
 
     fn resolve_file_draft_session(
         &self,
-        workspace: &WorkspaceKey,
+        workspace: &RemoteWorkspace,
     ) -> Option<octarium_domain::SessionId> {
+        let sessions = workspace.cached_session_keys();
         if let Some(store) = self.presentation.get() {
-            let layout = controller::content::ContentLayout::read(store, workspace);
-            if let Some(first) =
-                layout.first_session_in_empty_dock(self.model.sessions.iter().map(|row| &row.key))
-            {
+            let layout = controller::content::ContentLayout::read(store, workspace.key());
+            if let Some(first) = layout.first_session_in_empty_dock(sessions.iter()) {
                 return Some(first.session.clone());
             }
             if let Some(open) = layout
                 .open_sessions()
                 .into_iter()
-                .find(|key| &key.workspace == workspace)
+                .find(|key| sessions.contains(key))
             {
                 return Some(open.session);
             }
         }
-        self.model
-            .sessions
-            .iter()
-            .rfind(|row| &row.key.workspace == workspace)
-            .map(|row| row.key.session.clone())
+        sessions.last().map(|key| key.session.clone())
     }
 
     fn finish_workspace_acquired(

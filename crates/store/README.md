@@ -13,7 +13,7 @@ store: generations, activation manifest, migration and recovery.
 | `persistence/split_store/` | generation directory, activation, migration, S2 backend sharding, finalization, write lock, coordinators |
 | `persistence/state/` | `BackendStateV6`, S2 backend shards (`registry`, `bindings`, `naming`), and `ClientStateV4` |
 | `persistence/metadata/` | legacy combined v3 document (read-only migration input) |
-| `persistence/drafts/` | session-scoped `(backend, workspace, session, file)` file-draft namespaces (`redb` 5 `GenerationDraftStore` + legacy fallback/reader) |
+| `persistence/drafts/` | file drafts scoped to backend, workspace, and optional owning session (`redb` 5 `GenerationDraftStore` + legacy fallback/reader) |
 | `persistence/preferences.rs` | client preference custody and the one writer |
 | `persistence/file_operations/` | file-create original-operations journal |
 | `workspaces/` | project/workspace registry, dock snapshot, mount, restore, switch |
