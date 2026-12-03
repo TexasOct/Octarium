@@ -581,7 +581,7 @@ pub(super) fn row(panel: SettingsPanel, dark: bool) -> impl IntoElement {
         .child(dynamic(move || {
             preview.get().map_or_else(
                 || view().into_element(),
-                |render| view().mt(px(space::MD)).child(render(dark)).into_element(),
+                |render| view().pb(px(space::MD)).child(render(dark)).into_element(),
             )
         }))
 }

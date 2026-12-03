@@ -207,6 +207,17 @@ fn all_categories_participate_in_one_continuous_document_before_navigation() {
 }
 
 #[test]
+fn indented_sidebar_entries_keep_the_same_trailing_inset_as_their_category() {
+    let ui = DocumentUi::new();
+    let bounds = |label| ui.ui.core.measure(ui.ui.target(label)).unwrap();
+    let category = bounds("Appearance");
+    let entry = bounds("Appearance · Theme");
+    assert!(entry.page.x.0 > category.page.x.0);
+    let right = |bounds: nsh_core::Measurement| bounds.page.x.0 + bounds.frame.size.width.0;
+    assert!((right(entry) - right(category)).abs() <= 1.0);
+}
+
+#[test]
 fn directory_clicks_scroll_and_manual_scroll_updates_the_selected_anchor() {
     let mut ui = DocumentUi::new();
     let viewport = ui.viewport();

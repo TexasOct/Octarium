@@ -383,7 +383,8 @@ pub(crate) fn titlebar(
                                     .style_when(
                                         move || compact.get(),
                                         |s| {
-                                            s.modern_type(typography::HEADING)
+                                            s.flex_1()
+                                                .modern_type(typography::HEADING)
                                                 .font_weight(weight::STRONG)
                                         },
                                     )

@@ -504,6 +504,8 @@ pub(crate) fn close(state: ViewState, copy: ReadSignal<Rc<RefCell<I18n>>>) -> im
                                 .child(
                                     view().flex_1().min_w(px(0.0)).child(
                                         text(title)
+                                            .min_w(px(0.0))
+                                            .truncate()
                                             .modern_type(typography::HEADING)
                                             .font_weight(weight::STRONG)
                                             .text_color(style::color(ColorRole::Text)),

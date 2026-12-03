@@ -8,8 +8,7 @@ use crate::nsh::ui::dock::tabs::tests::*;
 const LONG_TITLE: &str =
     "Long session title — 中英文标题 must retain its beginning and ellipsize at the tail";
 
-#[component]
-fn LongTitleFixture() -> impl IntoElement {
+fn long_title_state() -> ViewState {
     let state = ViewState::fixture_unavailable();
     let key = key("long-title");
     state.model.update(|model| {
@@ -38,6 +37,12 @@ fn LongTitleFixture() -> impl IntoElement {
     });
     state.selected.set(Some(key));
     state.primary_surface.set(true);
+    state
+}
+
+#[component]
+fn LongTitleFixture() -> impl IntoElement {
+    let state = long_title_state();
     let pane = Pane::new(&state);
     let layout = Layout::new(&state, &pane);
     let copy = signal_with(
@@ -54,6 +59,53 @@ fn LongTitleFixture() -> impl IntoElement {
             computed(|| true),
             copy.read_only(),
         ))
+}
+
+#[component]
+fn CompactLongTitleFixture() -> impl IntoElement {
+    let state = long_title_state();
+    let layout = Layout::new(&state, &Pane::new(&state));
+    layout.navigation_overlay_open.set(false);
+    let settings = octarium_ui_settings::view::panel::SettingsPanel::new(Err("test".into()));
+    let copy = signal_with(
+        Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
+        SignalEquals::Never,
+    );
+    crate::nsh::ui::shell::titlebar::titlebar(state, layout, settings, copy.read_only())
+}
+
+#[test]
+fn compact_shell_constrains_long_session_title_to_a_single_line() {
+    let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    let _clock = clock.enter();
+    let size = Size::new(Points(320.0), Points(700.0));
+    let mut core = Core::new(ApproxTextEngine, size);
+    core.set_environment(nsh_core::element::Environment {
+        window: size,
+        os: nsh_core::platform::Os::MacOs,
+        idiom: nsh_core::platform::Idiom::Desktop,
+        ..Default::default()
+    });
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<CompactLongTitleFixture>(|| ()));
+    let mut title = None;
+    for _ in 0..8 {
+        core.run_component_tasks();
+        if let Some(batch) = core.commit() {
+            for item in batch.items {
+                if let MountItem::Text { id, text, .. } = item
+                    && text.text == LONG_TITLE
+                {
+                    title = Some((id, text));
+                }
+            }
+        }
+    }
+    let (id, text) = title.expect("the selected session title is mounted in the compact header");
+    assert_eq!((text.max_lines, text.ellipsize), (1, EllipsizeMode::Tail));
+    let bounds = core.measure(id).expect("the title has a layout frame");
+    assert!(bounds.frame.size.width > Points(0.0));
+    assert!(bounds.page.x + bounds.frame.size.width <= size.width);
 }
 
 #[test]

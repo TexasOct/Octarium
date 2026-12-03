@@ -262,7 +262,9 @@ fn group(panel: SettingsPanel, items: &'static [Page], caption: T) -> impl IntoE
             category = category.child(
                 style::settings_nav()
                     .justify_start()
-                    .ml(px(17.0))
+                    .w(auto())
+                    .self_stretch()
+                    .ml(px(dimension::SETTINGS_NAV_CHILD_INSET))
                     .pl(px(10.0))
                     .pr(px(space::SM))
                     .py(px(5.0))
@@ -280,7 +282,7 @@ fn group(panel: SettingsPanel, items: &'static [Page], caption: T) -> impl IntoE
                             .font_weight(weight::EMPHASIS)
                     })
                     .hover(|s| {
-                        s.bg(style::hover_surface())
+                        s.bg(AdaptiveColor::TRANSPARENT)
                             .text_color(style::color(ColorRole::Text))
                             .selected(|s| {
                                 s.bg(style::raised_surface())

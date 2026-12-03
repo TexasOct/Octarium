@@ -1002,6 +1002,7 @@ pub mod dimension {
     pub const SETTINGS_NAV_ROW_INSET_X: f32 = 12.0;
     pub const SETTINGS_NAV_ROW_INSET_Y: f32 = 8.0;
     pub const SETTINGS_NAV_ROW_GAP: f32 = 3.75;
+    pub const SETTINGS_NAV_CHILD_INSET: f32 = 17.0;
     pub const SETTINGS_SEARCH_MARGIN_TOP: f32 = 5.25;
     pub const SETTINGS_SEARCH_MARGIN_X: f32 = 13.5;
     pub const SETTINGS_SEARCH_MARGIN_BOTTOM: f32 = 7.5;
@@ -1012,6 +1013,7 @@ pub mod dimension {
     pub const SETTINGS_PARAGRAPH_GAP: f32 = 20.0;
     pub const SETTINGS_ROW_INSET_Y: f32 = 16.0;
     pub const SETTINGS_ROW_GAP: f32 = 24.0;
+    pub const SETTINGS_SHORTCUT_DIALOG_WIDTH: f32 = 420.0;
     pub const SETTINGS_FONT_ROW_INSET_Y: f32 = 16.0;
     pub const SETTINGS_FONT_SELECT: f32 = 244.0;
     pub const SETTINGS_FONT_STEPPER: f32 = 104.0;

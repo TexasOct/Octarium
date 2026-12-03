@@ -810,6 +810,73 @@ fn font_page_uses_one_primary_selector_and_retains_custom_entry_on_request() {
 }
 
 #[test]
+fn shortcut_recording_changes_binding_only_on_save() {
+    use nsh_core::{KeyEvent, keymap::Modifiers};
+    use octarium_domain::settings::shortcuts::{Platform, Shortcut, ShortcutOverride};
+
+    let mut ui = Ui::new(Err("offline fixture".into()));
+    ui.press("Settings");
+    ui.press("Keyboard shortcuts");
+    let open = |ui: &mut Ui| {
+        ui.press("Shortcut options: Send message");
+        ui.press("Rebind");
+    };
+    let platform = Platform::current();
+    let send_key = |ui: &mut Ui, key: &str, shift| {
+        let target = ui.target("Press the new key combination.");
+        let mut event = KeyEvent::default();
+        event.key = key.to_owned().into();
+        event.modifiers = Modifiers {
+            cmd: platform == Platform::MacOs,
+            ctrl: platform == Platform::Other,
+            shift,
+            ..Default::default()
+        };
+        event.default_prevented = true;
+        assert!(
+            ui.core
+                .component_event(target, EventKind::KeyDown, &EventPayload::Key(event))
+        );
+        ui.commit();
+    };
+    let binding = |ui: &mut Ui| {
+        ui.engine(|panel| {
+            panel
+                .shortcuts()
+                .get()
+                .override_for(Shortcut::ComposerSend)
+                .cloned()
+        })
+    };
+
+    open(&mut ui);
+    send_key(&mut ui, "B", true);
+    assert!(
+        ui.texts
+            .values()
+            .any(|value| value == "Already assigned to Toggle sidebar.")
+    );
+    send_key(&mut ui, "J", true);
+    assert_eq!(binding(&mut ui), None);
+    ui.press("Cancel");
+    assert_eq!(binding(&mut ui), None);
+
+    open(&mut ui);
+    send_key(&mut ui, "J", true);
+    assert_eq!(binding(&mut ui), None);
+    ui.press("Save shortcut");
+    let expected = if platform == Platform::MacOs {
+        "cmd-shift-j"
+    } else {
+        "ctrl-shift-j"
+    };
+    assert_eq!(
+        binding(&mut ui),
+        Some(ShortcutOverride::Bound(expected.into()))
+    );
+}
+
+#[test]
 fn unified_size_updates_the_other_steppers_until_overridden() {
     let mut ui = Ui::new(Err("offline fixture".into()));
     ui.press("Settings");

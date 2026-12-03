@@ -87,11 +87,11 @@ pub(in crate::view) fn attach(
             .min_w(px(0.0))
             .rounded(px(style::shape::CARD))
             .border(px(dimension::BORDER))
-            .border_color(style::surface_border())
+            .border_color(move || preview_color(ColorRole::SoftBorder, dark))
             .overflow_hidden()
             .bg(move || {
                 selected.get().background.map_or_else(
-                    || AdaptiveColor::from(style::color(ColorRole::Inset)),
+                    || AdaptiveColor::from(preview_color(ColorRole::Inset, dark)),
                     |color| color_value(color).into(),
                 )
             })
@@ -102,9 +102,8 @@ pub(in crate::view) fn attach(
                     .justify_between()
                     .h(px(28.0))
                     .px(px(12.0))
-                    .bg(style::color(ColorRole::Chrome))
                     .border_b(px(dimension::BORDER))
-                    .border_color(style::color(ColorRole::SoftBorder))
+                    .border_color(move || preview_color(ColorRole::SoftBorder, dark))
                     .child(
                         view()
                             .flex_row()
@@ -114,12 +113,12 @@ pub(in crate::view) fn attach(
                                 style::icon("code")
                                     .w(px(12.0))
                                     .h(px(12.0))
-                                    .text_color(style::color(ColorRole::Quiet)),
+                                    .text_color(move || preview_color(ColorRole::Muted, dark)),
                             )
                             .child(
                                 text(move || copy.text(MessageId::SettingsSyntaxPreview))
                                     .modern_type(typography::SETTINGS_NOTE)
-                                    .text_color(style::color(ColorRole::Quiet)),
+                                    .text_color(move || preview_color(ColorRole::Muted, dark)),
                             ),
                     )
                     .child(
@@ -128,7 +127,11 @@ pub(in crate::view) fn attach(
                             .flex_shrink(1.0)
                             .px(px(6.0))
                             .rounded(px(style::shape::INLINE))
-                            .bg(style::surface_tint())
+                            .bg(if dark {
+                                style::surface_tint().dark
+                            } else {
+                                style::surface_tint().light
+                            })
                             .style_when(
                                 move || names.with(|names| names[usize::from(dark)].is_none()),
                                 |s| s.hidden(),
@@ -142,7 +145,7 @@ pub(in crate::view) fn attach(
                                 .min_w(px(0.0))
                                 .truncate()
                                 .modern_type(typography::SETTINGS_NOTE)
-                                .text_color(style::color(ColorRole::Muted)),
+                                .text_color(move || preview_color(ColorRole::Muted, dark)),
                             ),
                     ),
             )
@@ -267,6 +270,12 @@ pub(in crate::view) fn attach(
             false
         });
     });
+}
+
+// The preview chrome follows the side it represents, not the window appearance.
+fn preview_color(role: ColorRole, dark: bool) -> Hsla {
+    let color = AdaptiveColor::from(style::color(role));
+    if dark { color.dark } else { color.light }
 }
 
 fn color_value(color: Rgba) -> Color {

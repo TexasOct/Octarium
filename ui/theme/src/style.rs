@@ -652,8 +652,8 @@ pub fn agent_row() -> View {
         })
         .selected(|style| style.bg(selection_surface()))
 }
-/// Settings category navigation; icons have an explicit gap and selection
-/// stays neutral, distinct from the accent-colored value selection.
+/// Settings category navigation reserves its filled state for the active
+/// section; hovering another entry only emphasizes its label.
 pub fn settings_nav() -> nsh_base::ButtonElement {
     quiet_button()
         .justify_start()
@@ -666,7 +666,7 @@ pub fn settings_nav() -> nsh_base::ButtonElement {
         .py(px(dimension::SETTINGS_NAV_ROW_INSET_Y))
         .hover(|style| {
             style
-                .bg(hover_surface())
+                .bg(AdaptiveColor::TRANSPARENT)
                 .text_color(color(ColorRole::Text))
                 .selected(|style| {
                     style
