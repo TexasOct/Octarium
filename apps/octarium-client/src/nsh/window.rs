@@ -88,7 +88,7 @@ pub(crate) type LinkFeedback =
 
 type ShellCopy = ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>;
 type ReadingRenderer = Rc<dyn Fn(&octarium_i18n::message::UiText) -> String>;
-type LayoutCheckpoint = Rc<std::cell::RefCell<Option<Rc<dyn Fn()>>>>;
+type LayoutCheckpoint = Rc<std::cell::RefCell<Option<Rc<dyn Fn(bool) -> Result<(), String>>>>>;
 type RestoreObservedLayout = Rc<std::cell::RefCell<Option<Rc<dyn Fn(&ViewState)>>>>;
 
 /// Explicit shell destination. Backend model selection never changes this.

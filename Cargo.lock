@@ -5120,7 +5120,9 @@ dependencies = [
 name = "octarium-client"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "block2 0.6.2",
+ "chrono",
  "getrandom 0.3.4",
  "gpui-fast-platform",
  "libc",
@@ -5156,10 +5158,13 @@ dependencies = [
  "octarium-ui-text",
  "octarium-ui-theme",
  "octarium-wire",
+ "ring",
+ "semver",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "url",
 ]
 
 [[package]]

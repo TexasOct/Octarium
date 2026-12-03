@@ -154,6 +154,21 @@ impl Retained {
 }
 
 impl ViewState {
+    pub(super) fn checkpoint_layout(&self) {
+        let checkpoint = self.layout_checkpoint.borrow().clone();
+        if let Some(capture) = checkpoint
+            && let Err(error) = capture(false)
+        {
+            self.model.update(|model| model.error = Some(error));
+        }
+    }
+
+    #[cfg(all(target_os = "macos", feature = "ota-preview"))]
+    pub(in crate::nsh) fn checkpoint_for_install(&self) -> Result<(), String> {
+        let checkpoint = self.layout_checkpoint.borrow().clone();
+        checkpoint.ok_or("presentation store is unavailable")?(true)
+    }
+
     /// Selection is not a workspace grant. Stage only the resource-neutral
     /// split geometry; never invoke restore_dock (which can admit opens) here.
     pub(super) fn stage_workspace_frame(&self, workspace: &WorkspaceKey) {
@@ -189,21 +204,28 @@ impl ViewState {
         let checkpoint_state = self.clone();
         let checkpoint_retained = retained.clone();
         let checkpoint_local = store.clone();
-        *self.layout_checkpoint.borrow_mut() = Some(Rc::new(move || {
+        *self.layout_checkpoint.borrow_mut() = Some(Rc::new(move |for_install| {
             let mut retained = checkpoint_retained.borrow_mut();
-            if let Some(workspace) = retained.active.as_ref()
-                && checkpoint_state
-                    .model
-                    .with_untracked(|m| m.selected.as_ref() == Some(workspace))
-            {
-                let Some(layout) = retained.snapshot(&checkpoint_state, workspace) else {
-                    return;
+            let selected_matches = checkpoint_state
+                .model
+                .with_untracked(|model| model.selected == retained.active);
+            if !selected_matches {
+                return if for_install {
+                    Err("Workspace layout is still being restored".into())
+                } else {
+                    Ok(())
                 };
-                retained.pending = Some((layout, Instant::now()));
-                if let Err(error) = retained.capture(&checkpoint_local) {
-                    checkpoint_state.model.update(|m| m.error = Some(error));
+            }
+            if let Some(workspace) = retained.active.as_ref() {
+                if let Some(layout) = retained.snapshot(&checkpoint_state, workspace) {
+                    retained.pending = Some((layout, Instant::now()));
+                    return retained.capture(&checkpoint_local);
+                }
+                if for_install {
+                    return Err("Workspace layout is not ready to save".into());
                 }
             }
+            Ok(())
         }));
         let closing = retained.clone();
         let closing_local = store.clone();
@@ -219,6 +241,8 @@ impl ViewState {
                 retained.pending = Some((layout, Instant::now()));
             }
             if let Err(error) = retained.capture(&closing_local) {
+                #[cfg(target_os = "macos")]
+                crate::nsh::install_exit::record_checkpoint_failure();
                 eprintln!("Layout checkpoint failed: {error}");
             }
             final_state.layout_checkpoint.borrow_mut().take();
