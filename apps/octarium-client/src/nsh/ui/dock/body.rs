@@ -1,5 +1,7 @@
 //! The only place that wires a feature's tab body: registration, not a card
 //! branch. The Dock card asks the registry by kind id.
+pub(in crate::nsh) mod browser;
+
 use std::rc::Rc;
 
 use nsh_core::prelude::*;
@@ -7,7 +9,12 @@ use nsh_core::prelude::*;
 use crate::nsh::window::{ViewState, kinds::TabCopy, pane::item::PaneItem, pane::projection::Pane};
 
 /// Build the Git window body for `item`, mounting its registered Dock page.
-pub(in crate::nsh) fn git(state: ViewState, item: PaneItem, copy: TabCopy) -> AnyElement {
+pub(in crate::nsh) fn git(
+    state: ViewState,
+    item: PaneItem,
+    copy: TabCopy,
+    _interactive: Memo<bool>,
+) -> AnyElement {
     use octarium_ui_git::view::git::{GIT_DOCK, GitDockProps, Submit, tiled::TileControls};
 
     if item.as_git().is_none() {

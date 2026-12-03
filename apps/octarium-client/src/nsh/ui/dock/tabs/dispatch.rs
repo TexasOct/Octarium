@@ -32,7 +32,9 @@ pub(super) fn tab<'a>(
     if item.as_git().is_some() {
         return crate::nsh::window::kinds::tab(item.kind(), item.identity(), None);
     }
-    let host: Box<dyn std::any::Any> = if let Some(key) = item.as_session() {
+    let host: Box<dyn std::any::Any> = if item.as_browser().is_some() {
+        Box::new(cx.copy)
+    } else if let Some(key) = item.as_session() {
         let cached = cx
             .saved_session_labels
             .filter(|(workspace, _)| workspace == &key.workspace)

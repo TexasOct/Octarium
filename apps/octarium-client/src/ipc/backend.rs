@@ -95,6 +95,19 @@ fn log_selection_result<T>(
 }
 
 impl RemoteWorkspace {
+    pub(crate) async fn browser_links(
+        &self,
+        action: octarium_wire::workspace::browser_links::BrowserLinksAction,
+    ) -> Result<Vec<octarium_domain::workspace::SharedBrowserLink>, RemoteError> {
+        use octarium_wire::workspace::browser_links::{BrowserLinksRequest, OPERATION};
+        let args = serde_json::to_value(BrowserLinksRequest {
+            workspace: (&self.key).into(),
+            action,
+        })
+        .expect("typed workspace links request");
+        self.client.call_async(OPERATION, args).await
+    }
+
     pub(crate) fn archive_client(&self) -> &RemoteClient {
         &self.client
     }

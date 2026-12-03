@@ -3,7 +3,7 @@ use std::fmt;
 
 use serde_json::Value;
 
-use super::{WorkspaceFileId, WorkspaceTabKey, WorkspaceTerminalId};
+use super::{BrowserTabId, BrowserUrl, WorkspaceFileId, WorkspaceTabKey, WorkspaceTerminalId};
 use crate::SessionId;
 
 mod payload_wire;
@@ -20,6 +20,7 @@ pub const SUBAGENTS_BROWSER_PANEL_NAME: &str = "OctariumSubagentsBrowserPanel";
 pub const SUBAGENTS_PANEL_NAME: &str = "OctariumSubagentsPanel";
 pub const AGENT_PANEL_NAME: &str = "OctariumAgentPanel";
 pub const FILE_PANEL_NAME: &str = "OctariumFilePanel";
+pub const BROWSER_PANEL_NAME: &str = "OctariumBrowserPanel";
 pub const TERMINAL_PANEL_NAME: &str = "OctariumTerminalPanel";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -33,6 +34,10 @@ pub enum WorkspacePanelPayload {
         identity: super::AgentIdentity,
     },
     File(WorkspaceFileId),
+    Browser {
+        id: BrowserTabId,
+        url: Option<BrowserUrl>,
+    },
     Terminal(WorkspaceTerminalId),
     ManagedTerminal {
         id: WorkspaceTerminalId,
@@ -51,6 +56,7 @@ impl WorkspacePanelPayload {
                 identity,
             } => WorkspaceTabKey::agent(session_id.clone(), identity.clone()),
             Self::File(path) => WorkspaceTabKey::file(path.clone()),
+            Self::Browser { id, .. } => WorkspaceTabKey::Browser { id: id.clone() },
             Self::Terminal(id) | Self::ManagedTerminal { id, .. } => {
                 WorkspaceTabKey::terminal(id.clone())
             }
@@ -64,6 +70,7 @@ impl WorkspacePanelPayload {
             Self::SubagentsBrowser => SUBAGENTS_BROWSER_PANEL_NAME,
             Self::Agent { .. } => AGENT_PANEL_NAME,
             Self::File(_) => FILE_PANEL_NAME,
+            Self::Browser { .. } => BROWSER_PANEL_NAME,
             Self::Terminal(_) | Self::ManagedTerminal { .. } => TERMINAL_PANEL_NAME,
         }
     }
@@ -82,6 +89,7 @@ pub enum PanelPayloadError {
     MissingKind,
     InvalidSessionId,
     InvalidAgentIdentity,
+    InvalidBrowser,
     InvalidTerminalId,
     InvalidTerminalRestore,
     InvalidFilePath(String),
@@ -101,6 +109,7 @@ impl fmt::Display for PanelPayloadError {
             Self::InvalidAgentIdentity => {
                 formatter.write_str("panel payload has an invalid agent execution identity")
             }
+            Self::InvalidBrowser => formatter.write_str("panel payload has invalid browser data"),
             Self::InvalidTerminalId => {
                 formatter.write_str("panel payload has an invalid terminal id")
             }
@@ -140,6 +149,12 @@ pub fn encode_panel_payload(payload: &WorkspacePanelPayload) -> Value {
         },
         WorkspacePanelPayload::File(path) => KnownPanelPayloadWire::File {
             path: serde_json::to_value(path).expect("workspace file id serializes"),
+        },
+        WorkspacePanelPayload::Browser { id, url } => KnownPanelPayloadWire::Browser {
+            id: Value::String(id.as_str().to_owned()),
+            url: url
+                .as_ref()
+                .map(|url| Value::String(url.as_str().to_owned())),
         },
         WorkspacePanelPayload::Terminal(id) => KnownPanelPayloadWire::Terminal {
             terminal_id: serde_json::to_value(id).expect("terminal id serializes"),
@@ -246,6 +261,18 @@ pub fn decode_panel_payload(value: &Value) -> Result<DecodedPanelPayload, PanelP
             Ok(DecodedPanelPayload::Known(WorkspacePanelPayload::File(
                 path,
             )))
+        }
+        PanelPayloadWire::Known(KnownPanelPayloadWire::Browser { id, url }) => {
+            reject_unexpected_fields(object.keys(), &["kind", "id", "url"])?;
+            let id = serde_json::from_value(id).map_err(|_| PanelPayloadError::InvalidBrowser)?;
+            let url = url
+                .map(serde_json::from_value)
+                .transpose()
+                .map_err(|_| PanelPayloadError::InvalidBrowser)?;
+            Ok(DecodedPanelPayload::Known(WorkspacePanelPayload::Browser {
+                id,
+                url,
+            }))
         }
         PanelPayloadWire::Known(KnownPanelPayloadWire::Terminal {
             terminal_id,

@@ -5238,6 +5238,7 @@ dependencies = [
  "ropey",
  "serde",
  "serde_json",
+ "url",
 ]
 
 [[package]]

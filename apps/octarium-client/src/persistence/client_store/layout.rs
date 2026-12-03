@@ -101,6 +101,10 @@ pub enum TabContent {
     GitDiff {
         file: WorkspaceFileId,
     },
+    Browser {
+        id: octarium_domain::workspace::BrowserTabId,
+        url: Option<octarium_domain::workspace::BrowserUrl>,
+    },
     ManagedTerminal {
         id: octarium_domain::workspace::WorkspaceTerminalId,
         restore: octarium_domain::workspace::TerminalAgentRestore,

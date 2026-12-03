@@ -144,6 +144,7 @@ fn mount_window(
     ));
     bindings::install(&state, &layout, &settings, occlusion);
     let overlays = state.clone();
+    let browser_links = crate::nsh::ui::dock::body::browser::links::Links::install();
     surfaces::mount(state, layout, settings, copy, syntax, material_host)
         .child(crate::nsh::ui::dock::confirmation::close(
             overlays.clone(),
@@ -154,8 +155,10 @@ fn mount_window(
             copy,
         ))
         .child(crate::nsh::ui::shell::naming::file_mutation_dialogs(
-            overlays, copy,
+            overlays.clone(),
+            copy,
         ))
+        .child(browser_links.modal(overlays, copy))
         .child(notifications.host(copy))
         .child(close_choice)
 }

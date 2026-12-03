@@ -1,6 +1,93 @@
 use crate::nsh::window::persistence::*;
 
 #[test]
+fn browser_restores_from_disk_and_can_be_dragged_before_selection() {
+    use octarium_domain::workspace::{BrowserTabId, BrowserUrl};
+    use octarium_ui_surface::dock::tiling::Edge;
+
+    tests::run(|warm, session, _| {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = session.workspace;
+        let id = BrowserTabId::new();
+        let browser = PaneItem::browser(id.clone());
+        let address = BrowserUrl::parse("https://example.com/docs").unwrap();
+        assert!(warm.open_tab(browser.clone()));
+        warm.browser_urls.update(|urls| {
+            urls.insert((workspace.clone(), id.clone()), address.clone());
+        });
+        let saved = warm.dock_snapshot(&workspace);
+        {
+            let store = ClientStore::open(dir.path()).unwrap();
+            ContentLayout::read(&store, &workspace)
+                .commit(&mut WorkspaceController::default(), &store, &saved)
+                .unwrap();
+            assert!(matches!(
+                store.flush(Duration::from_secs(5)),
+                crate::persistence::client_store::FlushOutcome::Durable { .. }
+            ));
+        }
+        let cold = ViewState::fixture_unavailable();
+        cold.model.update(|m| {
+            m.status = Status::Observing;
+            m.connected = true;
+            m.selected = Some(workspace.clone());
+            m.request = 7;
+        });
+        let store = ClientStore::open(dir.path()).unwrap();
+        Retained::default()
+            .restore_observed(&cold, &store, &workspace, 7)
+            .unwrap();
+        let capture = cold
+            .capture_tab_drag(browser.clone())
+            .expect("restored browser is draggable");
+        let target = cold.drop_tab_at(&capture, LeafId(0), Edge::Right).unwrap();
+        assert_eq!(
+            Pane::new(&cold.for_leaf(target.0))
+                .selected()
+                .get_untracked(),
+            Some(browser.clone())
+        );
+        assert_eq!(
+            cold.browser_urls
+                .with_untracked(|urls| urls.get(&(workspace.clone(), id.clone())).cloned()),
+            Some(address)
+        );
+        Pane::new(&cold.for_leaf(target.0)).close(&browser);
+        assert!(cold.capture_tab_drag(browser).is_none());
+        assert!(
+            !cold
+                .browser_urls
+                .with_untracked(|urls| urls.contains_key(&(workspace, id)))
+        );
+    });
+}
+
+#[test]
+fn closing_browser_only_pane_does_not_close_other_panes() {
+    use octarium_domain::workspace::BrowserTabId;
+    use octarium_ui_surface::dock::tiling::Edge;
+
+    tests::run(|state, a, _| {
+        let browser = PaneItem::browser(BrowserTabId::new());
+        assert!(state.open_tab(browser.clone()));
+        let drag = state.capture_tab_drag(browser.clone()).unwrap();
+        let right = state.drop_tab_at(&drag, LeafId(0), Edge::Right).unwrap();
+        Pane::new(&state.for_leaf(right.0)).close_leaf();
+        assert_eq!(
+            state.topology.with_untracked(Tiling::leaves),
+            vec![LeafId(0)]
+        );
+        assert!(
+            Pane::new(&state.for_leaf(0))
+                .items()
+                .get_untracked()
+                .contains(&PaneItem::session(a))
+        );
+        assert!(state.capture_tab_drag(browser).is_none());
+    });
+}
+
+#[test]
 fn startup_waits_for_saved_backends_live_registry_even_with_matching_ids() {
     use crate::runtime::snapshot::{DaemonEndpointSummary, DaemonRow, WorkspaceRow};
     use octarium_api::BackendId;

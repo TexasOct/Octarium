@@ -455,7 +455,7 @@ impl Connections {
             reader,
             writer,
             cancel,
-            (session, matches!(policy, AdmissionPolicy::LocalToken(_))),
+            (session, policy),
             self.state,
             self.tasks,
             stop,

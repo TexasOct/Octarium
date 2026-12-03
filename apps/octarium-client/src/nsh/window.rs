@@ -177,6 +177,7 @@ pub(crate) struct ViewState {
     /// no kind is named here.
     pub(crate) maximized_leaf: Signal<Option<LeafId>>,
     pub(crate) placements: Signal<Placements>,
+    pub(crate) browser_urls: Signal<self::pane::placement::BrowserUrls>,
     /// Default tab hydration never resurrects an explicitly closed logical tab.
     pub(in crate::nsh) closed_tabs: Signal<
         Vec<(

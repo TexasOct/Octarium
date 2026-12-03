@@ -276,6 +276,9 @@ pub enum WorkspaceTabKey {
     File {
         path: WorkspaceFileId,
     },
+    Browser {
+        id: super::BrowserTabId,
+    },
     Terminal {
         #[serde(rename = "terminalId")]
         terminal_id: WorkspaceTerminalId,

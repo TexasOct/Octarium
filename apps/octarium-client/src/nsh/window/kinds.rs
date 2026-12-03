@@ -31,7 +31,7 @@ use crate::nsh::ui::dock::body;
 pub(crate) use drag::{PollResult, Preparation};
 
 pub(crate) type TabCopy = ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>;
-type Body = fn(ViewState, PaneItem, TabCopy) -> AnyElement;
+type Body = fn(ViewState, PaneItem, TabCopy, nsh_core::prelude::Memo<bool>) -> AnyElement;
 type Select = fn(&ViewState, &PaneItem);
 type Primary = fn(&ViewState, Option<&WorkspaceKey>) -> Option<PaneItem>;
 type Logical = fn(&ViewState, &PaneItem) -> bool;
@@ -98,6 +98,10 @@ const BUILT_INS: &[TabBehavior] = &[
         }),
         close: Some(FILE_CLOSE),
         ..TabBehavior::new(&octarium_ui_files::view::files::KIND)
+    },
+    TabBehavior {
+        body: Some(body::browser::mount),
+        ..TabBehavior::new(&body::browser::KIND)
     },
     TabBehavior {
         body: Some(body::git),

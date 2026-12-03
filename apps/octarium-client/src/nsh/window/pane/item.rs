@@ -1,6 +1,6 @@
 //! Canonical pane resource identity. View rendering and selection stay in the
 //! dock; window state owns the exact identity used by placement and persistence.
-use octarium_domain::workspace::WorkspaceFileId;
+use octarium_domain::workspace::{BrowserTabId, WorkspaceFileId};
 use octarium_ui_git::view::git::tiled::GitTile;
 use octarium_ui_surface::window::resource::ResourceKey;
 
@@ -20,6 +20,7 @@ enum Payload {
     File(WorkspaceFileId),
     Terminal(u64),
     Git(Box<GitTile>),
+    Browser(BrowserTabId),
 }
 
 impl PaneItem {
@@ -39,6 +40,17 @@ impl PaneItem {
         Self(Payload::Git(Box::new(window)))
     }
 
+    pub(crate) fn browser(id: BrowserTabId) -> Self {
+        Self(Payload::Browser(id))
+    }
+
+    pub(crate) fn as_browser(&self) -> Option<&BrowserTabId> {
+        match &self.0 {
+            Payload::Browser(id) => Some(id),
+            _ => None,
+        }
+    }
+
     pub(crate) fn is_session(&self) -> bool {
         matches!(self.0, Payload::Session(_))
     }
@@ -50,6 +62,7 @@ impl PaneItem {
             Payload::File(_) => "file",
             Payload::Terminal(_) => "terminal",
             Payload::Git(_) => "git",
+            Payload::Browser(_) => "browser",
         }
     }
 
@@ -94,6 +107,7 @@ impl PaneItem {
             ),
             Payload::File(file) => ResourceKey::new("file", file.as_path().to_string_lossy()),
             Payload::Terminal(request) => ResourceKey::new("terminal", request.to_string()),
+            Payload::Browser(id) => ResourceKey::new("browser", id.as_str()),
             Payload::Git(window) => ResourceKey::new(
                 "git",
                 format!(
@@ -119,6 +133,7 @@ impl PaneItem {
             Payload::File(file) => file,
             Payload::Terminal(request) => request,
             Payload::Git(window) => window.as_ref(),
+            Payload::Browser(id) => id,
         }
     }
 }

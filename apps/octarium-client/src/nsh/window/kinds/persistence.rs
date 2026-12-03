@@ -34,6 +34,15 @@ pub(crate) fn encode(
     if let Some(file) = item.as_file() {
         return Some(WorkspacePanelPayload::File(file.clone()));
     }
+    if let Some(id) = item.as_browser() {
+        let url = state
+            .browser_urls
+            .with_untracked(|urls| urls.get(&(workspace.clone(), id.clone())).cloned());
+        return Some(WorkspacePanelPayload::Browser {
+            id: id.clone(),
+            url,
+        });
+    }
     let request = item.as_terminal()?;
     let binding = state.connection.as_ref()?.retained_terminal(request)?;
     let id = binding.scope.terminal().clone();
@@ -83,6 +92,7 @@ pub(crate) fn decode(
             unopened.insert((workspace.clone(), file.clone()));
             Ok(Some(PaneItem::file(file)))
         }
+        WorkspacePanelPayload::Browser { id, .. } => Ok(Some(PaneItem::browser(id))),
         WorkspacePanelPayload::Terminal(terminal) => {
             let binding = state
                 .connection
