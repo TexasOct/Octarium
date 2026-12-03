@@ -14,7 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{BackendError, ErrorCode};
+use octarium_api::{BackendError, ErrorCode, requests::RequestCounter};
 use octarium_protocol::{
     CHUNK_REASSEMBLY_TIMEOUT, ChannelId, ChunkAssembler, ChunkTarget, CodecError, ErrorBody,
     FrameKind, Hello, HistoryData, OperationName, OperationRequest, OperationResult, Outcome,
@@ -53,7 +53,6 @@ const MAX_PENDING: usize = 256;
 /// Control traffic starts above this base so its connection-scoped sequence
 /// space stays disjoint from `Backend` request ids, which are sent verbatim and
 /// therefore must be addressable by `request.cancel` / `request.outcome`.
-const CONTROL_SEQUENCE_BASE: u64 = 1 << 40;
 /// Events buffered per subscription before the caller is told to resync.
 pub const MAX_SUBSCRIPTION_EVENTS: usize = 256;
 
@@ -353,7 +352,7 @@ pub struct RemoteClient {
     pub(super) output_connector: Option<Arc<dyn octarium_transport::OutputConnector>>,
     pub(super) output_sequence: Mutex<u64>,
     session: octarium_transport::Session,
-    next_sequence: AtomicU64,
+    request_counter: RequestCounter,
     next_subscription: AtomicU64,
     control_lane: Arc<ControlLane>,
 }
@@ -436,7 +435,7 @@ impl RemoteClient {
             output_connector,
             output_sequence: Mutex::new(0),
             session,
-            next_sequence: AtomicU64::new(CONTROL_SEQUENCE_BASE),
+            request_counter: RequestCounter::default(),
             next_subscription: AtomicU64::new(0),
             control_lane,
         });
@@ -485,8 +484,7 @@ impl RemoteClient {
         operation: &str,
         arguments: serde_json::Value,
     ) -> Result<T, RemoteError> {
-        let sequence = self.next_sequence.fetch_add(1, Ordering::Relaxed) + 1;
-        self.call_at(sequence, operation, arguments)
+        self.call_at(self.reserve_request()?.sequence, operation, arguments)
     }
 
     /// Send one operation using the caller's sequence. The `Backend` adapter
@@ -508,8 +506,8 @@ impl RemoteClient {
         operation: &str,
         arguments: serde_json::Value,
     ) -> Result<T, RemoteError> {
-        let sequence = self.next_sequence.fetch_add(1, Ordering::Relaxed) + 1;
-        self.call_at_async(sequence, operation, arguments).await
+        self.call_at_async(self.reserve_request()?.sequence, operation, arguments)
+            .await
     }
 
     pub(crate) async fn call_at_async<T: serde::de::DeserializeOwned>(
@@ -535,19 +533,17 @@ impl RemoteClient {
     /// Reserve an original control identity without sending anything. The
     /// caller must retain this lane; a replacement cannot observe its ledger.
     pub(crate) fn reserve_request(&self) -> Result<RequestId, RemoteError> {
-        let previous = self
-            .next_sequence
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
-                value.checked_add(1)
-            })
-            .map_err(|_| {
-                RemoteError::Closed("the control request identity space is exhausted".into())
-            })?;
         Ok(RequestId::new(
             self.server().backend_id.clone(),
             self.server().epoch,
-            previous + 1,
+            self.request_counter
+                .reserve()
+                .map_err(RemoteError::Operation)?,
         ))
+    }
+
+    pub(crate) fn request_counter(&self) -> RequestCounter {
+        self.request_counter.clone()
     }
 
     /// Writes the complete request on the business writer but does not wait for
@@ -679,9 +675,20 @@ impl RemoteClient {
     pub(crate) async fn acquire_workspace_async<F: std::future::Future<Output = ()>>(
         &self,
         workspace: &WireWorkspaceKey,
+        sleep: impl FnMut(Duration) -> F,
+    ) -> Result<octarium_api::ServiceId, RemoteError> {
+        self.acquire_workspace_tracked(workspace, sleep, &mut false)
+            .await
+    }
+
+    pub(crate) async fn acquire_workspace_tracked<F: std::future::Future<Output = ()>>(
+        &self,
+        workspace: &WireWorkspaceKey,
         mut sleep: impl FnMut(Duration) -> F,
+        may_have_interest: &mut bool,
     ) -> Result<octarium_api::ServiceId, RemoteError> {
         let started = std::time::Instant::now();
+        *may_have_interest = true;
         let mut poll: WireWorkspacePoll = self
             .call_retry_busy_async(
                 workspace,
@@ -718,7 +725,10 @@ impl RemoteClient {
                         )
                         .await?;
                 }
-                WireWorkspacePoll::Failed { error, .. } => {
+                WireWorkspacePoll::Failed { ticket, error } => {
+                    // Busy during polling can leave a pending reference in place.
+                    *may_have_interest =
+                        ticket != 0 && error.code == octarium_wire::error::WireErrorCode::Busy;
                     return Err(RemoteError::Operation(error.to_api()));
                 }
             }
@@ -951,12 +961,7 @@ impl RemoteClient {
         }
         let name = OperationName::new(operation)
             .map_err(|error| RemoteError::Unsupported(error.to_string()))?;
-        let sequence = self.next_sequence.fetch_add(1, Ordering::Relaxed) + 1;
-        let id = RequestId::new(
-            self.session.server.backend_id.clone(),
-            self.session.server.epoch,
-            sequence,
-        );
+        let id = self.reserve_request()?;
         let request = OperationRequest {
             id,
             name,
