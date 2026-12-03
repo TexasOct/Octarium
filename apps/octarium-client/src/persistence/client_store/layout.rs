@@ -101,6 +101,7 @@ pub enum TabContent {
     GitDiff {
         file: WorkspaceFileId,
     },
+    Git,
     Browser {
         id: octarium_domain::workspace::BrowserTabId,
         url: Option<octarium_domain::workspace::BrowserUrl>,

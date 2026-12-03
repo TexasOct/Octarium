@@ -20,6 +20,7 @@ pub const SUBAGENTS_BROWSER_PANEL_NAME: &str = "OctariumSubagentsBrowserPanel";
 pub const SUBAGENTS_PANEL_NAME: &str = "OctariumSubagentsPanel";
 pub const AGENT_PANEL_NAME: &str = "OctariumAgentPanel";
 pub const FILE_PANEL_NAME: &str = "OctariumFilePanel";
+pub const GIT_PANEL_NAME: &str = "OctariumGitPanel";
 pub const BROWSER_PANEL_NAME: &str = "OctariumBrowserPanel";
 pub const TERMINAL_PANEL_NAME: &str = "OctariumTerminalPanel";
 
@@ -34,6 +35,7 @@ pub enum WorkspacePanelPayload {
         identity: super::AgentIdentity,
     },
     File(WorkspaceFileId),
+    Git,
     Browser {
         id: BrowserTabId,
         url: Option<BrowserUrl>,
@@ -56,6 +58,7 @@ impl WorkspacePanelPayload {
                 identity,
             } => WorkspaceTabKey::agent(session_id.clone(), identity.clone()),
             Self::File(path) => WorkspaceTabKey::file(path.clone()),
+            Self::Git => WorkspaceTabKey::Git,
             Self::Browser { id, .. } => WorkspaceTabKey::Browser { id: id.clone() },
             Self::Terminal(id) | Self::ManagedTerminal { id, .. } => {
                 WorkspaceTabKey::terminal(id.clone())
@@ -70,6 +73,7 @@ impl WorkspacePanelPayload {
             Self::SubagentsBrowser => SUBAGENTS_BROWSER_PANEL_NAME,
             Self::Agent { .. } => AGENT_PANEL_NAME,
             Self::File(_) => FILE_PANEL_NAME,
+            Self::Git => GIT_PANEL_NAME,
             Self::Browser { .. } => BROWSER_PANEL_NAME,
             Self::Terminal(_) | Self::ManagedTerminal { .. } => TERMINAL_PANEL_NAME,
         }
@@ -150,6 +154,7 @@ pub fn encode_panel_payload(payload: &WorkspacePanelPayload) -> Value {
         WorkspacePanelPayload::File(path) => KnownPanelPayloadWire::File {
             path: serde_json::to_value(path).expect("workspace file id serializes"),
         },
+        WorkspacePanelPayload::Git => KnownPanelPayloadWire::Git,
         WorkspacePanelPayload::Browser { id, url } => KnownPanelPayloadWire::Browser {
             id: Value::String(id.as_str().to_owned()),
             url: url
@@ -261,6 +266,10 @@ pub fn decode_panel_payload(value: &Value) -> Result<DecodedPanelPayload, PanelP
             Ok(DecodedPanelPayload::Known(WorkspacePanelPayload::File(
                 path,
             )))
+        }
+        PanelPayloadWire::Known(KnownPanelPayloadWire::Git) => {
+            reject_unexpected_fields(object.keys(), &["kind"])?;
+            Ok(DecodedPanelPayload::Known(WorkspacePanelPayload::Git))
         }
         PanelPayloadWire::Known(KnownPanelPayloadWire::Browser { id, url }) => {
             reject_unexpected_fields(object.keys(), &["kind", "id", "url"])?;

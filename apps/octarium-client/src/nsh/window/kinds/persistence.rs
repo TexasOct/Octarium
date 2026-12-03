@@ -43,6 +43,9 @@ pub(crate) fn encode(
             url,
         });
     }
+    if let Some(tab) = item.as_git() {
+        return (tab.workspace() == workspace).then_some(WorkspacePanelPayload::Git);
+    }
     let request = item.as_terminal()?;
     let binding = state.connection.as_ref()?.retained_terminal(request)?;
     let id = binding.scope.terminal().clone();
@@ -92,6 +95,7 @@ pub(crate) fn decode(
             unopened.insert((workspace.clone(), file.clone()));
             Ok(Some(PaneItem::file(file)))
         }
+        WorkspacePanelPayload::Git => Ok(Some(PaneItem::git_graph(workspace.clone()))),
         WorkspacePanelPayload::Browser { id, .. } => Ok(Some(PaneItem::browser(id))),
         WorkspacePanelPayload::Terminal(terminal) => {
             let binding = state

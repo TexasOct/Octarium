@@ -232,7 +232,7 @@ mod tests {
     #[test]
     fn git_keeps_local_body_and_unknown_kinds_keep_conservative_defaults() {
         assert!(body("git").is_some());
-        assert!(!persisted("git"));
+        assert!(persisted("git"));
         assert!(!requires_backend("git"));
         assert!(closer("git").is_none());
         assert!(persisted("unknown"));

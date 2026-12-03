@@ -26,7 +26,12 @@ pub(in crate::nsh) fn git(
     // selected tab's kind is unchanged, so a retarget publishes a new tab item
     // without rebuilding this body: the window identity must stay reactive.
     let selected = Pane::new(&state).selected();
-    let tile = computed(move || selected.get().and_then(|item| item.as_git().cloned()));
+    let model = state.model;
+    let tile = computed(move || {
+        let selected = selected.get()?;
+        let tab = selected.as_git()?;
+        model.with(|model| tab.tile(model.git.scope.as_ref()?))
+    });
     let connection = state.connection.clone();
     let submit: Submit = Rc::new(move |intent| {
         connection

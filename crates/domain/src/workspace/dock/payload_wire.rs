@@ -31,6 +31,8 @@ pub enum KnownPanelPayloadWire {
         #[serde(default)]
         path: Value,
     },
+    #[serde(rename = "git")]
+    Git,
     #[serde(rename = "browser")]
     Browser {
         #[serde(default)]

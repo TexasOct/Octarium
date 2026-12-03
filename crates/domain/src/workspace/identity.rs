@@ -276,6 +276,7 @@ pub enum WorkspaceTabKey {
     File {
         path: WorkspaceFileId,
     },
+    Git,
     Browser {
         id: super::BrowserTabId,
     },
