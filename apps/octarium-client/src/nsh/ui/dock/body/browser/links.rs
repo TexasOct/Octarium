@@ -37,6 +37,8 @@ pub(in crate::nsh) struct Links {
     error: Signal<bool>,
     generation: Signal<u64>,
     remove: Signal<Option<SharedBrowserLink>>,
+    trigger: Signal<Option<ElementRef>>,
+    overlay: ElementRef,
 }
 
 impl Links {
@@ -49,12 +51,18 @@ impl Links {
             error: signal(false),
             generation: signal(0),
             remove: signal(None),
+            trigger: signal(None),
+            overlay: element_ref(),
         };
         provide_context(links);
         links
     }
 
     fn close(self) {
+        if let Some(trigger) = self.trigger.get_untracked() {
+            trigger.focus_back(self.overlay);
+            self.trigger.set(None);
+        }
         batch(|| {
             self.scope.set(None);
             self.remove.set(None);
@@ -72,7 +80,7 @@ impl Links {
             })
     }
 
-    pub(super) fn open(self, state: &ViewState, tab: BrowserTabId) {
+    pub(super) fn open(self, state: &ViewState, tab: BrowserTabId, trigger: ElementRef) {
         let scope = state.model.with_untracked(|m| {
             Some(Scope {
                 workspace: m.selected.clone()?,
@@ -87,6 +95,8 @@ impl Links {
         };
         batch(|| {
             self.close();
+            trigger.focus_back_origin();
+            self.trigger.set(Some(trigger));
             self.records.set(vec![]);
             self.loaded.set(false);
             self.pending.set(false);
@@ -160,6 +170,7 @@ impl Links {
         let tr = move |id| tr(copy, id);
         let confirm_state = state.clone();
         view()
+            .element_ref(&self.overlay)
             .absolute()
             .inset_0()
             .pointer_events(PointerEvents::None)
@@ -207,7 +218,9 @@ impl Links {
                                 })
                                 .child(
                                     view()
+                                        .flex_row()
                                         .items_center()
+                                        .gap(px(space::SM))
                                         .child(
                                             dialog::heading("link", move || tr(M::BrowserLinks))
                                                 .flex_1(),
@@ -240,7 +253,11 @@ impl Links {
                                     },
                                 ))
                                 .child(when(
-                                    move || self.loaded.get() && self.records.with(Vec::is_empty),
+                                    move || {
+                                        !self.error.get()
+                                            && self.loaded.get()
+                                            && self.records.with(Vec::is_empty)
+                                    },
                                     move || {
                                         dialog::notice(
                                             "link",
@@ -256,45 +273,61 @@ impl Links {
                                         move |link, _| {
                                             let state = open.clone();
                                             view()
+                                                .flex_row()
                                                 .items_center()
                                                 .gap(px(space::XS))
                                                 .child(
-                                                    dialog::text_action(|| DialogAction::Neutral)
+                                                    dialog::action(
+                                                        "external-link",
+                                                        DialogAction::Neutral,
+                                                    )
+                                                    .justify_start()
+                                                    .flex_1()
+                                                    .min_w(px(0.0))
+                                                    .accessibility_label(move || {
+                                                        Some(
+                                                            link.with(|l| {
+                                                                l.url.as_str().to_owned()
+                                                            })
+                                                            .into(),
+                                                        )
+                                                    })
+                                                    .on_press(move || {
+                                                        if let Some(scope) =
+                                                            self.scope.get_untracked().filter(
+                                                                |scope| Self::valid(scope, &state),
+                                                            )
+                                                        {
+                                                            let url = link.get_untracked().url;
+                                                            self.close();
+                                                            Pane::new(&state.for_leaf(scope.leaf))
+                                                                .open_browser_at(Some(url));
+                                                        }
+                                                    })
+                                                    .child(
+                                                        text(move || {
+                                                            link.with(|l| l.url.as_str().to_owned())
+                                                        })
                                                         .flex_1()
                                                         .min_w(px(0.0))
+                                                        .truncate(),
+                                                    ),
+                                                )
+                                                .child(
+                                                    dialog::action("trash", DialogAction::Neutral)
                                                         .accessibility_label(move || {
                                                             Some(
-                                                                link.with(|l| {
-                                                                    l.url.as_str().to_owned()
-                                                                })
+                                                                format!(
+                                                                    "{}: {}",
+                                                                    tr(M::BrowserLinksRemove),
+                                                                    link.with(|entry| entry
+                                                                        .url
+                                                                        .as_str()
+                                                                        .to_owned())
+                                                                )
                                                                 .into(),
                                                             )
                                                         })
-                                                        .on_press(move || {
-                                                            if let Some(scope) = self
-                                                                .scope
-                                                                .get_untracked()
-                                                                .filter(|scope| {
-                                                                    Self::valid(scope, &state)
-                                                                })
-                                                            {
-                                                                let url = link.get_untracked().url;
-                                                                self.close();
-                                                                Pane::new(
-                                                                    &state.for_leaf(scope.leaf),
-                                                                )
-                                                                .open_browser_at(Some(url));
-                                                            }
-                                                        })
-                                                        .child(text(move || {
-                                                            link.with(|l| l.url.as_str().to_owned())
-                                                        })),
-                                                )
-                                                .child(
-                                                    dialog::action("trash", DialogAction::Danger)
-                                                        .accessibility_label(tr(
-                                                            M::BrowserLinksRemove,
-                                                        ))
                                                         .disabled(move || {
                                                             !self.loaded.get() || self.error.get()
                                                         })
@@ -357,6 +390,19 @@ impl Links {
                 move || self.remove.with(Option::is_some),
                 move || {
                     let confirm = confirm_state.clone();
+                    on_key_with(
+                        "escape",
+                        KeyOptions {
+                            when: When::Always,
+                            pass_through: false,
+                            ..Default::default()
+                        },
+                        move |_| {
+                            if !self.pending.get_untracked() {
+                                self.remove.set(None);
+                            }
+                        },
+                    );
                     dialog::confirm_dialog(
                         55,
                         "browser-link-remove",

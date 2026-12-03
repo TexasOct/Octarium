@@ -167,11 +167,58 @@ fn browser_opened_from_the_dock_explains_when_no_webview_is_available() {
             .values()
             .any(|s| s == "The browser is unavailable in this client.")
     );
-    assert!(
-        app.accessibility[&app.labels["Reload or stop loading"]]
-            .state
-            .disabled
-    );
+    assert!(app.accessibility[&app.labels["Reload page"]].state.disabled);
+}
+
+#[test]
+fn browser_toolbar_wraps_in_narrow_panes_and_uses_touch_targets() {
+    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+    use nsh_core::platform::{Idiom, Os};
+
+    for (width, os, idiom, wraps, size) in [
+        (620.0, Os::MacOs, Idiom::Desktop, false, 24.0),
+        (260.0, Os::MacOs, Idiom::Desktop, true, 24.0),
+        (320.0, Os::Ios, Idiom::Phone, true, 44.0),
+    ] {
+        let mut app =
+            MenuHarness::without_motion(&Root::new::<BrowserDockFixture>(|| ()), width, 420.0);
+        app.core.set_environment(nsh_core::element::Environment {
+            window: Size::new(Points(width), Points(420.0)),
+            os,
+            idiom,
+            reduce_motion: true,
+            web_views: false,
+            ..Default::default()
+        });
+        app.press("New tab");
+        app.press("Open browser tab");
+        let frame = |label| app.frames[&app.labels[label]];
+        let back = frame("Go back");
+        let forward = frame("Go forward");
+        let address = frame("Enter an HTTP or HTTPS address");
+        let mid_y = |bounds: Bounds<Points>| bounds.origin.y.0 + bounds.size.height.0 / 2.0;
+        assert_eq!(back.size.width.0, size);
+        assert_eq!(back.size.height.0, size);
+        assert!(forward.origin.x.0 > back.origin.x.0);
+        assert_eq!(mid_y(back), mid_y(forward));
+        if wraps {
+            assert!(
+                address.origin.y.0 >= back.origin.y.0 + back.size.height.0,
+                "{width}pt toolbar should wrap: back {back:?}, address {address:?}"
+            );
+        } else {
+            assert!(
+                address.origin.x.0 >= forward.origin.x.0 + forward.size.width.0
+                    && address.origin.y.0 < back.origin.y.0 + back.size.height.0
+                    && back.origin.y.0 < address.origin.y.0 + address.size.height.0,
+                "{width}pt toolbar should fit in one row: back {back:?}, address {address:?}"
+            );
+        }
+        assert!(address.origin.x.0 + address.size.width.0 <= width);
+        if idiom == Idiom::Phone {
+            assert!(address.size.height.0 >= size);
+        }
+    }
 }
 
 #[test]
@@ -212,7 +259,9 @@ fn browser_workspace_links_use_the_window_dialog_when_no_lane_is_available() {
         MenuHarness::without_motion(&Root::new::<BrowserDockFixture>(|| ()), 620.0, 400.0);
     app.press("New tab");
     app.press("Open browser tab");
-    app.press("Workspace links");
+    let trigger = app.labels["Workspace links"];
+    app.focus(trigger);
+    app.key("enter");
     assert!(
         app.accessibility
             .values()
@@ -221,6 +270,13 @@ fn browser_workspace_links_use_the_window_dialog_when_no_lane_is_available() {
     assert!(app.texts.values().any(|s| {
         s == "Could not read workspace links. An authenticated connection is required."
     }));
+    app.key("escape");
+    assert!(
+        !app.accessibility
+            .values()
+            .any(|a| a.role == AccessibilityRole::Dialog)
+    );
+    assert_eq!(app.focused, Some(trigger));
 }
 
 #[test]
