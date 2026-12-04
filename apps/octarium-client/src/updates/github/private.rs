@@ -57,7 +57,7 @@ pub(super) fn save_token(service: &str, token: &str) -> Result<(), CheckError> {
                 )
             }
         }
-        errSecItemNotFound => {
+        status if status == errSecItemNotFound => {
             // SAFETY: all buffers are live and token has been validated as nonempty.
             unsafe {
                 SecKeychain::add_generic_password(
