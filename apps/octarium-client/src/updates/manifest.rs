@@ -24,6 +24,7 @@ pub(super) enum Target {
     Mac {
         release_page: &'static str,
         archive_prefix: &'static str,
+        asset_ids: bool,
     },
     #[cfg_attr(
         not(any(
@@ -133,6 +134,7 @@ impl Policy {
             Target::Mac {
                 release_page,
                 archive_prefix,
+                asset_ids,
             } => {
                 let asset = platforms.get("macos-aarch64").ok_or(CheckError::Invalid)?;
                 if !asset.size.is_some_and(|n| n > 0)
@@ -145,16 +147,29 @@ impl Policy {
                     return Err(CheckError::Invalid);
                 }
                 let archive = allowed_url(&asset.url)?;
-                if !matches_prefix(&archive, archive_prefix)
-                    || !(archive.path().ends_with(".dmg") || archive.path().ends_with(".tar.gz"))
-                {
-                    return Err(CheckError::Invalid);
-                }
+                let is_dmg = if asset_ids {
+                    if !archive
+                        .as_str()
+                        .strip_prefix(archive_prefix)
+                        .is_some_and(valid_asset_id)
+                    {
+                        return Err(CheckError::Invalid);
+                    }
+                    true
+                } else {
+                    let is_dmg = archive.path().ends_with(".dmg");
+                    if !matches_prefix(&archive, archive_prefix)
+                        || !(is_dmg || archive.path().ends_with(".tar.gz"))
+                    {
+                        return Err(CheckError::Invalid);
+                    }
+                    is_dmg
+                };
                 let manual = allowed_url(meta.manual_url.as_deref().ok_or(CheckError::Invalid)?)?;
                 if manual.as_str() != release_page {
                     return Err(CheckError::Invalid);
                 }
-                let dmg = archive.path().ends_with(".dmg").then(|| {
+                let dmg = is_dmg.then(|| {
                     std::sync::Arc::new(Artifact {
                         url: archive,
                         size: asset.size.unwrap(),
@@ -233,6 +248,14 @@ fn allowed_url(raw: &str) -> Result<Url, CheckError> {
         return Err(CheckError::Invalid);
     }
     Ok(url)
+}
+
+pub(super) fn valid_asset_id(id: &str) -> bool {
+    id.as_bytes()
+        .first()
+        .is_some_and(|b| matches!(b, b'1'..=b'9'))
+        && id.bytes().all(|b| b.is_ascii_digit())
+        && id.parse::<u64>().is_ok()
 }
 
 fn matches_prefix(url: &Url, prefix: &str) -> bool {

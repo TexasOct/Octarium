@@ -42,6 +42,7 @@ pub(super) fn policy(ios: bool) -> Policy {
             Target::Mac {
                 release_page: DOWNLOAD,
                 archive_prefix: ARCHIVES,
+                asset_ids: false,
             }
         },
     }
