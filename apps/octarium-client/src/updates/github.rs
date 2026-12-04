@@ -283,10 +283,10 @@ fn spawn_curl(
     if url.chars().any(char::is_control) {
         return Err(CheckError::Unavailable);
     }
-    if let Some((token, accept)) = auth {
-        if !private::valid_token(token) || !private::authorization_url(url, accept) {
-            return Err(CheckError::Unavailable);
-        }
+    if let Some((token, accept)) = auth
+        && (!private::valid_token(token) || !private::authorization_url(url, accept))
+    {
+        return Err(CheckError::Unavailable);
     }
     let url = url.replace('\\', "\\\\").replace('"', "\\\"");
     let mut child = curl
