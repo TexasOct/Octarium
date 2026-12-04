@@ -308,6 +308,14 @@ def macos(stage, binary, daemon, supervisor, release=None, host=DEFAULT_CLIENT_H
     if fingerprint or keychain:
         if release or not fingerprint or not re.fullmatch(r"[A-F0-9]{40}", fingerprint) or not keychain:
             raise RuntimeError("Self-signed Nightly requires its certificate fingerprint and keychain")
+        password_file = Path(keychain).with_name("unlock-password")
+        if password_file.exists():
+            result = subprocess.run(
+                ["security", "unlock-keychain", "-p", password_file.read_text(), keychain],
+                capture_output=True,
+            )
+            if result.returncode:
+                raise RuntimeError("Could not unlock the private Nightly keychain")
         identity = fingerprint
         sign_args = ["--timestamp=none", "--keychain", keychain]
     else:
