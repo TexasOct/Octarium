@@ -17,7 +17,7 @@ fn image_generation_uses_explicit_status_without_fetching_paths_or_guessing_futu
             .coverage
             .additional()
             .iter()
-            .any(|value| value["fileId"] == "attachment-id")
+            .any(|raw| raw.value()["fileId"] == "attachment-id")
     );
     item["status"] = json!("failed");
     assert_eq!(
@@ -55,7 +55,10 @@ fn remote_images_and_unknown_tool_content_remain_evidence_without_fetching() {
         json!({"type":"inputImage","imageUrl":"https://example.test/private"}),
         json!({"type":"future","data":"opaque"}),
     ] {
-        assert_eq!(crate::content::block(&value), ContentBlock::Unknown(value));
+        assert_eq!(
+            crate::content::block(&value),
+            ContentBlock::Unknown(value.into())
+        );
     }
 }
 

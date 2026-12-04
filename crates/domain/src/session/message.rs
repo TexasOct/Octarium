@@ -5,6 +5,8 @@ use std::{
 
 use serde_json::Value;
 
+use super::history::HistoryRaw;
+
 mod coverage;
 mod wire_serde;
 pub use coverage::PayloadCoverage;
@@ -221,7 +223,7 @@ pub enum MessageBlock<T = String> {
     ToolCall {
         id: String,
         name: String,
-        arguments: Value,
+        arguments: HistoryRaw,
         argument_buffer: T,
     },
     Image {
@@ -232,7 +234,7 @@ pub enum MessageBlock<T = String> {
         /// absent one.
         data: Option<String>,
     },
-    Unknown(Value),
+    Unknown(HistoryRaw),
 }
 
 impl ContentBlock {
@@ -254,13 +256,13 @@ impl<T> MessageBlock<T> {
             } => id
                 .len()
                 .saturating_add(name.len())
-                .saturating_add(arguments.to_string().len())
+                .saturating_add(arguments.json_len())
                 .saturating_add(text_len(argument_buffer)),
             Self::Image { mime_type, data } => data
                 .as_ref()
                 .map_or(0, String::len)
                 .saturating_add(mime_type.as_ref().map_or(0, String::len)),
-            Self::Unknown(value) => value.to_string().len(),
+            Self::Unknown(value) => value.json_len(),
         }
     }
 
@@ -399,8 +401,8 @@ pub struct MessageData {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice: Option<MessageNotice>,
     pub custom_type: Option<String>,
-    pub details: Option<Value>,
-    pub raw: Value,
+    pub details: Option<HistoryRaw>,
+    pub raw: HistoryRaw,
     /// Client-owned display command that produced this prompt, e.g. `/compact`.
     /// Presentation keeps it as ordinary message text; provider content and
     /// `raw` never include it.
@@ -494,7 +496,7 @@ impl NormalizedMessage {
             notice: None,
             custom_type: None,
             details: None,
-            raw,
+            raw: raw.into(),
             command: None,
             coverage: PayloadCoverage::default(),
             detached_tool: None,

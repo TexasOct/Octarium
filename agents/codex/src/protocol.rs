@@ -224,7 +224,8 @@ impl Projection {
         // equal item bytes repeated in another turn or another projection.
         message.producer_message_id =
             Some(json!([self.thread, turn, item["id"], index]).to_string());
-        message.raw = json!({"threadId":self.thread,"turnId":turn,"item":item,"projection":index});
+        message.raw =
+            json!({"threadId":self.thread,"turnId":turn,"item":item,"projection":index}).into();
     }
     pub(crate) fn history(&self, after: Option<&str>) -> Result<HistoryBatch, String> {
         let start = match after {
@@ -798,7 +799,7 @@ fn normalize(item: &Value) -> NormalizedMessage {
             item["content"]
                 .as_array()
                 .map(|content| content.iter().map(crate::content::block).collect())
-                .unwrap_or_else(|| vec![ContentBlock::Unknown(item.clone())]),
+                .unwrap_or_else(|| vec![ContentBlock::Unknown(item.clone().into())]),
         ),
         Some("agentMessage" | "plan") if item["text"].is_string() => (
             MessageRole::Assistant,
@@ -817,11 +818,11 @@ fn normalize(item: &Value) -> NormalizedMessage {
         ),
         Some(kind) => (
             MessageRole::Unknown(kind.into()),
-            vec![ContentBlock::Unknown(item.clone())],
+            vec![ContentBlock::Unknown(item.clone().into())],
         ),
         None => (
             MessageRole::Unknown("codex-item".into()),
-            vec![ContentBlock::Unknown(item.clone())],
+            vec![ContentBlock::Unknown(item.clone().into())],
         ),
     };
     let mut message = NormalizedMessage::new(role, blocks, item.clone());

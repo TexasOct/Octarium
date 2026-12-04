@@ -24,7 +24,7 @@ fn live_and_saved_paths_share_coverage_without_rewriting_source() {
     assert_eq!(live.blocks, saved.blocks);
     assert_eq!(live.raw, raw);
     assert!(!live.coverage.owns_payload());
-    let metadata = &live.coverage.additional()[0];
+    let metadata = live.coverage.additional()[0].value();
     assert_eq!(
         metadata["content"],
         json!([{}, {"futureBlockMetadata":{"kept":true}}])
@@ -42,7 +42,7 @@ fn unknown_content_is_source_preserved_and_bad_correspondence_is_not_guessed() {
     let message = normalize_message(raw.clone());
     assert_eq!(
         message.blocks,
-        [ContentBlock::Unknown(raw["content"][0].clone())]
+        [ContentBlock::Unknown(raw["content"][0].clone().into())]
     );
     assert_eq!(message.raw, raw);
     // An Unknown block represents exactly its own value, so no payload repeats.

@@ -486,8 +486,30 @@ fn fingerprint(item: &TimelineItem) -> u64 {
     }
     use std::fmt::Write as _;
     if let Some(message) = message(item) {
-        write!(Fingerprint(&mut hash), "{:?}", message_content(message))
-            .expect("infallible hash writer");
+        let mut writer = Fingerprint(&mut hash);
+        // Equal messages may carry the same JSON in different storage forms.
+        // The candidate lookup checks message_content again after this hash.
+        write!(
+            writer,
+            "{:?}{:?}{:?}",
+            message.role, message.tool_call_id, message.tool_name
+        )
+        .expect("infallible hash writer");
+        for block in &message.blocks {
+            write!(writer, "{:?}", std::mem::discriminant(block)).expect("infallible hash writer");
+            match block {
+                ContentBlock::Text(text) | ContentBlock::Thinking(text) => {
+                    write!(writer, "{text:?}").expect("infallible hash writer");
+                }
+                ContentBlock::ToolCall { id, name, .. } => {
+                    write!(writer, "{id:?}{name:?}").expect("infallible hash writer");
+                }
+                ContentBlock::Image { mime_type, data } => {
+                    write!(writer, "{mime_type:?}{data:?}").expect("infallible hash writer");
+                }
+                ContentBlock::Unknown(_) => {}
+            }
+        }
     } else {
         write!(Fingerprint(&mut hash), "{item:?}").expect("infallible hash writer");
     }
@@ -731,7 +753,7 @@ impl Presentation {
                     InformationKind::Tool,
                     Some(name.clone()),
                     String::new(),
-                    vec![Content::arguments(arguments, argument_buffer)],
+                    vec![Content::arguments(&arguments.value(), argument_buffer)],
                     SectionKind::Input,
                     true,
                 );
@@ -747,8 +769,8 @@ impl Presentation {
                 Self::info(
                     InformationKind::Raw,
                     None,
-                    tool_summary::value_preview(raw),
-                    vec![Content::json(raw)],
+                    tool_summary::value_preview(&raw.value()),
+                    vec![Content::evidence(raw)],
                     SectionKind::Detail,
                     true,
                 ),
@@ -791,7 +813,7 @@ impl Presentation {
             .coverage
             .additional()
             .iter()
-            .map(Content::json)
+            .map(Content::evidence)
             .collect();
         if let Some(atom) = atoms
             .iter_mut()
@@ -905,17 +927,20 @@ impl Presentation {
                         info.sections.push(DetailSection {
                             kind: SectionKind::Detail,
                             sources: vec![],
-                            contents: vec![Content::text(details.to_string())],
+                            contents: vec![Content::text(
+                                serde_json::to_string(details)
+                                    .expect("message details serialize to JSON"),
+                            )],
                         });
                     }
                     let source = if message.coverage.owns_payload() {
-                        vec![Content::json(&message.raw)]
+                        vec![Content::evidence(&message.raw)]
                     } else {
                         message
                             .coverage
                             .additional()
                             .iter()
-                            .map(Content::json)
+                            .map(Content::evidence)
                             .collect()
                     };
                     if !source.is_empty() {
@@ -987,7 +1012,7 @@ impl Presentation {
                         info.sections.push(DetailSection {
                             kind: SectionKind::Source,
                             sources: vec![],
-                            contents: vec![Content::json(&message.raw)],
+                            contents: vec![Content::evidence(&message.raw)],
                         });
                     } else if !message.coverage.additional().is_empty() {
                         info.sections.push(DetailSection {
@@ -997,7 +1022,7 @@ impl Presentation {
                                 .coverage
                                 .additional()
                                 .iter()
-                                .map(Content::json)
+                                .map(Content::evidence)
                                 .collect(),
                         });
                     }
@@ -1062,7 +1087,7 @@ impl Presentation {
                         InformationKind::Raw,
                         None,
                         String::new(),
-                        vec![Content::json(&message.raw)],
+                        vec![Content::evidence(&message.raw)],
                         SectionKind::Detail,
                         true,
                     ),
@@ -1211,7 +1236,7 @@ impl Presentation {
                         InformationKind::Raw,
                         None,
                         String::new(),
-                        vec![Content::json(&message.raw)],
+                        vec![Content::evidence(&message.raw)],
                         SectionKind::Detail,
                         true,
                     ),
@@ -2226,7 +2251,7 @@ impl Presentation {
                     &ContentBlock::ToolCall {
                         id: id.clone(),
                         name: activity.label.clone(),
-                        arguments: arguments.as_ref().clone(),
+                        arguments: arguments.as_ref().clone().into(),
                         argument_buffer: String::new(),
                     },
                     &MessageRole::Assistant,
@@ -2707,7 +2732,7 @@ impl Presentation {
                 call.atom.row.key == row.key && activity.invocation_args.as_ref().is_some_and(|args| Arc::ptr_eq(&call.arguments, args))
             }) || row.sources.iter().any(|source| source.timeline_index.and_then(|position| conversation.timeline.get(position)).is_some_and(|item| {
                 let message = match item { TimelineItem::Message(message) | TimelineItem::HistoryMessage(message) => message, _ => return false };
-                message.blocks.iter().any(|block| matches!(block, ContentBlock::ToolCall { id: candidate, name, arguments, .. } if candidate == id && name == &activity.label && activity.invocation_args.as_ref().is_some_and(|args| args.as_ref() == arguments)))
+                message.blocks.iter().any(|block| matches!(block, ContentBlock::ToolCall { id: candidate, name, arguments, .. } if candidate == id && name == &activity.label && activity.invocation_args.as_ref().is_some_and(|args| arguments == args.as_ref())))
             }));
             if has_input
                 && exact_input

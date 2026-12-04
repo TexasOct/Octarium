@@ -6,9 +6,11 @@ use std::{
 };
 
 use flate2::{Compression, read::DeflateDecoder, write::DeflateEncoder};
-use serde_json::Value;
+use serde_json::{Value, value::RawValue};
 
 use super::message::NormalizedMessage;
+
+mod raw_json;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct HistoryBatch {
@@ -72,7 +74,7 @@ pub struct HistoryRaw(Option<Arc<RawStorage>>);
 #[derive(Debug)]
 enum RawStorage {
     Value(Value),
-    Json(Box<str>),
+    Json(Box<RawValue>),
     Deflate(Box<[u8]>),
 }
 
@@ -80,6 +82,27 @@ const COMPACT_TEXT_THRESHOLD: usize = 128;
 const COMPACT_DEFLATE_THRESHOLD: usize = 512;
 
 impl HistoryRaw {
+    pub fn is_null(&self) -> bool {
+        match self.0.as_deref() {
+            None => true,
+            Some(RawStorage::Value(value)) => value.is_null(),
+            _ => false,
+        }
+    }
+
+    /// Uncompressed JSON bytes charged to retained payload limits.
+    pub fn json_len(&self) -> usize {
+        match self.0.as_deref() {
+            None => 4,
+            Some(RawStorage::Json(json)) => json.get().len(),
+            Some(RawStorage::Value(value)) => value.to_string().len(),
+            Some(RawStorage::Deflate(bytes)) => {
+                std::io::copy(&mut DeflateDecoder::new(&bytes[..]), &mut std::io::sink())
+                    .expect("verified compressed history JSON") as usize
+            }
+        }
+    }
+
     /// Pack opaque records without changing the parsed JSON value. Fall back if
     /// the configured JSON parser cannot round-trip an exact number.
     pub fn compact(value: Value) -> Self {
@@ -126,9 +149,10 @@ impl HistoryRaw {
                     ))));
                 }
             }
-            return Self(Some(Arc::new(RawStorage::Json(encoded.into_boxed_str()))));
+            let json = RawValue::from_string(encoded).expect("serialized history JSON");
+            return Self(Some(Arc::new(RawStorage::Json(json))));
         }
-        value.into()
+        Self(Some(Arc::new(RawStorage::Value(value))))
     }
 
     pub fn value(&self) -> Cow<'_, Value> {
@@ -136,7 +160,7 @@ impl HistoryRaw {
             None => Cow::Borrowed(&Value::Null),
             Some(RawStorage::Value(value)) => Cow::Borrowed(value),
             Some(RawStorage::Json(json)) => {
-                Cow::Owned(serde_json::from_str(json).expect("verified history JSON"))
+                Cow::Owned(serde_json::from_str(json.get()).expect("verified history JSON"))
             }
             Some(RawStorage::Deflate(bytes)) => {
                 let mut decoder = DeflateDecoder::new(&bytes[..]);
@@ -173,7 +197,7 @@ impl HistoryRaw {
 
 impl From<Value> for HistoryRaw {
     fn from(value: Value) -> Self {
-        Self((!value.is_null()).then(|| Arc::new(RawStorage::Value(value))))
+        Self::compact(value)
     }
 }
 
@@ -181,7 +205,7 @@ impl PartialEq for HistoryRaw {
     fn eq(&self, other: &Self) -> bool {
         self.ptr_eq(other)
             || matches!((self.0.as_deref(), other.0.as_deref()),
-                (Some(RawStorage::Json(a)), Some(RawStorage::Json(b))) if a == b)
+                (Some(RawStorage::Json(a)), Some(RawStorage::Json(b))) if a.get() == b.get())
             || matches!((self.0.as_deref(), other.0.as_deref()),
                 (Some(RawStorage::Deflate(a)), Some(RawStorage::Deflate(b))) if a == b)
             || self.value() == other.value()
@@ -196,7 +220,24 @@ impl PartialEq<Value> for HistoryRaw {
 
 impl serde::Serialize for HistoryRaw {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.value().as_ref().serialize(serializer)
+        match self.0.as_deref() {
+            Some(RawStorage::Json(json)) => json.serialize(serializer),
+            Some(RawStorage::Deflate(bytes)) => {
+                let mut decoded = String::new();
+                DeflateDecoder::new(&bytes[..])
+                    .read_to_string(&mut decoded)
+                    .expect("verified compressed history JSON");
+                let raw: &RawValue = serde_json::from_str(&decoded).expect("verified history JSON");
+                raw.serialize(serializer)
+            }
+            _ => self.value().as_ref().serialize(serializer),
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for HistoryRaw {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        raw_json::deserialize(deserializer)
     }
 }
 

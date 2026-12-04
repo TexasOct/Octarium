@@ -181,7 +181,10 @@ pub fn annotate(message: &mut NormalizedMessage) {
                 name,
                 arguments,
                 argument_buffer,
-            } => Some((id.clone(), presentation(name, arguments, argument_buffer))),
+            } => Some((
+                id.clone(),
+                presentation(name, &arguments.value(), argument_buffer),
+            )),
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -198,12 +201,12 @@ pub fn annotate(message: &mut NormalizedMessage) {
         facts.preview = message.plain_text();
         if message.role == MessageRole::BashExecution {
             facts.category = ToolCategory::Execute;
-            facts.command = message.raw["command"].as_str().map(Into::into);
+            facts.command = message.raw.value()["command"].as_str().map(Into::into);
             facts.preview = facts.command.clone().unwrap_or_default();
         }
         facts.state = Some(result_state(
-            &message.raw,
-            message.details.as_ref(),
+            &message.raw.value(),
+            message.details.as_ref().map(|raw| raw.value()).as_deref(),
             message.is_error || message.was_failed(),
             message.was_aborted(),
         ));
@@ -314,7 +317,10 @@ pub(crate) fn delta(raw: &Value, mut delta: MessageDelta) -> MessageDelta {
         ..
     } = &delta
     {
-        facts.insert(id.clone(), presentation(name, arguments, argument_buffer));
+        facts.insert(
+            id.clone(),
+            presentation(name, &arguments.value(), argument_buffer),
+        );
     }
     if let Some(blocks) = partial.and_then(|partial| partial["content"].as_array()) {
         let blocks = blocks
@@ -345,9 +351,7 @@ fn designate_workflow(
             name,
             arguments,
             ..
-        } if name.rsplit('.').next() == Some("subagent")
-            && (arguments["workflow"] == true || arguments["workflow"] == "true") =>
-        {
+        } if name.rsplit('.').next() == Some("subagent") && is_workflow(&arguments.value()) => {
             Some(id)
         }
         _ => None,
@@ -369,22 +373,29 @@ fn designate_workflow(
     Some((index, range))
 }
 
+fn is_workflow(arguments: &Value) -> bool {
+    arguments["workflow"] == true || arguments["workflow"] == "true"
+}
+
 /// Pi-subagents reply-level source designation, not execution or success.
 fn workflow_range(blocks: &[ContentBlock]) -> Option<(usize, std::ops::Range<usize>)> {
     let calls = blocks
         .iter()
-        .filter_map(|block| match block {
-            ContentBlock::ToolCall {
+        .filter_map(|block| {
+            let ContentBlock::ToolCall {
                 id,
                 name,
                 arguments,
                 ..
-            } if name.rsplit('.').next() == Some("subagent")
-                && (arguments["workflow"] == true || arguments["workflow"] == "true") =>
-            {
-                Some((id, arguments))
+            } = block
+            else {
+                return None;
+            };
+            if name.rsplit('.').next() != Some("subagent") {
+                return None;
             }
-            _ => None,
+            let arguments = arguments.value();
+            is_workflow(&arguments).then_some((id, arguments))
         })
         .collect::<Vec<_>>();
     let [(id, arguments)] = calls.as_slice() else {

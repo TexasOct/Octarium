@@ -59,8 +59,8 @@ fn message_wire_content_shapes_and_raw() {
             Value::Null,
             vec![
                 ContentBlock::Text("ok".into()),
-                ContentBlock::Unknown(json!({"type":"future"})),
-                ContentBlock::Unknown(json!(3)),
+                ContentBlock::Unknown(json!({"type":"future"}).into()),
+                ContentBlock::Unknown(json!(3).into()),
             ],
         ),
         (
@@ -79,7 +79,7 @@ fn message_wire_content_shapes_and_raw() {
             json!({"role":"user","content":content,"summary":summary,"details":null,"extra":[1]});
         let message = normalize_message(raw.clone());
         assert_eq!(message.blocks, expected);
-        assert_eq!(message.details, Some(Value::Null));
+        assert_eq!(message.details, Some(Value::Null.into()));
         assert_eq!(message.raw, raw);
     }
     assert_eq!(
@@ -121,7 +121,7 @@ fn message_wire_roles_visibility_and_tolerant_fields() {
         assert_eq!(message.tool_name, None);
         assert_eq!(message.stop_reason, None);
         assert!(!message.is_error);
-        assert_eq!(message.details, Some(json!({"keep":true})));
+        assert_eq!(message.details, Some(json!({"keep":true}).into()));
         assert_eq!(message.raw, raw);
     }
     for display in [

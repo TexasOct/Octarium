@@ -119,13 +119,20 @@ pub(crate) fn read_current_body(
         hooks: Vec::new(),
         hook_retention: None,
     };
-    for_each_record(reader, |raw| {
+    for_each_record(reader, |line| {
+        if let Some(entry) = super::plain::decode(line.as_bytes()) {
+            batch.leaf_id = entry.meta.id.clone();
+            batch.entries.push(entry);
+            return Ok(());
+        }
+        let raw: Value = serde_json::from_str(line)?;
         // Match the compatibility decoder: only a native string ID can select
         // the final leaf, even when the record is otherwise opaque.
         if let Some(id) = raw["id"].as_str() {
             batch.leaf_id = Some(id.to_owned());
         }
         batch.entries.push(decode_session_entry(raw));
+        Ok(())
     })?;
     finish_history(path, expected, batch)
 }
@@ -149,7 +156,10 @@ fn read_records(
 ) -> Result<(SessionHeaderWire, Vec<Value>)> {
     let header = read_header(&mut reader, expected)?;
     let mut entries = Vec::new();
-    for_each_record(reader, |raw| entries.push(raw))?;
+    for_each_record(reader, |line| {
+        entries.push(serde_json::from_str(line)?);
+        Ok(())
+    })?;
     Ok((header, entries))
 }
 
@@ -173,7 +183,10 @@ fn read_header(mut reader: impl BufRead, expected: &SessionId) -> Result<Session
     Ok(header)
 }
 
-fn for_each_record(mut reader: impl BufRead, mut accept: impl FnMut(Value)) -> Result<()> {
+fn for_each_record(
+    mut reader: impl BufRead,
+    mut accept: impl FnMut(&str) -> Result<()>,
+) -> Result<()> {
     let mut line = String::new();
     for number in 2.. {
         line.clear();
@@ -181,10 +194,7 @@ fn for_each_record(mut reader: impl BufRead, mut accept: impl FnMut(Value)) -> R
             break;
         }
         if !line.trim().is_empty() {
-            accept(
-                serde_json::from_str(&line)
-                    .with_context(|| format!("Invalid Pi session record at line {number}"))?,
-            );
+            accept(&line).with_context(|| format!("Invalid Pi session record at line {number}"))?;
         }
     }
     Ok(())
@@ -232,6 +242,7 @@ fn finish_history(path: &Path, expected: &SessionId, batch: HistoryBatch) -> Res
                 | SessionEntryKind::BranchSummary(_)
                 | SessionEntryKind::Compaction(_)
         );
+        let raw;
         let change = match &entry.kind {
             SessionEntryKind::ModelChange {
                 provider: Some(provider),
@@ -241,12 +252,13 @@ fn finish_history(path: &Path, expected: &SessionId, batch: HistoryBatch) -> Res
                 Some(SelectionChange::Thinking(level))
             }
             SessionEntryKind::Message(message)
-                if message.role == octarium_domain::session::message::MessageRole::Assistant
-                    && message.raw["api"].as_str() != Some("pi-virtual") =>
+                if message.role == octarium_domain::session::message::MessageRole::Assistant =>
             {
-                message.raw["provider"]
+                raw = message.raw.value();
+                raw["provider"]
                     .as_str()
-                    .zip(message.raw["model"].as_str())
+                    .zip(raw["model"].as_str())
+                    .filter(|_| raw["api"].as_str() != Some("pi-virtual"))
                     .map(|(provider, id)| SelectionChange::AssistantModel(provider, id))
             }
             _ => None,

@@ -31,7 +31,7 @@ fn reconciliation_permission_is_explicit_and_not_a_native_tag_or_role_guess() {
     history.error_message = None;
     // The permission remains semantic even if the opaque source uses a wholly
     // unrelated schema. Raw equality itself remains an allowed exact proof.
-    history.raw = json!({"envelope":"foreign persisted shape"});
+    history.raw = json!({"envelope":"foreign persisted shape"}).into();
     assert!(TimelineItem::HistoryMessage(history.clone()).replaces_live_projection(&projected));
     history.history_reconciliation = HistoryReconciliation::ExactSource;
     history.raw = live.raw.clone();
@@ -107,7 +107,7 @@ fn unknown_delta_uses_normalized_slot_and_retains_state_dependent_fallback() {
     });
     assert_eq!(
         state.streaming.as_ref().unwrap().blocks.get(&4),
-        Some(&StreamingBlock::Unknown(raw.clone()))
+        Some(&StreamingBlock::Unknown(raw.clone().into()))
     );
     assert!(!state.streaming.as_ref().unwrap().blocks.contains_key(&99));
     state.apply(SessionEvent::MessageUpdate {
@@ -143,7 +143,7 @@ fn unknown_delta_slot_exhaustion_retains_both_original_payloads() {
     });
     let blocks = &state.streaming.as_ref().unwrap().blocks;
     assert_eq!(blocks.len(), 1);
-    assert_eq!(blocks[&usize::MAX], StreamingBlock::Unknown(first));
+    assert_eq!(blocks[&usize::MAX], StreamingBlock::Unknown(first.into()));
     assert!(matches!(&state.timeline[0], TimelineItem::Unknown(item) if item.raw == later));
 }
 
@@ -226,10 +226,10 @@ fn snapshots_share_message_and_entry_payloads_but_mutations_are_isolated() {
     let TimelineItem::Message(current) = &mut state.timeline[0] else {
         panic!("message")
     };
-    current.raw["content"] = json!("new version");
+    current.raw.value_mut()["content"] = json!("new version");
     current.blocks.clear();
     state.history_entries[0].raw.value_mut()["content"] = json!("new entry");
-    assert_eq!(original.raw["content"], text);
+    assert_eq!(original.raw.value()["content"], text);
     assert_eq!(original.blocks, vec![ContentBlock::Text(text.clone())]);
     assert_eq!(first.history_entries[0].raw.value()["content"], text);
     assert_eq!(first.timeline, second.timeline);
