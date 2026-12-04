@@ -262,6 +262,20 @@ def service_payload(app, release):
     return payload
 
 
+def create_dmg(source, destination):
+    for attempt in range(3):
+        try:
+            return run("hdiutil", "create", "-volname", "Octarium", "-srcfolder", source,
+                       "-format", "UDZO", destination, stderr=subprocess.PIPE)
+        except subprocess.CalledProcessError as error:
+            if attempt == 2 or "Resource busy" not in (error.stderr or ""):
+                if error.stderr:
+                    print(error.stderr, end="", file=sys.stderr)
+                raise
+            destination.unlink(missing_ok=True)
+            time.sleep(2 ** attempt)
+
+
 def macos(stage, binary, daemon, supervisor, release=None, host=DEFAULT_CLIENT_HOST, *, client_only_from=None):
     retained = None
     if client_only_from is not None:
@@ -356,17 +370,7 @@ def macos(stage, binary, daemon, supervisor, release=None, host=DEFAULT_CLIENT_H
     (image / "Applications").symlink_to("/Applications")
     label = "self-signed" if fingerprint else "signed" if identity else "unsigned"
     dmg = stage / f"Octarium-{VERSION}-macos-arm64-{host}-{label}.dmg"
-    run(
-        "hdiutil",
-        "create",
-        "-volname",
-        "Octarium",
-        "-srcfolder",
-        image,
-        "-format",
-        "UDZO",
-        dmg,
-    )
+    create_dmg(image, dmg)
     profile = os.environ.get("OCTARIUM_NOTARY_PROFILE")
     if fingerprint:
         requirement = f'=certificate leaf = H"{fingerprint}"'
