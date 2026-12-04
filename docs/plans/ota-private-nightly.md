@@ -31,11 +31,11 @@
 
 客户端读取已配置仓库时可带只读 PAT。优先给每位分发对象签发有期限、限定单仓库且仅有 `Contents: read` 的 fine-grained PAT。GitHub 的该权限可读取仓库内容，若构建源码与分发对象的权限范围不同，使用单独的私有产物仓库。组织若要求审批，先用实际的分发账号验证 token 能读私有 Release。发布权限、Ed25519 私钥和 Developer ID 签名凭据留在远端构建与发布流程。[GitHub PAT 配置](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)
 
-分发包从 macOS 钥匙串读取 PAT。在「钥匙串访问」的「登录」钥匙串新建密码项目，按下表填写。`<bundle id>` 以安装包为准，内部包是 `dev.octarium.ui`。
+在「设置 → 关于 → 配置访问令牌」输入 PAT，选择「保存并检查」。客户端将令牌写到登录钥匙串，保存后立即检查更新。也可在「钥匙串访问」中配置同一条目。`<bundle id>` 以安装包为准，内部包是 `dev.octarium.ui`。
 
 | 字段 | 值 |
 | --- | --- |
-| 钥匙串项目名称 | `<bundle id>.ota.macos-direct-stable` |
+| 钥匙串项目名称 | `<bundle id>.ota.macos-direct-nightly`（Nightly）或 `<bundle id>.ota.macos-direct-stable`（稳定版） |
 | 帐户名称 | `TexasOct/Octarium` |
 | 密码 | 限定此仓库并仅授予 `Contents: read` 的 PAT |
 

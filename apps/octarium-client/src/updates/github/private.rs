@@ -17,16 +17,73 @@ const JSON: &str = "application/vnd.github+json";
 pub(super) const OCTETS: &str = "application/octet-stream";
 
 #[cfg(not(feature = "ota-preview"))]
-#[allow(
-    deprecated,
-    reason = "read generic passwords created by Keychain Access in the login keychain"
-)]
-pub(super) fn keychain_token(app_id: &str) -> Result<String, CheckError> {
+const ACCOUNT: &str = "TexasOct/Octarium";
+
+#[cfg(not(feature = "ota-preview"))]
+#[allow(deprecated, reason = "update login keychain generic passwords")]
+pub(super) fn save_token(service: &str, token: &str) -> Result<(), CheckError> {
+    use objc2_core_foundation::CFRetained;
+    use objc2_security::{SecKeychain, SecKeychainItem, errSecItemNotFound};
+    use std::ptr::{self, NonNull};
+
+    if !valid_token(token) {
+        return Err(CheckError::Credentials);
+    }
+    let service_len = u32::try_from(service.len()).map_err(|_| CheckError::Credentials)?;
+    let mut item = ptr::null_mut();
+    // SAFETY: the strings and output pointer are live for the duration of the call.
+    let status = unsafe {
+        SecKeychain::find_generic_password(
+            None,
+            service_len,
+            service.as_ptr().cast(),
+            ACCOUNT.len() as u32,
+            ACCOUNT.as_ptr().cast(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &mut item,
+        )
+    };
+    let status = match status {
+        0 => {
+            let item = NonNull::new(item).ok_or(CheckError::Credentials)?;
+            // SAFETY: Security.framework returned an owned item reference and token is live.
+            unsafe {
+                let item = CFRetained::<SecKeychainItem>::from_raw(item);
+                item.modify_attributes_and_data(
+                    ptr::null(),
+                    token.len() as u32,
+                    token.as_ptr().cast(),
+                )
+            }
+        }
+        errSecItemNotFound => {
+            // SAFETY: all buffers are live and token has been validated as nonempty.
+            unsafe {
+                SecKeychain::add_generic_password(
+                    None,
+                    service_len,
+                    service.as_ptr().cast(),
+                    ACCOUNT.len() as u32,
+                    ACCOUNT.as_ptr().cast(),
+                    token.len() as u32,
+                    NonNull::from(token.as_bytes()).cast(),
+                    ptr::null_mut(),
+                )
+            }
+        }
+        other => other,
+    };
+    (status == 0).then_some(()).ok_or(CheckError::Credentials)
+}
+
+#[cfg(not(feature = "ota-preview"))]
+#[allow(deprecated, reason = "read login keychain generic passwords")]
+pub(super) fn keychain_token(service: &str) -> Result<String, CheckError> {
     use objc2_security::{SecKeychain, SecKeychainItem};
     use std::{ptr, slice};
 
-    let service = format!("{app_id}.ota.macos-direct-stable");
-    let account = "TexasOct/Octarium";
+    let account = ACCOUNT;
     let mut length = 0;
     let mut password = ptr::null_mut();
     // SAFETY: the two input buffers live through the call and their lengths
@@ -44,7 +101,7 @@ pub(super) fn keychain_token(app_id: &str) -> Result<String, CheckError> {
         )
     };
     if status != 0 || password.is_null() {
-        return Err(CheckError::Unavailable);
+        return Err(CheckError::Credentials);
     }
     let token = if (1..=511).contains(&length) {
         // SAFETY: successful Security.framework lookup returned a live buffer
@@ -59,7 +116,7 @@ pub(super) fn keychain_token(app_id: &str) -> Result<String, CheckError> {
     };
     // SAFETY: this frees the buffer allocated by find_generic_password once.
     unsafe { SecKeychainItem::free_content(ptr::null_mut(), password) };
-    token.ok_or(CheckError::Unavailable)
+    token.ok_or(CheckError::Credentials)
 }
 
 #[cfg(not(feature = "ota-preview"))]
@@ -103,9 +160,12 @@ pub(super) fn asset_bytes<'a>(
     ) -> Result<super::Response, CheckError>,
 ) -> Result<Vec<u8>, CheckError> {
     let url = format!("{TAG_PREFIX}{tag}");
-    let ("200", _, body) = request(&url, MAX_RELEASE_METADATA, Some((token, JSON)))? else {
-        return Err(CheckError::Unavailable);
-    };
+    let (code, _, body) = request(&url, MAX_RELEASE_METADATA, Some((token, JSON)))?;
+    match code {
+        "200" => (),
+        "401" | "403" | "404" if name == "channel.json" => return Err(CheckError::Credentials),
+        _ => return Err(CheckError::Unavailable),
+    }
     let release: Release = serde_json::from_slice(&body).map_err(|_| CheckError::Invalid)?;
     if release.draft || release.tag_name != tag {
         return Err(CheckError::Invalid);
@@ -133,8 +193,11 @@ pub(super) fn asset_bytes<'a>(
 pub(super) fn authorization_url(url: &str, accept: &str) -> bool {
     if let Some(tag) = url.strip_prefix(TAG_PREFIX) {
         return accept == JSON
-            && (tag == "ota-macos-direct-stable"
-                || tag.strip_prefix("ota-macos-").is_some_and(valid_asset_id));
+            && (matches!(tag, super::POINTER_TAG | super::NIGHTLY_POINTER_TAG)
+                || tag
+                    .strip_prefix("ota-macos-nightly-")
+                    .or_else(|| tag.strip_prefix("ota-macos-"))
+                    .is_some_and(valid_asset_id));
     }
     accept == OCTETS && Url::parse(url).is_ok_and(|url| asset_url(&url))
 }

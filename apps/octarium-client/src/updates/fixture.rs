@@ -43,6 +43,7 @@ pub(super) fn policy(ios: bool) -> Policy {
                 release_page: DOWNLOAD,
                 archive_prefix: ARCHIVES,
                 asset_ids: false,
+                nightly_build: None,
             }
         },
     }

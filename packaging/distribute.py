@@ -610,6 +610,8 @@ def main():
         "cargo_lock_sha256": sha(ROOT / "Cargo.lock"),
         "payload": "Octarium client, daemon and local supervisor only; user-managed Node/Pi/plugins",
     }
+    if native == "darwin-arm64" and (nightly := os.environ.get("OCTARIUM_OTA_NIGHTLY_BUILD")):
+        provenance["nightly_build"] = int(nightly)
     collect_notices(stage, native)
     artifacts = (
         macos(stage, binary, daemon, supervisor, release, host, client_only_from=args.client_only_from)

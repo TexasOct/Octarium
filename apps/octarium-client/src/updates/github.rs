@@ -28,10 +28,32 @@ const RELEASES: &str = "https://github.com/TexasOct/minipi-ui/releases";
 #[cfg(not(feature = "ota-preview"))]
 const DOWNLOADS: &str = "https://github.com/TexasOct/minipi-ui/releases/download/";
 const POINTER_TAG: &str = "ota-macos-direct-stable";
+const NIGHTLY_POINTER_TAG: &str = "ota-macos-direct-nightly";
 type Response = (&'static str, String, Vec<u8>);
 
 #[cfg(not(feature = "ota-preview"))]
 const APP_ID: Option<&str> = option_env!("OCTARIUM_BUNDLE_ID");
+
+#[cfg(not(feature = "ota-preview"))]
+const NIGHTLY_BUILD: Option<&str> = option_env!("OCTARIUM_OTA_NIGHTLY_BUILD");
+
+#[cfg(not(feature = "ota-preview"))]
+pub(super) fn credential_service() -> Option<String> {
+    if option_env!("OCTARIUM_OTA_PRIVATE_GITHUB") != Some("1") {
+        return None;
+    }
+    let channel = if NIGHTLY_BUILD.is_some() {
+        "nightly"
+    } else {
+        "stable"
+    };
+    Some(format!("{}.ota.macos-direct-{channel}", APP_ID?))
+}
+
+#[cfg(not(feature = "ota-preview"))]
+pub(super) fn save_token(token: &str) -> Result<(), CheckError> {
+    private::save_token(&credential_service().ok_or(CheckError::Unavailable)?, token)
+}
 
 #[cfg(not(feature = "ota-preview"))]
 pub(super) fn config() -> Option<Config> {
@@ -48,19 +70,38 @@ pub(super) fn config() -> Option<Config> {
         return None;
     }
     let os = NSProcessInfo::processInfo().operatingSystemVersion();
-    let private_feed = option_env!("OCTARIUM_OTA_PRIVATE_GITHUB") == Some("1");
+    let service = credential_service();
+    let private_feed = service.is_some();
+    let nightly_build = match NIGHTLY_BUILD {
+        Some(value) if private_feed => Some(value.parse::<u64>().ok().filter(|build| *build > 0)?),
+        Some(_) => return None,
+        None => None,
+    };
+    let pointer_tag = if nightly_build.is_some() {
+        NIGHTLY_POINTER_TAG
+    } else {
+        POINTER_TAG
+    };
     Some(Config {
         source: Box::new(move || {
-            if private_feed {
-                let token = private::keychain_token(app_id)?;
-                fetch(|tag, name, limit| private::asset_bytes(tag, name, limit, &token, request))
+            if let Some(service) = &service {
+                let token = private::keychain_token(service)?;
+                fetch(pointer_tag, |tag, name, limit| {
+                    private::asset_bytes(tag, name, limit, &token, request)
+                })
             } else {
-                fetch(|tag, name, limit| download(&format!("{DOWNLOADS}{tag}/{name}"), limit))
+                fetch(pointer_tag, |tag, name, limit| {
+                    download(&format!("{DOWNLOADS}{tag}/{name}"), limit)
+                })
             }
         }),
         policy: Policy {
             app_id,
-            channel: "macos-direct/stable",
+            channel: if nightly_build.is_some() {
+                "macos-direct/nightly"
+            } else {
+                "macos-direct/stable"
+            },
             keys,
             installed: Version::parse(env!("CARGO_PKG_VERSION")).ok()?,
             os: Some([
@@ -80,19 +121,23 @@ pub(super) fn config() -> Option<Config> {
                     DOWNLOADS
                 },
                 asset_ids: private_feed,
+                nightly_build,
             },
         },
         now: Box::new(wall_clock),
         directory: crate::preferences::client_directory()
             .join("updates")
-            .join(POINTER_TAG),
-        transfer: publisher.as_ref().map(|_| {
-            if private_feed {
-                transfer_private_dmg as super::package::Transfer
-            } else {
-                transfer_public_dmg
-            }
-        }),
+            .join(pointer_tag),
+        transfer: publisher
+            .as_ref()
+            .filter(|_| nightly_build.is_none())
+            .map(|_| {
+                if private_feed {
+                    transfer_private_dmg as super::package::Transfer
+                } else {
+                    transfer_public_dmg
+                }
+            }),
         verify_publisher: publisher.map(|publisher| {
             Box::new(
                 move |image: &std::path::Path,
@@ -111,14 +156,19 @@ struct Pointer {
 }
 
 fn fetch(
+    pointer_tag: &str,
     get: impl Fn(&str, &str, usize) -> Result<Vec<u8>, CheckError>,
 ) -> Result<Feed, CheckError> {
-    let pointer = get(POINTER_TAG, "channel.json", 1024)?;
+    let pointer = get(pointer_tag, "channel.json", 1024)?;
     let Pointer { sequence } = serde_json::from_slice(&pointer).map_err(|_| CheckError::Invalid)?;
     if sequence == 0 {
         return Err(CheckError::Invalid);
     }
-    let tag = format!("ota-macos-{sequence}");
+    let tag = if pointer_tag == NIGHTLY_POINTER_TAG {
+        format!("ota-macos-nightly-{sequence}")
+    } else {
+        format!("ota-macos-{sequence}")
+    };
     Ok(Feed {
         raw: get(&tag, "latest.json", 256 * 1024)?,
         signature: get(&tag, "latest.json.sig", 256)?,
@@ -161,7 +211,8 @@ fn transfer_private_dmg(
     if !private::asset_url(&artifact.url) || cancel.load(std::sync::atomic::Ordering::Acquire) {
         return Err(());
     }
-    let token = private::keychain_token(APP_ID.ok_or(())?).map_err(|_| ())?;
+    let service = credential_service().ok_or(())?;
+    let token = private::keychain_token(&service).map_err(|_| ())?;
     transfer_dmg(artifact, path, cancel, Some(&token))
 }
 
@@ -357,6 +408,9 @@ fn request(url: &str, limit: usize, auth: Option<(&str, &str)>) -> Result<Respon
     let code = match parts.next() {
         Some(b"200") => "200",
         Some(b"302") => "302",
+        Some(b"401") => "401",
+        Some(b"403") => "403",
+        Some(b"404") => "404",
         _ => "other",
     };
     let body = parts
@@ -374,7 +428,7 @@ mod tests {
     #[test]
     fn pointer_selects_both_assets_in_the_same_release() {
         let urls = RefCell::new(Vec::new());
-        fetch(|tag, name, _| {
+        fetch(POINTER_TAG, |tag, name, _| {
             urls.borrow_mut().push(format!("{tag}/{name}"));
             Ok(br#"{"sequence":42}"#.to_vec())
         })
@@ -388,7 +442,9 @@ mod tests {
             ]
         );
         assert!(matches!(
-            fetch(|_, _, _| Ok(br#"{"sequence":"../../other"}"#.to_vec())),
+            fetch(POINTER_TAG, |_, _, _| Ok(
+                br#"{"sequence":"../../other"}"#.to_vec()
+            )),
             Err(CheckError::Invalid)
         ));
     }

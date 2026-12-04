@@ -25,6 +25,7 @@ pub(super) enum Target {
         release_page: &'static str,
         archive_prefix: &'static str,
         asset_ids: bool,
+        nightly_build: Option<u64>,
     },
     #[cfg_attr(
         not(any(
@@ -135,6 +136,7 @@ impl Policy {
                 release_page,
                 archive_prefix,
                 asset_ids,
+                nightly_build,
             } => {
                 let asset = platforms.get("macos-aarch64").ok_or(CheckError::Invalid)?;
                 if !asset.size.is_some_and(|n| n > 0)
@@ -142,7 +144,10 @@ impl Policy {
                         .sha256
                         .as_ref()
                         .is_some_and(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()))
-                    || meta.build.is_some()
+                    || match nightly_build {
+                        Some(_) => !meta.build.is_some_and(|build| build > 0),
+                        None => meta.build.is_some(),
+                    }
                 {
                     return Err(CheckError::Invalid);
                 }
@@ -166,7 +171,17 @@ impl Policy {
                     is_dmg
                 };
                 let manual = allowed_url(meta.manual_url.as_deref().ok_or(CheckError::Invalid)?)?;
-                if manual.as_str() != release_page {
+                let allowed = if nightly_build.is_some() {
+                    let tag = format!("{release_page}/tag/");
+                    manual.as_str().strip_prefix(&tag).is_some_and(|tail| {
+                        tail.starts_with("nightly-")
+                            && tail.len() > 8
+                            && tail.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                    })
+                } else {
+                    manual.as_str() == release_page
+                };
+                if !allowed {
                     return Err(CheckError::Invalid);
                 }
                 let dmg = is_dmg.then(|| {
@@ -182,7 +197,7 @@ impl Policy {
                         }),
                     })
                 });
-                (None, Some(manual), dmg)
+                (meta.build, Some(manual), dmg)
             }
             Target::Ios { store_prefix, .. } => {
                 let build = meta.build.filter(|b| *b > 0).ok_or(CheckError::Invalid)?;
@@ -204,13 +219,18 @@ impl Policy {
             .map(os_version)
             .transpose()?
             .is_none_or(|minimum| self.os.is_some_and(|installed| installed >= minimum));
-        let ordering = version
-            .cmp_precedence(&self.installed)
-            .then_with(|| match self.target {
-                Target::Ios { build: local, .. } => build.cmp(&Some(local)),
-                Target::Mac { .. } => Ordering::Equal,
-            });
-        if compatible && ordering == Ordering::Greater {
+        let version_order = version.cmp_precedence(&self.installed);
+        let eligible = match self.target {
+            Target::Mac {
+                nightly_build: Some(local),
+                ..
+            } => version_order != Ordering::Less && build > Some(local),
+            Target::Mac { .. } => version_order == Ordering::Greater,
+            Target::Ios { build: local, .. } => {
+                version_order.then_with(|| build.cmp(&Some(local))) == Ordering::Greater
+            }
+        };
+        if compatible && eligible {
             verified.candidate = Some(Candidate {
                 id,
                 version,
