@@ -25,6 +25,7 @@ use super::{CheckError, Feed};
 
 #[cfg(not(feature = "ota-preview"))]
 const RELEASES: &str = "https://github.com/TexasOct/minipi-ui/releases";
+#[cfg(not(feature = "ota-preview"))]
 const DOWNLOADS: &str = "https://github.com/TexasOct/minipi-ui/releases/download/";
 const POINTER_TAG: &str = "ota-macos-direct-stable";
 type Response = (&'static str, String, Vec<u8>);
