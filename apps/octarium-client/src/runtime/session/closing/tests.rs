@@ -128,6 +128,8 @@ pub(in crate::runtime) fn worker() -> Worker {
         projected_rows: 0,
         tasks: tasks::TaskRunner::default(),
         task_outcomes: Arc::default(),
+        prewarm: Default::default(),
+        prewarm_window_ready: Arc::default(),
         pending_editor: None,
         pending_preferences: None,
         git_probe_key: None,
@@ -374,6 +376,7 @@ impl Harness {
         let (sessions, inbox) = mailbox::channel();
         worker.inbox = inbox;
         let connection = Connection {
+            prewarm_window_ready: Arc::default(),
             worker_notify: Arc::default(),
             terminal: worker.terminal.clone(),
             terminals: worker.terminals.clone(),
@@ -416,6 +419,7 @@ impl Harness {
         std::mem::replace(
             &mut self.connection,
             Connection {
+                prewarm_window_ready: Arc::default(),
                 worker_notify: Arc::default(),
                 terminal: Arc::default(),
                 terminals: Arc::default(),
