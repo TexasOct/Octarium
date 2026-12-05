@@ -404,8 +404,12 @@ pub fn pane<M: GitModel>(
                 ),
         )
         .child(when(
-            move || detail.get() && model.with(|m| m.git().loading),
-            move || text(move || tr(copy, MessageId::GitLoading)).modern_secondary(),
+            move || detail.get() && !target_ready.get() && model.with(|m| m.git().loading),
+            move || {
+                octarium_ui_component::surface::loading_state(move || {
+                    tr(copy, MessageId::GitLoading)
+                })
+            },
         ))
         .child(
             view()
@@ -495,13 +499,18 @@ pub fn pane<M: GitModel>(
         .child(when(
             move || model.with(|m| m.git().error.is_some()),
             move || {
-                text(move || model.with(|m| m.git().error.clone().unwrap_or_default()))
-                    .modern_secondary()
+                octarium_ui_component::surface::pane_notice(ColorRole::Danger, move || {
+                    model.with(|m| m.git().error.clone().unwrap_or_default())
+                })
             },
         ))
         .child(when(
             move || submit_error.with(Option::is_some),
-            move || text(move || submit_error.get().unwrap_or_default()).modern_secondary(),
+            move || {
+                octarium_ui_component::surface::pane_notice(ColorRole::Danger, move || {
+                    submit_error.get().unwrap_or_default()
+                })
+            },
         ))
         .child(when(
             move || {
@@ -509,7 +518,11 @@ pub fn pane<M: GitModel>(
                     model.with(|m| !m.git().loading && !m.git().knows_commit(&target))
                 })
             },
-            move || text(move || tr(copy, MessageId::GitCommitSelectionExpired)).modern_secondary(),
+            move || {
+                octarium_ui_component::surface::pane_notice(ColorRole::Warning, move || {
+                    tr(copy, MessageId::GitCommitSelectionExpired)
+                })
+            },
         ))
         .child(detail_body)
         .child(graph_body)
@@ -986,6 +999,9 @@ fn graph<M: GitModel>(
     };
     let show_key = show_commit.clone();
     let scroll_older = load_older.clone();
+    let loading_empty = computed(move || {
+        rows.with(Vec::is_empty) && model.with(|m| m.git().loading && m.git().graph_error.is_none())
+    });
     let list = virtual_list(
         move || rows.with(Vec::len),
         move |position| {
@@ -1414,31 +1430,6 @@ fn graph<M: GitModel>(
                         )),
                 ),
         )
-        .child(when(
-            move || rows.with(Vec::is_empty) && model.with(|m| m.git().graph_error.is_none()),
-            move || {
-                text(move || {
-                    tr(
-                        copy,
-                        if model.with(|m| m.git().loading) {
-                            MessageId::GitLoading
-                        } else if can_page.get() {
-                            MessageId::GitGraphContinueSearch
-                        } else {
-                            MessageId::GitEmptyLog
-                        },
-                    )
-                })
-                .modern_secondary()
-            },
-        ))
-        .child(when(
-            move || model.with(|m| m.git().graph_error.is_some()),
-            move || {
-                text(move || model.with(|m| m.git().graph_error.clone().unwrap_or_default()))
-                    .modern_secondary()
-            },
-        ))
         .child(
             view()
                 .relative()
@@ -1457,6 +1448,19 @@ fn graph<M: GitModel>(
                         .child(when(
                             move || table.get(),
                             move || graph_columns(columns, copy),
+                        ))
+                        .child(when(
+                            move || model.with(|m| m.git().graph_error.is_some()),
+                            move || {
+                                octarium_ui_component::surface::pane_notice(
+                                    ColorRole::Danger,
+                                    move || {
+                                        model.with(|m| {
+                                            m.git().graph_error.clone().unwrap_or_default()
+                                        })
+                                    },
+                                )
+                            },
                         ))
                         .accessibility_description(move || {
                             SharedString::from(tr(copy, MessageId::GitTileGraph))
@@ -1498,7 +1502,22 @@ fn graph<M: GitModel>(
                                 scroll.scroll_to_offset(px(index as f32 * ROW), false);
                             }
                         })
-                        .child(list),
+                        .child(when(
+                            move || loading_empty.get(),
+                            move || {
+                                octarium_ui_component::surface::loading_state(move || {
+                                    tr(copy, MessageId::GitLoading)
+                                })
+                            },
+                        ))
+                        .child(
+                            view()
+                                .flex_col()
+                                .flex_1()
+                                .min_h(px(0.0))
+                                .style_when(move || loading_empty.get(), |s| s.hidden())
+                                .child(list),
+                        ),
                 ),
         )
 }
