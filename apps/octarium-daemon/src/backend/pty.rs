@@ -1339,6 +1339,12 @@ async fn drive(
                                         process,
                                         resume_osc::unix_seconds(),
                                         previous_resume_time,
+                                        prepared.as_ref().and_then(|agent| {
+                                            agent.arguments().windows(2).find_map(|pair| {
+                                                (pair[0] == "--extension")
+                                                    .then(|| pair[1].as_os_str())
+                                            })
+                                        }),
                                     )
                                 })
                             {

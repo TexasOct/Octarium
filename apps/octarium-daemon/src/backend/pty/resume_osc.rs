@@ -147,7 +147,14 @@ impl Token {
     }
 
     /// Unauthenticated or stale input never mutates a resume record.
-    pub(super) fn verify(&self, body: &[u8], owner: u32, now: u64, last: u64) -> Option<Update> {
+    pub(super) fn verify(
+        &self,
+        body: &[u8],
+        owner: u32,
+        now: u64,
+        last: u64,
+        extension: Option<&std::ffi::OsStr>,
+    ) -> Option<Update> {
         let marker = b":mac=";
         let index = body.len().checked_sub(marker.len() + 64)?;
         let raw = body.get(..index)?;
@@ -180,7 +187,7 @@ impl Token {
         }
         Some(Update {
             time,
-            selection: pi_selection(fields),
+            selection: pi_selection(fields, extension),
         })
     }
 }
@@ -202,7 +209,7 @@ pub(super) struct PiSelection {
     pub(super) cwd: Option<String>,
 }
 
-fn pi_selection(fields: &str) -> Option<PiSelection> {
+fn pi_selection(fields: &str, extension: Option<&std::ffi::OsStr>) -> Option<PiSelection> {
     let mut keys = std::collections::HashSet::new();
     let mut arguments = None;
     let mut cwd = None;
@@ -240,12 +247,18 @@ fn pi_selection(fields: &str) -> Option<PiSelection> {
         return None;
     }
     let session = decode(values.next()?)?;
-    if values.next().is_some()
-        || session.is_empty()
-        || session.len() > 4096
-        || session.starts_with('-')
-    {
+    if session.is_empty() || session.len() > 4096 || session.starts_with('-') {
         return None;
+    }
+    if let Some(flag) = values.next() {
+        // Pi repeats the managed observer extension in its resume command. We
+        // rebuild that extension on restore, so only accept the live launch path.
+        if decode(flag)? != "--extension"
+            || Some(std::ffi::OsStr::new(&decode(values.next()?)?)) != extension
+            || values.next().is_some()
+        {
+            return None;
+        }
     }
     Some(PiSelection { session, cwd })
 }
@@ -279,20 +292,45 @@ mod tests {
     use super::*;
 
     #[test]
+    fn pi_report_accepts_only_the_current_managed_extension() {
+        let encode = |args: &[&str]| {
+            let args = args
+                .iter()
+                .map(|arg| STANDARD.encode(arg))
+                .collect::<Vec<_>>()
+                .join(",");
+            format!("argv={args}")
+        };
+        let owned = std::ffi::OsStr::new("/tmp/current/pi.js");
+        let args = ["pi", "--session", "id", "--extension", "/tmp/current/pi.js"];
+        let report = encode(&args);
+        assert_eq!(pi_selection(&report, Some(owned)).unwrap().session, "id");
+        assert!(pi_selection(&report, None).is_none());
+        assert!(pi_selection(&report, Some(std::ffi::OsStr::new("/tmp/other/pi.js"))).is_none());
+        assert!(
+            pi_selection(
+                &encode(&[&args[..], &["--tools", "bash"]].concat()),
+                Some(owned)
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
     fn official_clear_vector_only_applies_to_the_live_owner_and_time_window() {
         let token = Token("dummy-token-replace-me".into());
         let now = 1_795_543_200;
         let report = b"pid=74877:time=1795543200:clear=1:mac=c30603369f98fef581a4098be889175b0c74f0641e49f8b25f4326cb38f97c93";
-        let update = token.verify(report, 74877, now, 0).unwrap();
+        let update = token.verify(report, 74877, now, 0, None).unwrap();
         assert_eq!(update.time, now);
         assert!(update.selection.is_none());
-        assert!(token.verify(report, 74878, now, 0).is_none());
-        assert!(token.verify(report, 74877, now + 61, 0).is_none());
-        assert!(token.verify(report, 74877, now, now + 1).is_none());
+        assert!(token.verify(report, 74878, now, 0, None).is_none());
+        assert!(token.verify(report, 74877, now + 61, 0, None).is_none());
+        assert!(token.verify(report, 74877, now, now + 1, None).is_none());
         assert!(
             Token::generate()
                 .unwrap()
-                .verify(report, 74877, now, 0)
+                .verify(report, 74877, now, 0, None)
                 .is_none()
         );
     }
