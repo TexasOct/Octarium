@@ -151,8 +151,8 @@ fn history_status(
     paging: Option<octarium_ui_sessions::controller::mailbox::PagingView>,
     reader_revision: u64,
 ) -> crate::HistoryStatus {
-    let (load, pages, has_older, cache_revision, stale) = match paging {
-        None => (crate::HistoryLoad::NotLoaded, 0, false, 0, false),
+    let (load, pages, has_older, has_newer, cache_revision, stale) = match paging {
+        None => (crate::HistoryLoad::NotLoaded, 0, false, false, 0, false),
         Some(paging) => {
             let load = match (
                 paging.error,
@@ -172,6 +172,7 @@ fn history_status(
                 load,
                 paging.pages,
                 paging.has_older,
+                paging.has_newer,
                 paging.revision,
                 paging.stale,
             )
@@ -182,6 +183,7 @@ fn history_status(
         stale,
         pages,
         has_older,
+        has_newer,
         cached_bytes: 0,
         cache_revision,
         reader_revision,

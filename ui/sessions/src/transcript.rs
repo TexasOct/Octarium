@@ -67,6 +67,9 @@ pub struct HistoryReadStatus {
     pub reader_revision: u64,
     /// Installed history pages. Zero means the pane still owns no paged window.
     pub pages: u64,
+    /// The retained window slid away from the newest end: newer entries are
+    /// parked behind it, or the followed tail was retired.
+    pub has_newer: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -77,16 +80,26 @@ pub enum HistoryTrigger {
     Reader,
 }
 
+/// Which end of the retained window a demand asks for. `Earlier` reads an older
+/// page; `Newer` returns over history the window already parked.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HistoryDirection {
+    Earlier,
+    Newer,
+}
+
 #[derive(Clone)]
 pub struct HistoryPaging {
     pub status: Memo<Option<HistoryReadStatus>>,
     pub has_earlier: Memo<bool>,
+    /// Retained newer history exists below the window, or the tail was retired.
+    pub has_newer: Memo<bool>,
     /// The visible window does not reach the observed live tail.
     pub detached: Memo<bool>,
     /// Dispatch generation admitted by the client. A stale demand is refused
     /// before enqueueing under a newer generation.
     pub request_generation: Memo<u64>,
-    pub request: Rc<dyn Fn(u64, HistoryTrigger) -> Result<(), ErrorCode>>,
+    pub request: Rc<dyn Fn(u64, HistoryTrigger, HistoryDirection) -> Result<(), ErrorCode>>,
 }
 
 pub struct PagingFeedback {
@@ -353,6 +366,23 @@ fn transcript_inner<Feedback: IntoElement>(
     let feedback_paging = paging.clone();
     let at_start = signal(true);
     let at_newer_edge = signal(false);
+    // The cache revision whose row set this reader already projected. A change
+    // with no page fence of our own is someone else's splice (a newer slide or a
+    // jump), and the offset report that follows is NSH re-pinning rows, not a
+    // reader moving into history.
+    let projected_revision = signal(
+        paging
+            .as_ref()
+            .and_then(|paging| paging.status.get_untracked())
+            .map_or(0, |status| status.cache_revision),
+    );
+    // Set while an external splice's re-pin reports offsets this reader did not
+    // produce. Cleared as soon as the reader actually moves toward newer rows.
+    let spliced_underneath = signal(false);
+    // Whether this reader admitted an older page it has not projected yet. Only
+    // that admission explains a revision change the reader asked for, so any
+    // other change is a splice underneath them.
+    let earlier_demand_admitted = signal(false);
     let navigation = message_navigation
         .as_ref()
         .map_or_else(|| signal(0_u64), |navigation| navigation.generation);
@@ -432,7 +462,7 @@ fn transcript_inner<Feedback: IntoElement>(
         let revision = status.as_ref().map_or(0, |status| status.cache_revision);
         let has_direction = match page.direction {
             paging::PageDirection::Earlier => paging.has_earlier.get(),
-            paging::PageDirection::Newer => false,
+            paging::PageDirection::Newer => paging.has_newer.get(),
         };
         if revision == page.fence.cache_revision {
             if effect_saw_loading.get() == Some(page.id)
@@ -1023,6 +1053,7 @@ fn transcript_inner<Feedback: IntoElement>(
                             paging::visible_edge_anchor(rows, viewable.get_untracked(), current_y);
                         (anchor, first)
                     });
+                    earlier_demand_admitted.set(true);
                     prepend.set(Some(paging::Prepend {
                         id,
                         direction: paging::PageDirection::Earlier,
@@ -1048,7 +1079,7 @@ fn transcript_inner<Feedback: IntoElement>(
             } else {
                 HistoryTrigger::Reader
             };
-            match (paging.request)(admission.request, trigger) {
+            match (paging.request)(admission.request, trigger, HistoryDirection::Earlier) {
                 Ok(()) => {
                     commit();
                     if retrying_failure {
@@ -1111,7 +1142,7 @@ fn transcript_inner<Feedback: IntoElement>(
                     ) {
                         return;
                     }
-                    match (paging.request)(admission.request, trigger) {
+                    match (paging.request)(admission.request, trigger, HistoryDirection::Earlier) {
                         Ok(()) => commit(),
                         Err(_) => local_failure.set(Some(scope)),
                     }
@@ -1169,6 +1200,42 @@ fn transcript_inner<Feedback: IntoElement>(
     let scroll_downward_direction = downward_direction;
     let scroll_burst = burst.clone();
     let scroll_downward_burst = downward_burst.clone();
+    // A newer demand reads history the window already parked, so it needs no
+    // fold: appending below never moves the rows the reader is looking at. One
+    // demand per downward gesture, and none while an older measurement is live.
+    let scroll_downward_prefetch: std::rc::Rc<dyn Fn()> = {
+        let node_burst = downward_burst.clone();
+        let node_paging = scroll_paging.clone();
+        let node_source = captured.clone();
+        std::rc::Rc::new(move || {
+            if !active.get_untracked() || prepend.get_untracked().is_some() {
+                return;
+            }
+            let Some(paging) = node_paging.clone() else {
+                return;
+            };
+            if source.get_untracked().as_ref() != Some(&node_source) {
+                return;
+            }
+            let status = paging.status.get_untracked();
+            if !paging::can_request(
+                paging.has_newer.get_untracked(),
+                status.map(|status| status.load),
+                false,
+            ) {
+                return;
+            }
+            if !node_burst.borrow().available() {
+                return;
+            }
+            let generation = paging.request_generation.get_untracked();
+            if (paging.request)(generation, HistoryTrigger::Reader, HistoryDirection::Newer).is_ok()
+            {
+                node_burst.borrow_mut().consume_current();
+            }
+        })
+    };
+    let scroll_newer_demand = scroll_downward_prefetch;
     let momentum_end_burst = burst.clone();
     let momentum_end_downward_burst = downward_burst.clone();
     let scroll_end_burst = burst;
@@ -1299,6 +1366,7 @@ fn transcript_inner<Feedback: IntoElement>(
     .on_load_more_at_start(move || {
         if active.get_untracked()
             && source.get_untracked().as_ref() == Some(&load_more_source)
+            && !spliced_underneath.get_untracked()
             && load_more_burst.borrow().available()
         {
             load_more_prefetch(false);
@@ -1321,6 +1389,7 @@ fn transcript_inner<Feedback: IntoElement>(
         }
         let delta = event.delta.xy().1;
         if delta > 0.0 {
+            spliced_underneath.set(false);
             navigation.update(|generation| *generation = generation.wrapping_add(1));
             wheel_direction.set(wheel_direction.get().wrapping_add(1));
             wheel_burst.borrow_mut().reverse();
@@ -1440,7 +1509,30 @@ fn transcript_inner<Feedback: IntoElement>(
             scroll_downward_burst.borrow_mut().reverse();
             scroll_burst.borrow_mut().observe(std::time::Instant::now());
         }
+        // A revision this reader did not ask for replaced rows under it: the
+        // following offset report is NSH re-pinning them, not the reader moving
+        // into history.
+        let projected = projected_revision.get_untracked();
+        let cache_revision_now = scroll_paging
+            .as_ref()
+            .and_then(|paging| paging.status.get_untracked())
+            .map_or(projected, |status| status.cache_revision);
+        let revision_changed = cache_revision_now != projected;
+        projected_revision.set(cache_revision_now);
+        let ours = earlier_demand_admitted.get_untracked();
+        if revision_changed {
+            earlier_demand_admitted.set(false);
+        }
+        let replaced_externally = revision_changed && !ours;
+        if replaced_externally {
+            spliced_underneath.set(true);
+        } else if event.offset.y.0 > old_offset.y.0 || !now_at_start {
+            // Genuine movement toward newer rows, or a reader far enough from the
+            // top that the next approach is their own: the latch has served.
+            spliced_underneath.set(false);
+        }
         if user_moved
+            && !spliced_underneath.get_untracked()
             && let Some(paging) = &scroll_paging
             && paging::should_prefetch(
                 true,
@@ -1461,6 +1553,15 @@ fn transcript_inner<Feedback: IntoElement>(
         at_newer_edge.set(near_newer);
         if user_moved && was_near_newer && !near_newer {
             scroll_downward_burst.borrow_mut().leave_edge();
+        }
+        // Approaching the newer edge is demand only while the window actually
+        // holds newer history; the demand itself refuses an empty parked set.
+        if user_moved
+            && near_newer
+            && scroll_programmatic.get() == 0
+            && prepend.get_untracked().is_none()
+        {
+            scroll_newer_demand();
         }
         if scroll_programmatic.get() == 0 {
             // Actual geometry, updated on size-only events too: a fold or a

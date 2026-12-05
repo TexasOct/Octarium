@@ -227,6 +227,7 @@ fn waiting_fixture(cached: bool) -> impl IntoElement {
             stale: false,
             pages: 0,
             has_older: false,
+            has_newer: false,
             cached_bytes: 0,
             cache_revision: 0,
             reader_revision: 1,
@@ -518,12 +519,14 @@ fn paging_fixture(
                     cache_revision: revision,
                     reader_revision: 1,
                     pages: u64::from(autofill && revision > 1),
+                    has_newer: false,
                 })
             }),
             has_earlier: computed(|| true),
+            has_newer: computed(|| false),
             detached: computed(|| false),
             request_generation: computed(|| 1),
-            request: Rc::new(move |generation, trigger| {
+            request: Rc::new(move |generation, trigger, _direction| {
                 assert_eq!(generation, 1);
                 if autofill {
                     assert_eq!(trigger, HistoryTrigger::ViewportFill);
@@ -1189,13 +1192,22 @@ fn SlidingNewerReading() -> impl IntoElement {
                             cache_revision: revision,
                             reader_revision: 1,
                             pages: 0,
+                            has_newer: has_newer.get(),
                         })
                     }),
                     has_earlier: computed(|| true),
+                    has_newer: computed(move || has_newer.get()),
                     detached: computed(move || detached.get()),
                     request_generation: computed(|| 1),
-                    request: Rc::new(|_, _| {
-                        PAGING_REQUESTS.with(|requests| requests.set(requests.get() + 1));
+                    request: Rc::new(|_, _, direction| {
+                        match direction {
+                            HistoryDirection::Newer => {
+                                NEWER_REQUESTS.with(|v| v.set(v.get() + 1))
+                            }
+                            HistoryDirection::Earlier => {
+                                PAGING_REQUESTS.with(|v| v.set(v.get() + 1))
+                            }
+                        }
                         Ok(())
                     }),
                 }),
@@ -1294,12 +1306,14 @@ fn tab_switch_at_top_keeps_pre_fetch_row_across_large_prepend() {
                                         cache_revision: cache_revision.get(),
                                         reader_revision: 1,
                                         pages: 0,
+                                        has_newer: false,
                                     })
                                 }),
                                 has_earlier: computed(|| true),
+                                has_newer: computed(|| false),
                                 detached: computed(|| false),
                                 request_generation: computed(|| 1),
-                                request: Rc::new(|_, _| {
+                                request: Rc::new(|_, _, _| {
                                     PAGING_REQUESTS.with(|r| r.set(r.get() + 1));
                                     Ok(())
                                 }),
@@ -1467,12 +1481,14 @@ fn tab_switch_without_a_resolvable_anchor_follows_the_latest_rows() {
                                 cache_revision: cache_revision.get(),
                                 reader_revision: 1,
                                 pages: 0,
+                                has_newer: false,
                             })
                         }),
                         has_earlier: computed(|| true),
+                        has_newer: computed(|| false),
                         detached: computed(|| false),
                         request_generation: computed(|| 1),
-                        request: Rc::new(|_, _| {
+                        request: Rc::new(|_, _, _| {
                             PAGING_REQUESTS.with(|r| r.set(r.get() + 1));
                             Ok(())
                         }),
@@ -1811,12 +1827,14 @@ fn continuous_upward_scroll_across_pages_rearms_prefetch_and_keeps_top_position(
                                 cache_revision: cache_revision.get(),
                                 reader_revision: 1,
                                 pages: 0,
+                                has_newer: false,
                             })
                         }),
                         has_earlier: computed(move || cache_revision.get() < 3),
+                        has_newer: computed(|| false),
                         detached: computed(|| false),
                         request_generation: computed(|| 1),
-                        request: Rc::new(|_, _| {
+                        request: Rc::new(|_, _, _| {
                             PAGING_REQUESTS.with(|r| r.set(r.get() + 1));
                             Ok(())
                         }),
@@ -1959,12 +1977,14 @@ fn earlier_pages_stop_old_glide_without_interrupting_an_active_drag() {
                                 cache_revision: cache_revision.get(),
                                 reader_revision: 1,
                                 pages: 0,
+                                has_newer: false,
                             })
                         }),
                         has_earlier: computed(move || cache_revision.get() < 3),
+                        has_newer: computed(|| false),
                         detached: computed(|| false),
                         request_generation: computed(|| 1),
-                        request: Rc::new(|_, _| {
+                        request: Rc::new(|_, _, _| {
                             PAGING_REQUESTS.with(|r| r.set(r.get() + 1));
                             Ok(())
                         }),

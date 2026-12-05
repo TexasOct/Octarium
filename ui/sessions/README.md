@@ -27,6 +27,8 @@ scroll/paging/follow view, and the composer's UI-thread protocol.
 - The retained history is one sliding chain: an older page always enters the window and the
   entries it pushes past the newer edge are parked behind it, so reading older history never
   depends on the window having room. Only a full chain retires the newest end.
+- Moving back toward newer rows is local: a newer demand returns over parked entries without
+  reading a page, and only a retired tail reopens at the live boundary.
 - A source with no history page port answers `Unsupported`; the lane retires its older
   prefix instead of publishing a retry the reader can never satisfy.
 - Filling a short viewport does not pause follow. Scrolling to the live tail resumes follow
