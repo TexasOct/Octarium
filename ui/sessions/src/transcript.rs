@@ -6,7 +6,11 @@ mod tests;
 pub use preview::captured_reading;
 mod state;
 
-use std::{collections::HashMap, rc::Rc};
+use std::{
+    collections::HashMap,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use nsh_core::prelude::*;
 use octarium_api::{ErrorCode, SessionKey};
@@ -23,6 +27,77 @@ use octarium_ui_theme::style::{dimension, space};
 
 pub use self::state::admitted_source;
 use self::state::{retire_disclosures, set_follow};
+
+#[derive(Clone, Copy, Default)]
+enum TailScroll {
+    #[default]
+    Idle,
+    Requested,
+    Settling {
+        since: Instant,
+        retried: bool,
+    },
+}
+
+impl TailScroll {
+    fn request(self) -> Self {
+        match self {
+            Self::Settling { .. } => self,
+            _ => Self::Requested,
+        }
+    }
+
+    /// Returns the next state, whether this report belongs to the automatic
+    /// scroll, and whether to retry at the measured end.
+    fn report(
+        self,
+        remaining: f32,
+        delta_y: f32,
+        extent_changed_at_end: bool,
+    ) -> (Self, bool, bool) {
+        if let Self::Settling { since, retried } = self {
+            // A host can omit the final report. Expire this correction window
+            // so an untagged input cannot remain suppressed.
+            if since.elapsed() >= Duration::from_millis(120) {
+                return (Self::Idle, false, false);
+            }
+            if remaining.abs() <= space::XS {
+                return (Self::Idle, true, false);
+            }
+            let retry = delta_y < 0.0 && remaining > space::XS && !retried;
+            return (
+                Self::Settling {
+                    since,
+                    retried: retried || retry,
+                },
+                true,
+                retry,
+            );
+        }
+        // A delayed layout can publish the old target even if the preceding
+        // scroll-to-end reported its landing. The stale target can overshoot
+        // the measured end or still be short of it when a reply grows the tail.
+        let requested = matches!(self, Self::Requested);
+        let past_end =
+            delta_y >= 0.0 && remaining < -space::XS && (requested || extent_changed_at_end);
+        let moving_to_end =
+            delta_y > 0.0 && remaining > space::XS && (requested || extent_changed_at_end);
+        if past_end || moving_to_end {
+            return (
+                Self::Settling {
+                    since: Instant::now(),
+                    retried: false,
+                },
+                true,
+                false,
+            );
+        }
+        if requested && (delta_y < 0.0 || remaining.abs() <= space::XS) {
+            return (Self::Idle, delta_y >= 0.0, false);
+        }
+        (self, false, false)
+    }
+}
 
 /// One upward-reveal step: follow a pending target while layout frames outrun
 /// the Scroll callback, but yield to a real user move outside that window.
@@ -391,7 +466,7 @@ fn transcript_inner<Feedback: IntoElement>(
         .map_or_else(|| signal(0_u64), |navigation| navigation.local_jump);
     let restoring_position = std::rc::Rc::new(std::cell::Cell::new(false));
     let programmatic_scroll = Rc::new(std::cell::Cell::new(0_u32));
-    let auto_tail_pending = Rc::new(std::cell::Cell::new(false));
+    let auto_tail_pending = Rc::new(std::cell::Cell::new(TailScroll::Idle));
     let follow_source = captured.clone();
     if let Some(saved) = message_navigation
         .as_ref()
@@ -1242,6 +1317,8 @@ fn transcript_inner<Feedback: IntoElement>(
     let scroll_end_downward_burst = downward_burst;
     let scroll_programmatic = programmatic_scroll;
     let scroll_auto_tail = auto_tail_pending.clone();
+    let wheel_auto_tail = auto_tail_pending.clone();
+    let drag_auto_tail = auto_tail_pending.clone();
     let layout_auto_tail = auto_tail_pending;
     let wheel_restored = saved_restored;
     let initial_following = follow.get_untracked() && handoff.is_none();
@@ -1293,8 +1370,10 @@ fn transcript_inner<Feedback: IntoElement>(
             && prepend.get_untracked().is_none()
             && !rows.with_untracked(Vec::is_empty)
         {
-            active_tail.set(true);
+            active_tail.set(active_tail.get().request());
             list_ref.scroll_to_end(false);
+        } else {
+            active_tail.set(TailScroll::Idle);
         }
     });
     let stream = virtual_list(
@@ -1379,7 +1458,7 @@ fn transcript_inner<Feedback: IntoElement>(
             && disclosure_scroll_hold.get_untracked() == 0
             && prepend.get_untracked().is_none()
         {
-            layout_auto_tail.set(true);
+            layout_auto_tail.set(layout_auto_tail.get().request());
             list_ref.scroll_to_end(false);
         }
     })
@@ -1388,6 +1467,9 @@ fn transcript_inner<Feedback: IntoElement>(
             return;
         }
         let delta = event.delta.xy().1;
+        if delta != 0.0 {
+            wheel_auto_tail.set(TailScroll::Idle);
+        }
         if delta > 0.0 {
             spliced_underneath.set(false);
             navigation.update(|generation| *generation = generation.wrapping_add(1));
@@ -1458,19 +1540,34 @@ fn transcript_inner<Feedback: IntoElement>(
             return;
         }
         let remaining = event.content_size.height.0 - event.size.height.0 - event.offset.y.0;
-        let auto_tail_landed = scroll_auto_tail.get()
-            && follow.get_untracked()
-            && remaining <= space::XS
-            && event.offset.y.0 >= old_offset.y.0;
-        if auto_tail_landed || event.offset.y.0 < old_offset.y.0 {
-            scroll_auto_tail.set(false);
-        }
+        let pending = prepend.get_untracked();
+        let can_follow = follow.get_untracked()
+            && pending.is_none()
+            && disclosure_scroll_hold.get_untracked() == 0
+            && scroll_programmatic.get() == 0;
+        // NSH may report an offset computed from a prior virtual extent.
+        // Its correction can arrive with the new extent already in place.
+        let (tail, auto_tail_report, retry_tail) = if can_follow {
+            let end = (event.content_size.height.0 - event.size.height.0).max(0.0);
+            let extent_changed_at_end = prev_geometry.is_some_and(|previous| {
+                let previous_end =
+                    (previous.content.height.0 - previous.viewport.height.0).max(0.0);
+                previous_end != end && (previous_end - old_offset.y.0).abs() <= space::XS
+            });
+            scroll_auto_tail.get().report(
+                end - event.offset.y.0,
+                event.offset.y.0 - old_offset.y.0,
+                extent_changed_at_end,
+            )
+        } else {
+            (TailScroll::Idle, false, false)
+        };
+        scroll_auto_tail.set(tail);
         // Until the accepted revision changes this is still the old list.
         // A fast flick, scrollbar drag or key scroll through unmeasured
         // rows is genuine navigation even while `content_size` adjusts;
         // pure above-viewport `ScrollBy` compensation and bottom clamps
         // are filtered out by `is_user_scroll_move`.
-        let pending = prepend.get_untracked();
         let before_splice = pending.is_some_and(|page| {
             scroll_paging
                 .as_ref()
@@ -1479,7 +1576,7 @@ fn transcript_inner<Feedback: IntoElement>(
         });
         let user_moved =
             paging::is_user_scroll_move(prev_geometry, geometry, old_offset.y.0, event.offset.y.0)
-                && !auto_tail_landed
+                && !auto_tail_report
                 && scroll_programmatic.get() == 0
                 && (pending.is_none() || before_splice);
         if user_moved {
@@ -1577,15 +1674,15 @@ fn transcript_inner<Feedback: IntoElement>(
                     (navigation.send)(Navigation::Follow(false));
                 }
             }
-        } else if !same_geometry
-            && remaining > space::XS
-            && follow.get_untracked()
-            && !user_moved
-            && prepend.get_untracked().is_none()
-            && scroll_programmatic.get() == 0
+        } else if retry_tail
+            || (!auto_tail_report
+                && !same_geometry
+                && remaining > space::XS
+                && can_follow
+                && !user_moved)
         {
-            // Keep follow intent across non-disclosure content growth and viewport resizes.
-            scroll_auto_tail.set(true);
+            // Keep following as the virtual extent is measured or the pane resizes.
+            scroll_auto_tail.set(scroll_auto_tail.get().request());
             list_ref.scroll_to_end(false);
         }
         if old_offset != event.offset {
@@ -1621,7 +1718,10 @@ fn transcript_inner<Feedback: IntoElement>(
     })
     .on_scroll_drag_start({
         let phase = scroll_phase.clone();
-        move |_: &Point<Points>| phase.drag_start()
+        move |_: &Point<Points>| {
+            drag_auto_tail.set(TailScroll::Idle);
+            phase.drag_start();
+        }
     })
     .on_scroll_drag_end({
         let phase = scroll_phase.clone();

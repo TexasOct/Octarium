@@ -1144,6 +1144,90 @@ fn tail_follow_survives_resize_and_append_but_not_reading_upward() {
     );
 }
 
+thread_local! {
+    static PAUSE_COUNT: Cell<usize> = const { Cell::new(0) };
+}
+
+#[component]
+fn ObservedFollowingReading() -> impl IntoElement {
+    use octarium_ui_message::navigation::Navigation;
+
+    let navigation = MessageNavigation::new(computed(|| None), computed(|| None), |action| {
+        if matches!(action, Navigation::Follow(false)) {
+            PAUSE_COUNT.with(|count| count.set(count.get() + 1));
+        }
+    });
+    paging_fixture(false, true, false, Some(navigation))
+}
+
+#[test]
+fn tail_follow_recovers_when_first_reply_interrupts_landing() {
+    // The stale target can be past a short reply's end or short of a long
+    // reply's end. The two corrections come without any reader input.
+    for reply_growth in [160.5, 610.5] {
+        assert_follow_after_first_reply(reply_growth, false);
+    }
+}
+
+#[test]
+fn dragging_during_tail_landing_can_pause_follow() {
+    assert_follow_after_first_reply(160.5, true);
+}
+
+fn assert_follow_after_first_reply(reply_growth: f32, drag: bool) {
+    use nsh_core::{EventKind, EventPayload, PayloadValue, element::Root};
+
+    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+
+    PAUSE_COUNT.with(|count| count.set(0));
+    let mut app = MenuHarness::new(&Root::new::<ObservedFollowingReading>(|| ()), 900., 500.);
+    let scroll = *app.vertical_scrolls.iter().next().unwrap();
+    let (_, content, viewport, _) = app.core.scroll_listener(scroll).unwrap();
+    let end = content.height.0 - viewport.height.0;
+    let reply_content = Size::new(content.width, px(content.height.0 + reply_growth));
+    for (report, y) in [end + 390., end + 122.5, end + 19.].into_iter().enumerate() {
+        let offset = point(px(0.), px(y));
+        if drag && report == 1 {
+            assert!(app.core.component_event(
+                scroll,
+                EventKind::ScrollDragStart,
+                &EventPayload::Scroll(app.scroll_offsets[&scroll]),
+            ));
+        }
+        app.scroll_offsets.insert(scroll, offset);
+        app.core.set_scroll_offset(scroll, offset, 0);
+        let payload = EventPayload::Map(vec![
+            ("offset", PayloadValue::Point(offset)),
+            ("contentSize", PayloadValue::Size(reply_content)),
+            ("size", PayloadValue::Size(viewport)),
+        ]);
+        assert!(
+            app.core
+                .component_event(scroll, EventKind::Scroll, &payload)
+        );
+    }
+    assert_eq!(PAUSE_COUNT.with(Cell::get), usize::from(drag));
+    app.settle();
+    if drag {
+        return;
+    }
+    let before_append = app.scroll_offsets[&scroll].y.0;
+    assert!(app.core.component_event(
+        app.labels["Append paging tail"],
+        EventKind::Press,
+        &EventPayload::None,
+    ));
+    app.settle();
+    let (_, content, viewport, _) = app.core.scroll_listener(scroll).unwrap();
+    let end = content.height.0 - viewport.height.0;
+    assert!(end > before_append + 4.);
+    let remaining = end - app.scroll_offsets[&scroll].y.0;
+    assert!(
+        remaining.abs() <= 4.,
+        "first reply lost tail follow, remaining {remaining}pt"
+    );
+}
+
 #[component]
 fn SlidingNewerReading() -> impl IntoElement {
     let captured = source("sliding-newer");
