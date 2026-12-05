@@ -1175,6 +1175,9 @@ fn completed_body(result: OperationResult) -> Result<serde_json::Value, RemoteEr
 
 fn operation_error(error: ErrorBody) -> BackendError {
     let raw = error.code.as_str();
+    if raw == "unsupported_operation" {
+        return BackendError::new(ErrorCode::Unsupported, error.message);
+    }
     let (code, detail) = match WireErrorCode::from_name(raw) {
         Some(code) => (code, error.message),
         None => (

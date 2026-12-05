@@ -4,7 +4,7 @@
 //! launch executor.
 use octarium_domain::workspace::WorkspaceTerminalId;
 use octarium_ui_terminal::{
-    pty::{Pty, PtyOpen, PtyRead, PtyStatus as Status},
+    pty::{ProgramState, ProgramStatus, Pty, PtyOpen, PtyRead, PtyStatus as Status},
     runtime::{TerminalSize, TerminalStartError},
 };
 
@@ -207,6 +207,25 @@ fn convert(output: super::PtyOutput) -> Result<PtyRead, String> {
             PtyStatus::Exited { code } => Status::Exited { code },
             PtyStatus::Failed { detail } => Status::Failed { detail },
         },
+        program_status: output.program_status.map(|report| {
+            use octarium_wire::pty::{WireProgramBlock as Block, WireProgramState as State};
+            let state = match report.state {
+                State::Idle => ProgramState::Idle,
+                State::Working => ProgramState::Working,
+                State::Blocked => match report.kind {
+                    Some(Block::Permission) => ProgramState::WaitingForPermission,
+                    Some(Block::Auth) => ProgramState::WaitingForAuth,
+                    Some(Block::Question) | None => ProgramState::WaitingForInput,
+                },
+                State::Done => ProgramState::Done,
+                State::Error => ProgramState::Error,
+            };
+            ProgramStatus {
+                state,
+                app: report.app,
+                progress: report.progress,
+            }
+        }),
         agent,
     })
 }

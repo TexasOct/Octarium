@@ -15,8 +15,8 @@ use crate::ipc::unix::UnixHalf;
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     pty::{
-        OPERATION_PTY_OUTPUT_ATTACH, WirePtyOutputAttach, WirePtyOutputGrant,
-        WirePtyOutputMetadata, WirePtyStatus,
+        OPERATION_PTY_OUTPUT_ATTACH, OPERATION_PTY_OUTPUT_ATTACH_WITH_STATUS, WirePtyOutputAttach,
+        WirePtyOutputGrant, WirePtyOutputMetadata, WirePtyStatus,
     },
     schema_is_supported,
 };
@@ -159,14 +159,18 @@ impl OutputStream {
             attach_seq: *seq,
             ..request
         };
-        let grant: WirePtyOutputGrant = client
-            .call(
-                OPERATION_PTY_OUTPUT_ATTACH,
-                serde_json::to_value(request).map_err(|_| {
-                    BackendError::new(ErrorCode::InvalidInput, "invalid PTY attach")
-                })?,
-            )
-            .map_err(super::super::backend::remote_failed)?;
+        let payload = serde_json::to_value(request)
+            .map_err(|_| BackendError::new(ErrorCode::InvalidInput, "invalid PTY attach"))?;
+        let grant: WirePtyOutputGrant = match client
+            .call(OPERATION_PTY_OUTPUT_ATTACH_WITH_STATUS, payload.clone())
+            .map_err(super::super::backend::remote_failed)
+        {
+            Ok(grant) => grant,
+            Err(error) if error.code == ErrorCode::Unsupported => client
+                .call(OPERATION_PTY_OUTPUT_ATTACH, payload)
+                .map_err(super::super::backend::remote_failed)?,
+            Err(error) => return Err(error),
+        };
         drop(seq);
         if !schema_is_supported(grant.schema) {
             return Err(BackendError::new(
@@ -227,6 +231,7 @@ impl OutputStream {
                 metadata: WirePtyOutputMetadata {
                     schema: WIRE_SCHEMA_VERSION,
                     status: WirePtyStatus::Starting,
+                    program_status: None,
                     agent: None,
                 },
             }),
@@ -434,6 +439,7 @@ impl OutputStream {
             bytes: Vec::new(),
             replay_prelude: Vec::new(),
             status: WirePtyStatus::Running,
+            program_status: None,
             agent: None,
         };
         match message {
@@ -486,6 +492,7 @@ impl OutputStream {
         }
         inbox.cursor = output.next;
         output.agent = inbox.metadata.agent.clone();
+        output.program_status = inbox.metadata.program_status.clone();
         // Status can precede the output tail. Only End settles the VT parser.
         if inbox.ended {
             output.status = inbox.metadata.status.clone();

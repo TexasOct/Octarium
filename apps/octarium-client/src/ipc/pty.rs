@@ -11,9 +11,9 @@ use octarium_wire::{
     ids::{WireServiceId, WireTerminalAgentSnapshot, WireWorkspaceKey},
     pty::{
         OPERATION_PTY_CLOSE, OPERATION_PTY_LOOKUP, OPERATION_PTY_MAPPING, OPERATION_PTY_OPEN,
-        OPERATION_PTY_READ, OPERATION_PTY_RESIZE, PTY_REPLAY_PRELUDE_BYTES, WirePtyAgent,
-        WirePtyAgentKind, WirePtyLookup, WirePtyMapping, WirePtyOpen, WirePtyOutputAttach,
-        WirePtyRead, WirePtyResize, WirePtyTarget,
+        OPERATION_PTY_READ, OPERATION_PTY_RESIZE, OPERATION_PTY_RESUME, PTY_REPLAY_PRELUDE_BYTES,
+        WirePtyAgent, WirePtyAgentKind, WirePtyLookup, WirePtyMapping, WirePtyOpen,
+        WirePtyOutputAttach, WirePtyRead, WirePtyResize, WirePtyTarget,
     },
 };
 
@@ -69,7 +69,7 @@ impl PtyOpener {
             self.scope.clone(),
             size,
             Some(terminal.as_str().to_owned()),
-            None,
+            (OPERATION_PTY_OPEN, None),
         )
     }
     /// Refresh the daemon mapping for an existing terminal id without spawning.
@@ -95,10 +95,19 @@ impl PtyOpener {
                 "terminal restore requires an exact supported native locator",
             ));
         }
+        let mut operation = OPERATION_PTY_OPEN;
+        let mut lookup_error = None;
         if restore.is_some_and(|saved| saved.locator().is_none()) {
-            // Restoring without a native locator grants attach authority only.
-            // An absent live process remains unavailable; never invoke Fresh.
-            return self.lookup_terminal(terminal, Some(kind.into()));
+            match self.lookup_terminal(terminal, Some(kind.into())) {
+                Err(error)
+                    if kind == octarium_api::terminal_agents::TerminalAgentKind::Pi
+                        && error.code == ErrorCode::NotFound =>
+                {
+                    lookup_error = Some(error);
+                    operation = OPERATION_PTY_RESUME;
+                }
+                result => return result,
+            }
         }
         RemotePty::open_with(
             self.client.clone(),
@@ -107,12 +116,22 @@ impl PtyOpener {
             self.scope.clone(),
             size,
             Some(terminal.as_str().to_owned()),
-            Some(WirePtyAgent {
-                terminal: terminal.as_str().to_owned(),
-                kind: kind.into(),
-                restore: restore.and_then(|s| s.locator().map(str::to_owned)),
-            }),
+            (
+                operation,
+                Some(WirePtyAgent {
+                    terminal: terminal.as_str().to_owned(),
+                    kind: kind.into(),
+                    restore: restore.and_then(|s| s.locator().map(str::to_owned)),
+                }),
+            ),
         )
+        .map_err(|error| {
+            if error.code == ErrorCode::Unsupported {
+                lookup_error.unwrap_or(error)
+            } else {
+                error
+            }
+        })
     }
     fn lookup_terminal(
         &self,
@@ -173,7 +192,15 @@ impl RemotePty {
         scope: Arc<output::OutputScope>,
         size: PtySize,
     ) -> Result<Self, BackendError> {
-        Self::open_with(client, workspace, service, scope, size, None, None)
+        Self::open_with(
+            client,
+            workspace,
+            service,
+            scope,
+            size,
+            None,
+            (OPERATION_PTY_OPEN, None),
+        )
     }
     fn open_with(
         client: Arc<RemoteClient>,
@@ -182,14 +209,14 @@ impl RemotePty {
         scope: Arc<output::OutputScope>,
         size: PtySize,
         terminal: Option<String>,
-        agent: Option<WirePtyAgent>,
+        (operation, agent): (&str, Option<WirePtyAgent>),
     ) -> Result<Self, BackendError> {
         scope
             .check()
             .map_err(|e| BackendError::new(ErrorCode::Closed, e))?;
         let mapping: WirePtyMapping = client
             .call(
-                OPERATION_PTY_OPEN,
+                operation,
                 serde_json::to_value(WirePtyOpen {
                     schema: WIRE_SCHEMA_VERSION,
                     workspace: WireWorkspaceKey::from(&workspace),

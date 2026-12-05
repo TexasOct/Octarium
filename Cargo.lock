@@ -5194,6 +5194,7 @@ version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
+ "base64 0.22.1",
  "getrandom 0.3.4",
  "libc",
  "notify",
@@ -5220,6 +5221,7 @@ dependencies = [
  "rust-pty",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "tokio",
  "vte",
