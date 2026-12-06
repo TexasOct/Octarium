@@ -294,7 +294,12 @@ fn reader_sliding_window_pages_both_older_and_newer_commits() {
         request: 1,
         incarnation: 1,
     };
-    reader.attach(scope.clone(), svc, repository.workspace_root);
+    reader.attach(
+        scope.clone(),
+        svc.service.clone(),
+        svc,
+        repository.workspace_root,
+    );
     let run = |reader: &mut GitReader, action: GitAction| {
         let generation = reader.view.generation;
         reader.submit(GitIntent {
@@ -381,4 +386,187 @@ fn reader_sliding_window_pages_both_older_and_newer_commits() {
         reader.view.snapshot.as_ref().unwrap().value.log[0].subject,
         "commit 0"
     );
+}
+
+#[test]
+fn reader_repaints_a_revisited_project_from_its_warm_reads() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use crate::{
+        port::{GitJob, GitReadJob, GitService},
+        reader::{GitReader, GitScope},
+    };
+
+    struct WarmService {
+        workspace: WorkspaceKey,
+        service: ServiceId,
+        repository: GitRepository,
+        revision: AtomicU64,
+    }
+    struct UnusedJob;
+    impl GitJob for UnusedJob {
+        fn cancellation(&self) -> crate::port::GitCancel {
+            Arc::new(|| {})
+        }
+        fn run(self: Box<Self>) -> crate::port::GitCompletion {
+            unreachable!("the warm-reader fixture never observes a snapshot")
+        }
+    }
+    struct GraphJob(GitObservation<GitGraphPage>);
+    impl GitReadJob<GitGraphPage> for GraphJob {
+        fn cancellation(&self) -> crate::port::GitCancel {
+            Arc::new(|| {})
+        }
+        fn run(
+            self: Box<Self>,
+        ) -> Result<GitObservation<GitGraphPage>, octarium_api::BackendError> {
+            Ok(self.0)
+        }
+    }
+    impl GitService for WarmService {
+        fn prepare(&self, _: Option<GitMutation>) -> Box<dyn GitJob> {
+            Box::new(UnusedJob)
+        }
+        fn prepare_graph(
+            &self,
+            query: GitGraphQuery,
+        ) -> Result<Box<dyn GitReadJob<GitGraphPage>>, octarium_api::BackendError> {
+            let revision = self.revision.fetch_add(1, Ordering::Relaxed) + 1;
+            let commit = GitCommit {
+                oid: "a".repeat(40),
+                parents: Vec::new(),
+                author: "Ada".into(),
+                committed_at: 0,
+                subject: "warm base".into(),
+            };
+            let branch = GitBranch {
+                reference: "refs/heads/main".into(),
+                oid: commit.oid.clone(),
+                current: true,
+                upstream: None,
+                symbolic_target: None,
+                remote: false,
+            };
+            let topology = GitBranchTopology {
+                baseline: Some(branch.reference.clone()),
+                nodes: vec![GitBranchNode {
+                    branch: branch.clone(),
+                    tip: commit.clone(),
+                    parent: None,
+                    base: None,
+                    ahead: Some(0),
+                    behind: Some(0),
+                    commits: Vec::new(),
+                }],
+                worktrees: Vec::new(),
+                limited: false,
+            };
+            Ok(Box::new(GraphJob(GitObservation {
+                workspace: self.workspace.clone(),
+                service: self.service.clone(),
+                repository: self.repository.clone(),
+                revision,
+                observed_at: SystemTime::UNIX_EPOCH,
+                value: GitGraphPage {
+                    branches: vec![branch],
+                    commits: vec![commit],
+                    next: None,
+                    topology: query.topology.then_some(topology),
+                },
+            })))
+        }
+    }
+
+    let workspace = WorkspaceKey {
+        backend: BackendId::parse("git-view").unwrap(),
+        workspace: WorkspaceId::new(),
+    };
+    let repository = GitRepository {
+        common_directory: "/repo/.git".into(),
+        git_directory: "/repo/.git".into(),
+        worktree_root: "/repo".into(),
+        workspace_root: "/repo".into(),
+    };
+    let service_id = ServiceId {
+        backend: BackendId::parse("git-view").unwrap(),
+        epoch: 1,
+    };
+    let service = Arc::new(WarmService {
+        workspace: workspace.clone(),
+        service: service_id.clone(),
+        repository: repository.clone(),
+        revision: AtomicU64::new(0),
+    });
+    let scope = GitScope {
+        workspace,
+        request: 1,
+        incarnation: 1,
+    };
+    let mut reader = GitReader::start().unwrap();
+    reader.attach(
+        scope.clone(),
+        service_id.clone(),
+        service.clone(),
+        repository.workspace_root.clone(),
+    );
+    let run = |reader: &mut GitReader, action: GitAction| {
+        let generation = reader.view.generation;
+        reader.submit(GitIntent {
+            scope: scope.clone(),
+            generation,
+            action,
+        });
+        for _ in 0..200 {
+            if reader.tick() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        panic!("GitReader job timed out");
+    };
+    let query = |topology| GitGraphQuery {
+        filter: Default::default(),
+        limit: 100,
+        cursor: None,
+        topology,
+    };
+    run(&mut reader, GitAction::Graph(query(true)));
+    run(&mut reader, GitAction::Graph(query(false)));
+    let graph_revision = reader.view.graph.as_ref().unwrap().revision;
+    let topology_revision = reader.view.topology.as_ref().unwrap().revision;
+
+    // Leaving the project discards the live view; returning repaints from the
+    // warm copy before any read is admitted.
+    reader.withdraw();
+    assert!(reader.view.graph.is_none() && reader.view.topology.is_none());
+    reader.attach(
+        scope.clone(),
+        service_id.clone(),
+        service.clone(),
+        repository.workspace_root.clone(),
+    );
+    reader.reconcile_repository(Some(&repository));
+    assert_eq!(
+        reader.view.graph.as_ref().expect("warm graph").revision,
+        graph_revision
+    );
+    assert_eq!(
+        reader
+            .view
+            .topology
+            .as_ref()
+            .expect("warm topology")
+            .revision,
+        topology_revision
+    );
+
+    // A new service lifetime never inherits the previous one's observations.
+    reader.withdraw();
+    let next = ServiceId {
+        epoch: service_id.epoch + 1,
+        ..service_id.clone()
+    };
+    reader.attach(scope, next, service, repository.workspace_root.clone());
+    reader.reconcile_repository(Some(&repository));
+    assert!(reader.view.graph.is_none() && reader.view.topology.is_none());
 }
