@@ -105,6 +105,11 @@ macOS 上 `release` 会生成配套 `.dSYM`，采样/LLDB/`atos` 需要把可执
 接近上限；`.app` 可执行文件压缩体积 24.3MB → 26.7MB。CI 的 macOS runner 只有 3 个核，
 4 单元即可吃满。若要回到 fat LTO，先复测耗时与体积，不要只改配置而不看发行包大小。
 
+CI 实测（macOS arm64 runner）：`dist` 构建 36.1min → 17.7min，其中客户端与其链接
+27.8min → 12.0min；整个发布流程 38.4min → 24.9min，DMG 40.2MB → 44.0MB。剩余的
+17.7min 里依赖构建已占 5.7min，再提速要看跨次运行的依赖缓存；不同 tag 之间不能互读
+缓存，得由 `main` 上的构建预热。
+
 ## 打包
 
 独立 daemon 使用单独的 [CI 打包与部署流程](../packaging/daemon/README.md)，不依赖桌面工件。

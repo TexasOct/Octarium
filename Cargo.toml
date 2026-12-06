@@ -139,6 +139,8 @@ strip           = "none"
 # 同一提交实测，thin LTO 的 4/8/16 codegen unit 分别把总构建压到 125s/111s/108s，
 # 其中 4 单元已接近上限，且 .app 可执行文件压缩后只从 24.3MB 长到 26.7MB。CI 只有
 # 3 个核，4 单元足以吃满，故取 4。改回 fat LTO 前先复测这里的耗时与体积。
+# CI 实测（macOS arm64 runner，客户端与配套程序三件套）：`dist` 构建 36.1min → 17.7min，
+# 其中客户端及其链接 27.8min → 12.0min；整个发布流程 38.4min → 24.9min，DMG 40.2MB → 44.0MB。
 [profile.dist]
 codegen-units = 4
 debug         = false
