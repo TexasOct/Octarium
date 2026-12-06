@@ -81,7 +81,6 @@ pub(crate) struct Candidate {
     expires_at: DateTime<Utc>,
     action: Option<Url>,
     artifact: Option<Arc<package::Artifact>>,
-    pub(crate) retains_services: bool,
 }
 
 impl Candidate {
