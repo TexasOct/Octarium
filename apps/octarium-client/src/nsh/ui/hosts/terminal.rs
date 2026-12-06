@@ -214,6 +214,7 @@ pub(crate) fn retained(
                     request,
                     Projection {
                         request,
+                        workspace: workspace.clone(),
                         actions,
                         state: tab_state,
                         agent_kind,

@@ -117,7 +117,7 @@ fn tab_from_producer(snapshot: &SessionSnapshot) -> NativeTab {
 }
 
 #[test]
-fn only_running_and_error_draw_a_light_and_a_finished_turn_is_normal() {
+fn done_and_error_hold_a_light_only_until_the_tab_is_read() {
     let key = key("a");
     let mut ledger = Ledger::default();
     assert_eq!(ledger.indicator(&key), Indicator::default());
@@ -130,12 +130,17 @@ fn only_running_and_error_draw_a_light_and_a_finished_turn_is_normal() {
     ledger.observe(key.clone(), done.clone(), false);
     assert_eq!(
         ledger.indicator(&key).status,
-        octarium_ui_theme::style::StatusLight::Normal,
-        "a successful turn is normal again, not a standing light"
+        octarium_ui_theme::style::StatusLight::Done,
+        "a finished turn holds the success light until it is read"
     );
     assert_eq!(ledger.indicator(&key).unread, Some(Outcome::Success));
     ledger.read(&key);
     assert_eq!(ledger.indicator(&key).unread, None);
+    assert_eq!(
+        ledger.indicator(&key).status,
+        octarium_ui_theme::style::StatusLight::Normal,
+        "reading returns the tab to ready"
+    );
     ledger.observe(key.clone(), done, false);
     assert_eq!(ledger.indicator(&key), Indicator::default());
 }
@@ -209,14 +214,22 @@ fn a_waiting_turn_keeps_the_running_light() {
     let mut agent = terminal();
     agent.lifecycle = L::Alive;
     agent.work = W::WaitingForPermission;
-    ledger.observe(key.clone(), Observation::terminal(&agent), false);
+    ledger.observe(
+        key.clone(),
+        Observation::terminal(Some(&agent), None).unwrap(),
+        false,
+    );
     assert_eq!(
         ledger.indicator(&key).status,
         octarium_ui_theme::style::StatusLight::Running,
         "a turn blocked on the user is still open"
     );
     agent.work = W::Ready;
-    ledger.observe(key.clone(), Observation::terminal(&agent), false);
+    ledger.observe(
+        key.clone(),
+        Observation::terminal(Some(&agent), None).unwrap(),
+        false,
+    );
     assert_eq!(
         ledger.indicator(&key).status,
         octarium_ui_theme::style::StatusLight::Normal
@@ -302,12 +315,12 @@ fn abort_and_wait_are_not_success_and_failed_settlement_is_error() {
 #[test]
 fn terminal_wait_unknown_and_interrupt_never_imply_success() {
     let mut agent = terminal();
-    assert!(Observation::terminal(&agent).active);
+    assert!(Observation::terminal(Some(&agent), None).unwrap().active);
     agent.lifecycle = L::Alive;
     for turn in [T::Unknown, T::InProgress, T::Interrupted] {
         agent.last_turn = turn;
         agent.work = W::WaitingForPermission;
-        let observed = Observation::terminal(&agent);
+        let observed = Observation::terminal(Some(&agent), None).unwrap();
         assert!(!observed.active);
         assert!(observed.waiting);
         assert_eq!(observed.outcome, None);
@@ -315,31 +328,54 @@ fn terminal_wait_unknown_and_interrupt_never_imply_success() {
     agent.last_turn = T::Ended;
     agent.work = W::Ready;
     assert_eq!(
-        Observation::terminal(&agent).outcome,
+        Observation::terminal(Some(&agent), None).unwrap().outcome,
         Some(Outcome::Success)
     );
     agent.lifecycle = L::Exited;
     agent.exit_code = Some(1);
-    assert_eq!(Observation::terminal(&agent).outcome, Some(Outcome::Error));
+    assert_eq!(
+        Observation::terminal(Some(&agent), None).unwrap().outcome,
+        Some(Outcome::Error)
+    );
 }
 #[test]
 fn terminal_read_does_not_relight_on_rename_or_revision() {
     let mut ledger = Ledger::default();
     let key = key("a");
     let mut agent = terminal();
-    ledger.observe(key.clone(), Observation::terminal(&agent), false);
+    ledger.observe(
+        key.clone(),
+        Observation::terminal(Some(&agent), None).unwrap(),
+        false,
+    );
     agent.lifecycle = L::Alive;
     agent.work = W::Ready;
     agent.last_turn = T::Ended;
-    ledger.observe(key.clone(), Observation::terminal(&agent), true);
+    ledger.observe(
+        key.clone(),
+        Observation::terminal(Some(&agent), None).unwrap(),
+        true,
+    );
     agent.revision += 1;
     agent.session_name = Some("renamed".into());
-    ledger.observe(key.clone(), Observation::terminal(&agent), false);
+    ledger.observe(
+        key.clone(),
+        Observation::terminal(Some(&agent), None).unwrap(),
+        false,
+    );
     assert_eq!(ledger.indicator(&key).unread, None);
     agent.work = W::Working;
-    ledger.observe(key.clone(), Observation::terminal(&agent), false);
+    ledger.observe(
+        key.clone(),
+        Observation::terminal(Some(&agent), None).unwrap(),
+        false,
+    );
     agent.work = W::Ready;
-    ledger.observe(key.clone(), Observation::terminal(&agent), false);
+    ledger.observe(
+        key.clone(),
+        Observation::terminal(Some(&agent), None).unwrap(),
+        false,
+    );
     assert_eq!(ledger.indicator(&key).unread, Some(Outcome::Success));
 }
 
@@ -350,4 +386,133 @@ fn tab_activity_preserves_known_timestamp_and_unknown_state() {
     assert_eq!(NativeTab::from_snapshot(&snapshot).last_activity, None);
     snapshot.summary.last_activity = 42;
     assert_eq!(NativeTab::from_snapshot(&snapshot).last_activity, Some(42));
+}
+
+#[test]
+fn a_workspace_shows_its_strongest_state_and_reading_it_clears_results() {
+    let workspace = session("a").workspace;
+    let mut ledger = Ledger::default();
+    ledger.observe(
+        key("a"),
+        observation(false, Some(Outcome::Success), Some("t1")),
+        false,
+    );
+    ledger.observe(key("b"), observation(true, None, None), false);
+    assert_eq!(ledger.workspace(&workspace, false), StatusLight::Running);
+    ledger.observe(
+        key("b"),
+        observation(false, Some(Outcome::Error), Some("t2")),
+        false,
+    );
+    assert_eq!(ledger.workspace(&workspace, false), StatusLight::Error);
+    // Focusing the workspace acknowledges its results, but live work remains.
+    assert_eq!(ledger.workspace(&workspace, true), StatusLight::Normal);
+    ledger.observe(key("a"), observation(true, None, None), false);
+    assert_eq!(ledger.workspace(&workspace, true), StatusLight::Running);
+    ledger.observe(
+        key("a"),
+        observation(false, Some(Outcome::Success), Some("t3")),
+        false,
+    );
+    assert_eq!(ledger.workspace(&workspace, true), StatusLight::Normal);
+    assert_eq!(
+        ledger.workspace(&workspace, false),
+        StatusLight::Error,
+        "unread results survive without a read receipt"
+    );
+    ledger.read(&key("b"));
+    assert_eq!(ledger.workspace(&workspace, false), StatusLight::Done);
+}
+
+#[test]
+fn a_plain_shell_agents_program_report_is_a_one_shot_result() {
+    use octarium_ui_terminal::pty::{ProgramState, ProgramStatus};
+    let key = key("a");
+    let report = |state| ProgramStatus {
+        state,
+        app: Some("pi".into()),
+        progress: None,
+    };
+    let mut ledger = Ledger::default();
+    let working = Observation::terminal(None, Some(&report(ProgramState::Working))).unwrap();
+    ledger.observe(key.clone(), working, false);
+    assert_eq!(ledger.indicator(&key).status, StatusLight::Running);
+    let done = Observation::terminal(None, Some(&report(ProgramState::Done))).unwrap();
+    ledger.observe(key.clone(), done.clone(), false);
+    assert_eq!(ledger.indicator(&key).status, StatusLight::Done);
+    ledger.observe(key.clone(), done, false);
+    assert_eq!(
+        ledger.indicator(&key).unread,
+        Some(Outcome::Success),
+        "one completion is announced once"
+    );
+    ledger.read(&key);
+    assert_eq!(ledger.indicator(&key).status, StatusLight::Normal);
+    let failed = Observation::terminal(None, Some(&report(ProgramState::Error))).unwrap();
+    ledger.observe(key.clone(), failed, false);
+    assert_eq!(ledger.indicator(&key).status, StatusLight::Error);
+    ledger.read(&key);
+    assert_eq!(ledger.indicator(&key).status, StatusLight::Normal);
+}
+
+#[test]
+fn a_session_needs_no_program_report_to_reach_done_and_ready() {
+    use octarium_domain::RuntimeState;
+    let key = key("a");
+    let mut ledger = Ledger::default();
+    let running = Observation::native(
+        service(),
+        Some(1),
+        &RuntimeState::Running,
+        &NativeTab::default(),
+    );
+    ledger.observe(key.clone(), running, false);
+    assert_eq!(ledger.indicator(&key).status, StatusLight::Running);
+    let finished = NativeTab {
+        completion: Some(("turn-1".into(), Outcome::Success)),
+        ..NativeTab::default()
+    };
+    let done = Observation::native(service(), Some(1), &RuntimeState::Idle, &finished);
+    ledger.observe(key.clone(), done, false);
+    assert_eq!(ledger.indicator(&key).status, StatusLight::Done);
+    ledger.read(&key);
+    assert_eq!(ledger.indicator(&key).status, StatusLight::Normal);
+}
+
+#[test]
+fn an_interrupted_program_stops_running_but_keeps_its_unread_result() {
+    use octarium_ui_terminal::pty::{ProgramState, ProgramStatus};
+    let key = key("a");
+    let report = |state| ProgramStatus {
+        state,
+        app: Some("pi".into()),
+        progress: None,
+    };
+    let mut ledger = Ledger::default();
+    ledger.observe(
+        key.clone(),
+        Observation::terminal(None, Some(&report(ProgramState::Working))).unwrap(),
+        false,
+    );
+    assert_eq!(ledger.indicator(&key).status, StatusLight::Running);
+    // Ctrl-C sends no done report; the source simply disappears.
+    ledger.release(&key);
+    assert_eq!(ledger.indicator(&key).status, StatusLight::Normal);
+
+    ledger.observe(
+        key.clone(),
+        Observation::terminal(None, Some(&report(ProgramState::Working))).unwrap(),
+        false,
+    );
+    ledger.observe(
+        key.clone(),
+        Observation::terminal(None, Some(&report(ProgramState::Done))).unwrap(),
+        false,
+    );
+    ledger.release(&key);
+    assert_eq!(
+        ledger.indicator(&key).status,
+        StatusLight::Done,
+        "an unread completion survives its program"
+    );
 }

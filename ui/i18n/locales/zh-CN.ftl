@@ -776,6 +776,7 @@ navigator-view-projects = 按项目
 navigator-view-activity = 按会话状态
 navigator-status-normal = 正常
 navigator-status-running = 运行中
+navigator-status-done = 已完成
 navigator-status-error = 错误
 navigator-detached-head = 分离 HEAD
 navigator-branch-unobserved = 未观测到 Git 分支

@@ -410,6 +410,7 @@ fn terminal_fixture_content() -> impl IntoElement {
             712,
             crate::nsh::ui::hosts::terminal::Projection {
                 request: 712,
+                workspace: state.model.with(|model| model.selected.clone()).unwrap(),
                 actions: actions.clone(),
                 state: terminal_tab_state(leaf.clone(), None, terminal_copy.clone()),
                 agent_kind: None,

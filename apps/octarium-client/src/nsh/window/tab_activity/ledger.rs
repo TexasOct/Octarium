@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use octarium_api::{
     ServiceId, WorkspaceKey,
     terminal_agents::{
-        TerminalAgentLifecycle as L, TerminalAgentRunId, TerminalAgentSnapshot,
+        TerminalAgentKind, TerminalAgentLifecycle as L, TerminalAgentRunId, TerminalAgentSnapshot,
         TerminalAgentTurn as T, TerminalAgentWork as W,
     },
 };
@@ -20,6 +20,7 @@ use octarium_ui_surface::window::resource::ResourceKey;
 pub(crate) enum Scope {
     Native(ServiceId, Option<u64>),
     Terminal(TerminalAgentRunId),
+    Program(TerminalAgentKind),
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Observation {
@@ -57,14 +58,37 @@ impl Observation {
             initially_unread: facts.unread || matches!(runtime, RuntimeState::Crashed { .. }),
         }
     }
-    pub(crate) fn terminal(agent: &TerminalAgentSnapshot) -> Self {
-        let active = matches!(agent.lifecycle, L::Starting | L::Stopping)
-            || (agent.lifecycle == L::Alive && agent.work == W::Working);
-        Self {
-            scope: Scope::Terminal(agent.run.clone()),
-            active,
-            waiting: matches!(agent.work, W::WaitingForInput | W::WaitingForPermission),
-            outcome: if active {
+    pub(crate) fn terminal(
+        agent: Option<&TerminalAgentSnapshot>,
+        program: Option<&octarium_ui_terminal::pty::ProgramStatus>,
+    ) -> Option<Self> {
+        use octarium_ui_terminal::pty::ProgramState as P;
+        let reported = program
+            .and_then(|report| TerminalAgentKind::from_program_status_app(report.app.as_deref()?));
+        let (scope, kind) = match agent {
+            Some(agent) => (Scope::Terminal(agent.run.clone()), agent.kind),
+            None => (Scope::Program(reported?), reported?),
+        };
+        // A program report only speaks for the product it names.
+        let osc = program.filter(|_| reported == Some(kind));
+        let active = agent.is_some_and(|agent| {
+            matches!(agent.lifecycle, L::Starting | L::Stopping)
+                || (agent.lifecycle == L::Alive && agent.work == W::Working)
+        }) || osc.is_some_and(|report| {
+            matches!(
+                report.state,
+                P::Working | P::WaitingForInput | P::WaitingForPermission | P::WaitingForAuth
+            )
+        });
+        let waiting = agent.is_some_and(|agent| {
+            matches!(agent.work, W::WaitingForInput | W::WaitingForPermission)
+        }) || osc.is_some_and(|report| {
+            matches!(report.state, P::WaitingForInput | P::WaitingForPermission)
+        });
+        let native_outcome = agent.and_then(|agent| {
+            if matches!(agent.lifecycle, L::Starting | L::Stopping)
+                || (agent.lifecycle == L::Alive && agent.work == W::Working)
+            {
                 None
             } else if agent.lifecycle == L::StartFailed
                 || agent.exit_code.is_some_and(|code| code != 0)
@@ -75,10 +99,23 @@ impl Observation {
                 Some(Outcome::Success)
             } else {
                 None
-            },
+            }
+        });
+        let outcome = native_outcome.or_else(|| {
+            osc.and_then(|report| match report.state {
+                P::Done => Some(Outcome::Success),
+                P::Error => Some(Outcome::Error),
+                _ => None,
+            })
+        });
+        Some(Self {
+            scope,
+            active,
+            waiting,
+            outcome,
             receipt: None, // Revision also changes for names/coverage: not a turn ID.
             initially_unread: true,
-        }
+        })
     }
 }
 
@@ -102,16 +139,18 @@ pub(crate) struct Ledger {
     entries: HashMap<TabKey, Entry>,
 }
 impl Entry {
-    /// A failed turn outranks ongoing work, so an error is never hidden behind
-    /// a running light. A turn blocked on the user is still open, so waiting
-    /// keeps the running light instead of a fourth state.
+    /// Done and error are one-shot: they last only until the tab is read.
+    /// Ongoing work outranks an unread older result, and failure outranks both
+    /// so a crash is never hidden behind a pulse.
     fn status(&self) -> StatusLight {
-        if self.unread == Some(Outcome::Error) || self.observed.outcome == Some(Outcome::Error) {
-            StatusLight::Error
-        } else if self.observed.active || self.observed.waiting {
-            StatusLight::Running
-        } else {
-            StatusLight::Normal
+        self.status_with(self.unread)
+    }
+    fn status_with(&self, unread: Option<Outcome>) -> StatusLight {
+        match unread {
+            Some(Outcome::Error) => StatusLight::Error,
+            _ if self.observed.active || self.observed.waiting => StatusLight::Running,
+            Some(Outcome::Success) => StatusLight::Done,
+            _ => StatusLight::Normal,
         }
     }
 }
@@ -149,6 +188,15 @@ impl Ledger {
             },
         );
     }
+    /// A terminal that lost its source (interrupted program, returned shell)
+    /// is no longer working. Its unread result stays until it is read.
+    pub(crate) fn release(&mut self, key: &TabKey) {
+        if let Some(entry) = self.entries.get_mut(key) {
+            entry.observed.active = false;
+            entry.observed.waiting = false;
+            entry.observed.outcome = None;
+        }
+    }
     pub(crate) fn read(&mut self, key: &TabKey) {
         if let Some(entry) = self.entries.get_mut(key) {
             entry.unread = None;
@@ -163,6 +211,26 @@ impl Ledger {
             .map_or(Indicator::default(), |entry| Indicator {
                 status: entry.status(),
                 unread: entry.unread,
+            })
+    }
+    /// Every workspace with a retained tab, so a light can be published for it.
+    pub(crate) fn workspaces(&self) -> impl Iterator<Item = &WorkspaceKey> {
+        self.entries.keys().map(|(workspace, _)| workspace)
+    }
+    /// A workspace shows the strongest state of its own tabs. Reading the
+    /// workspace acknowledges its results, so done and error decay here too.
+    pub(crate) fn workspace(&self, key: &WorkspaceKey, reading: bool) -> StatusLight {
+        self.entries
+            .iter()
+            .filter(|((workspace, _), _)| workspace == key)
+            .map(|(_, entry)| entry.status_with(if reading { None } else { entry.unread }))
+            .fold(StatusLight::Normal, |strongest, status| match status {
+                StatusLight::Error => StatusLight::Error,
+                _ if strongest == StatusLight::Error => strongest,
+                StatusLight::Running => StatusLight::Running,
+                _ if strongest == StatusLight::Running => strongest,
+                StatusLight::Done => StatusLight::Done,
+                StatusLight::Normal => strongest,
             })
     }
 }

@@ -833,6 +833,7 @@ navigator-view-projects = By project
 navigator-view-activity = By session activity
 navigator-status-normal = Normal
 navigator-status-running = Running
+navigator-status-done = Done
 navigator-status-error = Error
 navigator-detached-head = Detached HEAD
 navigator-branch-unobserved = Git branch not observed

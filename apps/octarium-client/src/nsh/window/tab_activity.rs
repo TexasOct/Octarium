@@ -147,16 +147,20 @@ impl ViewState {
                     });
                 }
             });
+            let mut released = Vec::new();
             state.terminal_projection.with(|projections| {
                 for (&binding, projection) in projections {
-                    if let Some(agent) = projection.agent.get() {
-                        observations.push((
-                            (
-                                agent.workspace.clone(),
-                                PaneItem::terminal(binding).resource_key(),
-                            ),
-                            Observation::terminal(&agent),
-                        ));
+                    let agent = projection.agent.get();
+                    let program = projection.program_status.and_then(|status| status.get());
+                    let key = (
+                        projection.workspace.clone(),
+                        PaneItem::terminal(binding).resource_key(),
+                    );
+                    match Observation::terminal(agent.as_deref(), program.as_ref()) {
+                        Some(observed) => observations.push((key, observed)),
+                        // An interrupted program reports nothing. Without this
+                        // the last "working" state would outlive its source.
+                        None => released.push(key),
                     }
                 }
             });
@@ -166,6 +170,9 @@ impl ViewState {
                 // reopening it cannot replay an old backend unread flag.
                 let is_reading = reading.as_ref() == Some(&key) || closed.contains(&key);
                 next.observe(key, observed, is_reading);
+            }
+            for key in released {
+                next.release(&key);
             }
             for key in retired {
                 next.close(&key);
@@ -177,8 +184,21 @@ impl ViewState {
                     next.read(&key);
                 }
             }
-            if next != state.tab_activity.get_untracked() {
+            let changed = next != state.tab_activity.get_untracked();
+            let focused = state.selected_workspace.get_untracked();
+            let observing = state.tab_foreground.get_untracked();
+            let lights: std::collections::HashMap<_, _> = next
+                .workspaces()
+                .map(|workspace| {
+                    let reading = observing && focused.as_ref() == Some(workspace);
+                    (workspace.clone(), next.workspace(workspace, reading))
+                })
+                .collect();
+            if changed {
                 state.tab_activity.set(next);
+            }
+            if lights != state.workspace_status.get_untracked() {
+                state.workspace_status.set(lights);
             }
         });
     }

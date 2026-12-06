@@ -883,6 +883,7 @@ messages! {
     NavigatorViewActivity,
     NavigatorStatusNormal,
     NavigatorStatusRunning,
+    NavigatorStatusDone,
     NavigatorStatusError,
     NavigatorDetachedHead,
     NavigatorBranchUnobserved,
