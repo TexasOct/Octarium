@@ -136,7 +136,7 @@ pub(crate) fn retained(
                 .agent_intent
                 .as_ref()
                 .and_then(|intent| intent.kind());
-            let agent = observe_terminal_tab_agent(binding.controller.clone());
+            let (agent, program_status) = observe_terminal_tab_agent(binding.controller.clone());
             let link_window = state.clone();
             let link_workspace = workspace.clone();
             let leaf = TerminalLeaf::new(binding.controller, binding.scope, binding.opener)
@@ -218,6 +218,7 @@ pub(crate) fn retained(
                         state: tab_state,
                         agent_kind,
                         agent,
+                        program_status: Some(program_status),
                     },
                 );
             });
